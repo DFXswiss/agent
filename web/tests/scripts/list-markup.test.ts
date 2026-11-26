@@ -104,7 +104,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the company GitHub accounts of the org (each connected by an admin)',
   },
-  // captured tasks (E-41, ADR-100)
+  // captured tasks (E-41, ADR-107)
   'src/ui/screens/tasks/TicketForm.tsx': {
     count: 5,
     reason:
@@ -256,8 +256,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 2,
-    reason: 'native <option>s of the four situations (closed list) and of the readable workgroups',
+    count: 4,
+    reason:
+      'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
+      'the readable workgroups and the three orders',
+  },
+  'src/ui/screens/tasks/TaskCounters.tsx': {
+    count: 1,
+    reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
   'src/ui/screens/audit/AuditView.tsx': {

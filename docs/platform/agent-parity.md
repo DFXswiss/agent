@@ -149,6 +149,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | devices-own-mac-remove | screens/devices (unpair; the Mac then removes its installation by itself, ADR-074) | `device remove --this-computer` | done |
 | tasks-list | screens/tasks | `task list` | done |
 | tasks-overview | screens/tasks (overview of an org) | `task overview --org --state --mine --search` | done |
+| tasks-dashboard | screens/tasks (the task dashboard over every organization and workgroup: counters of the start page's three groups of the open tasks, per status and urgency, filters by organization, workgroup, state, the three groups, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, order; ADR-108) | `task overview [--org\|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org\|--wg` with the same filters | done |
 | task-create | screens/home, screens/tasks | `task create --device --vm --github-identity` | done |
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
 | task-view | screens/task (chat) | `task show` | done |
@@ -206,11 +207,11 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | session-role | screens/home, task-tabs/sessions (the role of every session in the session tree) | `task show --task` (the session rows carry their rights profile) | done |
 | process-analysis | screens/home, screens/tasks (button "Prozesse optimieren" and its dialog: workgroup, period, the sentence on who reads the report; an analysis task, ADR-097) | `optimize --org\|--wg --in --days --since --until --language` | done |
 | analysis-adopt | screens/task, chat-items/session.output (chat output of an analysis task: "Übernehmen" onto the whiteboard of the workgroup or the organization, ADR-097 §5) | `optimize adopt --task --level --notify` | done |
-| task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-100) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
-| task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-100 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
-| task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-100 §5) | `task start --task --text` | done |
-| task-topics | screens/tasks (the topics of the organization, chosen or created while capturing; ADR-100 §3) | `topic list --org`, `topic create --org --name --topic` | done |
-| tasks-filters | screens/tasks (filters of the task lists by person, topic, GitHub organisation, repository, urgency and status; ADR-100 §5) | `task list --wg --status --urgency --assignee --topic --github-org --repo` | done |
+| task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
+| task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-107 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
+| task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-107 §5) | `task start --task --text` | done |
+| task-topics | screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3) | `topic list --org`, `topic create --org --name --topic` | done |
+| tasks-filters | screens/tasks (filters of the task lists by person, topic, GitHub organisation, repository, urgency and status; ADR-107 §5) | `task list --wg --status --urgency --assignee --topic --github-org --repo` | done |
 
 ## Routes
 
@@ -281,6 +282,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/orgs` | org-create |
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
 | `GET /v1/orgs/{org}/attention/summary` | attention-view, home-overview |
+| `GET /v1/orgs/{org}/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |
@@ -338,7 +340,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/workgroups/{wg}/device-candidates` | devices-assign, task-create |
 | `PUT /v1/workgroups/{wg}/placement` | wg-placement |
 | `POST /v1/workgroups/{wg}/vms/{vm}/switch` | wg-vm-switch |
-| `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters |
+| `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard |
 | `GET /v1/workgroups/{wg}/pr-links` | pr-view |
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
