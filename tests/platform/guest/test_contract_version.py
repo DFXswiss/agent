@@ -31,6 +31,8 @@ DIGESTS = {
     "0.9.0": "3ffe7a6e0a6dd11f7790b898e3ea5736c75da7614abb864b213200fdc4275e68",  # HOT-30: github.update_pull_request
     "0.10.0": "661daa4714faae365cf71689e6768bfc3eba4b9602f4db9a47d22cc6f5fb1092",  # HOT-26: usage.refusal
     "0.11.0": "4c441078a513b6a03c27f90109827bd8734197e1422984b2f73f229f6e391857",  # KOR-29: a work VM still starting
+    # FIX-02: known export, a38_review, stop_error
+    "0.12.0": "748478fd2d3aa7a4c84d34f9fea1d18b16b4df7907cfadec06ebd7f2c8d4a8fe",
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 
