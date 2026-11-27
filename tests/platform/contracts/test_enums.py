@@ -190,6 +190,8 @@ HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
+# ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
+ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
@@ -329,6 +331,7 @@ def test_audit_actions(index: dict[str, Any]) -> None:
     expected |= set(KOR58_AUDIT.split()) | set(KOR51_AUDIT.split()) | set(KOR56_AUDIT.split())
     expected |= set(KOR74_AUDIT.split()) | set(HOT28_AUDIT.split()) | set(KOR76_AUDIT.split())
     expected |= set(KOR77_AUDIT.split()) | set(ADR106_AUDIT.split())
+    expected |= set(ATT01_AUDIT.split())
     for prefix, values in SPEC_AUDIT_PATTERNS.items():
         expected |= {f"{prefix}.{value}" for value in values.split()}
     expected |= {f"read.{e['read_resource']}" for e in index["endpoints"] if e["read_resource"]}
