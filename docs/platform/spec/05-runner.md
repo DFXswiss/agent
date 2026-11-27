@@ -1046,6 +1046,15 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator
   subscription), `api_key` and `platform`. The hub tells the task's owner with the notification `model.switched`
   (`ref` = `<from>:<to>:<until or empty>`), except for the cause `renewed`.
+- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a main session whose turn Claude Code ended
+  with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle` `stop_error`) is
+  continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn ends normally -
+  with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
+  turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
+  (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
+  continuation acts for the person of the turn it continues like the other continuations below: it takes the
+  session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
+  (`runner.platform_prompt`, cause `retry`), so that turn keeps the person's GitHub connection.
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
