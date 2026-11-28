@@ -66,8 +66,8 @@ function enter(nodes) {
 
 const WAIT_RING = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--neutral-200)" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--warn)" stroke-width="2" stroke-linecap="round" stroke-dasharray="18.85 37.7" transform="rotate(-90 8 8)"/><circle cx="8" cy="8" r="2.5" fill="var(--warn)"/></svg>`;
 
-/* Foldables. Reads the screen segments (Viewport Segments API; on iPhone Duo behind a Safari
- * feature flag) and sets html[data-fold] to "book" (two segments side by side) or "laptop"
+/* Foldables. Reads the screen segments (Viewport Segments API; according to WebKit's notes on
+ * Safari 27.1, behind a feature flag on iPhone Duo) and sets html[data-fold] to "book" (two segments side by side) or "laptop"
  * (stacked), otherwise removes it. Every visible element with class fold-grid gets --fold-first;
  * a grid that is not rendered (no client rects) keeps its previous value. --fold-gap is the
  * width of the fold itself. Without the API nothing changes.

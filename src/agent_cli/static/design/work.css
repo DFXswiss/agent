@@ -321,7 +321,7 @@ details.more .menu {
 }
 
 /* ---------- iPhone and foldables ----------
- * Layout follows the space, never the device name. Sizes measured on iPhone Duo (WebKit, Safari 27.1):
+ * Layout follows the space, never the device name. Sizes as WebKit publishes them for iPhone Duo with Safari 27.1, not measured on a device:
  * closed 382×580 and 594×368, open 669×867 and 951×585, two windows 385×571.
  */
 
