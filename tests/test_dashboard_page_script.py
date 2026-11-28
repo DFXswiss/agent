@@ -1283,6 +1283,17 @@ async function scenario() {
   anchor = null;
   keepMessage();
   const keepNone = document.scrollingElement.scrollTop - noneBefore;
+  // A message in the hidden orders view has no box, so the events view does not move.
+  anchor = "event:k1";
+  anchorOffset = -83;
+  box(k1, 0, 0, 0, 0);
+  document.getElementById("v-orders").classList.remove("on");
+  const hiddenBefore = document.scrollingElement.scrollTop;
+  keepMessage();
+  const keepHidden = document.scrollingElement.scrollTop - hiddenBefore;
+  const hiddenAnchor = anchor;
+  const hiddenOffset = anchorOffset;
+  document.getElementById("v-orders").classList.add("on");
 
   computed.feed.overflowY = "auto";
   computed.composer.position = "static";
@@ -2507,7 +2518,7 @@ async function scenario() {
       scrollerNarrow: scrollerNarrow, scrollerBody: scrollerBody,
       viewElement: viewElement, viewDocument: viewDocument, viewDocumentScrolled: viewDocumentScrolled, viewStickyCover: viewStickyCover, viewStickyAway: viewStickyAway, viewStatic: viewStatic, viewStickyBelow: viewStickyBelow,
       topSecond: topSecond, storedKey: storedKey, storedOffset: storedOffset, emptyUnchanged: emptyUnchanged,
-      keepGrew: keepGrew, keepStayed: keepStayed, keepUp: keepUp, keepDocument: keepDocument, keepNone: keepNone,
+      keepGrew: keepGrew, keepStayed: keepStayed, keepUp: keepUp, keepDocument: keepDocument, keepNone: keepNone, keepHidden: keepHidden, hiddenAnchor: hiddenAnchor, hiddenOffset: hiddenOffset,
       narrowDelta: narrowDelta, narrowBodyStill: narrowBodyStill,
       flatCard: flatCard, scrollingCard: scrollingCard, onePixelCard: onePixelCard,
       duringKey: duringKey, afterKey: afterKey,
@@ -2873,6 +2884,7 @@ def test_reading_position_survives_refresh_and_layout() -> None:
     assert place["keepGrew"] == 360 and place["keepStayed"] == 0
     assert place["keepUp"] == -120
     assert place["keepDocument"] == 400 and place["keepNone"] == 0
+    assert place["keepHidden"] == 0 and place["hiddenAnchor"] == "event:k1" and place["hiddenOffset"] == -83
     assert place["narrowDelta"] == 200 and place["narrowBodyStill"] is True
     assert place["flatCard"] == {"scroller": True, "delta": 200, "convTop": 0, "bodyTop": 0}
     assert place["scrollingCard"] == "conv"
