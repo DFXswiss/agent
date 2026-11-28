@@ -757,7 +757,7 @@ function newestOrders(orders) {
     const bTimestamp = isTimestamp(bTime);
     if (aTimestamp !== bTimestamp) return aTimestamp ? -1 : 1;
     if (aTimestamp) {
-      const byTime = Date.parse(bTime) - Date.parse(aTime);
+      const byTime = timestampMs(bTime) - timestampMs(aTime);
       if (byTime !== 0) return byTime;
     }
     return String(b.order_id).localeCompare(String(a.order_id));

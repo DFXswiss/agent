@@ -51,6 +51,7 @@ cancelHoldTimer, feedHtml, wireHold(), ordersTick() and setInterval(ordersTick).
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1722,7 +1723,9 @@ async function scenario() {
 
   const listOpenResponse = [
     { order_id: "bad-time", state: "running", repo: "OWNER/NAME", title: "No timestamp", updated_at: "not-a-time" },
+    { order_id: "no-time", state: "running", repo: "OWNER/NAME", title: "Missing timestamp", updated_at: null },
     { order_id: "older", state: "running", repo: "OWNER/NAME", title: "Older", updated_at: "2026-11-12T00:00:00Z" },
+    { order_id: "zoneless-newer", state: "running", repo: "OWNER/NAME", title: "Zoneless newer", updated_at: "2026-11-14T00:30:00" },
     { order_id: "tie-a", state: "running", repo: "OWNER/NAME", title: "Tie A", updated_at: "2026-11-14T00:00:00Z" },
     { order_id: "tie-z", state: "running", repo: "OWNER/NAME", title: "Tie Z", updated_at: "2026-11-14T00:00:00Z" },
   ];
@@ -2630,6 +2633,7 @@ def _run_page() -> dict[str, Any]:
         text=True,
         timeout=60,
         check=False,
+        env={**os.environ, "TZ": "Europe/Zurich"},
     )
     assert completed.returncode == 0, completed.stderr
     return json.loads(completed.stdout)
@@ -2903,14 +2907,31 @@ def test_views_filters_failures_selection_and_hold() -> None:
     assert page["orderSort"] == {
         "rows": [
             {"id": "closed-newest", "title": "Closed newest"},
+            {"id": "zoneless-newer", "title": "Zoneless newer"},
             {"id": "tie-z", "title": "Tie Z"},
             {"id": "tie-a", "title": "Tie A"},
             {"id": "older", "title": "Older"},
+            {"id": "no-time", "title": "Missing timestamp"},
             {"id": "bad-time", "title": "No timestamp"},
         ],
-        "badge": {"text": "4", "className": "count", "label": "4"},
-        "source": ["bad-time", "older", "tie-a", "tie-z"],
-        "fullSource": ["bad-time", "older", "tie-a", "tie-z", "closed-newest"],
+        "badge": {"text": "6", "className": "count", "label": "6"},
+        "source": [
+            "bad-time",
+            "no-time",
+            "older",
+            "zoneless-newer",
+            "tie-a",
+            "tie-z",
+        ],
+        "fullSource": [
+            "bad-time",
+            "no-time",
+            "older",
+            "zoneless-newer",
+            "tie-a",
+            "tie-z",
+            "closed-newest",
+        ],
     }
     assert page["eventSort"] == {
         "rows": ["event-tie-z", "event-tie-a", "event-old"],

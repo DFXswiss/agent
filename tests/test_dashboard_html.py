@@ -1982,8 +1982,11 @@ def test_a_timestamp_without_a_zone_counts_as_utc() -> None:
         in top_level_function(code, "isTimestamp")
     )
     assert "Date.parse(" not in section_function(shared, "elapsedText")
-    for name in ("isTimestamp", "elapsedCell"):
+    for name in ("isTimestamp", "elapsedCell", "newestOrders"):
         assert "Date.parse(" not in top_level_function(code, name), name
+    assert "timestampMs(bTime) - timestampMs(aTime)" in top_level_function(
+        code, "newestOrders"
+    )
     parse = section_function(shared, "timestampMs")
     assert (
         "return Date.parse(zoneless ? `${zoneless[1]}T${zoneless[2]}Z` : value);"
