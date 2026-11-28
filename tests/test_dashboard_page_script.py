@@ -10,10 +10,15 @@ for src/agent_cli/static/index.html, including the shared block:
 - section-nav click handler
 - placeKey
 - placeNode
+- convScroller
+- viewTop
 - topMessage
 - scroll listener
 - layoutKey
+- keepMessage
 - keepPlace
+- scheduleMessage
+- schedulePlace
 - relayout
 - resize listener
 - hashchange listener
@@ -34,10 +39,10 @@ for src/agent_cli/static/index.html, including the shared block:
 - composer submit handler
 - reply-body keydown handler
 - cancel click handler
-- wireHold, including start, stop, its keydown handler, the hold timer, button blur and window blur
+- wireHold, including start, stop, its pointerdown guard, its keydown handler, the hold timer, button blur and window blur
 
-Top-level statements: STATE_RING assignment, let anchor, let resized,
-watchFold(relayout), lastLayout, showView(hash), ordersOpenOnly,
+Top-level statements: STATE_RING assignment, let anchor, let anchorOffset, let resized,
+watchFold(relayout), lastLayout, lastWidth, afterFeed, showView(hash), ordersOpenOnly,
 cancelHoldTimer, feedHtml, wireHold(), ordersTick() and setInterval(ordersTick).
 """
 
@@ -104,6 +109,8 @@ const computed = {
   feed: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
   composer: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
   orders: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
+  documentElement: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
+  body: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
 };
 
 class Element {}
@@ -286,6 +293,9 @@ function make(tag) {
   el.offsetWidth = 8;
   el.scrollLeft = 0;
   el.scrollTop = 0;
+  // Numbers, so a box counts as a scroller only when its content is taller than it is.
+  el.scrollHeight = 0;
+  el.clientHeight = 0;
   el._rect = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
   el.classList = {
     add() {
@@ -381,6 +391,14 @@ function make(tag) {
     }
     return null;
   };
+  el.contains = (node) => {
+    let current = node;
+    while (current) {
+      if (current === el) return true;
+      current = current.parentElement;
+    }
+    return false;
+  };
   el.querySelectorAll = (selector) => queryAll(el, selector);
   el.querySelector = (selector) => {
     const found = queryAll(el, selector);
@@ -415,6 +433,8 @@ function fire(el, type, fields) {
     metaKey: false,
     ctrlKey: false,
     prevented: false,
+    button: 0,
+    isPrimary: true,
     preventDefault() { this.prevented = true; },
     stopPropagation() {},
   };
@@ -422,8 +442,9 @@ function fire(el, type, fields) {
   (el._listeners[type] || []).slice().forEach((fn) => fn(event));
   return event;
 }
-function fireDoc(type) {
-  docListeners.filter((item) => item.type === type).forEach((item) => item.handler({}));
+function fireDoc(type, target) {
+  const event = { target: target === undefined ? document : target };
+  docListeners.filter((item) => item.type === type).forEach((item) => item.handler(event));
 }
 function fireWindow(type) {
   windowListeners.filter((item) => item.type === type).forEach((item) => item.fn());
@@ -462,6 +483,8 @@ function syncLayout() {
   computed.feed.overflowY = "visible";
   computed.composer.position = "static";
   computed.orders.display = "block";
+  computed.body.overflowY = "visible";
+  computed.documentElement.overflowY = "visible";
   delete document.documentElement.dataset.fold;
   relayout();
   flushRaf();
@@ -618,7 +641,9 @@ function DOMRect(x, y, width, height) {
   this.left = x; this.top = y; this.right = x + width; this.bottom = y + height;
 }
 function getComputedStyle(el) {
-  const base = computed[el && el.id] || {};
+  const base = el === document.documentElement ? computed.documentElement
+    : el === document.body ? computed.body
+    : (computed[el && el.id] || {});
   return {
     position: base.position || "static",
     overflowY: base.overflowY || "visible",
@@ -646,8 +671,8 @@ function since(path) {
   const start = calls.length;
   return () => calls.slice(start).filter((item) => item.path === path);
 }
-const innerWidth = 1000;
-const innerHeight = 800;
+let innerWidth = 1000;
+let innerHeight = 800;
 const location = { hash: "", search: "", pathname: "/" };
 const history = {
   replaceState(state, title, url) {
@@ -661,9 +686,12 @@ const navigator = {
 const window = { viewport: undefined };
 const root = make("html");
 root.isConnected = true;
+const pageBody = make("body");
 const document = {
   activeElement: null,
   documentElement: root,
+  body: pageBody,
+  scrollingElement: root,
   getElementById(id) { return byId(id); },
   querySelector(selector) {
     const found = queryAll(root, selector);
@@ -725,7 +753,9 @@ leaf(composer, "button", "od-report");
 leaf(composer, "input", "od-cancel-reason");
 const cancelButton = leaf(composer, "button", "od-cancel");
 leaf(composer, "button", "od-reply");
-const feed = leaf(ordersView, "div", "feed", { class: "feed" });
+// #conv is the card between the orders view and the feed, as on the page.
+const conv = byId("conv") || leaf(ordersView, "div", "conv", { class: "conv card" });
+const feed = leaf(conv, "div", "feed", { class: "feed" });
 leaf(feed, "p", "conv-empty");
 const detail = leaf(feed, "div", "order-detail");
 detail.hidden = true;
@@ -741,6 +771,9 @@ leaf(ask, "pre", "od-question").hidden = true;
 leaf(ask, "div", "od-opinion");
 leaf(ask, "div", "ask-foot");
 leaf(detail, "code", "od-id");
+// #feed's ancestors run through body, then the document element.
+root.children.slice().forEach((child) => pageBody.appendChild(child));
+root.appendChild(pageBody);
 `;
 const scenario = String.raw`
 async function scenario() {
@@ -777,6 +810,7 @@ async function scenario() {
   const savedFields = ORDER_VIEW.list.nested.orders.slice();
   const sample = { order_id: "x", title: "A<B", repo: "OWNER/NAME", state: "waiting", updated_at: "2026-11-14T00:00:00Z", head: "abc" };
   const listFull = listItemsHtml([sample, { order_id: "y", title: "T", repo: "OWNER/NAME", state: "", updated_at: "nope" }]);
+  const listNasty = listItemsHtml([{ order_id: "z", title: "N", repo: "OWNER/NAME", state: "waiting", updated_at: '14 Nov 2026 00:00:00 GMT ("<")', head: "z" }]);
   ORDER_VIEW.list.nested.orders = ["order_id"];
   const listBare = listItemsHtml([sample]);
   const listEmpty = listItemsHtml([]);
@@ -1032,12 +1066,29 @@ async function scenario() {
   const sameBefore = rafs.length;
   relayout();
   const sameRaf = rafs.length - sameBefore;
+  const widthBefore = rafs.length;
+  innerWidth = 800;
+  relayout();
+  const widthRaf = rafs.length - widthBefore;
+  flushRaf();
+  innerWidth = 1000;
+  relayout();
+  flushRaf();
+  const heightBefore = rafs.length;
+  innerHeight = 600;
+  relayout();
+  const heightRaf = rafs.length - heightBefore;
+  innerHeight = 800;
+  const changedBefore = rafs.length;
   computed.orders.display = "flex";
   relayout();
-  const changedRaf = rafs.length - sameBefore;
+  const changedRaf = rafs.length - changedBefore;
+  computed.feed.overflowY = "auto";
   relayout();
-  const secondRaf = rafs.length - sameBefore;
+  const secondRaf = rafs.length - changedBefore;
   flushRaf();
+  computed.orders.display = "block";
+  computed.feed.overflowY = "visible";
   syncLayout();
 
   nowMs += 1000;
@@ -1121,32 +1172,229 @@ async function scenario() {
   const noSel = { left: list.scrollLeft, top: list.scrollTop, scrolled: scrolled.length - beforeNone };
   item.className = "order sel";
 
-  box(odBody, 0, 10, 40, 0);
+  // Content taller than the box, so an auto or scroll overflow still names that scroller.
+  feed.scrollHeight = 2000;
+  feed.clientHeight = 600;
+  computed.feed.overflowY = "auto";
+  const scrollerFeed = convScroller().id;
+  computed.feed.overflowY = "scroll";
+  const scrollerScroll = convScroller().id;
+  computed.feed.overflowY = "visible";
+  const ordersEl = document.getElementById("v-orders");
+  ordersEl.scrollHeight = 2000;
+  ordersEl.clientHeight = 600;
+  computed["v-orders"] = { overflowY: "auto" };
+  const scrollerAncestor = convScroller().id;
+  delete computed["v-orders"];
+  ordersEl.scrollHeight = 0;
+  ordersEl.clientHeight = 0;
+  const scrollerDocument = convScroller() === document.scrollingElement;
+  computed.feed.overflowY = "visible";
+  document.body.scrollHeight = 2000;
+  document.body.clientHeight = 600;
+  computed.body.overflowY = "auto";
+  computed.documentElement.overflowY = "visible";
+  const scrollerNarrow = convScroller() === document.scrollingElement;
+  computed.documentElement.overflowY = "hidden";
+  const scrollerBody = convScroller() === document.body;
+  computed.body.overflowY = "visible";
+  computed.documentElement.overflowY = "visible";
+
+  computed.feed.overflowY = "auto";
+  box(feed, 70, 400, 800, 0);
+  computed.composer.position = "static";
+  box(composer, 0, 200, 120, 0);
+  const viewElement = viewTop(convScroller());
+  computed.feed.overflowY = "visible";
+  const viewDocument = viewTop(convScroller());
+  computed.composer.position = "sticky";
+  box(composer, 0, 200, 120, 0);
+  const viewStickyCover = viewTop(convScroller());
+  box(composer, -400, 200, -200, 0);
+  const viewStickyAway = viewTop(convScroller());
+  computed.composer.position = "static";
+  box(composer, 0, 200, 120, 0);
+  const viewStatic = viewTop(convScroller());
+  computed.composer.position = "sticky";
+  box(composer, 200, 300, 320, 0);
+  const viewStickyBelow = viewTop(convScroller());
+  computed.composer.position = "static";
+  box(composer, 0, 0, 0, 0);
+  box(document.scrollingElement, -500, 0, 100, 0);
+  const viewDocumentScrolled = viewTop(document.scrollingElement);
+  box(document.scrollingElement, 0, 0, 0, 0);
+
+  computed.feed.overflowY = "auto";
+  box(feed, 70, 500, 800, 0);
+  host.innerHTML = '<article data-event-id="m-a"></article><article data-event-id="m-b"></article>';
+  feedHtml = host.innerHTML;
+  box(host.children[0], -100, 10, 60, 0);
+  box(host.children[1], 60, 10, 400, 0);
+  box(odBody, 0, 0, 0, 0);
   box(orderReport, 0, 0, 0, 0);
   parkNode.hidden = true;
+  const topSecond = topMessage().dataset.eventId;
+  box(host.children[0], 0, 0, 0, 0);
+  box(host.children[1], 40, 10, 400, 0);
+  nowMs += 1000;
+  fireDoc("scroll", feed);
+  const storedKey = anchor;
+  const storedOffset = anchorOffset;
+  const emptyKeyBefore = anchor;
+  const emptyOffsetBefore = anchorOffset;
   host.innerHTML = "";
+  feedHtml = "";
+  box(odBody, 0, 10, 200, 0);
+  nowMs += 1000;
+  fireDoc("scroll", feed);
+  const emptyKey = anchor;
+  const emptyOffset = anchorOffset;
+  const emptyUnchanged = emptyKey === emptyKeyBefore && emptyOffset === emptyOffsetBefore;
+
+  host.innerHTML = '<article data-event-id="k1"></article>';
+  feedHtml = host.innerHTML;
+  const k1 = host.children[0];
+  anchor = "event:k1";
+  anchorOffset = -30;
+  box(feed, 70, 400, 800, 0);
+  box(odBody, 0, 0, 0, 0);
+  feed.scrollTop = 10;
+  box(k1, 400, 10, 800, 0);
+  keepMessage();
+  const keepGrew = feed.scrollTop - 10;
+  box(k1, 40, 10, 200, 0);
+  const stayedBefore = feed.scrollTop;
+  keepMessage();
+  const keepStayed = feed.scrollTop - stayedBefore;
+  computed.feed.overflowY = "visible";
+  box(k1, 400, 10, 800, 0);
+  anchorOffset = 0;
+  const docBefore = document.scrollingElement.scrollTop;
+  keepMessage();
+  const keepDocument = document.scrollingElement.scrollTop - docBefore;
+  const noneBefore = document.scrollingElement.scrollTop;
+  anchor = null;
+  keepMessage();
+  const keepNone = document.scrollingElement.scrollTop - noneBefore;
+
+  computed.feed.overflowY = "auto";
+  computed.composer.position = "static";
+  box(feed, 70, 400, 800, 0);
+  anchor = "event:k1";
+  anchorOffset = 0;
+  box(k1, -50, 10, 10, 0);
+  const upBefore = feed.scrollTop;
+  keepMessage();
+  const keepUp = feed.scrollTop - upBefore;
+  computed.feed.overflowY = "visible";
+  computed.body.overflowY = "auto";
+  computed.documentElement.overflowY = "visible";
+  anchor = "event:k1";
+  anchorOffset = 0;
+  box(k1, 200, 10, 240, 0);
+  const narrowBodyBefore = document.body.scrollTop;
+  const narrowDocBefore = document.scrollingElement.scrollTop;
+  keepMessage();
+  const narrowDelta = document.scrollingElement.scrollTop - narrowDocBefore;
+  const narrowBodyStill = document.body.scrollTop === narrowBodyBefore;
+  computed.body.overflowY = "visible";
+  computed.documentElement.overflowY = "visible";
+
+  // #conv is auto but no taller than its box, so the viewport keeps the message.
+  computed.feed.overflowY = "visible";
+  computed.composer.position = "static";
+  computed.conv = { overflowY: "auto" };
+  conv.scrollHeight = 600;
+  conv.clientHeight = 600;
+  conv.scrollTop = 0;
+  document.body.scrollHeight = 5000;
+  document.body.clientHeight = 580;
+  document.body.scrollTop = 0;
+  computed.body.overflowY = "auto";
+  computed.documentElement.overflowY = "visible";
+  anchor = "event:k1";
+  anchorOffset = 0;
+  box(k1, 200, 10, 240, 0);
+  const flatDocBefore = document.scrollingElement.scrollTop;
+  const flatScroller = convScroller() === document.scrollingElement;
+  keepMessage();
+  const flatCard = {
+    scroller: flatScroller,
+    delta: document.scrollingElement.scrollTop - flatDocBefore,
+    convTop: conv.scrollTop,
+    bodyTop: document.body.scrollTop,
+  };
+  conv.scrollHeight = 2000;
+  conv.clientHeight = 600;
+  const scrollingCard = convScroller().id;
+  conv.scrollHeight = 601;
+  conv.clientHeight = 600;
+  const onePixelCard = convScroller() === document.scrollingElement;
+  delete computed.conv;
+  conv.scrollHeight = 0;
+  conv.clientHeight = 0;
+  conv.scrollTop = 0;
+  document.body.scrollHeight = 0;
+  document.body.clientHeight = 0;
+  document.body.scrollTop = 0;
+  computed.body.overflowY = "visible";
+  computed.documentElement.overflowY = "visible";
+  computed.feed.overflowY = "visible";
+
+  syncLayout();
+  host.innerHTML = '<article data-event-id="g1"></article>';
+  feedHtml = host.innerHTML;
+  const g1 = host.children[0];
+  box(g1, 10, 10, 50, 0);
+  box(odBody, 0, 0, 0, 0);
+  box(orderReport, 0, 0, 0, 0);
+  parkNode.hidden = true;
   nowMs += 1000;
   fireDoc("scroll");
-  const beforeBody = scrolled.length;
-  keepPlace();
-  const bodyScroll = scrolled[scrolled.length - 1];
-  computed.composer.position = "sticky";
-  keepPlace();
-  const stickyScroll = scrolled[scrolled.length - 1];
-  computed.composer.position = "static";
-  const bodyScrolled = scrolled.length - beforeBody;
-
   relayout();
-  box(odBody, 0, 0, 0, 0);
+  box(g1, 0, 0, 0, 0);
   box(orderReport, 0, 10, 40, 0);
   nowMs += 400;
   fireDoc("scroll");
-  keepPlace();
-  const duringGuard = scrolled[scrolled.length - 1];
+  const duringKey = anchor;
   nowMs += 1;
   fireDoc("scroll");
-  keepPlace();
-  const afterGuard = scrolled[scrolled.length - 1];
+  const afterKey = anchor;
+
+  computed.feed.overflowY = "auto";
+  box(feed, 0, 100, 400, 0);
+  box(k1, 0, 10, 40, 0);
+  host.innerHTML = '<article data-event-id="k1"></article>';
+  feedHtml = host.innerHTML;
+  const k1b = host.children[0];
+  box(k1b, 0, 10, 40, 0);
+  anchor = "event:k1";
+  anchorOffset = 0;
+  feed.scrollTop = 5;
+  innerWidth = 1000;
+  relayout();
+  flushRaf();
+  box(k1b, 25, 10, 80, 0);
+  const widthTop = feed.scrollTop;
+  const widthRafBefore = rafs.length;
+  innerWidth = 1100;
+  relayout();
+  const widthFrames = rafs.length - widthRafBefore;
+  const widthUnflushed = feed.scrollTop === widthTop;
+  innerWidth = 1200;
+  relayout();
+  const coalescedFrames = rafs.length - widthRafBefore;
+  flushRaf();
+  const widthDelta = feed.scrollTop - widthTop;
+  const heightTop = feed.scrollTop;
+  const heightRafBefore = rafs.length;
+  innerHeight = 500;
+  relayout();
+  const heightFrames = rafs.length - heightRafBefore;
+  flushRaf();
+  const heightDelta = feed.scrollTop - heightTop;
+  innerWidth = 1000;
+  innerHeight = 800;
   syncLayout();
 
   nowMs = NativeDate.parse("2026-11-14T00:05:00Z");
@@ -1226,21 +1474,29 @@ async function scenario() {
   const oldGone = m1.isConnected === false;
   computed.composer.position = "sticky";
   composer.offsetHeight = 40;
+  box(composer, 0, 0, 0, 0);
   flushRaf();
+  const m1Now = [...host.children].find((el) => el.dataset.eventId === "m1");
+  box(m1Now, 80, 20, 140, 0);
+  const landedBefore = document.scrollingElement.scrollTop;
   fireWindow("resize");
   const queued = rafs.length;
   flushRaf();
-  const landed = scrolled[scrolled.length - 1];
+  const landed = document.scrollingElement.scrollTop - landedBefore;
+  const landedKey = anchor;
   renderFeed([{ id: "m2", seq: 1, kind: "note", digest: "two", phase: "", round: "", check: "" }], null);
-  const scrollCount = scrolled.length;
+  const goneBefore = document.scrollingElement.scrollTop;
+  // The event is gone. A fallback to the details card at 300 would scroll.
+  box(odBody, 300, 10, 360, 0);
   keepPlace();
-  const keyGone = scrolled.length === scrollCount;
+  const keyGone = document.scrollingElement.scrollTop === goneBefore;
 
   parkNode.hidden = false;
-  host.innerHTML = "";
-  feedHtml = "";
+  host.innerHTML = '<article data-event-id="above"></article>';
+  feedHtml = host.innerHTML;
   box(document.getElementById("feed"), 0, 0, 0, 0);
   box(composer, 0, 0, 0, 0);
+  box(host.children[0], 0, 0, 0, 0);
   box(odBody, 0, 0, 0, 0);
   box(orderReport, 0, 0, 0, 0);
   box(parkNode, 0, 0, 80, 0);
@@ -1248,27 +1504,33 @@ async function scenario() {
   fireDoc("scroll");
   const parkAnchor = anchor;
   computed.orders.display = "grid";
+  // The message frame from the replaced feed is still pending. Run it before the park moves.
+  flushRaf();
+  box(parkNode, 40, 0, 120, 0);
+  const parkBefore = document.scrollingElement.scrollTop;
   fireWindow("resize");
   flushRaf();
-  const parkLanded = scrolled[scrolled.length - 1];
-  const idScrolls = scrolled.length;
+  const parkDelta = document.scrollingElement.scrollTop - parkBefore;
+  const parkConnected = parkNode.isConnected === true;
+  const idBefore = document.scrollingElement.scrollTop;
   parkNode.remove();
   keepPlace();
-  const idGone = scrolled.length === idScrolls;
+  const idGone = document.scrollingElement.scrollTop === idBefore;
   detail.appendChild(parkNode);
   parkNode.hidden = true;
   box(odBody, 0, 0, 0, 0);
   box(orderReport, 0, 0, 0, 0);
   box(parkNode, 0, 0, 0, 0);
-  host.innerHTML = "";
-  feedHtml = "";
+  host.innerHTML = '<article data-event-id="zero"></article>';
+  feedHtml = host.innerHTML;
+  box(host.children[0], 0, 0, 0, 0);
+  anchorOffset = 7;
   nowMs += 1000;
   fireDoc("scroll");
-  const noKey = anchor === null;
-  box(odBody, 0, 0, 80, 0);
-  const noneScrolls = scrolled.length;
+  const noKey = anchor === null && anchorOffset === 0;
+  const noneBeforeRead = document.scrollingElement.scrollTop;
   keepPlace();
-  const noScroll = scrolled.length === noneScrolls;
+  const noScroll = document.scrollingElement.scrollTop === noneBeforeRead;
   syncLayout();
 
   flushRaf();
@@ -1292,6 +1554,138 @@ async function scenario() {
     layoutKey: layoutKey(),
   };
   location.search = "";
+
+  syncLayout();
+  nowMs += 1000;
+  const anchored = [
+    { id: "p1", seq: 2, kind: "note", digest: "read", phase: "", round: "", check: "" },
+    { id: "p0", seq: 1, kind: "note", digest: "older", phase: "", round: "", check: "" },
+  ];
+  renderFeed(anchored, null);
+  flushRaf();
+  const anchoredMessage = [...host.children].find((el) => el.dataset.eventId === "p1");
+  box(document.getElementById("feed"), 0, 0, 0, 0);
+  box(composer, 0, 0, 0, 0);
+  box(anchoredMessage, 20, 10, 60, 0);
+  [...host.children].forEach((el) => { if (el !== anchoredMessage) box(el, 0, 0, 0, 0); });
+  box(odBody, 0, 0, 0, 0);
+  box(orderReport, 0, 0, 0, 0);
+  parkNode.hidden = true;
+  fireDoc("scroll");
+  const placeList = document.getElementById("orders");
+  placeList.scrollLeft = 11;
+  placeList.scrollTop = 13;
+  const freshTopBefore = document.scrollingElement.scrollTop;
+  const feedRafBefore = rafs.length;
+  const newer = anchored.concat([{ id: "p2", seq: 4, kind: "note", digest: "new", phase: "", round: "", check: "" }]);
+  renderFeed(newer, null);
+  const freshQueued = rafs.length - feedRafBefore;
+  const p1Next = [...host.children].find((el) => el.dataset.eventId === "p1");
+  box(p1Next, 50, 10, 90, 0);
+  [...host.children].forEach((el) => { if (el !== p1Next) box(el, 0, 0, 0, 0); });
+  flushRaf();
+  const freshDelta = document.scrollingElement.scrollTop - freshTopBefore;
+  const freshLanded = { key: anchor, delta: freshDelta, connected: p1Next.isConnected === true };
+  const freshListLeft = placeList.scrollLeft;
+  const freshListTop = placeList.scrollTop;
+  const againBefore = rafs.length;
+  renderFeed(newer, null);
+  const freshAgain = rafs.length - againBefore;
+  const twoBefore = rafs.length;
+  const twoTop = document.scrollingElement.scrollTop;
+  renderFeed(newer.concat([{ id: "p3", seq: 6, kind: "note", digest: "n3", phase: "", round: "", check: "" }]), null);
+  renderFeed(newer.concat([
+    { id: "p3", seq: 6, kind: "note", digest: "n3", phase: "", round: "", check: "" },
+    { id: "p4", seq: 7, kind: "note", digest: "n4", phase: "", round: "", check: "" },
+  ]), null);
+  const freshTwo = rafs.length - twoBefore;
+  const p1Two = [...host.children].find((el) => el.dataset.eventId === "p1");
+  box(p1Two, 80, 10, 120, 0);
+  flushRaf();
+  const twoDelta = document.scrollingElement.scrollTop - twoTop;
+  anchor = null;
+  placeList.scrollLeft = 11;
+  placeList.scrollTop = 13;
+  const nullTop = document.scrollingElement.scrollTop;
+  const nullBefore = rafs.length;
+  renderFeed([{ id: "p9", seq: 1, kind: "note", digest: "solo", phase: "", round: "", check: "" }], null);
+  const freshNullQueued = rafs.length - nullBefore;
+  flushRaf();
+  const freshNullStill = document.scrollingElement.scrollTop === nullTop && placeList.scrollLeft === 11 && placeList.scrollTop === 13;
+  const savedAfter = afterFeed;
+  afterFeed = null;
+  const hookBefore = rafs.length;
+  renderFeed([{ id: "p8", seq: 3, kind: "note", digest: "off", phase: "", round: "", check: "" }], null);
+  const freshHook = rafs.length - hookBefore;
+  afterFeed = savedAfter;
+
+  flushRaf();
+  nowMs += 1000;
+  function placeTop(el) {
+    box(document.getElementById("feed"), 0, 0, 0, 0);
+    box(composer, 0, 0, 0, 0);
+    box(odBody, 0, 0, 0, 0);
+    box(orderReport, 0, 0, 0, 0);
+    parkNode.hidden = true;
+    box(parkNode, 0, 0, 0, 0);
+    [...host.children].forEach((node) => box(node, 0, 0, 0, 0));
+    if (el) box(el, 0, 10, 40, 0);
+  }
+  anchor = null;
+  host.innerHTML = "";
+  feedHtml = "";
+  placeTop(odBody);
+  const ordersNode = document.getElementById("orders");
+  fireDoc("scroll", ordersNode);
+  const ordersLeftNull = anchor === null;
+  const scrollsAtEmpty = document.scrollingElement.scrollTop;
+  const rafAtEmpty = rafs.length;
+  renderFeed([{ id: "q1", seq: 1, kind: "note", digest: "q", phase: "", round: "", check: "" }], null);
+  const emptyQueued = rafs.length - rafAtEmpty;
+  flushRaf();
+  const emptyStill = document.scrollingElement.scrollTop === scrollsAtEmpty;
+  const q1 = [...host.children].find((el) => el.dataset.eventId === "q1");
+  placeTop(q1);
+  fireDoc("scroll", feed);
+  const feedStored = anchor;
+  placeTop(odBody);
+  fireDoc("scroll", ordersNode);
+  const ordersKept = anchor;
+  fireDoc("scroll", odBody);
+  const cardKept = anchor;
+  fireDoc("scroll", feed.parentElement);
+  const ancestorStored = anchor;
+  placeTop(orderReport);
+  fireDoc("scroll");
+  const documentStored = anchor;
+  placeTop(odBody);
+  anchor = "event:q1";
+  fireDoc("scroll", null);
+  const nullTarget = anchor;
+  fireDoc("scroll", {});
+  const plainTarget = anchor;
+  anchor = "id:od-body";
+  anchorOffset = -30;
+  const switchTop = document.scrollingElement.scrollTop;
+  const savedOrder = selectedOrderId;
+  selectOrder(savedOrder === "o-run" ? "o-open" : "o-run");
+  const switchCleared = anchor === null && anchorOffset === 0;
+  fireDoc("scroll");
+  const switchEmpty = anchor === null && anchorOffset === 0;
+  await drain();
+  flushRaf();
+  flushRaf();
+  const switchStill = document.scrollingElement.scrollTop === switchTop;
+  anchor = "event:q1";
+  anchorOffset = -11;
+  selectOrder(selectedOrderId);
+  const sameKept = anchor;
+  const sameOffset = anchorOffset;
+  await drain();
+  flushRaf();
+  flushRaf();
+  anchor = null;
+  syncLayout();
 
   ordersStickyNote = "";
   orderStickyError = "";
@@ -1691,6 +2085,29 @@ async function scenario() {
   const timerDelay = timers.get(cancelHoldTimer).delay;
   fire(cancelButton, "pointerup");
   const upCleared = timers.get(cancelHoldTimer).cleared === true && !cancelButton.classList.contains("is-holding");
+
+  resetHold();
+  const secondarySeq = timerSeq;
+  fire(cancelButton, "pointerdown", { button: 2, isPrimary: true });
+  const secondaryHold = {
+    holding: cancelButton.classList.contains("is-holding"),
+    armed: timerSeq !== secondarySeq,
+  };
+  resetHold();
+  const nonPrimarySeq = timerSeq;
+  fire(cancelButton, "pointerdown", { button: 0, isPrimary: false });
+  const nonPrimaryHold = {
+    holding: cancelButton.classList.contains("is-holding"),
+    armed: timerSeq !== nonPrimarySeq,
+  };
+  resetHold();
+  const primarySeq = timerSeq;
+  fire(cancelButton, "pointerdown", { button: 0, isPrimary: true });
+  const primaryHold = {
+    holding: cancelButton.classList.contains("is-holding"),
+    armed: timerSeq !== primarySeq,
+  };
+  fire(cancelButton, "pointerup");
   fire(cancelButton, "click");
   await drain();
   const shortCancels = cancelFrom().length;
@@ -1870,6 +2287,7 @@ async function scenario() {
     listFull: listFull,
     listBare: listBare,
     listEmpty: listEmpty,
+    listNasty: listNasty,
     counts: { missing: missingCount, attn: attnCount, plain: plainCount, zero: zeroCount },
     heads: heads,
     clearedHead: clearedHead,
@@ -1886,10 +2304,21 @@ async function scenario() {
     ordersFold: { hidden: ordersFoldHidden, shown: ordersFoldShown },
     resize: { y: resizeY, noActive: resizeNoActive, threw: resizeThrew },
     keysLayout: { base: baseKey, fold: foldKey, flow: flowKey, sticky: stickyKey, display: displayKey },
-    relayout: { same: sameRaf, changed: changedRaf, second: secondRaf },
+    relayout: { same: sameRaf, width: widthRaf, height: heightRaf, changed: changedRaf, second: secondRaf },
     foldWatch: foldWatch,
     tops: tops,
-    place: { leftOf: leftOf, rightOf: rightOf, above: above, below: below, inside: inside, noSel: noSel, body: bodyScroll, sticky: stickyScroll, bodyScrolled: bodyScrolled, duringGuard: duringGuard, afterGuard: afterGuard },
+    place: {
+      leftOf: leftOf, rightOf: rightOf, above: above, below: below, inside: inside, noSel: noSel,
+      scrollerFeed: scrollerFeed, scrollerScroll: scrollerScroll, scrollerAncestor: scrollerAncestor, scrollerDocument: scrollerDocument,
+      scrollerNarrow: scrollerNarrow, scrollerBody: scrollerBody,
+      viewElement: viewElement, viewDocument: viewDocument, viewDocumentScrolled: viewDocumentScrolled, viewStickyCover: viewStickyCover, viewStickyAway: viewStickyAway, viewStatic: viewStatic, viewStickyBelow: viewStickyBelow,
+      topSecond: topSecond, storedKey: storedKey, storedOffset: storedOffset, emptyUnchanged: emptyUnchanged,
+      keepGrew: keepGrew, keepStayed: keepStayed, keepUp: keepUp, keepDocument: keepDocument, keepNone: keepNone,
+      narrowDelta: narrowDelta, narrowBodyStill: narrowBodyStill,
+      flatCard: flatCard, scrollingCard: scrollingCard, onePixelCard: onePixelCard,
+      duringKey: duringKey, afterKey: afterKey,
+      widthFrames: widthFrames, widthUnflushed: widthUnflushed, widthDelta: widthDelta, coalescedFrames: coalescedFrames, heightFrames: heightFrames, heightDelta: heightDelta,
+    },
     feed: {
       html: firstHtml,
       foot: firstFoot,
@@ -1906,14 +2335,44 @@ async function scenario() {
       noCheckpoint: noCheckpoint,
       noCheckpointSkip: noCheckpointSkip,
     },
-    regression: { stable: stable, oldGone: oldGone, queued: queued, landed: landed, keyGone: keyGone },
+    regression: { stable: stable, oldGone: oldGone, queued: queued, landed: landed, landedKey: landedKey, keyGone: keyGone },
     reading: {
       parkAnchor: parkAnchor,
-      parkId: parkLanded.id,
-      parkConnected: parkLanded.connected,
+      parkDelta: parkDelta,
+      parkConnected: parkConnected,
       idGone: idGone,
       noKey: noKey,
       noScroll: noScroll,
+    },
+    fresh: {
+      queued: freshQueued,
+      landed: freshLanded,
+      delta: freshDelta,
+      listLeft: freshListLeft,
+      listTop: freshListTop,
+      again: freshAgain,
+      two: freshTwo,
+      twoDelta: twoDelta,
+      nullQueued: freshNullQueued,
+      nullStill: freshNullStill,
+      hook: freshHook,
+    },
+    scrollPlace: {
+      ordersLeftNull: ordersLeftNull,
+      emptyQueued: emptyQueued,
+      emptyStill: emptyStill,
+      feedStored: feedStored,
+      ordersKept: ordersKept,
+      cardKept: cardKept,
+      ancestorStored: ancestorStored,
+      documentStored: documentStored,
+      nullTarget: nullTarget,
+      plainTarget: plainTarget,
+      switchCleared: switchCleared,
+      switchEmpty: switchEmpty,
+      switchStill: switchStill,
+      sameKept: sameKept,
+      sameOffset: sameOffset,
     },
     seg: {
       knobCalls: knobCalls,
@@ -1970,6 +2429,9 @@ async function scenario() {
     hold: {
       started: started,
       delay: timerDelay,
+      secondary: secondaryHold,
+      nonPrimary: nonPrimaryHold,
+      primary: primaryHold,
       stops: stops,
       shortCancels: shortCancels,
       keys: keys,
@@ -2119,6 +2581,7 @@ def test_shared_and_feed_functions_cover_each_branch() -> None:
     assert "A&lt;B" in page["listFull"] and "OWNER/NAME" in page["listFull"]
     assert 'aria-label="Waiting"' in page["listFull"]
     assert '<span class="since" data-at="2026-11-14T00:00:00Z" title="2026-11-14T00:00:00Z"></span>' in page["listFull"]
+    assert '<span class="since" data-at="14 Nov 2026 00:00:00 GMT (&quot;&lt;&quot;)" title="14 Nov 2026 00:00:00 GMT (&quot;&lt;&quot;)"></span>' in page["listNasty"]
     assert "5 min" not in page["listFull"]
     assert "nope" not in page["listFull"]
     nope_row = page["listFull"].rsplit('<li class="order">', 1)[-1]
@@ -2182,7 +2645,7 @@ def test_reading_position_survives_refresh_and_layout() -> None:
         "sticky": "visible,sticky,block,",
         "display": "visible,static,flex,",
     }
-    assert page["relayout"] == {"same": 0, "changed": 1, "second": 1}
+    assert page["relayout"] == {"same": 0, "width": 1, "height": 0, "changed": 1, "second": 1}
     assert page["foldWatch"] == {
         "frames": 1,
         "scrollLeft": 142,
@@ -2197,25 +2660,62 @@ def test_reading_position_survives_refresh_and_layout() -> None:
     assert place["below"] == {"left": 0, "top": 122, "scrolled": 0}
     assert place["inside"] == {"left": 0, "top": 0, "scrolled": 0}
     assert place["noSel"] == {"left": 5, "top": 5, "scrolled": 0}
-    assert place["body"]["id"] == "od-body" and place["body"]["margin"] == "" and place["body"]["block"] == "start"
-    assert place["sticky"]["id"] == "od-body" and place["sticky"]["margin"] == "48px"
-    assert place["bodyScrolled"] == 2
-    assert place["duringGuard"]["id"] == "od-body"
-    assert place["afterGuard"]["id"] == "order-report"
+    assert place["scrollerFeed"] == "feed" and place["scrollerScroll"] == "feed"
+    assert place["scrollerAncestor"] == "v-orders" and place["scrollerDocument"] is True
+    assert place["scrollerNarrow"] is True and place["scrollerBody"] is True
+    assert place["viewElement"] == 70 and place["viewDocument"] == 0
+    assert place["viewDocumentScrolled"] == 0
+    assert place["viewStickyCover"] == 120 and place["viewStickyAway"] == 0
+    assert place["viewStatic"] == 0 and place["viewStickyBelow"] == 0
+    assert place["topSecond"] == "m-b"
+    assert place["storedKey"] == "event:m-b" and place["storedOffset"] == -30
+    assert place["emptyUnchanged"] is True
+    assert place["keepGrew"] == 360 and place["keepStayed"] == 0
+    assert place["keepUp"] == -120
+    assert place["keepDocument"] == 400 and place["keepNone"] == 0
+    assert place["narrowDelta"] == 200 and place["narrowBodyStill"] is True
+    assert place["flatCard"] == {"scroller": True, "delta": 200, "convTop": 0, "bodyTop": 0}
+    assert place["scrollingCard"] == "conv"
+    assert place["onePixelCard"] is True
+    assert place["duringKey"] == "event:g1" and place["afterKey"] == "id:order-report"
+    assert place["widthFrames"] == 1 and place["widthUnflushed"] is True and place["coalescedFrames"] == 1
+    assert place["widthDelta"] == 25 and place["heightFrames"] == 0 and place["heightDelta"] == 0
     regression = page["regression"]
     assert regression["stable"] is True
     assert regression["oldGone"] is True
     assert regression["queued"] == 1
-    assert regression["landed"]["eventId"] == "m1"
-    assert regression["landed"]["connected"] is True
-    assert regression["landed"]["margin"] == "48px"
-    assert regression["landed"]["block"] == "start"
+    assert regression["landed"] == 80 and regression["landedKey"] == "event:m1"
     assert regression["keyGone"] is True
     reading = page["reading"]
     assert reading["parkAnchor"] == "id:feed-park"
-    assert reading["parkId"] == "feed-park" and reading["parkConnected"] is True
+    assert reading["parkDelta"] == 40 and reading["parkConnected"] is True
     assert reading["idGone"] is True
     assert reading["noKey"] is True and reading["noScroll"] is True
+    fresh = page["fresh"]
+    assert fresh["queued"] == 1 and fresh["delta"] == 30
+    assert fresh["landed"]["key"] == "event:p1" and fresh["landed"]["delta"] == 30
+    assert fresh["landed"]["connected"] is True
+    assert fresh["listLeft"] == 11 and fresh["listTop"] == 13
+    assert fresh["again"] == 0 and fresh["two"] == 1 and fresh["twoDelta"] == 60
+    assert fresh["nullQueued"] == 1 and fresh["nullStill"] is True
+    assert fresh["hook"] == 0
+    assert page["scrollPlace"] == {
+        "ordersLeftNull": True,
+        "emptyQueued": 1,
+        "emptyStill": True,
+        "feedStored": "event:q1",
+        "ordersKept": "event:q1",
+        "cardKept": "event:q1",
+        "ancestorStored": "id:od-body",
+        "documentStored": "id:order-report",
+        "nullTarget": "event:q1",
+        "plainTarget": "event:q1",
+        "switchCleared": True,
+        "switchEmpty": True,
+        "switchStill": True,
+        "sameKept": "event:q1",
+        "sameOffset": -11,
+    }
 
 
 def test_views_filters_failures_selection_and_hold() -> None:
@@ -2277,7 +2777,7 @@ def test_views_filters_failures_selection_and_hold() -> None:
         {"id": "o-open", "className": "order sel"},
         {"id": "o-run", "className": "order"},
     ]
-    assert picked["ringFrames"] == 1
+    assert picked["ringFrames"] == 2
     assert picked["arcsBefore"] == [
         {"transition": "", "dash": "18.85 37.70"},
         {"transition": "", "dash": "18.85 37.70"},
@@ -2348,6 +2848,9 @@ def test_views_filters_failures_selection_and_hold() -> None:
     assert page["droppedError"] == ""
     hold = page["hold"]
     assert hold["started"] is True and hold["delay"] == 1200 and hold["shortCancels"] == 0
+    assert hold["secondary"] == {"holding": False, "armed": False}
+    assert hold["nonPrimary"] == {"holding": False, "armed": False}
+    assert hold["primary"] == {"holding": True, "armed": True}
     assert hold["stops"]["pointerup"] == {"cleared": True}
     for name in ("pointerleave", "pointercancel", "keyup"):
         assert hold["stops"][name] == {"cleared": True, "fired": False, "holding": False}

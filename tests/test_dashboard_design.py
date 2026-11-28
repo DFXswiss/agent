@@ -154,10 +154,10 @@ def test_package_data_ships_the_design_folder() -> None:
     assert "static/design/*" in parsed["tool"]["setuptools"]["package-data"]["agent_cli"]
 
 
-def test_brand_css_names_no_private_repository_and_its_fonts_exist() -> None:
+def test_brand_css_loads_only_local_fonts() -> None:
     text = (DESIGN / "brand.css").read_text(encoding="utf-8")
-    assert "joshuakrueger-dfx" not in text
-    assert "DFX-design-pod" not in text
+    assert "http" not in text
+    assert "//" not in text
     urls = re.findall(r"url\('([^']+)'\)", text)
     assert urls
     for url in urls:
