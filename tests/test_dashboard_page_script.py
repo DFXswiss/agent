@@ -12,6 +12,7 @@ for src/agent_cli/static/index.html, including the shared block:
 - placeNode
 - convScroller
 - viewTop
+- viewBottom
 - topMessage
 - scroll listener
 - layoutKey
@@ -2275,6 +2276,95 @@ async function scenario() {
   const submitted = fire(composer, "submit");
   const submit = { prevented: submitted.prevented, calls: calls.length === beforeSubmit };
 
+  flushRaf();
+  function marked(node) {
+    return node ? (node.dataset.eventId || node.id || null) : null;
+  }
+  computed.feed.overflowY = "visible";
+  computed.composer.position = "static";
+  computed.body.overflowY = "auto";
+  computed.documentElement.overflowY = "visible";
+  document.body.scrollHeight = 5000;
+  document.body.clientHeight = 600;
+  innerHeight = 600;
+  box(composer, 0, 0, 0, 0);
+  box(feed, 0, 0, 0, 0);
+  // Keep the open question parked while this block rewrites the feed.
+  parkAsk();
+  host.innerHTML = '<article data-event-id="below"></article>';
+  feedHtml = host.innerHTML;
+  const offscreenNode = host.children[0];
+  box(odBody, 0, 0, 0, 0);
+  box(orderReport, 0, 0, 0, 0);
+  parkNode.hidden = true;
+  box(parkNode, 0, 0, 0, 0);
+  box(offscreenNode, 700, 10, 900, 0);
+  const documentMiss = topMessage();
+  box(offscreenNode, 599, 10, 900, 0);
+  const documentHit = topMessage();
+  box(offscreenNode, 600, 10, 900, 0);
+  const documentEdge = topMessage();
+
+  computed.feed.overflowY = "auto";
+  feed.scrollHeight = 2000;
+  feed.clientHeight = 600;
+  box(feed, 0, 400, 400, 0);
+  innerHeight = 800;
+  box(offscreenNode, 450, 10, 600, 0);
+  const elementMiss = topMessage();
+  box(offscreenNode, 399, 10, 500, 0);
+  const elementHit = topMessage();
+  box(offscreenNode, 400, 10, 500, 0);
+  const elementEdge = topMessage();
+
+  computed.feed.overflowY = "visible";
+  innerHeight = 600;
+  box(feed, 0, 0, 0, 0);
+  box(offscreenNode, 700, 10, 900, 0);
+  box(odBody, 800, 10, 1100, 0);
+  box(orderReport, 900, 10, 1100, 0);
+  anchor = "event:sentinel";
+  anchorOffset = 9;
+  nowMs += 1000;
+  fireDoc("scroll");
+  const offAnchor = anchor;
+  const offOffset = anchorOffset;
+  document.scrollingElement.scrollTop = 15;
+  conv.scrollTop = 4;
+  document.body.scrollTop = 6;
+  const scrollBefore = document.scrollingElement.scrollTop;
+  const convBefore = conv.scrollTop;
+  const bodyBefore = document.body.scrollTop;
+  feedHtml = "stale";
+  renderFeed([
+    { id: "below", seq: 2, kind: "note", digest: "old", phase: "", round: "", check: "" },
+    { id: "off-new", seq: 3, kind: "note", digest: "new", phase: "", round: "", check: "" },
+  ], null);
+  flushRaf();
+  const offscreen = {
+    documentMiss: marked(documentMiss),
+    documentHit: marked(documentHit),
+    documentEdge: marked(documentEdge),
+    elementMiss: marked(elementMiss),
+    elementHit: marked(elementHit),
+    elementEdge: marked(elementEdge),
+    anchor: offAnchor,
+    offset: offOffset,
+    scrollBefore: scrollBefore,
+    convBefore: convBefore,
+    bodyBefore: bodyBefore,
+    scrollTop: document.scrollingElement.scrollTop,
+    convTop: conv.scrollTop,
+    bodyTop: document.body.scrollTop,
+  };
+  innerHeight = 800;
+  document.body.scrollHeight = 0;
+  document.body.clientHeight = 0;
+  document.body.scrollTop = 0;
+  conv.scrollTop = 0;
+  document.scrollingElement.scrollTop = 0;
+  syncLayout();
+
   return {
     boot: boot,
     icons: icons,
@@ -2344,6 +2434,7 @@ async function scenario() {
       noKey: noKey,
       noScroll: noScroll,
     },
+    offscreen: offscreen,
     fresh: {
       queued: freshQueued,
       landed: freshLanded,
@@ -2691,6 +2782,17 @@ def test_reading_position_survives_refresh_and_layout() -> None:
     assert reading["parkDelta"] == 40 and reading["parkConnected"] is True
     assert reading["idGone"] is True
     assert reading["noKey"] is True and reading["noScroll"] is True
+    off = page["offscreen"]
+    assert off["documentMiss"] is None
+    assert off["documentHit"] == "below"
+    assert off["documentEdge"] is None
+    assert off["elementMiss"] is None
+    assert off["elementHit"] == "below"
+    assert off["elementEdge"] is None
+    assert off["anchor"] is None and off["offset"] == 0
+    assert off["scrollBefore"] == 15 and off["scrollTop"] == 15
+    assert off["convBefore"] == 4 and off["convTop"] == 4
+    assert off["bodyBefore"] == 6 and off["bodyTop"] == 6
     fresh = page["fresh"]
     assert fresh["queued"] == 1 and fresh["delta"] == 30
     assert fresh["landed"]["key"] == "event:p1" and fresh["landed"]["delta"] == 30

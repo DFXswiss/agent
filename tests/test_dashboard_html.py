@@ -1453,7 +1453,8 @@ def test_top_message_reads_the_feed_messages_not_the_feed_children() -> None:
     assert events < card < report < park
     assert "park.hidden" in body
     assert "feed.children" not in body
-    assert ".getBoundingClientRect().bottom > limit + 8" in body
+    assert "rect.bottom > limit + 8" in body
+    assert "rect.top < viewBottom(sc)" in body
 
 
 def test_new_order_subpage_markup() -> None:

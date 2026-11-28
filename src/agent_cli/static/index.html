@@ -439,8 +439,13 @@ button.copy-id.copy-failed { color: var(--red-600); }
       }
       return edge;
     }
+    // The bottom edge of what the reader sees inside this scroller.
+    function viewBottom(sc) {
+      return sc === document.scrollingElement ? innerHeight : sc.getBoundingClientRect().bottom;
+    }
     function topMessage() {
-      const limit = viewTop(convScroller());
+      const sc = convScroller();
+      const limit = viewTop(sc);
       const park = document.getElementById("feed-park");
       const nodes = [
         ...document.getElementById("feed-events").children,
@@ -448,7 +453,11 @@ button.copy-id.copy-failed { color: var(--red-600); }
         document.getElementById("order-report"),
       ];
       if (!park.hidden) nodes.push(park);
-      return nodes.find(node => node.getBoundingClientRect().bottom > limit + 8) || null;
+      // A message below the visible bottom is not the one being read.
+      return nodes.find(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.bottom > limit + 8 && rect.top < viewBottom(sc);
+      }) || null;
     }
     document.addEventListener("scroll", (event) => {
       // The order list and a card inside the feed scroll without moving the messages.
