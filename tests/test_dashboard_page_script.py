@@ -26,6 +26,7 @@ for src/agent_cli/static/index.html, including the shared block:
 - ringWord
 - setCount
 - listItemsHtml
+- newestOrders
 - eventBit
 - eventFact
 - eventArticle
@@ -106,6 +107,8 @@ let onCall = null;
 let schemaBody = { enabled: true };
 let showExtra = {};
 let openMode = "normal";
+let listOrdersOverride = null;
+let eventsOverride = null;
 const computed = {
   feed: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
   composer: { overflowY: "visible", position: "static", display: "block", paddingLeft: "0px", paddingTop: "0px" },
@@ -589,11 +592,13 @@ function responseFor(record) {
   }
   if (path === "/api/orders/schema") return okResult(schemaBody);
   if (path === "/api/orders/list") {
-    const listed = query.open_only === "1" ? openOrders() : openOrders().concat(CLOSED);
+    const listed = listOrdersOverride === null
+      ? (query.open_only === "1" ? openOrders() : openOrders().concat(CLOSED))
+      : (query.open_only === "1" ? listOrdersOverride.open : listOrdersOverride.all);
     return okResult({ orders: listed });
   }
   if (path === "/api/orders/events") {
-    let list = EVENTS.slice();
+    let list = eventsOverride === null ? EVENTS.slice() : eventsOverride;
     if (query.wake_only === "1") list = list.filter((ev) => ev.wake === true);
     if (query.unacked === "1") list = list.filter((ev) => ev.acked === false);
     if (query.after != null) list = list.filter((ev) => Number(ev.seq) > Number(query.after));
@@ -1705,6 +1710,7 @@ async function scenario() {
   await drain();
   const allCalls = listBeforeAll();
   const allHtml = document.getElementById("orders").innerHTML;
+  const allRows = [...document.getElementById("orders").children].map((row) => row.dataset.id);
   const allEntered = [...document.getElementById("orders").children].every((el) => el.classList.contains("jk-enter"));
   const allKnob = document.querySelector("#seg .knob")._style["--x"] || "";
   const allOn = allButton.classList.contains("on") && !openButton.classList.contains("on");
@@ -1713,6 +1719,47 @@ async function scenario() {
   const openCalls = calls.filter((item) => item.path === "/api/orders/list").slice(-1)[0];
   const openHtml = document.getElementById("orders").innerHTML;
   const openKnob = document.querySelector("#seg .knob")._style["--x"] || "";
+
+  const listOpenResponse = [
+    { order_id: "bad-time", state: "running", repo: "OWNER/NAME", title: "No timestamp", updated_at: "not-a-time" },
+    { order_id: "older", state: "running", repo: "OWNER/NAME", title: "Older", updated_at: "2026-11-12T00:00:00Z" },
+    { order_id: "tie-a", state: "running", repo: "OWNER/NAME", title: "Tie A", updated_at: "2026-11-14T00:00:00Z" },
+    { order_id: "tie-z", state: "running", repo: "OWNER/NAME", title: "Tie Z", updated_at: "2026-11-14T00:00:00Z" },
+  ];
+  const listAllResponse = listOpenResponse.concat([
+    { order_id: "closed-newest", state: "done", repo: "OWNER/NAME", title: "Closed newest", updated_at: "2026-11-15T00:00:00Z" },
+  ]);
+  listOrdersOverride = { open: listOpenResponse, all: listAllResponse };
+  fire(document.getElementById("seg"), "click", { target: allButton });
+  await drain();
+  const sortedList = document.getElementById("orders");
+  const sortedTitles = [];
+  const titlePattern = /<li class="order"><b>(.*?)<\/b>/g;
+  let titleMatch;
+  while ((titleMatch = titlePattern.exec(sortedList.innerHTML))) sortedTitles.push(decode(titleMatch[1]));
+  const orderSort = {
+    rows: [...sortedList.children].map((row, index) => ({ id: row.dataset.id, title: sortedTitles[index] })),
+    badge: badge("orders"),
+    source: listOpenResponse.map((order) => order.order_id),
+    fullSource: listAllResponse.map((order) => order.order_id),
+  };
+  listOrdersOverride = null;
+  fire(document.getElementById("seg"), "click", { target: openButton });
+  await drain();
+
+  eventsOverride = [
+    { id: "event-old", seq: 1, order_id: "o-open", kind: "note", wake: false, acked: true },
+    { id: "event-tie-a", seq: 2, order_id: "o-open", kind: "note", wake: false, acked: true },
+    { id: "event-tie-z", seq: 2, order_id: "o-open", kind: "note", wake: false, acked: true },
+  ];
+  await ordersTick();
+  const eventOrder = [];
+  const eventPattern = /<tr><td>(event-[^<]+)<\/td>/g;
+  let eventMatch;
+  while ((eventMatch = eventPattern.exec(document.getElementById("order-events").innerHTML))) eventOrder.push(eventMatch[1]);
+  const eventSort = { rows: eventOrder, source: eventsOverride.map((event) => event.id) };
+  eventsOverride = null;
+  await ordersTick();
 
   document.getElementById("ev-wake").checked = true;
   document.getElementById("ev-unacked").checked = true;
@@ -2470,6 +2517,7 @@ async function scenario() {
       blankCalls: blankCalls,
       allCalls: allCalls,
       allHtml: allHtml,
+      allRows: allRows,
       allEntered: allEntered,
       allKnob: allKnob,
       allOn: allOn,
@@ -2478,6 +2526,8 @@ async function scenario() {
       openKnob: openKnob,
       openOnly: ordersOpenOnly,
     },
+    orderSort: orderSort,
+    eventSort: eventSort,
     filters: { both: bothEvents, wake: wakeEvents, unacked: unackedEvents },
     emptyBadge: emptyBadge,
     emptyHtml: emptyHtml,
@@ -2846,9 +2896,26 @@ def test_views_filters_failures_selection_and_hold() -> None:
     assert seg["knobCalls"] == 0 and seg["blankCalls"] == 0
     assert [item["query"] for item in seg["allCalls"]] == [{"open_only": "1"}, {}]
     assert "Done" in seg["allHtml"] and "Open &lt;one&gt;" in seg["allHtml"]
+    assert seg["allRows"] == ["o-open", "o-done", "o-run"]
     assert seg["allEntered"] is True and seg["allKnob"] == "100%" and seg["allOn"] is True
     assert seg["openQuery"] == {"open_only": "1"}
     assert "Done" not in seg["openHtml"] and seg["openKnob"] == "0" and seg["openOnly"] is True
+    assert page["orderSort"] == {
+        "rows": [
+            {"id": "closed-newest", "title": "Closed newest"},
+            {"id": "tie-z", "title": "Tie Z"},
+            {"id": "tie-a", "title": "Tie A"},
+            {"id": "older", "title": "Older"},
+            {"id": "bad-time", "title": "No timestamp"},
+        ],
+        "badge": {"text": "4", "className": "count", "label": "4"},
+        "source": ["bad-time", "older", "tie-a", "tie-z"],
+        "fullSource": ["bad-time", "older", "tie-a", "tie-z", "closed-newest"],
+    }
+    assert page["eventSort"] == {
+        "rows": ["event-tie-z", "event-tie-a", "event-old"],
+        "source": ["event-old", "event-tie-a", "event-tie-z"],
+    }
     assert len(page["filters"]["both"]) == 1
     assert page["filters"]["both"][0]["query"] == {"wake_only": "1", "unacked": "1"}
     assert [item["query"] for item in page["filters"]["wake"]] == [

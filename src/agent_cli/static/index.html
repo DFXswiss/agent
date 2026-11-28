@@ -748,6 +748,22 @@ function listItemsHtml(orders) {
   }).join("");
 }
 
+function newestOrders(orders) {
+  const elapsedField = [...ELAPSED_LABELS.keys()][0];
+  return orders.slice().sort((a, b) => {
+    const aTime = a[elapsedField];
+    const bTime = b[elapsedField];
+    const aTimestamp = isTimestamp(aTime);
+    const bTimestamp = isTimestamp(bTime);
+    if (aTimestamp !== bTimestamp) return aTimestamp ? -1 : 1;
+    if (aTimestamp) {
+      const byTime = Date.parse(bTime) - Date.parse(aTime);
+      if (byTime !== 0) return byTime;
+    }
+    return String(b.order_id).localeCompare(String(a.order_id));
+  });
+}
+
 function eventBit(value) {
   if (value === null || value === undefined || value === "") return "";
   if (typeof value === "object") return "";
@@ -855,12 +871,13 @@ async function ordersTick() {
     const openListed = await orderCall("list", { open_only: true });
     const listed = ordersOpenOnly ? openListed : await orderCall("list", {});
     const list = document.getElementById("orders");
+    const shown = newestOrders(listed.orders);
     // The list leaves out head; the detail and the report still show it.
-    const listChanged = writeHtml(list, listItemsHtml(listed.orders));
+    const listChanged = writeHtml(list, listItemsHtml(shown));
     const rows = list.querySelectorAll(".order");
-    for (let i = 0; i < listed.orders.length; i += 1) {
-      rows[i].className = "order" + (listed.orders[i].order_id === selectedOrderId ? " sel" : "");
-      rows[i].dataset.id = listed.orders[i].order_id;
+    for (let i = 0; i < shown.length; i += 1) {
+      rows[i].className = "order" + (shown[i].order_id === selectedOrderId ? " sel" : "");
+      rows[i].dataset.id = shown[i].order_id;
     }
     const elapsedSpans = list.querySelectorAll("span.since");
     for (let n = 0; n < elapsedSpans.length; n += 1) {
@@ -882,7 +899,11 @@ async function ordersTick() {
     });
     renderOrderTable(
       document.getElementById("order-events"),
-      page.events,
+      page.events.slice().sort((a, b) => {
+        const bySeq = (Number(b.seq) || 0) - (Number(a.seq) || 0);
+        if (bySeq !== 0) return bySeq;
+        return String(b.id).localeCompare(String(a.id));
+      }),
       ORDER_VIEW.events.nested.events,
       row => row.wake === true && row.acked === false
         ? `<button type="button" data-event="${esc(row.id)}">Acknowledge</button>`

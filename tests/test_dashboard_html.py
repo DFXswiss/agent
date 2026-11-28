@@ -1753,7 +1753,7 @@ def test_the_full_value_stays_the_key_for_lookups_and_calls() -> None:
     assert "tr.onclick = () => selectSession(tr.dataset.id);" in section
     assert "postControl(s.id, " in section
     code = orders_script()
-    assert "rows[i].dataset.id = listed.orders[i].order_id;" in code
+    assert "rows[i].dataset.id = shown[i].order_id;" in code
     assert 'data-event="${esc(row.id)}"' in code
     assert "selectOrder(row.dataset.id)" in code
     assert "order_id: id" in code
