@@ -933,26 +933,33 @@ async function ordersTick() {
           renderFeed(feedPage.events.filter(item => item.order_id === id), shown.checkpoint);
         }
         const cp = shown.checkpoint;
+        const question = document.getElementById("od-question");
+        const opinion = document.getElementById("od-opinion");
+        const questionText = question.textContent;
+        const questionHidden = question.hidden;
+        const opinionHtml = opinion.innerHTML;
         if (cp !== null) {
           const page = await orderCall("events", { after: cp.seq - 1 });
           if (selectedOrderId === id) {
             const ev = page.events.find(item => item.id === cp.event_id);
             const digest = ev && ev.digest ? ev.digest : "";
-            const question = document.getElementById("od-question");
             question.textContent = digest;
             question.hidden = digest === "";
             if (ev && ev.opinion !== null && typeof ev.opinion === "object") {
               const rows = Object.keys(ev.opinion).map(key => orderRowsHtml(key, ev.opinion[key])).join("");
-              setHtml(document.getElementById("od-opinion"), `<table><tbody>${rows}</tbody></table>`);
+              setHtml(opinion, `<table><tbody>${rows}</tbody></table>`);
             } else {
-              setHtml(document.getElementById("od-opinion"), "");
+              setHtml(opinion, "");
             }
           }
         } else {
-          const question = document.getElementById("od-question");
           question.textContent = "";
           question.hidden = true;
-          setHtml(document.getElementById("od-opinion"), "");
+          setHtml(opinion, "");
+        }
+        if (selectedOrderId === id && (question.textContent !== questionText
+          || question.hidden !== questionHidden || opinion.innerHTML !== opinionHtml)) {
+          if (afterFeed) afterFeed();
         }
         if (selectedOrderId === id) {
           const answers = cp === null ? [] : cp.answers;

@@ -1973,6 +1973,60 @@ async function scenario() {
   await ordersTick();
   flushRaf();
   flushRaf();
+  showExtra = { checkpoint: null, state: "running", overridable_checks: [], phase: "", round: "" };
+  eventsOverride = [EVENTS[1]];
+  await ordersTick();
+  flushRaf();
+  const delayedOld = [...host.children].find((el) => el.dataset.eventId === "e2");
+  box(document.getElementById("feed"), 0, 0, 0, 0);
+  box(composer, 0, 0, 0, 0);
+  box(delayedOld, 20, 10, 60, 0);
+  [...host.children].forEach((el) => { if (el !== delayedOld) box(el, 0, 0, 0, 0); });
+  box(odBody, 0, 0, 0, 0);
+  box(orderReport, 0, 0, 0, 0);
+  parkNode.hidden = true;
+  nowMs += 1000;
+  fireDoc("scroll");
+  showExtra = {};
+  eventsOverride = null;
+  const normalResponseFor = responseFor;
+  let releaseAfter = null;
+  responseFor = function (record) {
+    if (record.path === "/api/orders/events" && record.query.after != null) {
+      return new Promise((resolve) => {
+        releaseAfter = () => resolve(okResult({ cursor: 9, events: EVENTS.slice() }));
+      });
+    }
+    return normalResponseFor(record);
+  };
+  const delayedTick = ordersTick();
+  await drain();
+  const delayedNext = [...host.children].find((el) => el.dataset.eventId === "e2");
+  box(delayedNext, 50, 10, 90, 0);
+  [...host.children].forEach((el) => { if (el !== delayedNext) box(el, 0, 0, 0, 0); });
+  // Count every frame the delayed tick queues before the held call returns.
+  const firstRestoreFrames = rafs.length;
+  flushRaf();
+  box(delayedNext, 20, 10, 60, 0);
+  const beforeQuestionRestore = document.scrollingElement.scrollTop;
+  releaseAfter();
+  await delayedTick;
+  box(delayedNext, 65, 10, 105, 0);
+  // Count frames after it returns; one restores the reader's place (without it: 1 frame, delta 0).
+  const questionRestoreFrames = rafs.length;
+  flushRaf();
+  const questionRestoreDelta = document.scrollingElement.scrollTop - beforeQuestionRestore;
+  box(delayedNext, 20, 10, 60, 0);
+  responseFor = normalResponseFor;
+  const unchangedQuestionFramesBefore = rafs.length;
+  await ordersTick();
+  const unchangedQuestionFrames = rafs.length - unchangedQuestionFramesBefore;
+  const delayedQuestion = {
+    firstFrames: firstRestoreFrames,
+    questionFrames: questionRestoreFrames,
+    delta: questionRestoreDelta,
+    unchangedFrames: unchangedQuestionFrames,
+  };
   document.getElementById("od-reply-body").value = "kept";
   shownHtml.delete(document.getElementById("od-override-check"));
   document.getElementById("od-override-check").value = "lint";
@@ -2552,6 +2606,7 @@ async function scenario() {
     elapsedTick: elapsedTick,
     titleTick: titleTick,
     headTick: { unchanged: headUnchangedFrames, changed: headChangedFrames },
+    delayedQuestion: delayedQuestion,
     selected: selected,
     sameId: sameId,
     otherId: otherId,
@@ -2990,6 +3045,12 @@ def test_views_filters_failures_selection_and_hold() -> None:
     assert page["elapsedTick"] == {"before": "30 s", "after": "32 s", "writes": 0, "frames": 0}
     assert page["titleTick"] == {"writes": 1, "frames": 1}
     assert page["headTick"] == {"unchanged": 0, "changed": 1}
+    assert page["delayedQuestion"] == {
+        "firstFrames": 3,
+        "questionFrames": 2,
+        "delta": 45,
+        "unchangedFrames": 0,
+    }
     assert selected["title"] == "Order o-open" and selected["repo"] == "OWNER/NAME"
     assert selected["round"] == "Round 2" and selected["phase"] == "Phase: ask"
     assert 'aria-label="Waiting"' in selected["state"]
