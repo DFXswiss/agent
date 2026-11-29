@@ -12,6 +12,7 @@ for src/agent_cli/static/index.html, including the shared block:
 - placeNode
 - convScroller
 - viewTop
+- restingTop
 - viewBottom
 - topMessage
 - scroll listener
@@ -657,7 +658,15 @@ function getComputedStyle(el) {
     display: base.display || "block",
     paddingLeft: base.paddingLeft || "0px",
     paddingTop: base.paddingTop || "0px",
+    transform: base.transform || "none",
   };
+}
+function DOMMatrixReadOnly(value) {
+  const match = /^matrix\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^\)]+)\s*\)$/.exec(String(value));
+  const parts = match ? match.slice(1).map(Number) : [];
+  const valid = parts.length === 6 && parts.every(Number.isFinite);
+  this.m41 = valid ? parts[4] : 0;
+  this.m42 = valid ? parts[5] : 0;
 }
 function fetch(url, init) {
   const parts = splitUrl(url);
@@ -1293,6 +1302,48 @@ async function scenario() {
   const keepHidden = document.scrollingElement.scrollTop - hiddenBefore;
   const hiddenAnchor = anchor;
   const hiddenOffset = anchorOffset;
+
+  // Scrolling the events view leaves the hidden conversation's stored place intact.
+  box(feed, 0, 0, 0, 0);
+  nowMs += 1000;
+  fireDoc("scroll");
+  const hiddenScroll = { anchor: anchor, offset: anchorOffset };
+
+  // Returning to the conversation restores its place in the scheduled frame.
+  box(k1, 500, 10, 700, 0);
+  const returnFeedOverflow = computed.feed.overflowY;
+  const returnComposerPosition = computed.composer.position;
+  computed.feed.overflowY = "visible";
+  computed.composer.position = "static";
+  const returnBefore = document.scrollingElement.scrollTop;
+  showView("orders");
+  const returnUnflushed = document.scrollingElement.scrollTop === returnBefore;
+  flushRaf();
+  const returnKeep = {
+    unflushed: returnUnflushed,
+    delta: document.scrollingElement.scrollTop - returnBefore,
+  };
+
+  // The restore scroll cannot replace the stored place while its guard is active.
+  box(k1, 240, 10, 440, 0);
+  fireDoc("scroll");
+  const returnGuard = { anchor: anchor, offset: anchorOffset };
+
+  // Entrance translation is excluded when restoring and storing the reader's place.
+  computed["feed-events"] = { transform: "matrix(1, 0, 0, 1, 0, 12)" };
+  anchor = "event:k1";
+  anchorOffset = -83;
+  box(k1, 512, 10, 712, 0);
+  const restingBefore = document.scrollingElement.scrollTop;
+  keepMessage();
+  const restingKeep = document.scrollingElement.scrollTop - restingBefore;
+  box(k1, 112, 10, 312, 0);
+  nowMs += 1000;
+  fireDoc("scroll");
+  const restingStore = { anchor: anchor, offset: anchorOffset };
+  delete computed["feed-events"];
+  computed.feed.overflowY = returnFeedOverflow;
+  computed.composer.position = returnComposerPosition;
   document.getElementById("v-orders").classList.add("on");
 
   computed.feed.overflowY = "auto";
@@ -2519,6 +2570,7 @@ async function scenario() {
       viewElement: viewElement, viewDocument: viewDocument, viewDocumentScrolled: viewDocumentScrolled, viewStickyCover: viewStickyCover, viewStickyAway: viewStickyAway, viewStatic: viewStatic, viewStickyBelow: viewStickyBelow,
       topSecond: topSecond, storedKey: storedKey, storedOffset: storedOffset, emptyUnchanged: emptyUnchanged,
       keepGrew: keepGrew, keepStayed: keepStayed, keepUp: keepUp, keepDocument: keepDocument, keepNone: keepNone, keepHidden: keepHidden, hiddenAnchor: hiddenAnchor, hiddenOffset: hiddenOffset,
+      hiddenScroll: hiddenScroll, returnKeep: returnKeep, returnGuard: returnGuard, restingKeep: restingKeep, restingStore: restingStore,
       narrowDelta: narrowDelta, narrowBodyStill: narrowBodyStill,
       flatCard: flatCard, scrollingCard: scrollingCard, onePixelCard: onePixelCard,
       duringKey: duringKey, afterKey: afterKey,
@@ -2885,6 +2937,11 @@ def test_reading_position_survives_refresh_and_layout() -> None:
     assert place["keepUp"] == -120
     assert place["keepDocument"] == 400 and place["keepNone"] == 0
     assert place["keepHidden"] == 0 and place["hiddenAnchor"] == "event:k1" and place["hiddenOffset"] == -83
+    assert place["hiddenScroll"] == {"anchor": "event:k1", "offset": -83}
+    assert place["returnKeep"] == {"unflushed": True, "delta": 583}
+    assert place["returnGuard"] == {"anchor": "event:k1", "offset": -83}
+    assert place["restingKeep"] == 583
+    assert place["restingStore"] == {"anchor": "event:k1", "offset": 100}
     assert place["narrowDelta"] == 200 and place["narrowBodyStill"] is True
     assert place["flatCard"] == {"scroller": True, "delta": 200, "convTop": 0, "bodyTop": 0}
     assert place["scrollingCard"] == "conv"

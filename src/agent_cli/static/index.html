@@ -382,6 +382,11 @@ button.copy-id.copy-failed { color: var(--red-600); }
       enter([...host.querySelectorAll(".order, .feed > *")].slice(0, 14));
       fillRings(host);
       fold();
+      if (view === "orders") {
+        // The conversation is visible again, so restore its place without storing the scroll this causes.
+        resized = Date.now();
+        scheduleMessage();
+      }
     }
 
     document.getElementById("section-nav").addEventListener("click", event => {
@@ -439,6 +444,15 @@ button.copy-id.copy-failed { color: var(--red-600); }
       }
       return edge;
     }
+    // The top edge without running entrance translations, where the message comes to rest.
+    function restingTop(node) {
+      let top = node.getBoundingClientRect().top;
+      for (let el = node; el && el !== document.documentElement; el = el.parentElement) {
+        const transform = getComputedStyle(el).transform;
+        if (transform && transform !== "none") top -= new DOMMatrixReadOnly(transform).m42;
+      }
+      return top;
+    }
     // The bottom edge of what the reader sees inside this scroller.
     function viewBottom(sc) {
       return sc === document.scrollingElement ? innerHeight : sc.getBoundingClientRect().bottom;
@@ -467,10 +481,11 @@ button.copy-id.copy-failed { color: var(--red-600); }
       const feed = document.getElementById("feed");
       const events = document.getElementById("feed-events");
       const movesMessages = target === document || (target && target.contains && target.contains(feed));
-      if (Date.now() - resized > 400 && movesMessages && events.children.length > 0) {
+      // The orders view is hidden in the events view, where its messages have no box.
+      if (Date.now() - resized > 400 && movesMessages && feed.getClientRects().length > 0 && events.children.length > 0) {
         const node = topMessage();
         anchor = placeKey(node);
-        anchorOffset = node ? node.getBoundingClientRect().top - viewTop(convScroller()) : 0;
+        anchorOffset = node ? restingTop(node) - viewTop(convScroller()) : 0;
       }
     }, { capture: true, passive: true });
     function layoutKey() {
@@ -492,7 +507,7 @@ button.copy-id.copy-failed { color: var(--red-600); }
       // A message in a hidden view has no box, so its place cannot be measured and the page the reader sees must not move.
       if (place.getClientRects().length === 0) return;
       const sc = convScroller();
-      const delta = place.getBoundingClientRect().top - viewTop(sc) - anchorOffset;
+      const delta = restingTop(place) - viewTop(sc) - anchorOffset;
       if (Math.abs(delta) >= 1) sc.scrollTop += delta;
     }
     function keepPlace() {
