@@ -71,7 +71,10 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      model; a token file its binding one), each with share left, bar and time to its reset, the binding one marked,
      appear only under "detailed" and set back in smaller grey type below the figure; the card of the home page never
      shows them. The provider's total "free" is the mean of these products over the usable and the not usable
-     subscriptions; one only to look at (use "measure only": no own sessions, no pool, no organization) is shown but
+     subscriptions (2026-11-30: "und die gleiche logik gilt auch auf das total bei mehreren abos" – first the product
+     per account, then the mean; never the product of the window totals: one account 5 hours 100 % and week 0 %, another
+     5 hours 0 % and week 100 % total 0 %, not 25 %). In the normal view the line shows only this value with "usable
+     now" and the next release; the time to the next reset and the totals per window only under "detailed"; one only to look at (use "measure only": no own sessions, no pool, no organization) is shown but
      not counted. "usable now", "next release" and "least free first" follow the same figure (`accountFree`). The
      headline of the provider line above (the mean of the binding windows) is replaced by this mean. History: before, every account showed all its windows side by side, so an account with 5
      hours 100 % free, the week 0 % free and the week of a model 75 % free looked partly green while it could not be

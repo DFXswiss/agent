@@ -236,7 +236,8 @@ describe('the card of the home page', () => {
     // Gamma 100 (its 5 hours reset since) × 90 = 90, team-a 60 – 195 / 4; Beta is not readable and counted apart
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('48.8% free');
     expect(within(provider).getByTestId('subscriptions.provider.unreadable')).toHaveTextContent('1 not readable');
-    expect(within(provider).getByTestId('subscriptions.provider.reset')).toHaveTextContent('<1 min');
+    // the total shows one value, "usable now" and the next release – no further time on the card (never detailed)
+    expect(within(provider).queryByTestId('subscriptions.provider.reset')).toBeNull();
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'ok');
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '49');
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuetext', '48.8% free');
@@ -551,6 +552,45 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(figure(id(2))[3]).toBe('30% free');
     expect(figure(id(3))[3]).toBe('100% free');
     expect(cells(3)[5]).toHaveTextContent('measure only');
+  });
+
+  it('totals several accounts as the mean of their products: 5 h 100 % × week 0 % and 5 h 0 % × week 100 % is 0 %', async () => {
+    const t = await world();
+    const soon = NOW + 2 * 3600_000;
+    const later = NOW + 3 * 86400_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('five_hour', 0, soon), win('seven_day', 100, later)]),
+          state: state(false, 'seven_day', later),
+        }),
+        item(2, {
+          reading: measured([win('five_hour', 100, soon), win('seven_day', 0, later)]),
+          state: state(false, 'five_hour', soon),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'A', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'B', use: POOL });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    const summary = within(provider).getByTestId('subscriptions.provider.summary');
+    // one value, "usable now" and the next release – not 25 % (50 % × 50 % of the window totals)
+    expect(within(summary).getByTestId('subscriptions.provider.free')).toHaveTextContent('0% free');
+    expect(within(summary).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 0 of 2');
+    expect(within(summary).getByTestId('subscriptions.provider.release')).toHaveTextContent(
+      `next release ${clockAt(soon)} (in 2 h 0 min)`,
+    );
+    expect(within(summary).queryByTestId('subscriptions.provider.reset')).toBeNull();
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    expect(screen.queryByTestId('subscriptions.window.five_hour')).toBeNull();
+    // the totals per window only under "detailed"
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
+    expect(screen.getByTestId('subscriptions.window.five_hour')).toHaveTextContent('50% free');
+    expect(screen.getByTestId('subscriptions.window.seven_day')).toHaveTextContent('50% free');
+    expect(screen.getByTestId('subscriptions.provider.free')).toHaveTextContent('0% free');
+    expect(screen.getByTestId('subscriptions.provider.reset')).toHaveTextContent('2 h 0 min');
   });
 });
 

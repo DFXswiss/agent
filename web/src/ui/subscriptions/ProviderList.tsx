@@ -357,8 +357,10 @@ function Provider({
           </span>
         ) : (
           <>
-            <span className={RESET} data-testid="subscriptions.provider.reset">
-              {until(group.headline.resetsAt, now)}
+            {/* the total shows one value with "usable now" and the next release; the time to the next reset of any
+                account only under "detailed" (2026-11-30) */}
+            <span className={RESET} data-testid={detailed ? 'subscriptions.provider.reset' : undefined}>
+              {detailed ? until(group.headline.resetsAt, now) : ''}
             </span>
             <Bar
               free={group.headline.freePercent}

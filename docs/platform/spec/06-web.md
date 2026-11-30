@@ -307,7 +307,8 @@ The home of an organization shows where people are needed, across all workgroups
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
   `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – per provider a
-  collapsible line with the time to the reset, a bar and the share left of all its accounts together, never its
+  collapsible line with a bar and the share left of all its accounts together (the time to the next reset only under
+  "detailed"; never the product of the window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 % total 0 %), never its
   fullest account (named as such: "all 9", with one account "1 account"): the mean of the one figure of each usable or
   not usable subscription (below; a subscription only to look at – use "measure only" – is not counted), so a
   subscription whose 5 hours or week are used up counts 0 %; unreadable subscriptions are left out and named with their

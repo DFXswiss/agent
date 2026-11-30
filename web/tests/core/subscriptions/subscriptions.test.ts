@@ -794,6 +794,38 @@ describe('providers', () => {
       expect(windowProduct([w('weekly:opus', 10)], NOW)).toBeNull();
     });
 
+    it('the total is the mean of the products per account, never the product of the window totals', () => {
+      // A: 5 hours 100 %, week 0 %; B: 5 hours 0 %, week 100 % – the hub counts both as used up
+      const later = ms(LATER);
+      const a = rowOf('a', 'claude', [w('five_hour', 0), w('seven_day', 100)], NOW, {
+        state: 'exhausted',
+        binding: 'seven_day',
+        release: later,
+      });
+      const b = rowOf('b', 'claude', [w('five_hour', 100), w('seven_day', 0)], NOW, {
+        state: 'exhausted',
+        binding: 'five_hour',
+        release: later,
+      });
+      const group = providerGroups([a, b], NOW)[0]!;
+      // the window totals are 50 % each – their product would be 25 %
+      expect(group.windows.map((total) => [total.window, total.freePercent])).toEqual([
+        ['five_hour', 50],
+        ['seven_day', 50],
+      ]);
+      expect(group.headline!.freePercent).toBe(0);
+      // the same with the products alone, whatever state the hub names
+      const usable = (row: SubscriptionRow): SubscriptionRow => ({
+        ...row,
+        usage: { state: 'usable', binding: 'seven_day', release: null },
+      });
+      expect(providerGroups([usable(a), usable(b)], NOW)[0]!.headline!.freePercent).toBe(0);
+      // and per account first, then the mean: (100 × 50 + 50 × 100) / 2 = 50, not 75 × 75 = 56.25
+      const c = usable(rowOf('c', 'claude', [w('five_hour', 0), w('seven_day', 50)], NOW));
+      const d = usable(rowOf('d', 'claude', [w('five_hour', 50), w('seven_day', 0)], NOW));
+      expect(providerGroups([c, d], NOW)[0]!.headline!.freePercent).toBe(50);
+    });
+
     it('averages the products over the usable and the not usable ones, never one only to look at', () => {
       const exhausted: Usage = { state: 'exhausted', binding: 'seven_day', release: ms(LATER) };
       const rows: SubscriptionRow[] = [
