@@ -20,8 +20,9 @@ session, so no prompt is handed over in between:
 2. **Credit back**: a recorded pause whose org is no longer exhausted ends. An interrupted session is resumed
    (`Resumer.resume`, the same path a follow-up prompt takes) and gets the fixed continuation prompt
    `CONTINUATION` (no user text; a stable prompt ID derived from the pause, so a repeated hand-over is the same prompt
-   for the guest) with the platform's sender line `CONTINUATION_LINE` (ADR-083; an older guest gets it without); a
-   session that was idle stays suspended until its next prompt. `resumed_at` marks the pause done.
+   for the guest) with the platform's sender line `CONTINUATION_LINE` (ADR-083; an older guest gets it without); its
+   turn keeps the acting user of the interrupted turn (`credentials.acting.continuation`, below); a session that was
+   idle stays suspended until its next prompt. `resumed_at` marks the pause done.
 
 **The person of the interrupted turn** (HOT-28): the pause records the acting user of the session's turn
 (`runner.credit_pause.actor_id`, `acting.TURN_ACTOR`); the continuation is stored with that person before it is handed

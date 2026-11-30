@@ -33,7 +33,10 @@ keeps it so).
   `continuation` stores that person with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes
   that person the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the
   session it was written for; the sender line stays the platform's (`prompts.speaker`). `continued(...)` is its
-  audit row `session.continued`, naming the person taken over (`triggered_by`).
+  audit row `session.continued`, naming the person taken over (`triggered_by`). The continuation after a model rate
+  limit (`model.retry`, FIX-02, cause `retry`) has no pause row: it takes the session's `turn_actor` when it is handed
+  over (`turn_actor`; it stays after `idle`). Without this the continued turn had no acting user, and a GitHub
+  operation the person had asked for was refused with `NO_ACTOR`.
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089): the turn's acting user of a main session; of a child session (`depth` > 0) the acting user of its
   turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
@@ -94,7 +97,7 @@ NO_ACTOR = (
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model"})
+CAUSES = frozenset({"credit", "model", "retry"})
 
 
 class Acting(Protocol):
@@ -169,6 +172,32 @@ def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | 
         "target_id": session_id,
         "detail": {"cause": cause, "prompt_id": prompt_id, "triggered_by": actor_id},
     }
+
+
+async def unknown_cause(conn: AsyncConnection[Any], session_id: str) -> str:
+    """Why a session's operation had no acting user, for the log (FIX-02): `turn_open=<bool> last_prompt=<author|
+    no_author|none>` - whether the turn was still running and whether the session's latest accepted prompt of a person
+    had a verified author. A turn that is running while that prompt had an author was started by something else than
+    that prompt (a second prompt in the same turn, or a turn without a prompt of a person)."""
+    cursor = await conn.execute(
+        "SELECT s.turn_open, (SELECT e.author_id IS NOT NULL FROM runner.prompt_delivery d JOIN runner.prompt_event e"
+        " ON e.event_id = d.event_id WHERE d.session_id = s.id AND d.state = 'accepted'"
+        " ORDER BY d.updated_at DESC, d.scope_seq DESC LIMIT 1) FROM runner.session s WHERE s.id = %s",
+        (session_id,),
+    )
+    found = await cursor.fetchone()
+    if found is None:
+        return "turn_open=unknown last_prompt=none"
+    last = "none" if found[1] is None else "author" if found[1] else "no_author"
+    return f"turn_open={'true' if found[0] else 'false'} last_prompt={last}"
+
+
+async def turn_actor(conn: AsyncConnection[Any], session_id: str) -> str | None:
+    """The acting user of the session's turn now (`TURN_ACTOR`; it stays after `idle`), None without one - the person
+    a continuation after a model rate limit (`model.retry`, FIX-02) acts for."""
+    cursor = await conn.execute(f"SELECT {TURN_ACTOR}::text", (session_id,))
+    found = await cursor.fetchone()
+    return None if found is None else found[0]
 
 
 async def instruction_accepted(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:
