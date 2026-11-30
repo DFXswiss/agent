@@ -502,7 +502,9 @@ describe('the page', () => {
     // the tightest active window (the week of opus at 75 %), not the week (50 %)
     expect(within(own).getByTestId('subscriptions.account.used')).toHaveTextContent('75%');
     expect(within(own).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'warn');
-    expect(within(own).getByTestId('subscriptions.account.now')).toHaveTextContent('usable · tightest window: Week opus');
+    expect(within(own).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'usable · tightest window: Week opus',
+    );
     expect(within(own).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'no');
     expect(within(own).getByTestId('subscriptions.account.age')).toHaveTextContent('measured 5 min ago');
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');

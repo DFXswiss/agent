@@ -350,8 +350,7 @@ export type Availability =
   | { readonly state: 'usable'; readonly window: QuotaWindow }
   | { readonly state: 'limited' | 'stale'; readonly window: QuotaWindow | null };
 
-const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean =>
-  (a.resetsAt ?? Infinity) > (b.resetsAt ?? Infinity);
+const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean => (a.resetsAt ?? Infinity) > (b.resetsAt ?? Infinity);
 
 /** Whether and how much of a subscription is usable now, from every window of its reading that is still active (its
  *  reset lies ahead or is unknown; a window that has reset since the reading no longer binds). The 5-hour window, the
