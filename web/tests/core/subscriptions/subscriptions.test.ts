@@ -35,6 +35,8 @@ import {
   untilParts,
   usage,
   type Usage,
+  viewOnly,
+  windowProduct,
 } from '../../../src/core/subscriptions/subscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
 import { actor, idOf, seed } from '../log/world';
@@ -684,8 +686,9 @@ describe('providers', () => {
       NOW,
     )[0]!;
     expect(group.headline).toMatchObject({ accounts: 12 });
-    // 408 / 12 – not the week alone (48.3 % used on the old view)
-    expect(group.headline!.freePercent).toBeCloseTo(34.0, 10);
+    // the products 5 hours × week (decision of 2026-11-30): 74.7 + 73.8 + 71.1 + 64.8 + 37.6 + 29.7 + 9.9 + 0.9 + 4 × 0
+    // = 362.5, / 12 – not the week alone (48.3 % used on the old view) nor the smaller window (34 %)
+    expect(group.headline!.freePercent).toBeCloseTo(362.5 / 12, 10);
     expect(group.unreadable).toBe(1);
     expect(group.usable).toBe(8);
     expect(group.nextRelease).toBe(ms(LATER));
@@ -762,20 +765,73 @@ describe('providers', () => {
       // a state that counts as neither (a blocked token file): not usable, 0 %
       const blocked = used('b', [w(FULLEST, 10)], { state: 'other', binding: FULLEST, release: null });
       expect(accountFree(blocked, NOW)).toEqual({ freePercent: 0, usable: false, at: null });
-      const free = used('f', [at('five_hour', 30, ten), at('seven_day', 55, later)], {
+      // usable: the product of its windows, its time the reset of the binding window
+      const free = used('f', [at('five_hour', 50, ten), at('seven_day', 50, later)], {
         state: 'usable',
         binding: 'seven_day',
         release: null,
       });
-      expect(accountFree(free, NOW)).toEqual({ freePercent: 45, usable: true, at: later });
-      // nothing to show without a reading or a state
+      expect(accountFree(free, NOW)).toEqual({ freePercent: 25, usable: true, at: later });
+      // nothing to show without a reading, an unreadable one, without a state or without a counted window
       expect(accountFree(rowOf('n', 'claude', null), NOW)).toBeNull();
       expect(accountFree(rowOf('n', 'claude', [w('seven_day', 10)]), NOW)).toBeNull();
-      // the total and the order follow the one figure: 0 % and 45 % → 22.5 %, the next time the earliest
+      expect(accountFree({ ...free, reading: { ...free.reading!, unreadable: true } }, NOW)).toBeNull();
+      expect(accountFree({ ...free, reading: { ...free.reading!, windows: [w('weekly:opus', 10)] } }, NOW)).toBeNull();
+      // usable without a binding window the reading shows: no time
+      expect(accountFree({ ...free, usage: { state: 'usable', binding: null, release: null } }, NOW)).toEqual({
+        freePercent: 25,
+        usable: true,
+        at: null,
+      });
+      // the total and the order follow the one figure: 0 % and 25 % → 12.5 %, the next time the earliest
       const [first, second] = providerGroups([limited, free, { ...free, key: 'o', provider: 'openai' }], NOW, true);
       expect(first!.provider).toBe('claude');
-      expect(first!.headline).toMatchObject({ freePercent: 22.5, resetsAt: later });
-      expect(second!.headline!.freePercent).toBe(45);
+      expect(first!.headline).toMatchObject({ freePercent: 12.5, resetsAt: later });
+      expect(second!.headline!.freePercent).toBe(25);
+    });
+  });
+
+  describe('the figure is the product of the windows (decision of 2026-11-30)', () => {
+    const usable: Usage = { state: 'usable', binding: 'seven_day', release: null };
+    const figure = (five: number, week: number) =>
+      accountFree(rowOf('p', 'claude', [w('five_hour', 100 - five), w('seven_day', 100 - week)], NOW, usable), NOW);
+
+    it('multiplies what is left: 50 % × 50 % = 25 %, 100 % × 30 % = 30 %, 100 % × 0 % = 0 %', () => {
+      expect(figure(50, 50)!.freePercent).toBeCloseTo(25, 10);
+      expect(figure(100, 30)!.freePercent).toBeCloseTo(30, 10);
+      expect(figure(100, 0)!.freePercent).toBe(0);
+      expect(figure(0, 100)!.freePercent).toBe(0);
+      // a week per model does not count, a window repeated in a reading counts once, a used share above 100 % is 0 %
+      expect(windowProduct([w('five_hour', 50), w('five_hour', 90), w('weekly:opus', 99)], NOW)).toBeCloseTo(50, 10);
+      expect(windowProduct([w('five_hour', 140), w('seven_day', 10)], NOW)).toBe(0);
+      expect(windowProduct([w('weekly:opus', 10)], NOW)).toBeNull();
+    });
+
+    it('averages the products over the usable and the not usable ones, never one only to look at', () => {
+      const exhausted: Usage = { state: 'exhausted', binding: 'seven_day', release: ms(LATER) };
+      const rows: SubscriptionRow[] = [
+        { ...rowOf('a', 'claude', [w('five_hour', 50), w('seven_day', 50)], NOW, usable), use: 'own' }, // 25
+        {
+          ...rowOf('b', 'claude', [w('five_hour', 0), w('seven_day', 70)], NOW, usable),
+          use: { pool: true, orgs: [] },
+        }, // 30
+        {
+          ...rowOf('c', 'claude', [w('five_hour', 0), w('seven_day', 100)], NOW, exhausted),
+          use: { pool: false, orgs: ['o'] },
+        }, // 0
+        // only to look at ("measure only"): shown, not counted
+        {
+          ...rowOf('d', 'claude', [w('five_hour', 0), w('seven_day', 0)], NOW, usable),
+          use: { pool: false, orgs: [] },
+        },
+      ];
+      expect(viewOnly(rows[3]!)).toBe(true);
+      expect(rows.slice(0, 3).some(viewOnly)).toBe(false);
+      const group = providerGroups(rows, NOW)[0]!;
+      expect(group.headline!.accounts).toBe(3);
+      expect(group.headline!.freePercent).toBeCloseTo(55 / 3, 10);
+      expect(group.usable).toBe(3);
+      expect(group.rows).toHaveLength(4);
     });
   });
 
@@ -892,7 +948,7 @@ describe('providers', () => {
     const claude = groups[1]!;
     expect(claude).toMatchObject({
       name: 'Claude',
-      // what each subscription has left in its binding window: (50 + 20 + 1) / 3
+      // the product of each subscription's counted windows: (70 × 50 + 90 × 20 + 1) / 3 = (35 + 18 + 1) / 3
       headline: { accounts: 3, resetsAt: null, measuredAt: ms(EARLIER) },
       windows: [
         { window: 'five_hour', usedPercent: 20, freePercent: 80, accounts: 2 },
@@ -904,18 +960,18 @@ describe('providers', () => {
       headlineAt: ms(EARLIER),
       unreadable: 0,
     });
-    expect(claude.headline!.freePercent).toBeCloseTo(71 / 3);
+    expect(claude.headline!.freePercent).toBeCloseTo(18);
     expect(claude.rows.map((found) => found.key)).toEqual(['c1', 'c2', 'c3']);
     expect(groups[2]).toMatchObject({ name: 'ChatGPT', headline: null, headlineAt: null, windows: [], newest: null });
     expect(groups[4]!.headline).toMatchObject({ freePercent: 5, accounts: 1 });
-    // a week per model never binds the subscription: the headline follows the hub's binding window
+    // a week per model never counts: 5 hours 80 % × fullest 30 %, whatever window the hub names
     const quux = [w('five_hour', 20), w(FULLEST, 70), w('weekly:opus', 95)];
-    expect(providerGroups([rowOf('q1', 'quux', quux, ms(AT), binds(FULLEST))], NOW)[0]!.headline).toMatchObject({
-      freePercent: 30,
-      accounts: 1,
-    });
-    expect(providerGroups([rowOf('q1', 'quux', quux, ms(AT), binds('weekly:opus'))], NOW)[0]!.headline).toBeNull();
-    // least left first: zeta (5 %), claude (23.7 %), yota (40 %)
+    for (const binding of [FULLEST, 'weekly:opus']) {
+      const headline = providerGroups([rowOf('q1', 'quux', quux, ms(AT), binds(binding))], NOW)[0]!.headline;
+      expect(headline!.freePercent).toBeCloseTo(24, 10);
+      expect(headline!.accounts).toBe(1);
+    }
+    // least left first: zeta (5 %), claude (18 %), yota (40 %)
     expect(providerGroups(rows, NOW, true).map((group) => group.provider)).toEqual([
       'zeta',
       'claude',
@@ -1008,9 +1064,11 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
       'weekly:opus',
     ]);
     const [openai, claude] = providerGroups(shown, NOW, true);
-    // least free first: ChatGPT 40 % before Claude (60 % and 70 % left in the week: 65 %)
+    // least free first: ChatGPT 40 % before Claude (5 hours × week: 80 × 60 = 48 and 90 × 70 = 63: 55.5 %); the week
+    // of Fable is no factor
     expect(openai!.provider).toBe('openai');
-    expect(claude!.headline!.freePercent).toBe(65);
+    expect(claude!.headline!.freePercent).toBeCloseTo(55.5, 10);
+    expect(accountFree(shown[0]!, NOW)!.freePercent).toBeCloseTo(48, 10);
     expect(claude!.usable).toBe(2);
     expect(claude!.nextRelease).toBeNull();
     expect(claude!.windows.map((window) => window.window)).toEqual(['five_hour', 'seven_day', 'weekly:opus']);
@@ -1021,9 +1079,12 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
     const shown = forFable(rows, true);
     expect(shown[0]!.usage).toEqual(state('exhausted', FABLE, LATER));
     const [claude, openai] = providerGroups(shown, NOW, true);
-    // A has nothing left for Fable (0 %), B half (50 %): Claude 25 % now comes before ChatGPT 40 %
+    // 5 hours × week × week of Fable: A 0 % (its week of Fable used up), B 90 × 70 × 50 = 31.5 %: Claude 15.75 % now
+    // comes before ChatGPT 40 %
     expect(claude!.provider).toBe('claude');
-    expect(claude!.headline!.freePercent).toBe(25);
+    expect(claude!.headline!.freePercent).toBeCloseTo(15.75, 10);
+    expect(accountFree(shown[0]!, NOW)).toEqual({ freePercent: 0, usable: false, at: ms(LATER) });
+    expect(accountFree(shown[1]!, NOW)!.freePercent).toBeCloseTo(31.5, 10);
     expect(claude!.headline!.resetsAt).toBe(ms(LATER));
     expect(claude!.usable).toBe(1);
     expect(claude!.nextRelease).toBe(ms(LATER));

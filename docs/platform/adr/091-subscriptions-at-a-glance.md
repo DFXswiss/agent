@@ -61,17 +61,21 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    - **Every subscription has ONE figure** (2026-11-30, binding: "Wenn die Woche 0% ist, dann muss du das Abo mit 0%
      anzeigen, und wenn das 5h Limit auf 0% ist, dann auch … Die Unterscheidung von 5h limit oder wochenlimit ist egal,
      ich kann es nicht nutzen. Was mich interessiert ist: "kann ich es nutzen" und "wann wird es resettet""): one bar
-     and one share left – what its binding window has left, i.e. the smallest of the windows that count; 0 % while the
-     hub counts it as not usable, whichever window ran out or a limit (never a full green bar for a subscription that
-     cannot be used) – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
+     and one share left – the **product** of the shares left of the windows that count (decision of 2026-11-30: "Das
+     Restkontingent von einem Abo ist das Ergebnis aus den Faktoren miteinander multipliziert"; without Fable 5 hours ×
+     week, a token file its binding window): 5 hours 50 % × week 50 % = 25 %, 5 hours 100 % × week 30 % = 30 %, and a
+     used-up window makes it 0 %; 0 % also while the hub counts it as not usable for another reason (a limit), so never
+     a full green bar for a subscription that cannot be used – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
      hub's release, "usable again 22:00 (in 3 h 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
      3 h 5 min)"). Beside it the source and time of its measurement. The windows one by one (5 hours, week, week per
      model; a token file its binding one), each with share left, bar and time to its reset, the binding one marked,
      appear only under "detailed" and set back in smaller grey type below the figure; the card of the home page never
-     shows them. The provider's total ("free", "usable now", "next release") and "least free first" count the same
-     figure (`accountFree`). History: before, every account showed all its windows side by side, so an account with 5
+     shows them. The provider's total "free" is the mean of these products over the usable and the not usable
+     subscriptions; one only to look at (use "measure only": no own sessions, no pool, no organization) is shown but
+     not counted. "usable now", "next release" and "least free first" follow the same figure (`accountFree`). The
+     headline of the provider line above (the mean of the binding windows) is replaced by this mean. History: before, every account showed all its windows side by side, so an account with 5
      hours 100 % free, the week 0 % free and the week of a model 75 % free looked partly green while it could not be
-     used.
+     used; then the figure was the smallest window, so 5 hours 50 % and week 50 % read 50 % instead of 25 %.
    - **Table.** Per subscription the one figure ("Free": share left and usable or not) and its time ("Reset"); under
      "detailed" also every window's share left and reset, set back.
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
@@ -96,8 +100,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      /v1/me/subscriptions`, by the same rule over the 5 hours, the week **and** the week of Fable: the one with the
      highest use binds (the week of Fable on a tie, then the week), a subscription is exhausted for Fable while any of
      the three is at 100 % or more with a reset in the future (or by its latest observed limit), released when the last
-     of them resets. The page takes `fable_state` for binding, free per account, usable now, next release, the headline
-     and "least free first", and shows the week of Fable among the windows and totals. A token file brings `fable` from
+     of them resets. The page takes `fable_state` for binding, usable or not and when, and the figure of every account
+     is the product 5 hours × week × week of Fable (§3); the headline and "least free first" follow, and shows the week of Fable among the windows and totals. A token file brings `fable` from
      `GET /v1/orgs/{org}/quotas` (the fullest of the three and the release of a used-up one); it is exhausted for Fable
      also while its own state is exhausted (a limit binds every model). A reading without a week of Fable counts its
      5 hours and week; an older hub without `fable_state` counts the subscription nowhere for Fable.

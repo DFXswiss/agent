@@ -4,7 +4,7 @@
 // account's one figure, `accountFree` – never the fullest account; unreadable ones counted apart), how many accounts are
 // usable now and the next release; opened, every account with the source and age of its measurement and ONE line: usable
 // or not, when it is usable again (not usable) or its tightest window resets (usable) as time of day and time to it, a
-// bar and the share left – 0 % while it cannot be used, whichever window ran out (rule of 2026-11-30: "kann ich es
+// bar and the share left – the product of its counted windows' shares left, 0 % while it cannot be used, whichever window ran out (rule of 2026-11-30: "kann ich es
 // nutzen" und "wann wird es resettet"). Only "detailed" adds, set back in smaller grey type, the 5-hour window, the week
 // and the week per model as totals (`totalWindows`) and every window of every account (the binding one marked), and the
 // age of the provider's newest read. Nothing missing is shown as 0 %. Used by the card of the home page (never
