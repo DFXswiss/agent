@@ -22,7 +22,7 @@
 // - `availabilityOf` says per account whether it is usable now: every active window counts (5 hours, week, week per
 //   model), a used-up one locks the account until it resets, the bar is the tightest active window, and an old
 //   reading that shows room is marked stale instead of free. An `exhausted` token file is locked until the end of its
-//   latest observed limit that the hub sends (`until`), with or without a reading.
+//   latest observed limit that the hub sends (`until`), with or without a reading; after it, its windows decide.
 //
 // Percentages are the used share as measured; the bars are coloured by what is left (from 70 % used amber = 30 %
 // left, from 90 % red = 10 % left). Nothing missing is shown as 0 %. The page is the owner's own: nobody else reads it.
@@ -367,10 +367,12 @@ const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean => (a.resetsAt ?
  *  week and the week per model all count: whichever is used up locks the subscription, and the bar is the tightest of
  *  them – never the week alone. A used share only grows until its window resets, so a used-up window stays `limited`
  *  however old the reading is; a reading that shows room is `stale` once it is older than `STALE_MS`. An `exhausted`
- *  operator subscription is `limited` until the release the hub sends, even without a reading or a window. Null
- *  otherwise without a reading or without any window in it. */
+ *  operator subscription is `limited` until the release the hub sends, even without a reading or a window; once that
+ *  release has passed, its windows decide like any other's. Null otherwise without a reading or without any window in
+ *  it. */
 export function availabilityOf(row: SubscriptionRow, now: number): Availability | null {
-  const exhausted = row.state === 'exhausted';
+  // the hub passes on the runner's last report unchanged: a passed release no longer locks, the windows decide
+  const exhausted = row.state === 'exhausted' && (row.release === null || row.release > now);
   const read = row.reading;
   if (read === null) return exhausted ? { state: 'limited', window: null, release: row.release } : null;
   if (read.windows.length === 0 && !exhausted) return null;

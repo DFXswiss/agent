@@ -672,6 +672,25 @@ describe('providers', () => {
       expect(availabilityOf({ ...rowOf('o', 'claude', [fullest]), state: 'usable' }, now)?.state).toBe('usable');
     });
 
+    it('no longer locks an exhausted operator subscription once the release has passed: the windows decide', () => {
+      const exhausted = (windows: QuotaWindow[] | null, release: number): SubscriptionRow => ({
+        ...rowOf('o', 'claude', windows),
+        state: 'exhausted',
+        release,
+      });
+      const fullest = at(FULLEST, 80, hours(2));
+      expect(availabilityOf(exhausted([fullest], hours(-1)), now)).toEqual({ state: 'usable', window: fullest });
+      expect(availabilityOf(exhausted([fullest], now), now)).toEqual({ state: 'usable', window: fullest });
+      // the used-up window has reset since the measurement
+      expect(availabilityOf(exhausted([at(FULLEST, 100, hours(-1))], hours(-1)), now)).toEqual({
+        state: 'stale',
+        window: null,
+      });
+      // without a measurement nothing is known any more
+      expect(availabilityOf(exhausted([], hours(-1)), now)).toBeNull();
+      expect(availabilityOf(exhausted(null, hours(-1)), now)).toBeNull();
+    });
+
     it('locks from 100 % used on', () => {
       expect(LIMIT_PERCENT).toBe(100);
       expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 99.9, hours(1))]), now)?.state).toBe('usable');
