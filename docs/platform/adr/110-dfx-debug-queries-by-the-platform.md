@@ -85,9 +85,13 @@ filter-only and presence-only columns and examples. Guest version 0.13.0 (an old
 
 ### 6. Refusals, limits and audit
 - The runner bounds the queries of one sign-in in the pre-check (`dfxdebug.limits`), over every session of the owner
-  on the device and for the tool and `request_operation` alike: at most 2 queries open at once (the earliest arrivals
-  pass) and at most 20 arrived in the last 60 s (refused ones do not count); beyond that `limit_exceeded` with what to
-  do, and nothing reaches the API. The hub has no limit of its own for the type.
+  on the device and for the tool and `request_operation` alike: at most 2 admitted queries open at once and at most 20
+  admitted in the last 60 s; beyond that `limit_exceeded` with what to do, and nothing reaches the API. Admission is
+  decided one query at a time per owner under a transaction lock on the owner and recorded on the operation
+  (`dfx_admitted_at`) in the same transaction, so the order in which queries are created or committed does not matter.
+  Only admitted queries count: a query refused by the guest, the access check or the bound never does, also while it
+  waits for the hub's decision, and an admitted one the hub refused or that expired does not count per minute. The hub
+  has no limit of its own for the type.
 - The endpoint's refusals reach the session in plain words (E-05): `400` → `params_invalid` with the endpoint's
   message (e.g. a column outside the allowlist); `403 PII_READ_LIMIT` → `limit_exceeded` with the endpoint's message,
   when the count starts again (00:00 UTC) and how to avoid it (no sensitive columns); `403 Endpoint disabled` →
