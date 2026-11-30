@@ -155,7 +155,7 @@ the next check-in, re-enrollment after the erase, optionally a pane that needs a
 | Commands needed (EraseDevice, Activation Lock bypass, ADE, AccountConfiguration, InstallEnterpriseApplication) | all three support them; the API exposes erase, device status and app/package deployment (Jamf Pro API, Mosyle API, Kandji API) | NanoMDM sends every raw MDM command; ADE profiles with NanoDEP, SCEP with an own SCEP server, package hosting own |
 | APNs MDM push certificate | requested by the vendor through its CSR signing; renewed yearly in the vendor's console | needs a CSR signed by an MDM vendor certificate (e.g. via mdmcert.download) or an own Apple Developer Enterprise account; renewed yearly by the operator – a missed renewal strands every box |
 | Operations | none on agent; the vendor runs availability, check-in, certificate rotation | a public HTTPS endpoint (check-in and command URLs), a database, SCEP, backups, monitoring, updates of NanoMDM/NanoDEP – a further critical service on agent |
-| Costs | Jamf Pro about USD 12.50 per Mac per month in its business bundle, minimum quantities; Mosyle Business about USD 1 per device per month (Fuse about USD 3); Kandji/Iru by quote, about USD 4–6 per device per month, minimum 25 devices | no licence; operator time and the hosting of the endpoint |
+| Costs | Jamf Pro about USD 12.50 per Mac per month in its business bundle, minimum quantities; Mosyle Business free up to 30 devices, Premium about USD 1 per device per month (Fuse about USD 3); Kandji/Iru by quote, about USD 4–6 per device per month, minimum 25 devices | no licence; operator time and the hosting of the endpoint |
 | Risk | dependency on a vendor, API limits | security of the MDM itself (whoever controls it can erase and install on every box), all Apple protocol details in our hands |
 
 **Recommendation: a hosted MDM with an API, Mosyle Business first** (lowest price per box for a small stock, an API with
@@ -165,7 +165,9 @@ certificate care to agent for a stock of a few boxes. The interface keeps the ch
 new connector.
 
 **Return to Service** (Apple's way to erase and set up again by one MDM command with a Wi-Fi/Ethernet profile) is
-confirmed for iPhone and iPad; for Mac it is **unconfirmed**. The live test with the first box decides whether
+confirmed for iPhone and iPad; for Mac it is **unconfirmed**. For Mac, Apple documents **Auto Advance** together with an
+MDM-initiated Erase All Content and Settings (macOS 12.1 and later): with Automated Device Enrollment the erased Mac
+re-enrolls during Setup Assistant and advances through it – the ADE profile of the stock enables it. The live test with the first box decides whether
 `EraseDevice` plus ADE runs through without any click. If a click remains, the box reports `setup` with the pane, and
 the platform offers the box's screen to the owner of the stock over the VNC block (`Deps.offer_screen`, ADR-106). The
 box's own Screen Sharing does not run during Setup Assistant, so that screen needs a KVM over IP on the box's HDMI
