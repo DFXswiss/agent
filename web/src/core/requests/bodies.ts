@@ -25,6 +25,7 @@ export const REQUEST_KINDS = [
   'mailbox.check',
   'github.pull_status',
   'vnc.open',
+  'mac.restore',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -273,7 +274,8 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
       );
     case 'vnc.open':
-      // the agent tool opens the remote screen (ADR-106); the browser sends no such request
+    case 'mac.restore':
+      // the agent tool opens the remote screen (ADR-106) and asks for a DFU restore (ADR-112); the browser sends neither
       return false;
   }
 }
@@ -380,7 +382,8 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'github.pull_status':
         return registered.get(kind)?.response(body) ?? false;
       case 'vnc.open':
-        // only its failure is shown (the agent tool reads the rest)
+      case 'mac.restore':
+        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-112 section 6b)
         return false;
     }
   })();

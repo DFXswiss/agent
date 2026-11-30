@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -181,7 +181,7 @@ def test_command_mdm_calls_the_connector_and_checks_every_answer() -> None:
 )
 def test_command_mdm_refuses_answers_outside_the_shape(verb: str, answer: tuple[int, str]) -> None:
     mdm = connector([answer], [])
-    calls = {
+    calls: dict[str, Callable[[], Coroutine[Any, Any, object]]] = {
         "devices": mdm.devices,
         "device": lambda: mdm.device(SERIAL),
         "clear": lambda: mdm.clear_activation_lock(SERIAL),
@@ -190,7 +190,7 @@ def test_command_mdm_refuses_answers_outside_the_shape(verb: str, answer: tuple[
         "install": lambda: mdm.install_package(SERIAL, AGENT_PACKAGE),
     }
     with pytest.raises(MdmError) as caught:
-        asyncio.run(calls[verb]())  # type: ignore[operator]
+        asyncio.run(calls[verb]())
     assert caught.value.code == "mdm_answer_invalid"
 
 

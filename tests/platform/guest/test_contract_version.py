@@ -34,7 +34,7 @@ DIGESTS = {
     # FIX-02: known export, a38_review, stop_error
     "0.12.0": "748478fd2d3aa7a4c84d34f9fea1d18b16b4df7907cfadec06ebd7f2c8d4a8fe",
     "0.13.0": "0818adbbdacf961e22baaafe7cb53834c46f20eed5d4b36c5b0a8ab1e678d83e",  # DBG-01: the tool dfx_debug
-    "0.14.0": "22852ad3a8d087292257c1924c87dafa75f610059684094df186871a835615ca",  # ADR-112: dedicated Macs, target mac
+    "0.14.0": "02084bbdf2b856405be1dae78a2b6f50946b6d9e094e2f1b784a523afd6066f2",  # ADR-112: dedicated Macs, target mac
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 
