@@ -13,6 +13,7 @@ import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
 import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
+  accountFree,
   ageParts,
   bindingFree,
   fileFable,
@@ -706,6 +707,76 @@ describe('providers', () => {
       usage: { state: 'usable', binding: 'seven_day', release: null },
     };
     expect(bindingFree(unread, NOW)).toBeNull();
+  });
+
+  describe('one figure per subscription (rule of 2026-11-30)', () => {
+    // 22:00 local time after NOW; the hub's state for the readings: exhausted until that reset
+    const ten = (() => {
+      const at = new Date(NOW);
+      at.setHours(22, 0, 0, 0);
+      return at.getTime() <= NOW ? at.getTime() + 86_400_000 : at.getTime();
+    })();
+    const later = NOW + 5 * 86_400_000;
+    const at = (name: string, used: number, resets: number): QuotaWindow => ({
+      window: name,
+      usedPercent: used,
+      resetsAt: resets,
+    });
+    const used = (key: string, windows: QuotaWindow[], usage: Usage) => rowOf(key, 'claude', windows, NOW, usage);
+
+    it('5 hours 100 % free, the week 0 % free: 0 %, not usable, usable again at 22:00', () => {
+      const row = used('t', [at('five_hour', 0, NOW + 3_600_000), at('seven_day', 100, ten)], {
+        state: 'exhausted',
+        binding: 'seven_day',
+        release: ten,
+      });
+      expect(accountFree(row, NOW)).toEqual({ freePercent: 0, usable: false, at: ten });
+      const group = providerGroups([row], NOW)[0]!;
+      expect(group.headline).toMatchObject({ freePercent: 0, resetsAt: ten });
+      expect(group.usable).toBe(0);
+      expect(group.nextRelease).toBe(ten);
+    });
+
+    it('the other way round: the 5 hours 0 % free, the week 100 % free – the same', () => {
+      const row = used('t', [at('five_hour', 100, ten), at('seven_day', 0, later)], {
+        state: 'exhausted',
+        binding: 'five_hour',
+        release: ten,
+      });
+      expect(accountFree(row, NOW)).toEqual({ freePercent: 0, usable: false, at: ten });
+      expect(providerGroups([row], NOW)[0]).toMatchObject({
+        usable: 0,
+        nextRelease: ten,
+        headline: { freePercent: 0 },
+      });
+    });
+
+    it('never a full bar for a subscription that cannot be used; usable: the tightest window and its reset', () => {
+      // a limit exhausts it while every window has room: 0 %, not 100 %
+      const limited = used('l', [at('five_hour', 0, ten), at('seven_day', 0, later)], {
+        state: 'exhausted',
+        binding: 'seven_day',
+        release: null,
+      });
+      expect(accountFree(limited, NOW)).toEqual({ freePercent: 0, usable: false, at: null });
+      // a state that counts as neither (a blocked token file): not usable, 0 %
+      const blocked = used('b', [w(FULLEST, 10)], { state: 'other', binding: FULLEST, release: null });
+      expect(accountFree(blocked, NOW)).toEqual({ freePercent: 0, usable: false, at: null });
+      const free = used('f', [at('five_hour', 30, ten), at('seven_day', 55, later)], {
+        state: 'usable',
+        binding: 'seven_day',
+        release: null,
+      });
+      expect(accountFree(free, NOW)).toEqual({ freePercent: 45, usable: true, at: later });
+      // nothing to show without a reading or a state
+      expect(accountFree(rowOf('n', 'claude', null), NOW)).toBeNull();
+      expect(accountFree(rowOf('n', 'claude', [w('seven_day', 10)]), NOW)).toBeNull();
+      // the total and the order follow the one figure: 0 % and 45 % → 22.5 %, the next time the earliest
+      const [first, second] = providerGroups([limited, free, { ...free, key: 'o', provider: 'openai' }], NOW, true);
+      expect(first!.provider).toBe('claude');
+      expect(first!.headline).toMatchObject({ freePercent: 22.5, resetsAt: later });
+      expect(second!.headline!.freePercent).toBe(45);
+    });
   });
 
   it('counts a window whose reset has passed as free in the total', () => {

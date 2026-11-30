@@ -58,11 +58,22 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      one, the next release ("next release 14:05 (in 1 h 30 min)", the time written as the counter writes it), counted
      over the hub's states of the listed rows as the summary of ADR-081 §6 counts them – only the browser knows which
      rows are listed (names are sealed; a token file named like a record is that record).
-   - **Every subscription** shows the source and time of its measurement and ALL its windows (5 hours, week, week per
-     model; a token file only its binding one), each with share left, bar and time to its reset. The hub's binding
-     window is marked ("binding"); an exhausted subscription is marked "not usable now until 14:05 (in 1 h 30 min)" –
-     also when its week is nearly free.
-   - **Table.** Per subscription the share left ("Free") and the reset of every window.
+   - **Every subscription has ONE figure** (2026-11-30, binding: "Wenn die Woche 0% ist, dann muss du das Abo mit 0%
+     anzeigen, und wenn das 5h Limit auf 0% ist, dann auch … Die Unterscheidung von 5h limit oder wochenlimit ist egal,
+     ich kann es nicht nutzen. Was mich interessiert ist: "kann ich es nutzen" und "wann wird es resettet""): one bar
+     and one share left – what its binding window has left, i.e. the smallest of the windows that count; 0 % while the
+     hub counts it as not usable, whichever window ran out or a limit (never a full green bar for a subscription that
+     cannot be used) – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
+     hub's release, "usable again 22:00 (in 3 h 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
+     3 h 5 min)"). Beside it the source and time of its measurement. The windows one by one (5 hours, week, week per
+     model; a token file its binding one), each with share left, bar and time to its reset, the binding one marked,
+     appear only under "detailed" and set back in smaller grey type below the figure; the card of the home page never
+     shows them. The provider's total ("free", "usable now", "next release") and "least free first" count the same
+     figure (`accountFree`). History: before, every account showed all its windows side by side, so an account with 5
+     hours 100 % free, the week 0 % free and the week of a model 75 % free looked partly green while it could not be
+     used.
+   - **Table.** Per subscription the one figure ("Free": share left and usable or not) and its time ("Reset"); under
+     "detailed" also every window's share left and reset, set back.
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
      measurement older than 60 minutes is marked old; the headline is old when one of the readings it counts is. Times
      to the reset read as the local dashboard's (`5 d 19 h`, `3 h 12 min`, `4 min`, `<1 min`, due); ages as

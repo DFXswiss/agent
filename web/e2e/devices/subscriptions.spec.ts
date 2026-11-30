@@ -134,7 +134,11 @@ test('"Fable": off no Fable information, on everything as if only Fable were use
   await expect(account).toHaveAttribute('data-exhausted', 'yes');
   const binding = account.locator('[data-binding="yes"]');
   await expect(binding).toHaveAttribute('data-window', 'weekly:Fable');
-  await expect(binding.getByTestId('subscriptions.account.free')).toHaveText('0% free');
+  await expect(binding.getByTestId('subscriptions.account.window.free')).toHaveText('0% free');
+  // the one figure of the account follows the switch: 0 %, not usable, usable again when the week of Fable resets
+  await expect(account).toHaveAttribute('data-usable', 'no');
+  await expect(account.getByTestId('subscriptions.account.free')).toHaveText('0% free');
+  await expect(account.getByTestId('subscriptions.account.when')).toContainText('usable again');
   await expect(table).toContainText('Week Fable: 0%');
   await page.screenshot({ path: info.outputPath('page-fable.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
@@ -181,21 +185,19 @@ test('the readings show per provider, opened, detailed, sorted and in the table'
   await expect(card.getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'warn');
   await expect(card.getByTestId('subscriptions.provider.release')).toHaveCount(0);
   await card.getByTestId('subscriptions.provider.summary').click();
-  await expect(card.getByTestId('subscriptions.window.five_hour')).toContainText('59% free');
-  await expect(card.getByTestId('subscriptions.window.weekly:opus')).toContainText('79% free');
   const account = card.getByTestId('subscriptions.account');
   await expect(account).toContainText('seat-1@example.com');
   await expect(account.getByTestId('subscriptions.account.age')).toContainText('platform device');
-  // every window of the subscription, the week (18 % left against 59 %) marked as the binding one
-  const windows = account.getByTestId('subscriptions.account.window');
-  await expect(windows).toHaveCount(3);
-  await expect(windows.nth(0)).toHaveAttribute('data-binding', 'no');
-  await expect(windows.nth(0)).toContainText('59% free');
-  await expect(windows.nth(0)).toContainText('3 h ');
-  await expect(windows.nth(1)).toHaveAttribute('data-binding', 'yes');
-  await expect(windows.nth(1)).toContainText('18% free');
-  await expect(windows.nth(2)).toContainText('79% free');
-  await expect(account.getByTestId('subscriptions.account.blocked')).toHaveCount(0);
+  // one figure: usable, when the tightest window (the week, 18 % left against 59 %) resets, what is left
+  await expect(account).toHaveAttribute('data-usable', 'yes');
+  await expect(account.getByTestId('subscriptions.account.state')).toHaveText('usable');
+  await expect(account.getByTestId('subscriptions.account.when')).toContainText(
+    /^resets .+ \(in (5 d 23 h|6 d 0 h)\)$/,
+  );
+  await expect(account.getByTestId('subscriptions.account.free')).toHaveText('18% free');
+  // the windows one by one never on the card
+  await expect(card.getByTestId('subscriptions.window.five_hour')).toHaveCount(0);
+  await expect(account.getByTestId('subscriptions.account.window')).toHaveCount(0);
   await expect(card.getByTestId('subscriptions.provider.recorded')).toBeVisible();
   await card.screenshot({ path: info.outputPath('card.png') });
   await card.getByTestId('subscriptions.card.all').click();
@@ -203,10 +205,18 @@ test('the readings show per provider, opened, detailed, sorted and in the table'
   const row = page.getByTestId('subscriptions.row');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('subscriptions.row.status')).toHaveText('logged in');
-  await expect(row.getByTestId('subscriptions.row.free')).toContainText('Week: 18%');
-  await expect(row.getByTestId('subscriptions.row.free')).toContainText('5h: 59%');
+  await expect(row.getByTestId('subscriptions.row.free')).toHaveText('18% · usable');
   await page.getByTestId('subscriptions.detailed').check();
   await expect(page.getByTestId('subscriptions.provider.details')).toBeVisible();
+  // "detailed": every window, set back below the figure, the week marked as the binding one
+  await expect(page.getByTestId('subscriptions.window.weekly:opus')).toContainText('79% free');
+  const windows = page.getByTestId('subscriptions.account.window');
+  await expect(windows).toHaveCount(3);
+  await expect(windows.nth(0)).toHaveAttribute('data-binding', 'no');
+  await expect(windows.nth(0)).toContainText('59% free');
+  await expect(windows.nth(1)).toHaveAttribute('data-binding', 'yes');
+  await expect(windows.nth(1)).toContainText('18% free');
+  await expect(row.getByTestId('subscriptions.row.free')).toContainText('5h: 59%');
   await page.getByTestId('subscriptions.sort').check();
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   await page.getByTestId('subscriptions.detailed').uncheck();
@@ -223,15 +233,37 @@ test('the readings show per provider, opened, detailed, sorted and in the table'
   await expect(page.getByTestId('subscriptions.provider.release')).toContainText('next release');
   // the total counts the subscription with what its binding window has left: the 5 hours are used up, so 0 %
   await expect(page.getByTestId('subscriptions.provider.free')).toHaveText('0% free');
-  await page.getByTestId('subscriptions.detailed').check();
+  await page.getByTestId('subscriptions.provider.summary').click();
   const used = page.getByTestId('subscriptions.account');
-  await expect(used).toHaveAttribute('data-exhausted', 'yes');
-  await expect(used.getByTestId('subscriptions.account.blocked')).toContainText('not usable now until');
-  const five = used.getByTestId('subscriptions.account.window').first();
-  await expect(five).toHaveAttribute('data-binding', 'yes');
-  await expect(five.getByTestId('subscriptions.account.free')).toHaveText('0% free');
-  await expect(five.getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'low');
-  await expect(page.getByTestId('subscriptions.row.free')).toContainText('5h: 0%');
+  await expect(used).toHaveAttribute('data-usable', 'no');
+  await expect(used.getByTestId('subscriptions.account.state')).toHaveText('not usable');
+  await expect(used.getByTestId('subscriptions.account.when')).toContainText(
+    /^usable again .+ \(in 1 h (29|30|31) min\)$/,
+  );
+  await expect(used.getByTestId('subscriptions.account.free')).toHaveText('0% free');
+  await expect(used.getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'low');
+  await expect(used.getByTestId('subscriptions.account.window')).toHaveCount(0);
+  await expect(page.getByTestId('subscriptions.row.free')).toHaveText('0% · not usable');
   await page.screenshot({ path: info.outputPath('page-used-up.png'), fullPage: true });
+  expect(await layoutProblems(page)).toEqual([]);
+  // the other way round (the example of 2026-11-30): the week used up, the 5 hours free – the same: 0 %, not usable
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 0, resets_in_s: 2 * 3600 },
+    { window: 'seven_day', used_percent: 100, resets_in_s: 5 * 3600 },
+  ]);
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('subscriptions.provider.free')).toHaveText('0% free');
+  await expect(page.getByTestId('subscriptions.provider.usable')).toHaveText('usable now: 0 of 1');
+  await page.getByTestId('subscriptions.provider.summary').click();
+  await expect(used).toHaveAttribute('data-usable', 'no');
+  await expect(used.getByTestId('subscriptions.account.when')).toContainText(
+    /^usable again .+ \(in (4 h 59|5 h 0|5 h 1) min\)$/,
+  );
+  await expect(used.getByTestId('subscriptions.account.free')).toHaveText('0% free');
+  await page.getByTestId('subscriptions.detailed').check();
+  const week = used.locator('[data-testid="subscriptions.account.window"][data-window="seven_day"]');
+  await expect(week).toHaveAttribute('data-binding', 'yes');
+  await expect(used.locator('[data-window="five_hour"]')).toContainText('100% free');
   expect(await layoutProblems(page)).toEqual([]);
 });
