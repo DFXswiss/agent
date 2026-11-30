@@ -53,12 +53,12 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
     if not private[0]:
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
     current = connection.execute(
-        "SELECT t.id, t.state FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
+        "SELECT t.state FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
         " WHERE h.user_id = %s FOR UPDATE OF h",
         (user,),
     ).fetchone()
-    if current is not None and current[1] != "closed":
-        raise HubError("id_conflict", detail={"task_id": str(current[0])})
+    if current is not None and current[0] != "closed":
+        raise HubError("id_conflict")
 
 
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:

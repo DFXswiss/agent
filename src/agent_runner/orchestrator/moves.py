@@ -97,6 +97,20 @@ async def _running_vm(env: OrchestratorEnv, session: LocalSession | None) -> Any
     return vm if vm is not None and vm.state == "running" else None
 
 
+async def _export(env: OrchestratorEnv, vm: Any, session_id: str, pairing_id: str) -> dict[str, Any] | str:
+    """The guest's state of the claimed orchestrator of `pairing_id`, else the outcome that ends the save."""
+    try:
+        async with await env.sessions.client(vm) as guest:
+            state = await guest.orchestrator_export(session_id)
+    except GuestRefused as refused:
+        return "not_claimed" if refused.error == "state_conflict" else f"save_failed error={refused.error}"
+    except FAILURES as error:
+        return f"save_failed error={type(error).__name__}"
+    if state.get("pairing_id") != pairing_id or not isinstance(state.get("files"), Mapping):
+        return "save_invalid"
+    return dict(state)
+
+
 async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) -> str:
     """Read and seal the claimed orchestrator's state of the session's running VM (module docstring); the outcome."""
     vm = await _running_vm(env, session)
@@ -106,17 +120,9 @@ async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) 
     cred = await _newest_cred(env, owner)
     if cred is None:
         return "cred_key_missing"
-    try:
-        async with await env.sessions.client(vm) as guest:
-            state = await guest.orchestrator_export(session.id)
-    except GuestRefused as refused:
-        if refused.error == "state_conflict":
-            return "not_claimed"
-        return f"save_failed error={refused.error}"
-    except FAILURES as error:
-        return f"save_failed error={type(error).__name__}"
-    if state.get("pairing_id") != row.pairing_id or not isinstance(state.get("files"), Mapping):
-        return "save_invalid"
+    state = await _export(env, vm, session.id, row.pairing_id)
+    if isinstance(state, str):
+        return state
     epoch, key = cred
     ct = seal_state(key, state, session_id=session.id, owner_id=owner, epoch=epoch)
     async with env.sessions.transaction() as conn:
@@ -155,9 +161,7 @@ async def restore(env: OrchestratorEnv, session: LocalSession, saved: Mapping[st
     except FAILURES as error:
         return f"restore_failed error={type(error).__name__}"
     async with env.sessions.transaction() as conn:
-        await conn.execute(
-            "UPDATE runner.orchestrator_state SET vm_id = %s WHERE session_id = %s", (vm.id, session.id)
-        )
+        await conn.execute("UPDATE runner.orchestrator_state SET vm_id = %s WHERE session_id = %s", (vm.id, session.id))
     return "restored"
 
 

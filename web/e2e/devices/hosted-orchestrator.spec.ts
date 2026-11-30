@@ -33,9 +33,7 @@ async function created(user: PageUser): Promise<Hosted & { session: NonNullable<
 /** The device registers the session's keys and passes the handover the page stored to the session, which claims. */
 async function approve(origin: string, user: PageUser, session: string): Promise<TestAgent> {
   const drawn = await TestAgent.session(origin);
-  await expect
-    .poll(async () => (await registerOrchestrator(session, drawn)).status, { timeout: 20_000 })
-    .toBe(200);
+  await expect.poll(async () => (await registerOrchestrator(session, drawn)).status, { timeout: 20_000 }).toBe(200);
   let handover: { ct: string } | null = null;
   await expect
     .poll(async () => {

@@ -331,6 +331,14 @@ def gesture_session(connection: Connection, key_id: str, pairing_id: UUID, now: 
         raise HubError("pairing_gesture_required")
 
 
+def approval_session(connection: Connection, user: UUID, key_id: str, pairing_id: UUID, now: datetime) -> None:
+    """The browser session may confirm `pairing_id`: the pairing-tagged login (`gesture_session`), except a pairing of
+    the main session of the user's own hosted orchestrator, which the person's browser session confirms as it is
+    (ADR-111 section 2)."""
+    if not hosted.skip_gesture(connection, user, pairing_id):
+        gesture_session(connection, key_id, pairing_id, now)
+
+
 @dataclass(frozen=True)
 class Confirmed:
     """The result of `confirm`: whether this call changed anything, the agents it replaced (revoked), whether the
@@ -379,9 +387,7 @@ def confirm(
         if has_passkey(connection, user):
             raise HubError("forbidden")
     else:
-        # the hosted orchestrator's session pairing: the browser session of the person suffices (ADR-111 section 2)
-        if not hosted.skip_gesture(connection, user, body.pairing_id):
-            gesture_session(connection, key_id, body.pairing_id, now)
+        approval_session(connection, user, key_id, body.pairing_id, now)
         if body.bundle_ct is not None:
             # a browser confirms after a passkey login: the old form would hand the identity of a person to the
             # agent (ADR-082 section 9.10); the old tab reloads

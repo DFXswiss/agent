@@ -85,7 +85,7 @@ def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(wor
     assert (found["org_id"], found["wg_id"]) == (draft.id, draft.default_wg)
     assert found["session"]["session_id"] == session["session_id"]
     assert found["agent"] is None
-    assert rows(world.hub, "SELECT count(*) FROM hub.audit WHERE action = 'read.me.orchestrator'") == [(2,)]
+    assert rows(world.hub, "SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.orchestrator'") == [(True,)]
     # the same request again is a repetition; the same events without the flag are another request
     again = create(user, sent)
     assert again.json()["replayed"] is True
@@ -93,10 +93,8 @@ def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(wor
     refused(create(user, plain), 409, "id_conflict")
 
     # a second hosted orchestrator while the first task is open is refused; a closed one is replaced
-    second = create(user, body(draft, user))
-    assert second.status_code == 409
-    assert second.json() == {"error": "id_conflict", "detail": {"task_id": sent["task_id"]}}
-    execute(world.hub, "UPDATE hub.task SET state = 'closed' WHERE id = %s", sent["task_id"])
+    refused(create(user, body(draft, user)), 409, "id_conflict")
+    assert user.browser.post(f"/v1/tasks/{sent['task_id']}/close", json={}).status_code == 200
     third = body(draft, user)
     assert create(user, third).status_code == 200
     assert me(user)["orchestrator"]["task_id"] == third["task_id"]

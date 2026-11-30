@@ -46,7 +46,7 @@ def claimed(orch: Orchestrator, context: ControlContext) -> None:
 
 
 def test_a_paused_claimed_orchestrator_is_kept_and_serves_again_once_the_session_runs(
-    orch: Orchestrator, context: ControlContext, tool: FakeTool, reloads: Reloads, ticks: Ticks, session: Session
+    orch: Orchestrator, context: ControlContext, tool: FakeTool, *, reloads: Reloads, ticks: Ticks, session: Session
 ) -> None:
     claimed(orch, context)
     set_state(context, "suspended")
@@ -54,7 +54,8 @@ def test_a_paused_claimed_orchestrator_is_kept_and_serves_again_once_the_session
     ticks.on_sleep = lambda: set_state(context, "idle")
     orch.check()
     record = orch.record()
-    assert record is not None and record.phase == "claimed"
+    assert record is not None
+    assert record.phase == "claimed"
     assert tool.serving
     assert reloads.calls == [SESSION_ID, SESSION_ID]
 
@@ -63,6 +64,7 @@ def test_the_wait_for_a_paused_session_ends_with_its_end_its_record_or_the_deadl
     orch: Orchestrator,
     context: ControlContext,
     tool: FakeTool,
+    *,
     reloads: Reloads,
     ticks: Ticks,
     session: Session,
@@ -155,7 +157,8 @@ def test_an_import_only_where_it_fits(
     depths: dict[str, int | None],
     session: Session,
 ) -> None:
-    for files in ({"../key": "a"}, {"/etc/key": "a"}, {"a//b": "a"}, {"a": 1}, []):
+    refused: list[Any] = [{"../key": "a"}, {"/etc/key": "a"}, {"a//b": "a"}, {"a": 1}, []]
+    for files in refused:
         with pytest.raises(OrchestratorError) as error:
             orch.import_state(SESSION_ID, {"pairing_id": PAIRING_ID, "files": files})
         assert code(error) == "request_invalid"
@@ -182,7 +185,8 @@ def test_an_import_only_where_it_fits(
     set_state(context, "stopped", OTHER_ID)
     orch.import_state(SESSION_ID, STATE)
     record = orch.record()
-    assert record is not None and record.session_id == SESSION_ID
+    assert record is not None
+    assert record.session_id == SESSION_ID
     # a keys phase of the same pairing is replaced by the imported claim
     orch._save(Record(SESSION_ID, "keys", {"pairing_id": PAIRING_ID}))
     orch.import_state(SESSION_ID, STATE)

@@ -51,7 +51,7 @@ async def checkpoints(context: Any, row: VmRow, session_ids: list[str]) -> Mappi
         return {}
     async with env.sessions.transaction() as conn:
         kept = await moves.vouches(conn, session_ids)
-    return {session_id: None for session_id in sorted(kept)}
+    return dict.fromkeys(sorted(kept))
 
 
 RETIRE_HOOKS = [RetireHook("orchestrator.state", flush, pending, checkpoints)]

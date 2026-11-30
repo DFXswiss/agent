@@ -354,8 +354,6 @@ class Policy:
             return Decision("deny", 1, deny_reason("question_passed"))
         if tool_name not in FILE_TOOLS:
             return Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
-        if tool_name in WRITE_TOOLS and not self.writes:
-            return Decision("deny", 5, deny_reason("write_orchestrator"))
         key = PATTERN_KEYS.get(tool_name)
         if key is not None and key in tool_input and not _pattern_allowed(tool_input[key]):
             return Decision("deny", 3, deny_reason("pattern_outside_workspace"))
@@ -389,13 +387,19 @@ class Policy:
         self, tool_name: str, candidates: tuple[str, str, str], root: str, harness: set[str]
     ) -> tuple[int, str] | None:
         if tool_name in WRITE_TOOLS:
-            if not all(_inside(path, root, strict=True) for path in candidates) or self._linked(candidates):
-                return 5, "write_outside_workspace"
-            if any(_protected(path, root) for path in candidates):
-                return 5, "write_protected"
-            return None
+            return self._check_write(candidates, root)
         if all(path in harness for path in candidates):
             return None
         if not all(_inside(path, root, strict=False) for path in candidates) or self._linked(candidates):
             return 6, "read_outside_workspace"
+        return None
+
+    def _check_write(self, candidates: tuple[str, str, str], root: str) -> tuple[int, str] | None:
+        """Rule 5 (module docstring)."""
+        if not self.writes:
+            return 5, "write_orchestrator"
+        if not all(_inside(path, root, strict=True) for path in candidates) or self._linked(candidates):
+            return 5, "write_outside_workspace"
+        if any(_protected(path, root) for path in candidates):
+            return 5, "write_protected"
         return None

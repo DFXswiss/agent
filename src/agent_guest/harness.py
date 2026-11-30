@@ -85,7 +85,7 @@ ANALYSIS_BRIEF = (
 ORCHESTRATOR_PROFILE = "orchestrator"
 """The built-in rights profile of the user's hosted orchestrator (ADR-111 section 3)."""
 ORCHESTRATOR_BRIEF = (
-    "This session is the user's hosted orchestrator. Follow the section \"Hosted orchestrator\" of the rules: create"
+    'This session is the user\'s hosted orchestrator. Follow the section "Hosted orchestrator" of the rules: create'
     " and follow tasks, instruct them, have them reviewed, merged and released through the platform operations, report"
     " to the user, and develop nothing yourself."
 )

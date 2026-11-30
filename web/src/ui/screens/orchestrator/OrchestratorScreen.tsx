@@ -25,7 +25,6 @@ export function OrchestratorScreen() {
 
   useEffect(() => {
     live.current = true;
-    setFailed(null);
     const env = {
       tasks: app.tasks,
       confirm: { ...app.tasks, prefs: app.prefs },
@@ -51,7 +50,10 @@ export function OrchestratorScreen() {
     };
   }, [app, attempt, navigate, t]);
 
-  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+  const retry = useCallback(() => {
+    setFailed(null);
+    setAttempt((count) => count + 1);
+  }, []);
   return (
     <main className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4" data-testid="hosted.screen">
       <h1 className="text-xl font-semibold" data-testid="hosted.title">

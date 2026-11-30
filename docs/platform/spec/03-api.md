@@ -663,6 +663,8 @@ JSON bodies except tar streams.
 | `POST /v1/sessions/{id}/orchestrator/keys` | `{hub_url,hub_key:{id,public_key},platform_root_key}` → `{pairing_id,pub:{kem,sig},pop,fp}`: the agent tool of the main orchestrator draws its keys under the guest account `agent-orch` (ADR-082 §6.2, §9.7; `05-runner.md` §17.3) |
 | `POST /v1/sessions/{id}/orchestrator/handover` | `{pairing_id,ct,user_id,user_pub:{kem,sig}}` → `{}`: the handover the runner checked under the task owner's key, unopened; the tool claims in the background (`05-runner.md` §17.1 step 5) |
 | `POST /v1/sessions/{id}/orchestrator/end` | `{pairing_id}` → `{}`: the hub revoked this pairing while the session goes on, or the session ended; the guest stops the tool and deletes its keys (`05-runner.md` §17.3) |
+| `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}`: the claimed orchestrator's state directory, for its move to another VM (ADR-111 §4, `05-runner.md` §17.7) |
+| `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`: the exported state into this VM for the running main session (ADR-111 §4) |
 | `POST /v1/relay/{id}/answer` | `{status,headers,body}` or `{error:"refused"|"hub_unreachable"|"too_large"}` → `{}` (answers a `hub.relay` record, `05-runner.md` §17.2) |
 | `GET /v1/metrics` | → `{vm:{cpu_usage_usec,mem_used_bytes,mem_total_bytes,disk_used_bytes,disk_total_bytes,net_rx_bytes,net_tx_bytes,uptime_seconds,load1},sessions:[{session_id,cpu_usage_usec,mem_current_bytes,mem_max_bytes,tasks_current,io_read_bytes,io_write_bytes,workspace_bytes,state}]}` |
 

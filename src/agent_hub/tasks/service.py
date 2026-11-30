@@ -204,14 +204,31 @@ def _replayed_create(
     }
 
 
-def _profile_snapshot(checked: analysis_request.Analysis | None, *, orchestrator: bool) -> Jsonb | None:
-    """The task's profile snapshot at its creation: an analysis's (ADR-097), the hosted orchestrator's built-in
-    `orchestrator` (ADR-111), else none."""
-    if checked is not None:
-        return Jsonb(checked.profile().as_json())
+@dataclass(frozen=True)
+class NewTask:
+    """What decides the profile snapshot of a new task (`_profile_snapshot`)."""
+
+    user: UUID
+    task_id: UUID
+    wg_id: UUID
+    now: datetime
+    captured: bool
+
+
+def _profile_snapshot(
+    connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
+) -> Jsonb | None:
+    """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
+    (ADR-111) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
+    in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
+    against the task at the commit); else none."""
     if orchestrator:
+        if new.captured or checked is not None:
+            raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
+        hosted.check_new(connection, new.user, new.wg_id)
+        hosted.mark(connection, new.user, new.task_id, new.now)
         return Jsonb(BUILTIN[ORCHESTRATOR].as_json())
-    return None
+    return None if checked is None else Jsonb(checked.profile().as_json())
 
 
 def create_task(
@@ -247,8 +264,6 @@ def create_task(
     captured = len(events) == 1
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
-    if orchestrator and (captured or analysis is not None):
-        raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -267,8 +282,6 @@ def create_task(
             analysis_request.require_features(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
-        if orchestrator:
-            hosted.check_new(connection, user, wg_id)
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
@@ -302,7 +315,9 @@ def create_task(
                 now,
                 github_identity,
                 None if checked is None else Jsonb(checked.stored()),
-                _profile_snapshot(checked, orchestrator=orchestrator),
+                _profile_snapshot(
+                    connection, NewTask(user, task_id, wg_id, now, captured), checked, orchestrator=orchestrator
+                ),
                 fields.TODO if captured else fields.IN_PROGRESS,
                 *fields_given.stored(),
             ),
@@ -315,12 +330,9 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail: dict[str, Any] = {"origin": "browser"}
+        detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
         if checked is not None:
             detail["analysis"] = checked.scope
-        if orchestrator:
-            hosted.mark(connection, user, task_id, now)
-            detail["orchestrator"] = True
         if captured:
             detail["captured"] = True
         audit(connection, actor, "task.create", task, now, detail=detail)

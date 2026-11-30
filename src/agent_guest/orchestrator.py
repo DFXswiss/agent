@@ -221,7 +221,7 @@ class LinuxTool:
     state_dir: str = STATE_DIR
     account: str = ACCOUNT
     run_command: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
-    owner: Callable[[str], tuple[int, int]] = field(default=lambda name: account_ids(name))
+    owner: Callable[[str], tuple[int, int]] = account_ids
     chown: Callable[[Path, tuple[int, int]], None] = field(default=lambda path, ids: os.chown(path, *ids))
 
     def _env(self) -> dict[str, str]:
