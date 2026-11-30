@@ -755,6 +755,20 @@ describe('providers', () => {
     expect(providerGroups([])).toEqual([]);
   });
 
+  it('takes the fullest of several total windows as the headline when no account measured the week', () => {
+    const [group] = providerGroups([
+      rowOf('a', 'claude', [w('five_hour', 30), w('weekly:opus', 60)], ms(EARLIER)),
+      rowOf('b', 'claude', [w('five_hour', 50), w(FULLEST, 20)], ms(AT)),
+    ]);
+    expect(group!.windows.map((total) => [total.window, total.usedPercent])).toEqual([
+      ['five_hour', 40],
+      [FULLEST, 20],
+      ['weekly:opus', 60],
+    ]);
+    expect(group!.headline).toMatchObject({ window: 'weekly:opus', usedPercent: 60, accounts: 1 });
+    expect(group!.headlineAt).toBe(ms(EARLIER));
+  });
+
   it('colours by what is left', () => {
     expect([0, 69.9, 70, 89.9, 90, 140].map(usedLevel)).toEqual(['ok', 'ok', 'warn', 'warn', 'low', 'low']);
   });
