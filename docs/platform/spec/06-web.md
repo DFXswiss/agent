@@ -450,6 +450,14 @@ with `task.set_title` (shown as "renamed by session").
 2. Encrypt `task.meta` and `prompt` (scope wg, `lh` = verified head), `POST /v1/tasks`.
 3. Navigate to `/o/:org/t/:task` immediately; the chat shows the prompt and the countdown panel.
 
+Files and images (ATT-01, ADR-109): the composer of the home screen, of the task list and of the chat takes files
+by the button "Attach file" (several at once), by dropping them onto the composer and by pasting an image into the
+prompt field. They are listed with name and size, can be removed and are checked at once (at most 10 per prompt,
+1 byte to 32 MB each; a file that cannot be read says so). Sending first seals and uploads each file
+(`04-crypto.md` §4.14: `PUT …/attachments/{object}/chunks/{index}`, then `POST …/commit`) and then seals the
+prompt with their references in `attachments`; a failed send keeps the uploaded references, so a retry to the same
+workgroup uploads nothing again and re-sends the identical prompt.
+
 ### 4.4 Countdown panel
 
 - Starts at `min(estimate_ms, 10000)` from the `POST /v1/tasks` response, counting down in whole seconds (tenths
@@ -523,6 +531,30 @@ list says "Searched the N most recent tasks." ("Searched X of N tasks." once the
 further" button that starts the next request of at most 10 pages. While a search is active, "Search further" replaces
 "Load more".
 
+**Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), E-41).** Beside the composer of §5.1 and in §5.1a,
+"Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
+included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
+input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
+starts. Rows show status, urgency, person and topic. Both lists filter by person, topic, urgency and status at the hub
+(`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
+search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
+organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
+task without a main session "Start agent" (its first prompt: title, blank line, description; editable).
+
+**Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
+user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
+and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
+offer the organization and the workgroups of all of them. On top the counters of the start page's three groups of
+the open tasks ("In progress", "Waiting for a question", "No agent"; the hub's `overview`, a captured task that was
+never started has no agent), then per status and per urgency
+(`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
+counter sets that filter, a second click clears it (the three groups are also a filter of both task lists). They load
+again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
+after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
+the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
+dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
+route's organization.
+
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
 Below the task header, `ContextNotice` reads `context_restore`/`context_reason` of the task's current main session
@@ -593,7 +625,10 @@ The page is indistinguishable from Claude Code started locally (acceptance of E-
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
   - `prompt` – right-aligned bubble with author name; plain text (not Markdown) whose bare `http(s):`/`mailto:` URLs
-    are links (§2.1 rules).
+    are links (§2.1 rules); below it the prompt's attachments (ATT-01, ADR-109): an image
+    (PNG, JPEG, GIF, WebP) fetched, checked against the reference and opened at once and shown as a picture
+    (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
+    with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.
   - `session.output` – Markdown (§2.1 rules), per session; subagent outputs are indented with the subagent label.
   - `session.tool` – collapsed row "Read src/app.py", "Edit …" (expand: input/result summaries, error flag).
   - `operation.params` / `operation.result` + `operation` rows – inline card with type, state badge (live), and

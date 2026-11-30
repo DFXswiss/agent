@@ -61,6 +61,8 @@ CATEGORIES: dict[str, str] = {
     "contexts": "Context checkpoints (ADR-072): IDs, epoch, chunk counts, sizes, digest and chunk hashes, the signed "
     "manifest, times; pull-request links: opaque tag, epoch, task and session or the user who linked it, the sealed "
     "body of fixed length (ADR-084); restore outcomes",
+    "attachments": "Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk "
+    "count, sizes, chunk hashes and the digest, upload and commit times",
     "profiles": "Rights profiles (ADR-094): names of own profiles, the operation types they allow, their read reach, "
     "who changed them and when; the profile snapshot of a task or a child session",
 }
@@ -106,6 +108,9 @@ community_reject: community | wrapper_id:uuid user_id:uuid rejected_at:time
 community_request: community | user_id:uuid id:uuid kem_pub:bytes sig:bytes created_at:time offered_at:time
   epoch:number wrap:bytes@ciphertext wrapped_by:uuid wrap_sig:bytes wrapped_at:time
 community_wrap: community | epoch:number user_id:uuid wrap:bytes@ciphertext sig:bytes created_at:time
+attachment_chunk: attachments | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes
+attachment_object: attachments | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids author_id:uuid@ids state:code
+  chunks:number size:number digest:code created_at:time updated_at:time completed_at:time
 context_chunk: contexts | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes
 context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uuid@ids session_id:uuid@ids
   author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code manifest_text:json sig:bytes
@@ -206,7 +211,7 @@ session_transition: tasks | session_id:uuid seq:number state:code reason:code at
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
-  number:number@mainagents
+  number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time
