@@ -5,7 +5,8 @@
 //   group (`GroupFilter`) asks for the user's own tasks (`mine=1`, its owner is the signed-in user) and for the records
 //   since its bound (`since`). The task rows of a page enter the `tasks` slice like the rows of a task list, their
 //   owners the group's slice. Failures are recorded in the group, never thrown. `refresh` (after a reconnect, KOR-11)
-//   loads the first page again and keeps the further pages.
+//   loads the first page again and keeps the further pages. The list `no_agent` of the start page's overview asks with
+//   `overview=no_agent` instead of a category.
 // - `refreshSummary`: the counters (`…/attention/summary?since=<local midnight>`), at most once per `SUMMARY_MS` per
 //   org: a call inside that time is answered by one load at its end (a burst of frames costs one request a second).
 // - `ensureTask`: the row of a task a live frame named before its row was known (`GET /v1/tasks/{task}`), once per
@@ -20,13 +21,13 @@ import { isRecord } from '../registry';
 import {
   attentionGroup,
   type AttentionRow,
-  type Category,
   groupFailed,
   type GroupFilter,
   groupLoading,
   groupPage,
   isAttentionRow,
   isSummary,
+  type ListKind,
   NO_FILTER,
   putSummary,
 } from '../store/slices/attention';
@@ -53,12 +54,12 @@ export function localMidnight(now: number): number {
 /** The request target of a page. */
 export function groupTarget(
   org: string,
-  category: Category,
+  category: ListKind,
   before: string | null,
   now: number,
   filter: GroupFilter = NO_FILTER,
 ): string {
-  const params = new URLSearchParams({ category });
+  const params = new URLSearchParams(category === 'no_agent' ? { overview: category } : { category });
   if (filter.owner !== null) params.set('mine', '1');
   const since = filter.after ?? (category === 'done' ? formatTime(now - DONE_DAYS * DAY_MS) : null);
   if (since !== null) params.set('since', since);
@@ -85,7 +86,7 @@ const isItem = (value: unknown): value is Item =>
 export async function loadGroup(
   context: TasksContext,
   org: string,
-  category: Category,
+  category: ListKind,
   more = false,
   refresh = false,
   filter: GroupFilter = NO_FILTER,
@@ -126,7 +127,7 @@ export async function loadGroup(
 export const loadGroupMore = (
   context: TasksContext,
   org: string,
-  category: Category,
+  category: ListKind,
   filter: GroupFilter = NO_FILTER,
 ): Promise<number> => loadGroup(context, org, category, true, false, filter);
 
