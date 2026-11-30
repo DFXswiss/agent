@@ -1774,5 +1774,53 @@
       "body": "Das GitHub-Konto darf dieses Repository lesen, aber nicht schreiben, und ein Fork davon ist nicht möglich: Die Organisation erlaubt keine Forks, oder GitHub hat einen abgelehnt.",
       "action": "Bitte die Verantwortlichen des Repositorys, dem Konto Schreibrecht zu geben oder Forks zu erlauben, und lass den Agenten es dann noch einmal versuchen."
     }
+  },
+  "input_forbidden": {
+    "en": {
+      "title": "Only the starter types here",
+      "body": "Only the person who started this local session can type into its terminal.",
+      "action": "Watch the session, or start your own local agent on your Mac."
+    },
+    "de": {
+      "title": "Nur wer sie gestartet hat, tippt hier",
+      "body": "In das Terminal dieser lokalen Session kann nur die Person tippen, die sie gestartet hat.",
+      "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
+    }
+  },
+  "local_device_forbidden": {
+    "en": {
+      "title": "Not your device",
+      "body": "A local session runs only on a Mac you added yourself as a device of this workgroup.",
+      "action": "Run “agent-platform local install” on your own Mac."
+    },
+    "de": {
+      "title": "Nicht dein Gerät",
+      "body": "Eine lokale Session läuft nur auf einem Mac, den du selbst als Gerät dieser Workgroup hinzugefügt hast.",
+      "action": "Führe auf deinem eigenen Mac „agent-platform local install“ aus."
+    }
+  },
+  "session_ended": {
+    "en": {
+      "title": "Session ended",
+      "body": "This session has ended and takes no more input.",
+      "action": "Start a new local session with the desktop icon."
+    },
+    "de": {
+      "title": "Session beendet",
+      "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
+      "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
+    }
+  },
+  "session_local": {
+    "en": {
+      "title": "Local session",
+      "body": "This task runs as a local session that takes keys, not prompts.",
+      "action": "Type in the tab Claude Code."
+    },
+    "de": {
+      "title": "Lokale Session",
+      "body": "Dieser Task läuft als lokale Session, die Tasten statt Prompts annimmt.",
+      "action": "Tippe im Tab Claude Code."
+    }
   }
 }

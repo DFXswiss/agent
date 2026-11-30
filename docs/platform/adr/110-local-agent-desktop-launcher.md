@@ -69,13 +69,17 @@ and §10 unchanged.
    - Local sessions are not part of the device state's `sessions` (a runner without this package never starts a VM for
      one); the new section `local_sessions` lists the device's live local sessions
      `{session_id, task_id, org_id, wg_id, state, owner_id}`. Session and task JSON carry `local`.
-   - Event kind **`session.input`** (scope wg, author user, `ref` = the session, `task` = its task; body
-     `{data}` with 1–4096 characters, the text a terminal emulator produces for typed keys). `POST
+   - Event kind **`session.input`** (scope wg, author user, header `task` and `session` set like the device's
+     `session.*` kinds, `ref` empty; body `{data}` with 1–4096 characters, the text a terminal emulator produces for
+     typed keys). `POST
      /v1/sessions/{session}/input {event}` (`task:write`) stores it when the session is local, not ended, on a device,
      and the author is the session's `triggered_by` (`403 input_forbidden`; ended `409 session_ended`); every other
      reader of the workgroup keeps the read-only view. The device learns of it with the usual `events` hint and pulls
      it like every event; the hub never sees the keys in plaintext ([ADR-003](003-zero-knowledge-hub.md)).
    - `POST /v1/sessions/{session}/control`: `interrupt` presses Escape in the pane, `stop` ends the tmux session.
+   - A prompt (`POST /v1/tasks/{task}/prompts`) to a task whose local main session has not ended is refused
+     (`409 session_local`): a local session takes keys, not prompts. After it ended, a prompt starts a platform session
+     as for every task.
 7. **Runner** (area `agent_runner/localsessions/`, nothing in the VM session service changes):
    - Reconcile step: a desired local session is **adopted** once its tmux session exists on the private socket with
      `@dfx_task` = its task and `@dfx_user` = its owner – then it is recorded, its recording starts and it reports
