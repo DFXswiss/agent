@@ -2,12 +2,11 @@
 // items (`shell/header/<area>.tsx`, e.g. org switcher, notification bell) and the settings link while unlocked, else
 // the sign-in link. Mobile first: one row that wraps.
 import { Link } from 'react-router-dom';
-import { APP_START } from '../screens/login/StartRedirect';
+import logo from '../../assets/dfx-logo.svg';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
-import { DfxLogo } from './DfxLogo';
 
 export function Header({ items = headerItems() }: { readonly items?: readonly HeaderItem[] }) {
   const { app } = useAppEnv();
@@ -19,12 +18,8 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
       className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-white px-4 py-2"
       data-testid="shell.header"
     >
-      <Link
-        className="mr-auto flex min-h-11 items-center gap-3"
-        to={unlocked ? APP_START : '/'}
-        data-testid="shell.brand"
-      >
-        <DfxLogo label={t('shell.logo.alt')} />
+      <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
+        <img src={logo} alt={t('shell.logo.alt')} className="h-[22px] w-auto" />
         <span className="font-bold tracking-tight">{t('shell.brand')}</span>
       </Link>
       {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
