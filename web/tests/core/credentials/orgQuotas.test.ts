@@ -73,7 +73,19 @@ describe('operator subscriptions', () => {
     expect(
       operatorSubscription(subscription({ fable: { used_percent: 100, resets_at: LATER, release: LATER } }))!.fable,
     ).toEqual({ usedPercent: 100, resetsAt: ms(LATER), release: ms(LATER) });
-    for (const fable of [{ used_percent: -1 }, { used_percent: 5, release: 'soon' }, 'x'])
+    expect(operatorSubscription(subscription({ fable: {} }))!.fable).toEqual({
+      usedPercent: null,
+      resetsAt: null,
+      release: null,
+    });
+    for (const fable of [
+      { used_percent: -1 },
+      { used_percent: 'full' },
+      { used_percent: Infinity },
+      { used_percent: 5, resets_at: 'soon' },
+      { used_percent: 5, release: 'soon' },
+      'x',
+    ])
       expect(operatorSubscription(subscription({ fable }))!.fable).toBeNull();
     // not readable: no share, no times (also when the fields are absent)
     const unreadable = operatorSubscription({ label: 'b', state: 'usable', readable: false });

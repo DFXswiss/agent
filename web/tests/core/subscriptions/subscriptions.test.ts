@@ -913,6 +913,7 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
     expect(usage({ usable: false, binding: FABLE, release: LATER }, true)).toEqual(state('exhausted', FABLE, LATER));
     expect(usage({ usable: true, binding: 'weekly:opus', release: null }, true)?.binding).toBeNull();
     expect(usage({ usable: true, binding: FABLE, release: null })?.binding).toBeNull();
+    expect(usage({ usable: true, binding: null, release: null }, true)?.binding).toBeNull();
     const found = listedItems({
       subscriptions: [
         item(1, {
@@ -961,6 +962,23 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
     expect(bindingFree(shown[1]!, NOW)).toEqual({ freePercent: 50, resetsAt: ms(LATER) });
     // without the hub's fable_state (an older hub) a subscription counts nowhere
     expect(providerGroups(forFable([{ ...rows[1]!, fableUsage: null }], true), NOW)[0]!.headline).toBeNull();
+    // a binding window the rule never names does not count
+    expect(bindingFree({ ...rows[0]!, usage: state('usable', 'weekly:opus') }, NOW)).toBeNull();
+  });
+
+  it('keeps a row without a reading and takes the windows of a token file for Fable', () => {
+    const unread = rowOf('n', 'claude', null);
+    expect(forFable([unread], false)).toEqual([unread]);
+    expect(forFable([unread], true)).toEqual([unread]);
+    const file: SubscriptionRow = {
+      ...rowOf('operator:max-01', 'claude', [w(FULLEST, 40)], NOW, state('usable', FULLEST)),
+      fableUsage: state('exhausted', FULLEST, LATER),
+      fableWindows: [w(FULLEST, 100)],
+    };
+    const [onFile] = forFable([file], true);
+    expect(onFile!.reading!.windows).toEqual([w(FULLEST, 100)]);
+    expect(bindingFree(onFile!, NOW)).toEqual({ freePercent: 0, resetsAt: null });
+    expect(forFable([file], false)[0]!.reading!.windows).toEqual([w(FULLEST, 40)]);
   });
 
   it('counts a window used up as 0 % free in both modes, also above 100 %', () => {
@@ -1008,6 +1026,12 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
       state: 'exhausted',
       binding: FULLEST,
       release: ms(LATER),
+    });
+    // exhausted without a known release
+    expect(sub('exhausted', { usedPercent: 30, resetsAt: null, release: null }).fableUsage).toEqual({
+      state: 'exhausted',
+      binding: FULLEST,
+      release: null,
     });
     expect(sub('blocked', { usedPercent: null, resetsAt: null, release: null })).toEqual({
       fableUsage: { state: 'other', binding: null, release: null },
