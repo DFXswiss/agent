@@ -286,8 +286,8 @@ ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh check
 `golden_switch_request` – the switch requests it took over, both kept across restarts, and the columns
 `context_session.impossible_reason`/`impossible_turns` – a session that can never be checkpointed on its VM, ADR-093
 addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of a test workgroup was made for
-(migration 0043, ADR-111, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
-`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0044, §3.5)) and added
+(migration 0044, ADR-111, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
+`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5)) and added
 columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
