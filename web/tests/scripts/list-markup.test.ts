@@ -44,6 +44,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
+  'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
+  'src/ui/attachments/PromptAttachments.tsx': {
+    count: 1,
+    reason: 'attachments of one prompt (at most 10, ADR-109)',
+  },
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
@@ -104,6 +109,23 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the company GitHub accounts of the org (each connected by an admin)',
   },
+  // captured tasks (E-41, ADR-107)
+  'src/ui/screens/tasks/TicketForm.tsx': {
+    count: 5,
+    reason:
+      "native <option>s of a task's fields: the members of the org (its membership, complete by design like GET " +
+      '/v1/orgs/{org}), its topics (the newest TOPIC_PAGES pages of topic.profile), the GitHub suggestions (the ' +
+      "user's GitHub accounts and the workgroup's repository list, at most 500 by its schema) and the four urgencies",
+  },
+  'src/ui/screens/tasks/TicketFilters.tsx': {
+    count: 1,
+    reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
+  },
+  'src/ui/screens/tasks/CaptureForm.tsx': {
+    count: 1,
+    reason: 'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog)',
+  },
+  'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   'src/ui/composer/DeviceChoice.tsx': {
     count: 2,
     reason:
@@ -239,8 +261,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 2,
-    reason: 'native <option>s of the four situations (closed list) and of the readable workgroups',
+    count: 4,
+    reason:
+      'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
+      'the readable workgroups and the three orders',
+  },
+  'src/ui/screens/tasks/TaskCounters.tsx': {
+    count: 1,
+    reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
   'src/ui/screens/audit/AuditView.tsx': {

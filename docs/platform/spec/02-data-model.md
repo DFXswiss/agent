@@ -100,6 +100,17 @@ Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `
 indexes `session (wg_id, created_at DESC, id DESC)`, `operation (wg_id, created_at DESC, id DESC)` and `audit (wg_id,
 seq DESC) WHERE wg_id IS NOT NULL` for the session reads of one workgroup's usage, operations and audit.
 
+Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), migration `0044_captured_tasks`): `task.status` text
+NOT NULL (`todo`, `inProgress`, `completed`; default `inProgress`), `task.urgency` text NOT NULL (`low`, `normal`,
+`high`, `urgent`; default `normal`), `task.assignee_id` uuid NULL (a user of the organization) and `task.topic_id` uuid
+NULL (the `ref` of a sealed `topic.profile` event of the organization) - IDs and codes only. Existing tasks are
+`completed` when closed and `inProgress` otherwise. The BEFORE INSERT OR UPDATE trigger `task_status` keeps closed ⇔
+completed (a row written `closed` gets `completed`, a row leaving `closed` with `completed` gets `inProgress`) and the
+check `task_status_closed` states it. A captured task is a row without any session: state `idle`, status `todo`, one
+transition `idle`. Indexes `task (wg_id, status, last_activity_at DESC, id DESC)` and the partial `(wg_id,
+assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE topic_id IS NOT NULL` bound the filtered
+lists.
+
 Device failure (KOR-58, ADR-087, migration `0031_device_failure`): `device.offline_since` (hub time the device went
 offline; cleared by a connect or heartbeat); `session.interrupted_at` (an active session of a failed device; it
 stays) and `interruption_ended_at` (its device was back before a move; interrupted while the first is newer),
@@ -144,6 +155,13 @@ the parent's path, a dot and the next ordinal among the parent's children; UNIQU
 children numbered by `created_at`, `id`); the partial index `task_open_owner` (`org_id`,`owner_id`,
 `last_activity_at` DESC,`id` DESC) WHERE `state` <> `closed`; `audit.on_behalf_of` uuid NULL and the actor kinds
 `main_agent`, `subagent`.
+
+#### 2.4.5 Attachments of prompts (ATT-01, ADR-109)
+
+| Table | Columns | Notes |
+|---|---|---|
+| `attachment_object` | `id` uuid PK (UUIDv7 chosen by the uploading browser), `org_id`, `wg_id` (no foreign key: `wg` is a projection of the log), `author_id` (the uploading user), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `digest` NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL; indexes on `org_id` and on `updated_at` of uploads | `complete` ⇔ `completed_at` and `digest` set. Only complete objects are read. Migration `0045_attachments`; uploads without a chunk for 6 h are deleted by the job `attachments.expire`; the quota `AGENT_HUB_ATTACHMENT_ORG_BYTES` sums every object of the org. File name, media type and the prompt that names the object are never stored here (they are inside the prompt's ciphertext) |
+| `attachment_chunk` | (`object_id` → `attachment_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.14), `sha256` bytea | ciphertext only; inside the transactional backup |
 
 ### 2.5 Operations
 
