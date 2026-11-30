@@ -2,8 +2,10 @@
 
 | Task | Loop |
 |---|---|
-| `vm-pool` | startup reconciliation (once), then refill and golden switch (ADR-093) after every assignment and 60 s |
+| `vm-pool` | reconciliation (once), then refill, golden switch (ADR-093), clean-up of unused goldens (HOT-38) |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
+
+`vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
 
 Both tasks share one `VmManager` per daemon context: `manager_for(context)` builds it on first use from the
 configuration (`limactl` from `PATH`, the daemon's store pool, `$AGENT_RUNNER_HOME/vm/` for the tokens) and keeps it
@@ -92,6 +94,7 @@ def build_manager(context: Any) -> VmManager:
         other_usage=usage_of(context, registry.capacity_usages()),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
+        golden_records=config.home / "golden",
     )
     return VmManager(env, retire=Retire(context, retire_hooks(), log))
 
@@ -115,6 +118,7 @@ async def run_pool(context: Any) -> None:
     while not context.stopping.is_set():
         await manager.refill()
         await manager.golden_switch.run_pass()
+        await manager.golden_cleanup.run_pass()
         await manager.wait_refill(POOL_INTERVAL_S)
 
 

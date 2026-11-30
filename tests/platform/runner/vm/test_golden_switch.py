@@ -36,6 +36,16 @@ class Checkpoints:
         self.flushed: list[tuple[str, str]] = []
         self.asked: list[list[str]] = []
         self.times: dict[str, datetime | None] = {}
+        self.pausable: set[str] = set()
+        self.paused: list[list[str]] = []
+
+    async def pause(self, _context: Any, _row: VmRow, session_ids: list[str]) -> Mapping[str, bool]:
+        """The idle sessions of `pausable` become suspended (the guest's suspend of the prompts area)."""
+        self.paused.append(list(session_ids))
+        for sid in session_ids:
+            if sid in self.pausable:
+                self.harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (sid,))
+        return {sid: sid in self.pausable for sid in session_ids}
 
     async def flush(self, _context: Any, row: VmRow) -> None:
         state = self.harness.sql("SELECT state FROM runner.vm WHERE id = %s", (row.id,))[0]["state"]
@@ -53,7 +63,7 @@ class Checkpoints:
         return {sid: self.times[sid] for sid in session_ids if sid in self.times}
 
     def retire(self) -> Retire:
-        hook = RetireHook("test.ckpt", self.flush, self.pending, self.checkpoints, self.fallbacks)
+        hook = RetireHook("test.ckpt", self.flush, self.pending, self.checkpoints, self.fallbacks, self.pause)
         return Retire("ctx", [hook])
 
 
@@ -961,3 +971,183 @@ def test_holds_never_reported_are_not_covered_by_a_request(harness: Harness) -> 
 
     assert harness.run(body) == []
     assert harness.sql("SELECT reported_at FROM runner.golden_switch_hold") == [{"reported_at": None}]
+
+
+# -- HOT-38: idle sessions do not hold, outgrown guests move without a request -----------------------------------------
+
+
+def outdated_running(harness: Harness) -> VmRow:
+    """A running VM of WG_A on golden `g1` while `g2` is the newest ready golden."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    harness.add_golden("g2", minute=5)
+    return row
+
+
+def test_idle_sessions_are_paused_checkpointed_and_continue_on_the_new_vm(harness: Harness) -> None:
+    row = outdated_running(harness)
+    idle = harness.session(row.id, WG_A, "idle")
+    paused = harness.session(row.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    hook.pausable.add(idle)
+    hook.reasons[idle] = "checkpoint_due"  # paused just now: the stop takes its checkpoint
+    hook.after_flush[idle] = None
+
+    assert run_pass(harness, hook) == [row.id]
+    assert hook.paused == [[idle]]
+    assert hook.flushed == [(row.id, "running")]  # the final checkpoints, after the pause
+    assert ("vm.golden_paused", {"vm_id": row.id, "sessions": 1, "idle": 1}) in harness.logs
+    assert [item["golden_version"] for item in harness.live()] == ["g2"]
+    assert upgrades(harness, row.id)[-1]["sessions"] == sorted([idle, paused])
+    states = harness.sql("SELECT state FROM runner.session ORDER BY id")
+    assert {item["state"] for item in states} == {"suspended"}  # never ended: their next prompt resumes them
+
+
+def test_an_idle_session_that_cannot_be_paused_holds_the_vm_running(harness: Harness) -> None:
+    row = outdated_running(harness)
+    idle = harness.session(row.id, WG_A, "idle")  # e.g. a prompt arrived meanwhile
+    hook = Checkpoints(harness)
+
+    assert run_pass(harness, hook) == []
+    assert hook.paused == [[idle]]
+    assert hook.flushed == []  # never stopped
+    assert [item["state"] for item in harness.live()] == ["running"]
+    assert upgrades(harness, row.id)[-1]["holds"] == [
+        {"reason": "session_active", "session_id": idle, "since": "2026-11-21T12:00:00.000Z"}
+    ]
+    assert ("vm.golden_paused", {"vm_id": row.id, "sessions": 0, "idle": 1}) in harness.logs
+
+
+def test_nothing_is_paused_while_another_session_works_or_a_child_lives(harness: Harness) -> None:
+    row = outdated_running(harness)
+    idle = harness.session(row.id, WG_A, "idle")
+    working = harness.session(row.id, WG_A, "working")
+    hook = Checkpoints(harness)
+    hook.pausable.add(idle)
+
+    assert run_pass(harness, hook) == []
+    assert hook.paused == []
+    harness.sql("UPDATE runner.session SET state = 'suspended', depth = 1 WHERE id = %s", (working,))
+    assert run_pass(harness, hook) == []
+    assert hook.paused == []  # a paused child holds its VM (it never moves)
+    assert (harness.sql("SELECT state FROM runner.session WHERE id = %s", (idle,))[0]["state"]) == "idle"
+
+
+def outdated_old_guest(harness: Harness, guest: str = "0.2.0") -> VmRow:
+    """A stopped VM of WG_A on golden `g1` with guest `guest`; `g2` (guest 0.12.0) is the newest ready golden."""
+    harness.add_golden(guest=guest)
+    harness.settings = settings(pool_size=0)
+    stopped: VmRow = stop_vm_of(harness, WG_A)
+    harness.add_golden("g2", minute=5, guest="0.12.0")
+    return stopped
+
+
+def test_a_vm_below_the_minimum_moves_when_its_sessions_rest_and_their_context_is_there(harness: Harness) -> None:
+    old = outdated_old_guest(harness)
+    impossible = harness.session(old.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    hook.reasons[impossible] = "checkpoint_impossible"  # its guest has no export route
+    hook.times[impossible] = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+
+    assert hot24_pass(harness, hook) == [old.id]  # no request by hand
+    assert hook.flushed == []  # never started: nothing to export there
+    assert [item["golden_version"] for item in harness.live()] == ["g2"]
+    assert ("vm.guest_outgrown", {"vm_id": old.id, "golden_version": "g1", "sessions": 1}) in harness.logs
+
+
+def test_a_vm_below_the_minimum_pauses_its_idle_sessions_first(harness: Harness) -> None:
+    harness.add_golden(guest="0.2.0")
+    harness.settings = settings(pool_size=0)
+    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    harness.add_golden("g2", minute=5, guest="0.12.0")
+    impossible = harness.session(row.id, WG_A, "suspended")
+    idle = harness.session(row.id, WG_A, "idle")
+    hook = Checkpoints(harness)
+    hook.reasons[impossible] = "checkpoint_impossible"
+    hook.times[impossible] = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+    hook.pausable.add(idle)
+    hook.reasons[idle] = "checkpoint_impossible"  # its export is refused at the stop as well
+    hook.times[idle] = datetime(2026, 11, 21, 11, 0, tzinfo=UTC)
+
+    assert hot24_pass(harness, hook) == [row.id]
+    assert hook.paused == [[idle]]
+    assert hook.flushed == [(row.id, "running")]
+    assert ("vm.guest_outgrown", {"vm_id": row.id, "golden_version": "g1", "sessions": 2}) in harness.logs
+
+
+@pytest.mark.parametrize("case", ["no_context", "working", "supported_guest"])
+def test_an_outgrown_vm_still_waits_without_context_with_work_or_on_a_supported_guest(
+    harness: Harness, case: str
+) -> None:
+    old = outdated_old_guest(harness, "0.7.0" if case == "supported_guest" else "0.2.0")
+    impossible = harness.session(old.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    hook.reasons[impossible] = "checkpoint_impossible"
+    hook.times[impossible] = None if case == "no_context" else datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+    if case == "working":
+        harness.session(old.id, WG_A, "working")
+
+    assert hot24_pass(harness, hook) == []
+    assert [item["id"] for item in harness.live()] == [old.id]
+    reasons = [hold["reason"] for hold in upgrades(harness, old.id)[-1]["holds"]]
+    assert "checkpoint_impossible" in reasons
+    assert not [line for line in harness.logs if line[0] == "vm.guest_outgrown"]
+
+
+def test_a_refresh_that_finds_the_export_refused_moves_an_outgrown_vm_in_the_same_pass(harness: Harness) -> None:
+    old = outdated_old_guest(harness)
+    paused = harness.session(old.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    hook.reasons[paused] = "checkpoint_missing"  # dropped before HOT-24: started once to try again
+    hook.after_flush[paused] = "checkpoint_impossible"  # the old guest refuses the export
+    hook.times[paused] = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+
+    assert hot24_pass(harness, hook) == [old.id]
+    assert hook.flushed == [(old.id, "running")]
+
+
+def test_retire_pause_asks_the_hooks_in_turn() -> None:
+    logs: list[tuple[str, dict[str, Any]]] = []
+    asked: list[list[str]] = []
+
+    async def flush(_context: Any, _row: Any) -> None:
+        return None
+
+    async def pending(_context: Any, _row: Any) -> bool:
+        return False
+
+    def hook(name: str, answer: Any) -> RetireHook:
+        async def pause(_context: Any, _row: Any, ids: list[str]) -> Mapping[str, bool]:
+            asked.append(list(ids))
+            if isinstance(answer, Exception):
+                raise answer
+            return dict(answer)
+
+        return RetireHook(name, flush, pending, pause=pause)
+
+    row = VmRow(**{**_row_fields(), "id": "vm-0000000a"})
+    hooks = [
+        RetireHook("a.none", flush, pending),
+        hook("b.boom", RuntimeError("boom")),
+        hook("c.first", {"s1": True, "s2": "yes"}),
+        hook("d.second", {"s2": True}),
+    ]
+    retire = Retire("ctx", hooks, lambda name, fields: logs.append((name, fields)))
+    assert asyncio.run(retire.pause(row, ["s1", "s2", "s3"])) == {"s1": True, "s2": True, "s3": False}
+    assert asked == [["s1", "s2", "s3"], ["s1", "s2", "s3"], ["s2", "s3"]]
+    assert logs == [("vm.retire_failed", {"vm_id": "vm-0000000a", "hook": "b.boom", "error": "RuntimeError"})]
+    assert asyncio.run(Retire().pause(row, ["s1"])) == {"s1": False}
+
+
+def test_a_non_callable_pause_hook_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def flush(_context: Any, _row: Any) -> None:
+        return None
+
+    async def pending(_context: Any, _row: Any) -> bool:
+        return False
+
+    bad = RetireHook("x.bad", flush, pending, pause="nope")  # type: ignore[arg-type]
+    monkeypatch.setattr("agent_runner.vm.extensions.registry.discover", lambda *_args: [("x", [bad])])
+    with pytest.raises(RunnerError, match="registry_invalid"):
+        retire_hooks()

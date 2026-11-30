@@ -198,6 +198,8 @@ class VmEnv:
     # Host facts of the capacity report (None: unknown, the counter is left out).
     cpus: Callable[[], int | None] = _unknown
     disk_free_mib: Callable[[], int | None] = _unknown
+    # The build records of the goldens (`$AGENT_RUNNER_HOME/golden`), removed with an unused golden (HOT-38).
+    golden_records: Path | None = None
 
     # -- helpers shared by pool and lifecycle ------------------------------------------------------------------
 

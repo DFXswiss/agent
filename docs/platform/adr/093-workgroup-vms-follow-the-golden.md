@@ -280,3 +280,47 @@ Checked in the code:
   (b) A guest fault that the guest reports as `state_conflict` (no Claude session ID recorded, unreadable transcript
   directory) for a session that never had a checkpoint counts as `nothing` - the package's rule; such a session then
   continues fresh after a switch, like one whose first turn never completed.
+
+## Addendum HOT-38 (2026-11-30): rolling guest update, minimum guest stand, clean-up
+
+### Finding
+After release 37 the device ran VMs on three guest stands (goldens 0.2.0 of 2026-11-24, 0.7.0, 0.12.0). The VM on 0.2.0
+could not serve the new runner (`speaker_unsupported`, `server/discover` refused `method_not_found`, context export
+`not_found` with outcome `impossible`); the release's operational test got no answer from it within 240 s. Section 1
+moved a VM only when every main session on it was `suspended`, so an `idle` session - one that had just answered -
+kept its VM; a guest without the export route kept it until a member switched by hand. Goldens were removed only by
+`image retire`: 22 instances of six older stands stayed on disk.
+
+### Decision
+1. **Idle sessions do not hold** (section 1). `idle` counts as not working, like `suspended`. Once nothing else keeps
+   an outdated VM, the switch pauses its idle main sessions (retire hook `pause`, `prompts/vm_retire.py`: the guest's
+   `suspend`, as after `SESSION_IDLE_SECONDS`; never a session with an open prompt or the main orchestrator's session),
+   judges again, stops the VM with the final checkpoints of its main sessions and replaces it; the sessions continue
+   on the new VM at their next prompt. A session that cannot be paused holds the VM as `session_active` (unchanged
+   report); a working session is never touched and no session is ended. Child sessions hold as before.
+2. **Minimum guest stand** (`vm.guest_stand`, `MIN_GUEST` 0.3.0 = `guest_features.CURRENT`, the oldest stand the
+   runner still adapts to; every guest from it has the export route). While the newest ready golden reaches it,
+   `ensure_vm` never starts or resumes a session on a VM below it (`vm.guest_unsupported`): the session gets a VM of a
+   supported guest (running, stopped or new), or `capacity_exhausted` when the hub allows no further VM - it waits
+   visibly instead of hanging. A device whose golden is still below the minimum is unchanged.
+3. **Guests without the export: replace when the context is there** (extends HOT-24 point 4). On a VM below the
+   minimum the switch covers `checkpoint_impossible` by itself when no session on the VM works (all paused, idle ones
+   paused first, no child) and each such session has a checkpoint of itself or its task to continue from
+   (`fallbacks`); `vm.guest_outgrown` is logged. No export through another path: the guest's export route is the
+   only source of an archive the restore accepts (`archive.inspect`), a copy out of the VM would bypass the guest's
+   export rules and could only be tested against old builds that cannot be rebuilt, and such a VM can no longer serve
+   any session. A session without any checkpoint still needs a request by hand.
+4. **Clean-up** (`vm.golden_cleanup`, task `vm-pool`, at most every 10 min): a `retired` golden that no VM names is
+   removed (instance, then row and build record), except the previous golden (the newest other one). Nothing is
+   removed while a release runs (build lock taken, or a `building` row); the lock is only probed. A shared cache is
+   never deleted.
+5. **Figures**: `status` (`runner.status.golden`, `runner.status.goldens`) and `doctor` (`guest_stand`,
+   `golden_disk`): VMs per golden and guest stand, supported or not, the role of each golden, disk space.
+
+### Consequences
+- After the next release every VM whose sessions rest moves within one pass; one on a guest below the minimum moves
+  when its sessions rest and have a checkpoint, and gets no new session meanwhile.
+- A device keeps at most the current and the previous golden plus the ones still in use.
+- Remaining risks: an idle session paused for a switch that then fails for lack of a slot stays suspended (its next
+  prompt resumes it, on the old VM or a new one); a resumed session that leaves a VM below the minimum loses what it
+  did there since its last checkpoint (its guest could not export it; the old VM stays until the switch).

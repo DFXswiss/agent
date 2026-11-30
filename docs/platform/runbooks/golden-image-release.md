@@ -31,16 +31,21 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 
 ## Rollout to running workgroups
 
-No action needed: a workgroup VM keeps its golden version for its lifetime. At the next start of a stopped VM on an
-older golden without a `suspended` session, the runner replaces it by a VM of the newest golden; stopped sessions
-restart fresh and read their history with `get_task_messages`. Pool VMs of the old golden are deleted and refilled.
-Watch the device dashboard (pool refilled, VM probe green) and the alert `agent-runner-vm-probe-failed`.
+No action needed. The runner moves every workgroup VM of an older golden to the newest one as soon as none of its
+sessions works (ADR-093 with addendum HOT-38): idle sessions are paused, the final checkpoints are taken, a VM of the
+newest golden takes over and the sessions continue there from their checkpoints at their next prompt. A VM whose guest
+is below the runner's minimum (0.3.0) gets no new session once the new golden is ready. Pool VMs of the old golden are
+deleted and refilled. Watch `agent-runner status` (`runner.status.golden`: VMs per golden; `runner.status.goldens
+vms_unsupported=0`), the device dashboard (pool refilled, VM probe green) and the alert `agent-runner-vm-probe-failed`.
+A VM that keeps its old golden says why on the workgroup screen (holds); `agent-platform wg vm-switch` moves one by
+hand.
 
 ## Retire
 
-Activating a new golden marks the previous one `retired` at once; it stays on disk while VMs still reference it.
-`agent-runner image retire <version>` deletes a retired golden that no VM references any more (refused while one does,
-and `golden_current` for the ready one).
+Activating a new golden marks the previous one `retired` at once. The daemon removes every retired golden that no VM
+references any more, except the previous one, at most every 10 minutes and never while an image build runs
+(`vm.golden_removed` in the log; `doctor` warns `golden_disk unused` while some wait). `agent-runner image retire
+<version>` deletes one at once (refused while a VM references it, and `golden_current` for the ready one).
 
 **Rollback:** there is no command to reactivate a retired golden. Roll back by checking out the previous release
 commit of the agent repository and running `agent-runner image build` again (a new golden of the old inputs becomes

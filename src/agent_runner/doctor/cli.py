@@ -11,8 +11,17 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.keys orgs=<verified org logs> scope_keys=<n>
     runner.status.vm vm_id=… lima_name=… state=… wg_id=<id|none> golden_version=…      (per VM, not deleted)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
+    runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
+        supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
+    runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
+
+The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
+golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
+(`current`, `previous`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
+its instance takes in the Lima home (allocated blocks; `unknown` for a shared cache or an unreadable directory).
+`vms_unsupported` counts the VMs on a guest below `min_guest`.
 
 `doctor` runs the checks of `doctor.checks` and prints `runner.doctor.check name=… result=ok|warn|fail detail=…
 [value=…]` per check and `runner.doctor result=ok|warn|fail` last; the exit code is 1 when a check failed. With
@@ -31,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -39,10 +49,11 @@ from agent_runner import service
 from agent_runner.config import Config
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
+from agent_runner.metrics.device import lima_home
 from agent_runner.sessions.records import FINAL
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
-from agent_runner.vm import lima
+from agent_runner.vm import guest_stand, lima
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -64,8 +75,17 @@ def default_options() -> checks.DoctorOptions:
     return checks.DoctorOptions()
 
 
-def _rows(dsn: str | None) -> dict[str, Any]:
-    empty: dict[str, Any] = {"state": {}, "last": 0, "backlog": 0, "orgs": 0, "keys": 0, "vms": [], "sessions": []}
+def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
+    empty: dict[str, Any] = {
+        "state": {},
+        "last": 0,
+        "backlog": 0,
+        "orgs": 0,
+        "keys": 0,
+        "vms": [],
+        "sessions": [],
+        "goldens": [],
+    }
     if dsn is None:
         return empty
     try:
@@ -89,6 +109,7 @@ def _rows(dsn: str | None) -> dict[str, Any]:
                 " ORDER BY created_at, id",
                 (sorted(FINAL),),
             ).fetchall()
+            goldens = guest_stand.golden_uses(conn, lima)
     except psycopg.Error:
         raise RunnerError("store_unavailable") from None
     assert row is not None
@@ -101,6 +122,7 @@ def _rows(dsn: str | None) -> dict[str, Any]:
         "keys": int(counts[1]),
         "vms": vms,
         "sessions": sessions,
+        "goldens": goldens,
     }
 
 
@@ -108,7 +130,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     identity = ctx.identity(config)
     with store_cli.existing_store(config, ctx) as dsn:
-        found = _rows(dsn)
+        found = _rows(dsn, Path(lima_home(ctx.host.env)))
     out = ctx.out
     if identity is None:
         out.fact("status.identity", {"enrolled": False})
@@ -157,6 +179,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             "status.session",
             {"session_id": sid, "state": session_state, "wg_id": wg, "vm_id": vm_id or "none", "depth": depth},
         )
+    _golden_facts(out, found["goldens"])
     slots = [(str(vm[2]), int(vm[5])) for vm in found["vms"]]
     capacity = capacity_module.compute(
         physical_mib=capacity_module.physical_memory_mib(),
@@ -177,6 +200,40 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         },
     )
     return EXIT_OK
+
+
+def _size(value: int | None) -> int | str:
+    return "unknown" if value is None else value
+
+
+def _golden_facts(out: Any, goldens: list[guest_stand.GoldenUse]) -> None:
+    """`status.golden` per golden version and the sum `status.goldens` (HOT-38, module docstring)."""
+    for use in goldens:
+        out.fact(
+            "status.golden",
+            {
+                "version": use.version,
+                "guest_version": use.guest_version or "unknown",
+                "state": use.state,
+                "vms": use.vms,
+                "supported": use.supported,
+                "role": use.role,
+                "bytes": _size(use.bytes),
+            },
+        )
+    known = [use.bytes for use in goldens if use.bytes is not None]
+    unused = [use for use in goldens if use.unused]
+    out.fact(
+        "status.goldens",
+        {
+            "count": len(goldens),
+            "bytes": sum(known),
+            "unused": len(unused),
+            "unused_bytes": sum(use.bytes or 0 for use in unused),
+            "min_guest": guest_stand.MIN_GUEST_TEXT,
+            "vms_unsupported": sum(use.vms for use in goldens if not use.supported),
+        },
+    )
 
 
 def _clear(config: Config, ctx: Any, name: str) -> int:
@@ -224,12 +281,14 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     found: list[checks.Check] = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
     try:
         with store_cli.existing_store(config, ctx) as dsn:
-            facts = checks.read_store(dsn)
+            facts = checks.read_store(dsn, Path(lima_home(ctx.host.env)))
     except RunnerError:
         facts = checks.StoreFacts()
     found += [
         checks.check_store(facts),
         checks.check_golden(facts),
+        checks.check_guest_stand(facts),
+        checks.check_golden_disk(facts),
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         *checks.check_hub(config, identity, options),

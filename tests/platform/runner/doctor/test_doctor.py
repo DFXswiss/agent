@@ -174,14 +174,16 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert (code, err) == (0, "")
     found = check_map(out)
     assert list(found) == [
-        "os", "lima", "vz", "postgresql", "golden", "landlock", "login_cli", "hub", "clock", "textfile",
-        "operator_subscriptions", "operator_github", "test_mode", "workvm_volume", "sync",
+        "os", "lima", "vz", "postgresql", "golden", "guest_stand", "golden_disk", "landlock", "login_cli", "hub",
+        "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode", "workvm_volume", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
     assert found["vz"] == [("ok", "available", None)]
     assert found["postgresql"] == [("ok", "reachable", "auth=trust_loopback")]
     assert found["golden"] == [("ok", "ready", "g1")]
+    assert found["guest_stand"] == [("ok", "supported", "0")]
+    assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
     assert found["hub"] == [("ok", "pinned_key", "active")]
@@ -711,9 +713,90 @@ def test_status_after_a_store_wipe_shows_the_adopted_hub_position(case: Case) ->
     assert _outbox(case.dsn, lambda conn, key: outbox.enqueue(conn, key, "metrics", metrics)) == 42
 
 
-def test_status_hides_store_errors() -> None:
+def test_status_hides_store_errors(tmp_path: Path) -> None:
     with pytest.raises(RunnerError, match="store_unavailable"):
-        doctor_cli._rows("host=127.0.0.1 port=1 dbname=none connect_timeout=1")
+        doctor_cli._rows("host=127.0.0.1 port=1 dbname=none connect_timeout=1", tmp_path)
+
+
+def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_goldens(
+    case: Case, tmp_path: Path
+) -> None:
+    """HOT-38: VMs per golden (and so per guest stand), whether that guest is supported, the role of each golden and
+    the space its instance takes; doctor warns about VMs below the minimum and goldens the clean-up would remove."""
+    lima = tmp_path / "lima"
+    case.env["LIMA_HOME"] = str(lima)
+    ensure_private_dir(case.home)
+    goldens = [  # version, guest, state, minute of built_at
+        ("2.1.330-0.12.0-20261130", "0.12.0", "ready", 50),
+        ("2.1.330-0.7.0-20261128", "0.7.0", "retired", 40),
+        ("2.1.330-0.5.0-20261126", "0.5.0", "retired", 30),
+        ("2.1.330-0.2.0-20261124-2", "0.2.0", "retired", 20),
+        ("cache-tag", "0.12.0", "building", 10),
+    ]
+    for version, guest, state, minute in goldens:
+        name = version if version == "cache-tag" else f"golden-{version}"
+        case.sql(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
+            " state) VALUES (%s, %s, '2.1.330', %s, 'sha256:x', %s, %s)",
+            version, name, guest, datetime(2026, 11, 30, 12, minute, tzinfo=UTC), state,
+        )  # fmt: skip
+    (lima / "golden-2.1.330-0.12.0-20261130").mkdir(parents=True)
+    (lima / "golden-2.1.330-0.12.0-20261130" / "diffdisk").write_bytes(b"x" * 8192)
+    (lima / "golden-2.1.330-0.5.0-20261126").mkdir()
+    (lima / "golden-2.1.330-0.5.0-20261126" / "basedisk").write_bytes(b"y" * 4096)
+    case.sql("UPDATE runner.golden SET lima_name = 'cache-golden-abc' WHERE version = '2.1.330-0.7.0-20261128'")
+    now = datetime(2026, 11, 30, 13, tzinfo=UTC)
+    vms = [
+        ("vm-00000001", "2.1.330-0.12.0-20261130", "running"),
+        ("vm-00000002", "2.1.330-0.2.0-20261124-2", "stopped"),
+        ("vm-00000003", "2.1.330-0.2.0-20261124-2", "running"),
+        ("vm-00000004", "gone-golden", "stopped"),
+        ("vm-00000005", "2.1.330-0.5.0-20261126", "deleted"),
+    ]
+    for vm_id, golden, state in vms:
+        case.sql(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
+            " memory_mib, created_at) VALUES (%s, %s, %s, %s, %s, %s, 'x', 4, 8192, %s)",
+            vm_id, "arp-" + vm_id[3:], golden, pid("wg"), pid("org"), state, now,
+        )  # fmt: skip
+    code, out, _ = case.cli("--json", "status")
+    assert code == 0
+    facts = json.loads(out)["facts"]
+    shown = [{k: v for k, v in fact.items() if k != "fact"} for fact in facts if fact["fact"] == "runner.status.golden"]
+    sized = [item for item in shown if isinstance(item["bytes"], int)]
+    assert [item["version"] for item in sized] == ["2.1.330-0.12.0-20261130", "2.1.330-0.5.0-20261126"]
+    assert sized[0]["bytes"] >= 8192
+    assert sized[1]["bytes"] >= 4096
+    assert [{k: v for k, v in item.items() if k != "bytes"} for item in shown] == [
+        {"version": "2.1.330-0.12.0-20261130", "guest_version": "0.12.0", "state": "ready", "vms": 1,
+         "supported": True, "role": "current"},
+        {"version": "2.1.330-0.7.0-20261128", "guest_version": "0.7.0", "state": "retired", "vms": 0,
+         "supported": True, "role": "previous"},
+        {"version": "2.1.330-0.5.0-20261126", "guest_version": "0.5.0", "state": "retired", "vms": 0,
+         "supported": True, "role": "unused"},
+        {"version": "2.1.330-0.2.0-20261124-2", "guest_version": "0.2.0", "state": "retired", "vms": 2,
+         "supported": False, "role": "kept"},
+        {"version": "cache-tag", "guest_version": "0.12.0", "state": "building", "vms": 0, "supported": True,
+         "role": "kept"},
+        {"version": "gone-golden", "guest_version": "unknown", "state": "unknown", "vms": 1, "supported": False,
+         "role": "kept"},
+    ]  # fmt: skip
+    assert shown[1]["bytes"] == "unknown"  # a shared cache is not measured
+    [total] = [fact for fact in facts if fact["fact"] == "runner.status.goldens"]
+    assert total["count"] == 6
+    assert total["bytes"] == sized[0]["bytes"] + sized[1]["bytes"]
+    assert (total["unused"], total["unused_bytes"]) == (1, sized[1]["bytes"])
+    assert (total["min_guest"], total["vms_unsupported"]) == ("0.3.0", 3)
+    found = check_map(case.cli("doctor")[1])
+    assert found["guest_stand"] == [("warn", "guest_unsupported", "3")]
+    assert found["golden_disk"] == [("warn", "unused", "1")]
+    # once the old VMs and the unused golden are gone: all supported, the space in MiB
+    case.sql("UPDATE runner.vm SET state = 'deleted' WHERE id <> 'vm-00000001'")
+    case.sql("DELETE FROM runner.golden WHERE version IN ('2.1.330-0.5.0-20261126', '2.1.330-0.2.0-20261124-2')")
+    (lima / "golden-2.1.330-0.12.0-20261130" / "diffdisk").write_bytes(b"x" * (3 * checks.MIB))
+    found = check_map(case.cli("doctor")[1])
+    assert found["guest_stand"] == [("ok", "supported", "1")]
+    assert found["golden_disk"] == [("ok", "measured", "3")]
 
 
 def test_config_loading_needs_no_hub(case: Case) -> None:

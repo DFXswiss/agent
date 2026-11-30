@@ -21,6 +21,11 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    it until the golden is ready; the refusal only covers the time before that heartbeat;
 5. else `capacity_exhausted` (the hub places the next attempt).
 
+A VM whose guest is below the minimum this runner supports (`vm.guest_stand`, HOT-38) takes part in none of these
+steps once a supported golden is ready (logged `vm.guest_unsupported`): a session never starts or resumes on it - it
+would hang there - but gets a running, stopped or new VM of a current guest; a resumed session moves to it like after a
+switch (restored from its checkpoint, `prompts.resume`).
+
 The choice runs under an
 asyncio lock per `wg_id`, and the session row names its VM (`records.assign_session`) before the lock is released, so
 two starts of one workgroup never both take the last place of a VM. A restart or a clone needs a free slot (section
@@ -67,9 +72,10 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.vm import records
+from agent_runner.vm import guest_stand, records
 from agent_runner.vm.capacity import Capacity, lru_victim
 from agent_runner.vm.extensions import Retire
+from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
@@ -105,6 +111,7 @@ class VmManager:
         self._recovered: set[str] = set()
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
+        self.golden_cleanup = GoldenCleanup(env, env.golden_records)
 
     # -- coordination ------------------------------------------------------------------------------------------
 
@@ -193,7 +200,7 @@ class VmManager:
 
     async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str], *, new_allowed: bool) -> VmRow:
         env = self.env
-        live = await records.of_workgroup(env.db, wg_id)
+        live = await self._supported(await records.of_workgroup(env.db, wg_id))
         by_id = {row.id: row for row in live}
         for vm_id in prefer:
             found = by_id.get(vm_id)
@@ -225,15 +232,27 @@ class VmManager:
             raise RunnerError("capacity_exhausted", "golden")
         return await self._new_vm(golden, org_id, wg_id)
 
+    async def _supported(self, live: list[VmRow]) -> list[VmRow]:
+        """The VMs of `live` whose guest this runner supports (`vm.guest_stand`, HOT-38): no session starts or resumes
+        on a VM below the minimum once a supported golden is ready; each one left out is logged."""
+        stand = await guest_stand.load(self.env.db)
+        kept = []
+        for row in live:
+            if stand.unsupported(row.golden_version):
+                guest = stand.guest(row.golden_version) or "unknown"
+                self.env.log("vm.guest_unsupported", {"vm_id": row.id, "guest_version": guest,
+                                                      "min_guest": guest_stand.MIN_GUEST_TEXT})  # fmt: skip
+            else:
+                kept.append(row)
+        return kept
+
     async def _from_stopped(self, row: VmRow, golden: GoldenRef | None) -> VmRow:
         """Step 4: restart the stopped VM, or replace it by a VM of the newest golden when it may move."""
         env = self.env
-        if (
-            golden is None
-            or row.golden_version == golden.version
-            or await self.retire.pending(row)
-            or (await judge(env, self.retire, row)).blocking(await self.golden_switch.forced(row))
-        ):
+        if golden is None or row.golden_version == golden.version or await self.retire.pending(row):
+            return await self._restart(row)
+        verdict = await judge(env, self.retire, row)
+        if verdict.blocking(await self.golden_switch.covered(row, verdict)):
             return await self._restart(row)
         env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
         try:
