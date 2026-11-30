@@ -35,10 +35,11 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 |---|---|
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
-| `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs, sessions, pool, capacity |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25) |
+| `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs, sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.7) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.7) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
+| `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.7) |
 | `agent-runner service install` / `service uninstall` | §1.1 |
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
@@ -253,8 +254,11 @@ gets `model_access_unavailable` on the next request and is stopped with that rea
   under Landlock measured and stored in `build.json`) → `limactl stop` →
   `limactl rename` to `golden-<claude>-<guest>-<yyyymmdd>` → `golden` row `ready`. Build time target < 2 min.
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
-- Exactly one golden is `ready` for new clones (newest); older ones become `retired` once no VM references them
-  and are deleted by `image retire`.
+- Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`. The daemon deletes
+  every `retired` golden that no VM (not `deleted`) references, except the previous one (the newest other one), at
+  most every 10 min (task `vm-pool`, `vm.golden_cleanup`): its own instance first, then its row and build record; a
+  shared cache only loses its row. Nothing is deleted while a release runs (the store's build lock is taken or a row
+  is `building`; the lock is only probed). `image retire` deletes one at once (HOT-38).
 
 ### 3.2 Warm pool and assignment
 
@@ -334,10 +338,25 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 - Startup reconciliation: `limactl list --json` vs `runner.vm`; unknown `arp-*` instances are deleted (one Lima
   refuses to delete is logged, `vm.unknown_delete_failed`, and reconciliation continues; the empty directory of an
   interrupted clone is removed); known instances missing in Lima are marked `deleted`.
+- Missing instance at run time (HOT-38): when the health probe fails and Lima knows the VM's instance no more, or a
+  stop or restart finds it gone (`LimaNotFound`), the VM is never restarted or put back to `running`: its sessions
+  are handled by the session area (`vm_lost`: a suspended session and one being resumed are left alone, a working
+  or idle main session becomes `suspended` with reason `vm_lost`, a session still starting and a child that was
+  not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
+  of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, pool or clone, never by
+  stopping another workgroup's VM; recorded in `runner.golden_switch`). A choice that met the missing instance (a
+  start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
+  (§6.6). A VM made for one task (§3.8) is only deleted.
+- Replace by hand (HOT-38): `agent-runner vm replace VM_ID` (§1.2) – the steps of §3.6 also for a VM on the newest
+  golden; no `upgrade` status is reported for it.
 
 ### 3.6 Switch to the newest golden (ADR-093, KOR-70)
 
-A live workgroup VM (`running` or `stopped`) whose golden is not the newest `ready` one is *outdated*. It **may
+A live workgroup VM (`running` or `stopped`, not made for one task, §3.8) whose golden is not the newest `ready` one
+is *outdated*. An `idle` main session works no more than a suspended one (HOT-38): once nothing else holds the VM,
+the switch pauses it first (retire hook `pause`, the prompts area: the guest's `suspend` as after
+`SESSION_IDLE_SECONDS`; never a session with an open prompt or the main orchestrator's session) and judges again; one
+that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
 checkpoint is complete: not due, taken with workspace state `full` or `empty` (`runner.context_session.
 checkpoint_state`, written with every taken or identical checkpoint, `dropped` when a request ended without one), its
@@ -358,7 +377,10 @@ Task `vm-pool` runs the switch after every refill (60 s and after every assignme
 its workgroup's lock (a session start waits meanwhile and then chooses the new VM):
 
 1. a hold by a session, an incomplete workspace or `checkpoint_impossible`: nothing happens – the VM is neither started
-   nor stopped for the switch;
+   nor stopped for the switch. On a VM whose guest is below the minimum (§3.7) the switch covers
+   `checkpoint_impossible` by itself when no session there works (all paused, idle ones paused first, no child) and
+   each such session has a checkpoint of itself or its task to continue from (`vm.guest_outgrown`, HOT-38); a session
+   without any checkpoint still needs a request by hand;
 2. a stopped VM held only by due or missing checkpoints is started to take them (when a slot is free without
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
@@ -380,6 +402,28 @@ with `vm_upgrade_version` ≥ 2); those sessions move and continue without the s
 checkpoint of the session or its task, else fresh). The requests taken over are kept in
 `runner.golden_switch_request`, so a request still listed after a restart is no new one. Without a request such a VM
 stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
+
+### 3.7 Minimum guest stand, clean-up, figures (HOT-38, ADR-093 addendum HOT-38)
+
+- **Minimum guest stand** `0.3.0` (`vm.guest_stand.MIN_GUEST`, the oldest stand the runner still adapts its answers to;
+  every guest from it has the context export). The guest version of a VM is that of its golden record (unknown counts
+  as below). While the newest ready golden reaches the minimum, no session starts or resumes on a VM below it
+  (`vm.guest_unsupported`; preferences included): the session gets a running, stopped or new VM of a supported guest,
+  or `capacity_exhausted` when the hub allows no further VM. A device whose golden is still below the minimum is
+  unchanged.
+- **Clean-up** of unused goldens: §3.1.
+- **Figures**: `status` and `doctor` (§1.2) read the store and the Lima home only (allocated blocks of the instance
+  directories); no `limactl` call.
+
+### 3.8 Test workgroups: a VM of its own per task (ADR-111)
+
+A session listed with `vm_dedicated: true` (its workgroup is a test workgroup, `03-api.md` §6.1) asks
+`ensure_vm(dedicated=<task>)`: a VM of `prefer` made for the same task (its parent's for a subagent - the child start
+of §13 carries the mark from the parent's VM -, its own for a resume) whose guest is supported, else a fresh VM of the
+newest golden (pool or clone; the hub's VM limit does not apply) recorded for the task (`runner.vm.dedicated_task_id`).
+No other session ever chooses it, the golden switch leaves it alone, and the pool task deletes it (`dedicated_pass`,
+with the final checkpoints of a running one) once no session on it lives and it was not used for 5 min. An older hub
+never sends the mark; an older runner ignores it.
 
 ## 4. Sandbox (two independent layers, ADR-008)
 
@@ -1361,9 +1405,12 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   skipped) up to the next empty row or the input field "Paste code here if prompted", joined, and only once that input
   field is on the screen below the link; checked like every authorize URL (else `login_cli_failed`). The automation of
   §11.3 opens the same link.
-- **No keychain.** `PATH` begins with a private directory of the login holding `security`, a script that always
-  exits 1; the program reaches the keychain only through it and keeps the login in its plaintext store inside the
-  temporary directory.
+- **No keychain.** `PATH` begins with a private directory of the login holding `security`, a script that answers
+  lookups and deletes with 44 (not found), refuses everything else with 1 and writes nothing.
+  The program reaches the keychain only through it; the keychain is never written.
+  Measured with 2.1.330 on 2026-11-30 past the code input: a failed lookup stops the program
+  ("Couldn't save your login …", exit 1); not found (44) for lookup and delete plus a refused write keeps the
+  login in its plaintext store inside the temporary directory.
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;

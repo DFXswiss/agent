@@ -60,8 +60,8 @@ def test_a_missing_instance_is_deleted_once_and_rebuilt_from_the_newest_golden(h
 
     made, chosen = harness.run(body, reconcile=False)
     assert [line[0] for line in harness.logs].count("vm.instance_missing") == 1  # no loop
-    assert [line[0] for line in harness.logs].count("vm.unhealthy_restart") == 1
-    assert ("vm.unhealthy_stopped", {"vm_id": old.id, "code": "lima_instance_missing"}) in harness.logs
+    assert "vm.unhealthy_restart" not in [line[0] for line in harness.logs]  # gone: rebuilt, never restarted
+    assert harness.unreachable == []  # its sessions are not failed `guest_unreachable` (`on_lost` instead)
     [new] = made
     assert chosen.id == new
     assert chosen.golden_version == "g1"
@@ -117,6 +117,24 @@ def test_a_vm_of_a_test_task_is_not_rebuilt_and_a_stop_without_instance_never_lo
     code, again, made = harness.run(body, reconcile=False)
     assert (code, again, made) == ("lima_instance_missing", None, [])  # its task gets a fresh VM of its own anyway
     assert [row["state"] for row in harness.vms() if row["id"] == own.id] == ["deleted"]
+
+
+def test_a_failing_limactl_is_no_missing_instance_and_a_vm_deleted_meanwhile_is_left(harness: Harness) -> None:
+    old = running_vm(harness)
+
+    async def body(manager: VmManager) -> None:
+        manager._reconciled.set()
+        # `limactl list` fails: nothing says the instance is gone - the probe's restart path as before
+        harness.fake.fail["list"] = (1, "", "boom\n")
+        assert await manager._gone(old) is False
+        # the instance is gone, but the VM was deleted by another task meanwhile: nothing more to do
+        lose(harness, old)
+        harness.sql("UPDATE runner.vm SET state = 'deleted' WHERE id = %s", (old.id,))
+        await manager._unhealthy(old)
+
+    harness.run(body, reconcile=False)
+    assert "vm.instance_missing" not in [line[0] for line in harness.logs]
+    assert harness.unreachable == []
 
 
 # -- `agent-runner vm replace` --------------------------------------------------------------------------------------

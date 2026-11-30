@@ -285,7 +285,10 @@ an outdated VM, and the column `context_session.checkpoint_state` – what the n
 ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh checkpoints and failed attempts,
 `golden_switch_request` – the switch requests it took over, both kept across restarts, and the columns
 `context_session.impossible_reason`/`impossible_turns` – a session that can never be checkpointed on its VM, ADR-093
-addendum HOT-24) and added columns are listed in
+addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of a test workgroup was made for
+(migration 0042, ADR-111, `05-runner.md` §3.8) and `vm_replace_request` – the VMs an operator asked to replace with
+`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0043, §3.5)) and added
+columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)

@@ -794,13 +794,15 @@ def test_restart_of_a_vanished_instance_frees_the_workgroup(harness: Harness) ->
 
     async def body(manager: VmManager) -> Any:
         manager._reconciled.set()
-        with pytest.raises(RunnerError):
-            await manager.ensure_vm(ORG, WG_A)
-        return await manager.ensure_vm(ORG, WG_A)
+        # HOT-38: the start does not fail; the choice goes on to a fresh VM in the same call
+        fresh = await manager.ensure_vm(ORG, WG_A)
+        return fresh, await manager.rebuild_pass()
 
-    fresh = harness.run(body, reconcile=False)
+    fresh, rebuilt = harness.run(body, reconcile=False)
     assert fresh.id != stopped.id
     assert {row["id"]: row["state"] for row in harness.vms()}[stopped.id] == "deleted"
+    assert rebuilt == []  # the workgroup has a VM again: no second one
+    assert ("vm.rebuild_unneeded", {"vm_id": stopped.id}) in harness.logs
 
 
 def test_restart_whose_row_changed_meanwhile(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:

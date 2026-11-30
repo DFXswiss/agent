@@ -26,10 +26,14 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
    The full login of further subscriptions (ADR-092, `src/agent_runner/login/full_login.py`) is checked the same way
    up to the code input: `claude auth login --claudeai --email <address>` with the login's private `PATH` - the link
    of the code page still under "If the browser didn't open, visit:", the input field, every keychain access through
-   `security` in `PATH` (a refusing script there sees the calls), the plaintext store `.credentials.json` with
+   `security` in `PATH` (the private script answers lookups and deletes with 44, refuses everything else with 1
+   and writes nothing; the keychain is never written), the plaintext store `.credentials.json` with
    `claudeAiOauth` named in the program, and the renewal request (token endpoint, client ID, JSON
    `grant_type: refresh_token`) unchanged; else adapt `SUBSCRIPTION_LOGIN_ARGV`, `CLAUDE_TOKEN_URL`,
    `CLAUDE_OAUTH_CLIENT_ID`, the labels and the double.
+   Also check the program's reaction to the private `security` past the code input against the measurement with
+   2.1.330 on 2026-11-30: a failed lookup stops it ("Couldn't save your login …", exit 1); not found (44) for
+   lookup and delete plus a refused write keeps the plaintext store and exits 0.
 
 ## 2. Gate (all on the runner device, all must pass)
 

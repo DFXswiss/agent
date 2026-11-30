@@ -1,15 +1,18 @@
 """What the full login of a further subscription reads (05-runner.md section 11.6, ADR-092 section 1, KOR-71).
 
 `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) runs like the setup-token relay (`relay.py`), with
-three differences, all checked against Claude Code `setup_token.CHECKED_VERSION` (the golden's pin) on the test
-device up to the code input:
+three differences. Against Claude Code `setup_token.CHECKED_VERSION` (the golden's pin) on the test device, the
+link and input field were checked up to the code input; keychain behavior was checked past it with a real account
+on 2026-11-30:
 
 - **The link.** The URL the program hands to `BROWSER` redirects to `http://localhost:<port>/callback`, which a user
   who is not at the device cannot reach. The link for the code page is on the screen, on the rows after
   `VISIT_LABEL` (`screen_url`, once `setup_token.PROMPT_LABEL` is shown below it); the input field is that one.
 - **No keychain.** The program reaches the macOS keychain only through `security` in its `PATH`. The login's private
-  `bin` directory comes first in `PATH` and holds `SECURITY_SCRIPT`, which refuses every call and writes nothing
-  (`write_security`), so the program keeps the login in its plaintext store inside the temporary directory.
+  `bin` directory comes first in `PATH` and holds `SECURITY_SCRIPT`, which answers lookups and deletes with 44
+  (not found), refuses everything else with 1 and writes nothing (`write_security`). Measured with 2.1.330 on
+  2026-11-30 past the code input: a failed lookup stops login ("Couldn't save your login …", exit 1); not found
+  plus a refused write keeps the plaintext store inside the temporary directory. The keychain is never written.
 - **The login.** After the program ended successfully, `read_login` reads `$CLAUDE_CONFIG_DIR/.credentials.json`
   (`claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt` in ms, `scopes`, `subscriptionType`, `rateLimitTier`)
   and the address of `$CLAUDE_CONFIG_DIR/.claude.json` (`oauthAccount.emailAddress`, optional): regular files of
@@ -39,7 +42,15 @@ STORE = ".credentials.json"
 STORE_KEY = "claudeAiOauth"
 ACCOUNT_FILE = ".claude.json"
 SECURITY = "security"
-SECURITY_SCRIPT = "#!/bin/sh\nexit 1\n"
+SECURITY_NOT_FOUND = 44
+"""The exit code of the real `security` for errSecItemNotFound."""
+SECURITY_SCRIPT = (
+    "#!/bin/sh\n"
+    'case "$1" in\n'
+    f"  find-generic-password|delete-generic-password) exit {SECURITY_NOT_FOUND} ;;\n"
+    "esac\n"
+    "exit 1\n"
+)
 REQUIRED_SCOPES = frozenset({"user:profile", "user:inference"})
 MAX_FILE = 64 * 1024
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -92,7 +103,7 @@ class FullLogin:
 
 
 def write_security(bin_dir: Path) -> Path:
-    """The refusing `security` (0700) in `bin_dir`; its path."""
+    """Private `security` (0700): lookups/deletes not found, all else refused, no I/O; its path."""
     target = bin_dir / SECURITY
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o700)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:

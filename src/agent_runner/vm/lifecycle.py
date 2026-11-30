@@ -109,10 +109,19 @@ async def _ignore(_row: VmRow) -> None:
     return None
 
 
+class InstanceLost(RunnerError):
+    """A VM to be restarted has no instance any more (HOT-38): its row is deleted; a choice goes on without it."""
+
+    def __init__(self) -> None:
+        super().__init__("vm_start_failed", "instance_missing")
+
+
 class VmManager:
     def __init__(self, env: VmEnv, *, on_unreachable: Unreachable = _ignore, retire: Retire | None = None) -> None:
         self.env = env
         self.on_unreachable = on_unreachable
+        # The sessions of a VM whose instance is gone (HOT-38): the session area's `vm_lost` lets them continue.
+        self.on_lost: Callable[[VmRow], Awaitable[object]] = _ignore
         self.retire = retire if retire is not None else Retire()
         self.provisioner = Provisioner(env)
         self.pool = Pool(env, self.provisioner, on_change=self.wake_refill, reserved=lambda: self.reserved)
@@ -232,7 +241,8 @@ class VmManager:
                 await self.touch(found.id)
                 return found
             if found is not None and found.state in STOPPED_STATES:
-                return await self._restart(found)
+                with contextlib.suppress(InstanceLost):  # its instance is gone: a fresh VM of the task's own below
+                    return await self._restart(found)
         golden = await records.ready_golden(env.db)
         if golden is None:
             raise RunnerError("capacity_exhausted", "golden")
@@ -242,6 +252,14 @@ class VmManager:
         return row
 
     async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str], *, new_allowed: bool) -> VmRow:
+        """`_choose_once` again whenever the VM it took had lost its instance (HOT-38: that VM is deleted now)."""
+        while True:
+            try:
+                return await self._choose_once(org_id, wg_id, prefer, new_allowed=new_allowed)
+            except InstanceLost:
+                continue
+
+    async def _choose_once(self, org_id: str, wg_id: str, prefer: Sequence[str], *, new_allowed: bool) -> VmRow:
         env = self.env
         shared = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id is None]
         live = await self._supported(shared)
@@ -403,8 +421,10 @@ class VmManager:
             except (RunnerError, GuestError) as exc:
                 env.log("vm.restart_failed", {"vm_id": row.id, "code": exc.code})
                 if isinstance(exc, LimaNotFound):
-                    # The instance is gone: the row must not keep the workgroup, the next request clones afresh.
-                    await env.delete(row)
+                    # The instance is gone (HOT-38): the row goes, its sessions continue elsewhere; the caller's choice
+                    # goes on with the next candidate or a fresh VM (`InstanceLost`).
+                    await self._lost(row)
+                    raise InstanceLost from None
                 else:
                     with contextlib.suppress(LimaError):
                         await env.blocking(env.lima.stop, row.lima_name)
@@ -526,6 +546,7 @@ class VmManager:
         next session gets a fresh VM of its own anyway."""
         env = self.env
         env.log("vm.instance_missing", {"vm_id": row.id, "lima_name": row.lima_name})
+        await self.on_lost(row)  # its sessions: suspended to continue elsewhere, never failed while they rest
         self._forget(row.id)
         await env.delete(row)
         if row.dedicated_task_id is None and row.wg_id is not None and row.org_id is not None:
@@ -567,6 +588,11 @@ class VmManager:
             if golden is None:
                 break
             async with self.lock(old.wg_id):
+                if any(row.dedicated_task_id is None for row in await records.of_workgroup(env.db, old.wg_id)):
+                    # a session start made a VM for the workgroup meanwhile: its sessions continue there
+                    del self._rebuild[old_id]
+                    env.log("vm.rebuild_unneeded", {"vm_id": old_id})
+                    continue
                 try:
                     new = await self._new_vm(golden, old.org_id, old.wg_id, evict=False)
                 except RunnerError as exc:
@@ -690,9 +716,23 @@ class VmManager:
             return False
         return self._ours(row, health)
 
+    async def _gone(self, row: VmRow) -> bool:
+        """Lima knows the VM's instance no more (a failing `limactl` answers "not known to be gone")."""
+        try:
+            return await self.env.blocking(self.env.lima.get, row.lima_name) is None
+        except LimaError:
+            return False
+
     async def _unhealthy(self, row: VmRow) -> None:
         env = self.env
         assert row.wg_id is not None
+        if await self._gone(row):
+            # HOT-38: the sessions continue from their checkpoints (`_lost`), the VM is rebuilt - never a restart
+            async with self.lock(row.wg_id):
+                current = await records.get(env.db, row.id)
+                if current is not None and current.state != "deleted":
+                    await self._lost(current)
+            return
         await self.on_unreachable(row)
         async with self.lock(row.wg_id):
             current = await records.get(env.db, row.id)
