@@ -664,6 +664,13 @@ describe('providers', () => {
       });
       const used = at(FULLEST, 100, hours(2));
       expect(availabilityOf(exhausted([used]), now)).toEqual({ state: 'limited', window: used, release: hours(5) });
+      // a used-up window that resets after the hub's release keeps the subscription locked until its reset
+      const later = at(FULLEST, 100, hours(48));
+      expect(availabilityOf(exhausted([later]), now)).toEqual({ state: 'limited', window: later, release: hours(48) });
+      // an unknown reset or an unknown release of the hub leaves the release unknown
+      const open = at(FULLEST, 100, null);
+      expect(availabilityOf(exhausted([open]), now)).toEqual({ state: 'limited', window: open, release: null });
+      expect(availabilityOf(exhausted([used], null), now)).toEqual({ state: 'limited', window: used, release: null });
       expect(availabilityOf(exhausted([]), now)).toEqual({ state: 'limited', window: null, release: hours(5) });
       expect(availabilityOf(exhausted([], null), now)).toEqual({ state: 'limited', window: null, release: null });
       // locked before the first read: still counted as locked

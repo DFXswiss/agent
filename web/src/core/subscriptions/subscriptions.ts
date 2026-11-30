@@ -352,9 +352,9 @@ export const STALE_MS = 60 * 60 * 1000;
  *  operator subscription is `exhausted`); `stale`: nothing is used up, but the reading is older than `STALE_MS` or
  *  every window of it has reset since; `usable` otherwise. `window` – `limited`: the used-up window that releases last;
  *  else the active window with the highest used share; null when no window of the reading is still active. `release`
- *  (`limited` only) – Unix ms when the subscription frees up, null when unknown: the end of the latest observed limit
- *  the hub sends for an `exhausted` operator subscription (the lock may come from a refused request, not from a
- *  window), else the reset of the used-up window. */
+ *  (`limited` only) – Unix ms when the subscription frees up, null when unknown: for an `exhausted` operator
+ *  subscription the later of the end of the latest observed limit the hub sends (the lock may come from a refused
+ *  request, not from a window) and the reset of the used-up window, else the reset of the used-up window. */
 export type Availability =
   | { readonly state: 'usable'; readonly window: QuotaWindow }
   | { readonly state: 'stale'; readonly window: QuotaWindow | null }
@@ -383,7 +383,16 @@ export function availabilityOf(row: SubscriptionRow, now: number): Availability 
     if (tightest === null || window.usedPercent > tightest.usedPercent) tightest = window;
     if (window.usedPercent >= LIMIT_PERCENT && (locking === null || releasesLater(window, locking))) locking = window;
   }
-  if (exhausted) return { state: 'limited', window: locking ?? tightest, release: row.release };
+  if (exhausted) {
+    // like the hub: the subscription frees up at the latest of its release and the reset of the used-up window
+    const release =
+      locking === null
+        ? row.release
+        : locking.resetsAt === null || row.release === null
+          ? null
+          : Math.max(row.release, locking.resetsAt);
+    return { state: 'limited', window: locking ?? tightest, release };
+  }
   if (locking !== null) return { state: 'limited', window: locking, release: locking.resetsAt };
   if (tightest === null || now - read.fetchedAt > STALE_MS) return { state: 'stale', window: tightest };
   return { state: 'usable', window: tightest };
