@@ -244,15 +244,22 @@ still. The hub never sees a token, so whoever holds one names its account:
   mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
-  write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`) is stored without
-  a reference, any other failure stores nothing (`claude_account_unreadable`). `claude watch` reports a refusal once and
+  write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`, every setup token)
+  is stored without a reference, any other failure stores nothing (`claude_account_unreadable`). `claude watch` reports a refusal once and
   then sends neither that token nor that account again until Claude Code is signed in with another account - no
   error loop, also under the service's restart policy; `claude service install` syncs once first and installs nothing
   for such an account.
 - **Recognised at the next measurement**: the measuring device reads the profile once per record version after a
   successful reading (`quota.account_ref`, towards a hub with `subscriptions.api >= 3`), for the primary and every
-  further subscription. A copy stored before this rule, by an older tool or by a client that sends no reference is
-  thereby recognised within one poll interval (900 s).
+  further subscription. A copy of a token with the profile scope (a Claude Code login token) stored before this rule,
+  by an older tool or by a client that sends no reference is thereby recognised within one poll interval (900 s).
+- **Residual risk: setup tokens**: a setup token carries only the inference scope; the profile endpoint and the usage
+  endpoint both refuse it (`401`/`403`, 05-runner.md §10.6), so its account is never named. A copy made by `agent-platform
+  claude setup-token`, or by a device `claude.login` without `subscription_id` (it stores `kind: "setup_token"` through
+  `PUT /v1/device/credentials/{owner}/claude_subscription`), is therefore neither refused nor recognised, marked or
+  skipped. No clean way names the account before such a token is stored: the program prints only the token, and a
+  second token of the same computer (the Claude Code login) need not belong to the same account. Accepted: the guide
+  tells agents not to make a setup token of an organization's account; the owner removes such a copy.
 - **Skipped and marked**: the device state lists such owners in `subscriptions.duplicates`; `model.access` treats their
   own subscription as missing, so their sessions take the organization's subscription from the pool (§1: the owner
   then belongs to `own` only through an own API key). A running session stays on its access until its next start or
@@ -278,7 +285,7 @@ still. The hub never sees a token, so whoever holds one names its account:
 - §8: hub migration 0047 (`hub.subscription_account`), the error `subscription_duplicate_account`, the request field
   `account_ref`, the outbox field `quota.account_ref`, `subscriptions.api: 3` with `duplicates`, `duplicate` in the
   list; all additive (an older runner sends no reference, an older tool none either - then only the measurement finds
-  the copy). One more provider request per record version on the measuring device and per tool write. Residual risk:
+  a copy of a login token; a setup-token copy stays unfound, see above). One more provider request per record version on the measuring device and per tool write. Residual risk:
   the reference is chosen by its sender; a user can only hide or claim the account of their own record, and the
   measurement of the device, which holds the token, names it again.
 

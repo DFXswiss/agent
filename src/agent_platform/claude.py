@@ -14,10 +14,13 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 `replace`; a `409 version_conflict` is retried once on the re-read record.
 
 The account (HOT-39, ADR-081 section 8): when the record is about to be written, the tool reads the provider's profile
-endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers of the usage
-endpoint, 8 s, no redirects) and sends the account it names as `account_ref` (`agent_runner.quota.account`) beside the
-record. A token the endpoint refuses (`401`/`403`, a setup token without the profile scope) is stored without it; any
-other failure is `claude_account_unreadable` and nothing is stored. When the hub answers `409
+endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
+client settings of `agent_runner.quota.reader`) and sends the account it names as `account_ref`
+(`agent_runner.quota.account`) beside the record. A token the endpoint refuses (`401`/`403`) is stored without it; any
+other failure is `claude_account_unreadable` and nothing is stored. A setup token (`claude setup-token`) has no profile
+scope and the usage endpoint refuses it as well: its account is never named, so a setup-token copy of an
+organization's account is neither refused here nor recognised by a measurement - an accepted residual risk (ADR-081
+section 8). When the hub answers `409
 subscription_duplicate_account` (the account is already a subscription of one of the user's organizations) the result
 is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then stores nothing for that
 token or that account (no profile read, no hub write) until Claude Code is signed in with another account; `service
@@ -56,6 +59,7 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.login import setup_token as screen_labels
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.quota import account as accounts
+from agent_runner.quota.reader import TIMEOUT_S as OAUTH_TIMEOUT_S
 from agent_runner.quota.reader import headers as oauth_headers
 
 KEYCHAIN_ITEM = "Claude Code-credentials"
@@ -67,7 +71,6 @@ SETUP_TIMEOUT_S = 600.0
 WATCH_INTERVAL_S = 300
 PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
 PROFILE_ENV = "AGENT_PLATFORM_ANTHROPIC_PROFILE_URL"
-PROFILE_TIMEOUT_S = 8.0
 DUPLICATE = "subscription_duplicate_account"
 
 
@@ -149,8 +152,9 @@ def token_digest(token: str) -> str:
 
 
 def profile_client() -> httpx.Client:
-    """The HTTP client of the profile read (replaced in tests: they never reach the provider)."""
-    return httpx.Client(timeout=PROFILE_TIMEOUT_S, follow_redirects=False)
+    """The HTTP client of the profile read, with the time window and settings of every request to the provider's OAuth
+    endpoints (`quota.reader`); replaced in tests, they never reach the provider."""
+    return httpx.Client(timeout=OAUTH_TIMEOUT_S, follow_redirects=False, trust_env=False)
 
 
 def read_account(environ: Mapping[str, str], token: str) -> str | None:

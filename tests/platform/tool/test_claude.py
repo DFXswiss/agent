@@ -26,6 +26,7 @@ from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.log.wraps import CRED, WrapSlot
 from agent_runner.quota import account as accounts
+from agent_runner.quota import reader
 
 from .conftest import Profile, Tool, pair_user
 from .hubfake import HubFake, User
@@ -403,10 +404,31 @@ def test_a_transport_error_of_the_profile_stores_nothing(
     assert (account.id, claude.KIND) not in hub.credentials
 
 
+def test_a_setup_token_copy_of_an_organization_account_is_not_refused(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """Accepted residual risk (ADR-081 section 8): a setup token has no profile scope, so the profile endpoint refuses
+    it and its account is never named; even when the account is an organization's subscription the copy is stored
+    without a reference, and the hub cannot refuse it."""
+    hub.org_accounts.add(REF)
+    profile.answer = lambda request: httpx.Response(403, json={"error": {"type": "permission_error"}})
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        body = {"token": "setup-" + "s" * 30, "email": None, "kind": "setup_token"}
+        result = claude.store(opened, body, tool.env, replace=True)
+    finally:
+        opened.close()
+    assert result["stored"] is True
+    assert len(profile.requests) == 1
+    assert hub.account_refs[(account.id, claude.KIND)] is None
+    assert stored_body(hub, account)["kind"] == "setup_token"
+
+
 def test_the_default_profile_client() -> None:
     with DEFAULT_CLIENT() as client:
-        assert client.timeout.read == claude.PROFILE_TIMEOUT_S
+        assert client.timeout.read == reader.TIMEOUT_S
         assert client.follow_redirects is False
+        assert client.trust_env is False
 
 
 def test_watch_reports_a_duplicate_once_and_sends_it_no_more(

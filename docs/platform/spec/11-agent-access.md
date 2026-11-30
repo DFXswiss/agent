@@ -435,7 +435,9 @@ Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's p
 https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
 usage endpoint) and sends the account as `account_ref` (hex SHA-256 of `claude-account:` and the lower-case account
 UUID, never the address) beside the sealed record. `401`/`403` stores the token without it; any other failure is
-`claude_account_unreadable` and nothing is stored. `409 subscription_duplicate_account` (the account is already a
+`claude_account_unreadable` and nothing is stored. A setup token has no profile scope and the usage endpoint refuses it
+too, so its account is never named: a setup-token copy of an organization's account (`claude setup-token`, or a device
+`claude.login` without `subscription_id`) is neither refused nor recognised - an accepted residual risk (ADR-081 §8). `409 subscription_duplicate_account` (the account is already a
 subscription of one of the user's organizations) ends as `subscription_duplicate_account`, nothing is stored; `claude
 watch` reports it once on stderr and then sends neither that token nor that account again until Claude Code is signed
 in with another one; `claude service install` syncs once first and installs nothing for such an account.
