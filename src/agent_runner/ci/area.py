@@ -1,13 +1,15 @@
-"""The CI area of `agent-runner`: what the CI controller asks over the local socket (spec 16 section 17.4).
+"""The CI area of `agent-runner`: what the CI controller asks over the local socket (spec 16 section 18.1).
+
+No GitHub Actions and no GitHub runner (decision of 2026-11-30): a check is a command of `.agent/ci.json` that the
+runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080), on the head of a pull request.
 
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
-| `vm` | `size`, `owner` | `workvm_id`, `ready_ms`: a fresh running CI VM whose row names the owner |
-| `run` | `workvm_id`, `jit` | the GitHub runner started in the VM with the JIT configuration |
-| `rebind` | `workvm_id`, `owner` | the VM's row names another owner (the job GitHub gave the runner) |
-| `end` | `workvm_id` | the VM is deleted (`ci_cancelled`) |
+| `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
+| `result` | `check_id` | `state` and, once final, `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, `workvm_id` |
+| `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
@@ -15,20 +17,23 @@
 - **pull**: a pull request counts only when a session of this device created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
   is that operation's task, workgroup and organization, and its session bears the runtime.
-- **vm**: `WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission (the
-  same transaction as every other VM, `agent_runner.admission`) and a cold clone; an organization without credit gets
-  none (`credit_exhausted`). A refusal of the work VMs is answered with its code (`workvm_unavailable`, `timeout`,
-  `limit_exceeded`, `credit_exhausted`). The bearer is a stand-in of the owner's session (`bearer`): the work VM
-  machinery needs only its IDs.
-- **run**: the runner process starts as a job of the VM's job helper; the JIT configuration goes on its standard
-  input (`RUN_COMMAND` reads it into `ACTIONS_RUNNER_INPUT_JITCONFIG`), never into an argument list on the host. Then
-  `watch` follows the job every `POLL_S` seconds until it ended (`ci_ended`) or `JOB_LIMIT_S` passed on the host clock
-  (`ci_timeout`, GitHub's default job limit of 360 minutes; the job is killed) or the VM stopped answering
-  (`ci_ended`), and deletes the VM - in a `finally`, shielded from cancellation.
-- **end** cancels the watch and deletes the VM (`ci_cancelled`): a runner that never got its job, or a job the
-  controller does not take after GitHub gave it to the runner.
-- After a restart of the runner the work VM reconciliation deletes every VM left over, CI VMs included (decision D-14
-  is open: no drain or takeover yet); the job fails at GitHub and is never repeated silently.
+- **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
+  controller asks again), else the new check runs in its own task of the area:
+  1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
+     and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
+     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
+  2. the head archive `<spool>/<archive>` (written by the controller, `.tar.gz` of GitHub's tarball) is unpacked into
+     `/workspace` (`UNPACK_SCRIPT`, the top directory of GitHub's archive stripped);
+  3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs); the area follows
+     it every `POLL_S` seconds until it ended, `timeout_seconds` passed on the **host clock** (`timed_out`: the job is
+     killed), the credit of the organization was used up (`cancelled`, `credit_exhausted`), the controller cancelled
+     it (`cancelled`, e.g. `superseded` by a newer head) or the VM stopped answering (`error`, `vm_lost`);
+  4. **always**: the output is stored as an encrypted log of the owner's task (`capture`, like a test run's; the
+     commit status never carries output) and the VM is deleted - in a `finally`, shielded from cancellation. The
+     state is `passed` (exit code 0), `failed`, `timed_out`, `cancelled` or `error`.
+- A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
+  answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
+  `error` and never repeats a check silently (decision D-14 is open).
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -38,54 +43,68 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from psycopg.rows import dict_row
 
 from agent_runner.admission import CI
-from agent_runner.ci.attribution import Owner
-from agent_runner.ci.jobs import NAME, NUMBER_MAX, OWNER
+from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.link import LinkRefused
+from agent_runner.ci.repos import repo_name
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, records
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import CI_SCOPE, SIZES, CallFailed, WorkVms
+from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.testrun import TAIL_CHARS, Capture, summarize
 
-POLL_S = 10.0
-JOB_LIMIT_S = 360 * 60
-RUNNER_DIR = "/opt/actions-runner"
-RUN_COMMAND = (
-    "IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG RUNNER_ALLOW_RUNASROOT=1"
-    f" && exec {RUNNER_DIR}/run.sh"
-)
-JIT = re.compile(r"[A-Za-z0-9+/=_-]{16,65536}")
+POLL_S = 5.0
+KEEP_S = 3600.0
+CAPTURE_TIMEOUT = 300.0
+NUMBER_MAX = 2**31 - 1
+UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
+ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
+CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
+KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
+"""The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-WORKVM_ID = re.compile(r"wvm-[0-9a-f]{8}")
 TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+CANCEL_REASONS = frozenset({"superseded", "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id")
 REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
+FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
 
 
-def _owner(value: object) -> Owner:
+@dataclass(frozen=True)
+class Owner:
+    """The task a check runs for, its workgroup and organization, and the session that bears its runtime."""
+
+    org_id: str
+    wg_id: str
+    task_id: str
+    session_id: str
+
+    def body(self) -> dict[str, str]:
+        return {"org_id": self.org_id, "wg_id": self.wg_id, "task_id": self.task_id, "session_id": self.session_id}
+
+
+def owner_of(value: object) -> Owner:
     if not isinstance(value, dict):
         raise LinkRefused("request_invalid")
     ids = [value.get(key) for key in ("org_id", "wg_id", "task_id", "session_id")]
     if not all(isinstance(ident, str) and UUID.fullmatch(ident) for ident in ids):
         raise LinkRefused("request_invalid")
     return Owner(*(str(ident) for ident in ids))
-
-
-def _owner_answer(owner: Owner) -> dict[str, str]:
-    return {"org_id": owner.org_id, "wg_id": owner.wg_id, "task_id": owner.task_id, "session_id": owner.session_id}
 
 
 def bearer(owner: Owner, at: datetime) -> LocalSession:
@@ -110,15 +129,91 @@ def bearer(owner: Owner, at: datetime) -> LocalSession:
     )
 
 
+@dataclass(frozen=True)
+class Spec:
+    """One check as the controller sends it (`definition.Check`)."""
+
+    name: str
+    command: str
+    cwd: str
+    size: str
+    timeout_seconds: int
+
+
+def spec_of(value: object) -> Spec:
+    if not isinstance(value, dict):
+        raise LinkRefused("request_invalid")
+    name, command, cwd, size, timeout = (
+        value.get(key) for key in ("name", "command", "cwd", "size", "timeout_seconds")
+    )
+    if (
+        not isinstance(name, str)
+        or NAME.fullmatch(name) is None
+        or not isinstance(command, str)
+        or not 0 < len(command) <= COMMAND_MAX
+        or "\x00" in command
+        or not isinstance(cwd, str)
+        or (cwd != "." and (CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/")))
+        or size not in SIZES
+        or not isinstance(timeout, int)
+        or isinstance(timeout, bool)
+        or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
+    ):
+        raise LinkRefused("request_invalid")
+    return Spec(name, command, cwd, str(size), timeout)
+
+
+@dataclass
+class Check:
+    check_id: str
+    key: str
+    owner: Owner
+    spec: Spec
+    archive: Path
+    state: str = "queued"
+    reason: str | None = None
+    exit_code: int | None = None
+    duration_ms: int = 0
+    ready_ms: int | None = None
+    output_bytes: int = 0
+    summary: dict[str, int | None] | None = None
+    log: dict[str, Any] | None = None
+    workvm_id: str | None = None
+    job_id: str | None = None
+    cancel: str | None = None
+    ended_at: float | None = None
+    task: asyncio.Task[None] | None = None
+
+    def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
+        self.state, self.reason, self.exit_code = state, reason, exit_code
+
+    def answer(self) -> dict[str, Any]:
+        final = self.state in FINAL
+        return {
+            "state": self.state,
+            "exit_code": self.exit_code if final else None,
+            "duration_ms": self.duration_ms,
+            "ready_ms": self.ready_ms,
+            "summary": self.summary if final else None,
+            "log": self.log if final else None,
+            "reason": self.reason if final else None,
+            "workvm_id": self.workvm_id,
+        }
+
+
 @dataclass
 class Area:
     workvms: WorkVms
     enqueue_audit: Callable[[Mapping[str, Any]], Awaitable[None]]
     log: Callable[[str], None]
+    spool: Path | None = None
+    """The controller's spool of head archives (`area.json`); None: no checks on this device."""
+    capture: Capture | None = None
+    """Stores a check's output as an encrypted log (`workvm.service.Capturer`); None: no log."""
     clock: Callable[[], float] = time.monotonic
     poll_s: float = POLL_S
-    job_limit_s: float = JOB_LIMIT_S
-    watches: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    keep_s: float = KEEP_S
+    checks: dict[str, Check] = field(default_factory=dict)
     browsers: Any = None
     """The device's platform browser (`workvm.browser.Browsers`) for `agent-ci setup`; None: not offered."""
     env: Any = None
@@ -132,10 +227,9 @@ class Area:
         handlers: dict[str, Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]] = {
             "pull": self.pull,
             "capacity": self.capacity,
-            "vm": self.vm,
-            "run": self.run,
-            "rebind": self.rebind,
-            "end": self.end,
+            "check": self.check,
+            "result": self.result,
+            "cancel": self.cancel,
             "audit": self.audit,
             "vms": self.vms,
             "browser": self.browser,
@@ -148,16 +242,8 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        repo, number = body.get("repo"), body.get("number")
-        owner, slash, name = repo.partition("/") if isinstance(repo, str) else ("", "", "")
-        if (
-            not slash
-            or OWNER.fullmatch(owner) is None
-            or NAME.fullmatch(name) is None
-            or not isinstance(number, int)
-            or isinstance(number, bool)
-            or not 0 < number <= NUMBER_MAX
-        ):
+        repo, number = repo_name(body.get("repo")), body.get("number")
+        if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
         async with self.db.connection() as conn:
             cursor = conn.cursor(row_factory=dict_row)
@@ -172,7 +258,7 @@ class Area:
             row = await cursor.fetchone()
         if row is None:
             return {"owner": None}
-        return {"owner": _owner_answer(Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]))}
+        return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         size = body.get("size")
@@ -184,114 +270,190 @@ class Area:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
         return {"vms": [{"workvm_id": vm.id, "state": vm.state} for vm in found]}
 
-    # -- VMs -------------------------------------------------------------------------------------------------------
+    # -- checks ----------------------------------------------------------------------------------------------------
 
-    async def _ci_vm(self, body: Mapping[str, Any], *states: str) -> WorkVm:
-        ident = body.get("workvm_id")
-        if not isinstance(ident, str) or WORKVM_ID.fullmatch(ident) is None:
+    def _prune(self) -> None:
+        now = self.clock()
+        for ident, found in list(self.checks.items()):
+            if found.ended_at is not None and now - found.ended_at >= self.keep_s:
+                del self.checks[ident]
+
+    def _check_of(self, body: Mapping[str, Any]) -> Check:
+        ident = body.get("check_id")
+        if not isinstance(ident, str) or CHECK_ID.fullmatch(ident) is None:
             raise LinkRefused("request_invalid")
-        vm = await records.get(self.db, ident)
-        if vm is None or vm.scope != CI_SCOPE or vm.state not in states:
+        found = self.checks.get(ident)
+        if found is None:
             raise LinkRefused("not_found")
-        return vm
+        return found
 
-    async def vm(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        size, owner = body.get("size"), _owner(body.get("owner"))
-        if size not in SIZES:
+    async def check(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        owner, spec, archive = owner_of(body.get("owner")), spec_of(body.get("check")), body.get("archive")
+        key = body.get("key")
+        if (
+            not isinstance(archive, str)
+            or ARCHIVE.fullmatch(archive) is None
+            or not isinstance(key, str)
+            or KEY.fullmatch(key) is None
+        ):
             raise LinkRefused("request_invalid")
+        if self.spool is None:
+            raise LinkRefused("checks_unavailable")
+        self._prune()
+        joined = next((found for found in self.checks.values() if found.key == key), None)
+        if joined is not None:  # a restarted controller asks again for a check that runs or ran
+            return {"check_id": joined.check_id}
+        path = self.spool / archive
+        if not path.is_file():
+            raise LinkRefused("archive_missing")
+        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
+        self.checks[found.check_id] = found
+        found.task = asyncio.ensure_future(self._run(found))
+        self.log(f"runner.ci check_started check_id={found.check_id} task_id={owner.task_id}")
+        return {"check_id": found.check_id}
+
+    async def result(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        return self._check_of(body).answer()
+
+    async def cancel(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        found, reason = self._check_of(body), body.get("reason")
+        if reason not in CANCEL_REASONS:
+            raise LinkRefused("request_invalid")
+        if found.state not in FINAL:
+            found.cancel = found.cancel or str(reason)
+            if found.workvm_id is None and found.task is not None:
+                found.task.cancel()  # still waiting for its VM: nothing ran
+        return {}
+
+    async def _run(self, found: Check) -> None:
         begun = self.clock()
         try:
             vm = await self.workvms.obtain(
-                bearer(owner, self.workvms.deps.now()), scope=CI_SCOPE, size=str(size), kind=CI
+                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, size=found.spec.size, kind=CI
             )
+        except asyncio.CancelledError:
+            found.end("cancelled", reason=found.cancel or "stopped")
+            found.ended_at = self.clock()
+            return
         except OperationFailed as failed:
             code = failed.code if failed.code in REFUSALS else "workvm_unavailable"
-            self.log(f"runner.ci vm_refused code={code} task_id={owner.task_id}")
-            raise LinkRefused(code) from None
-        ready_ms = int((self.clock() - begun) * 1000)
-        self.log(f"runner.ci vm_ready workvm_id={vm.id} task_id={owner.task_id} ready_ms={ready_ms}")
-        return {"workvm_id": vm.id, "ready_ms": ready_ms}
+            found.end("error", reason=code)
+            found.ended_at = self.clock()
+            self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")
+            return
+        found.workvm_id, found.ready_ms, found.state = vm.id, int((self.clock() - begun) * 1000), "running"
+        self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
+        try:  # from here on the VM goes on every path
+            await self._execute(vm, found)
+        finally:
+            await asyncio.shield(asyncio.ensure_future(self._finish(vm, found)))
 
-    async def run(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        vm = await self._ci_vm(body, "running")
-        jit = body.get("jit")
-        if not isinstance(jit, str) or JIT.fullmatch(jit) is None or vm.id in self.watches:
-            raise LinkRefused("request_invalid")
-        job_id = jobs.new_job_id()
+    async def _execute(self, vm: WorkVm, found: Check) -> None:
         shell = self.workvms.deps.shell_for(vm)
-        spec = jobs.start_input(RUN_COMMAND, [], jit + "\n")
         try:
-            started = await shell(jobs.start_argv(job_id, "/", None), stdin=spec, timeout=30.0, limit=4096)
+            unpacked = await shell(
+                ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE],
+                stdin=found.archive,
+                timeout=SYNC_TIMEOUT,
+                limit=4096,
+            )
+        except WorkVmError:
+            unpacked = None
+        if unpacked is None or unpacked.returncode != 0:
+            found.end("error", reason="transfer_failed")
+            return
+        cwd = WORKSPACE if found.spec.cwd == "." else f"{WORKSPACE}/{found.spec.cwd}"
+        job_id = jobs.new_job_id()
+        try:
+            started = await shell(
+                jobs.start_argv(job_id, cwd, found.spec.timeout_seconds),
+                stdin=jobs.start_input(found.spec.command, [], None),
+                timeout=30.0,
+                limit=4096,
+            )
         except WorkVmError:
             started = None
         if started is None or started.returncode != 0:
-            await self._delete(vm, "ci_cancelled")
-            self.log(f"runner.ci start_failed workvm_id={vm.id}")
-            raise LinkRefused("start_failed")
-        self.watches[vm.id] = asyncio.ensure_future(self.watch(vm, job_id))
-        self.log(f"runner.ci runner_started workvm_id={vm.id}")
-        return {}
+            found.end("error", reason="start_failed")
+            return
+        found.job_id = job_id
+        deadline = self.clock() + found.spec.timeout_seconds
+        while True:
+            try:
+                piece = jobs.parse_piece(
+                    await shell(
+                        jobs.wait_argv(job_id, None, 0, self.poll_s),
+                        stdin=None,
+                        timeout=self.poll_s + 10.0,
+                        limit=jobs.HEADER_LIMIT + 1,
+                    ),
+                    limit=0,
+                )
+            except WorkVmError:
+                found.end("error", reason="vm_lost")
+                return
+            found.output_bytes, found.duration_ms = piece.output_bytes, piece.duration_ms
+            if piece.state != "running":
+                if piece.state == "timed_out":
+                    found.end("timed_out")
+                elif piece.state == "exited" and piece.exit_code is not None:
+                    found.end("passed" if piece.exit_code == 0 else "failed", exit_code=piece.exit_code)
+                else:
+                    found.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
+                return
+            stop = found.cancel or (
+                "credit_exhausted" if self.workvms.deps.exhausted(found.owner.org_id) else None
+            )
+            if stop is not None or self.clock() >= deadline:
+                with contextlib.suppress(WorkVmError):
+                    await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
+                if stop is None:
+                    found.end("timed_out")
+                else:
+                    found.end("cancelled", reason=stop)
+                return
+            await asyncio.sleep(0)  # a wait that answered at once still lets the other checks and `cancel` run
 
-    async def watch(self, vm: WorkVm, job_id: str) -> None:
-        """Follow the runner process until it ends, then delete the VM (module docstring)."""
-        reason = "ci_ended"
-        deadline = self.clock() + self.job_limit_s
+    async def _keep(self, vm: WorkVm, found: Check, job_id: str) -> None:
+        """The summary and the stored log of the check's job (no log without output or when the capture fails)."""
         shell = self.workvms.deps.shell_for(vm)
+        with contextlib.suppress(WorkVmError):
+            piece = jobs.parse_piece(
+                await shell(
+                    jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
+                    stdin=None,
+                    timeout=30.0,
+                    limit=jobs.HEADER_LIMIT + TAIL_CHARS * 4 + 1,
+                ),
+                limit=TAIL_CHARS * 4,
+            )
+            found.summary = summarize(jobs.text(piece.body)[-TAIL_CHARS:])
+            found.output_bytes = max(found.output_bytes, piece.output_bytes)
+            found.duration_ms = max(found.duration_ms, piece.duration_ms)
+        if found.output_bytes > 0 and self.capture is not None:
+            owner = found.owner
+            identity = Identity(owner.org_id, owner.wg_id, owner.task_id, owner.session_id)
+            try:
+                found.log = await asyncio.wait_for(
+                    self.capture(vm, identity, job_id, found.output_bytes, found.check_id), CAPTURE_TIMEOUT
+                )
+            except Exception as error:  # the status keeps the state; the log line keeps the fact
+                self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
+
+    async def _finish(self, vm: WorkVm, found: Check) -> None:
+        """Keep the log, delete the VM (runs on every path, module docstring step 4)."""
+        if found.state not in FINAL:
+            found.end("error", reason="vm_lost")  # the task was cancelled while the job ran
         try:
-            while True:
-                try:
-                    piece = jobs.parse_piece(
-                        await shell(
-                            jobs.wait_argv(job_id, None, 0, self.poll_s),
-                            stdin=None,
-                            timeout=self.poll_s + 10.0,
-                            limit=jobs.HEADER_LIMIT + 1,
-                        ),
-                        limit=0,
-                    )
-                except WorkVmError:
-                    break  # the VM stopped answering: it goes
-                if piece.state != "running":
-                    break
-                if self.clock() >= deadline:
-                    reason = "ci_timeout"
-                    with contextlib.suppress(WorkVmError):
-                        await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
-                    break
-                await asyncio.sleep(0)  # a wait that answered at once still lets `end` cancel the watch
+            if found.job_id is not None:
+                await self._keep(vm, found, found.job_id)
         finally:
-            self.watches.pop(vm.id, None)
-            await asyncio.shield(asyncio.ensure_future(self._delete(vm, reason)))
-
-    async def _delete(self, vm: WorkVm, reason: str) -> None:
-        await self.workvms.delete(vm, reason=reason)
-        self.log(f"runner.ci vm_deleted workvm_id={vm.id} reason={reason}")
-
-    async def rebind(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        vm, owner = await self._ci_vm(body, "running"), _owner(body.get("owner"))
-        await records.update(
-            self.db,
-            vm.id,
-            expect=("running",),
-            task_id=owner.task_id,
-            session_id=owner.session_id,
-            requested_by=owner.session_id,
-            org_id=owner.org_id,
-            wg_id=owner.wg_id,
-        )
-        self.log(f"runner.ci vm_rebound workvm_id={vm.id} task_id={owner.task_id}")
-        return {}
-
-    async def end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        vm = await self._ci_vm(body, "starting", "running", "stopping", "stopped")
-        watch = self.watches.pop(vm.id, None)
-        if watch is not None:
-            watch.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await watch
-            return {}
-        await self._delete(vm, "ci_cancelled")
-        return {}
+            await self.workvms.delete(vm, reason="ci_ended")
+            found.ended_at = self.clock()
+            self.log(
+                f"runner.ci check_ended check_id={found.check_id} workvm_id={vm.id} state={found.state}"
+                f" exit_code={found.exit_code} logged={int(found.log is not None)}"
+            )
 
     # -- the platform browser for `agent-ci setup` ----------------------------------------------------------------
 
@@ -300,7 +462,7 @@ class Area:
         17.9). It is recorded and watched like every platform browser session; the record masks `code` and `state`
         of a URL (`workvm.browser.redact_url`). The answer to the controller carries the page's URL, title and outcome
         only, and nothing of it is logged here."""
-        tool, arguments, owner = body.get("tool"), body.get("arguments"), _owner(body.get("owner"))
+        tool, arguments, owner = body.get("tool"), body.get("arguments"), owner_of(body.get("owner"))
         if tool not in BROWSER_TOOLS or not isinstance(arguments, dict):
             raise LinkRefused("request_invalid")
         if self.browsers is None:
@@ -343,9 +505,8 @@ class Area:
         return {}
 
     async def close(self) -> None:
-        """Stop following the runner processes (daemon shutdown); the VMs go with the work VM reconciliation."""
-        watches = list(self.watches.values())
-        for watch in watches:
-            watch.cancel()
-        await asyncio.gather(*watches, return_exceptions=True)
-        self.watches.clear()
+        """Stop the checks (daemon shutdown): each deletes its VM; the rest goes with the work VM reconciliation."""
+        running = [found.task for found in self.checks.values() if found.task is not None and not found.task.done()]
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)

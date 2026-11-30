@@ -555,17 +555,23 @@
    "MAX_WRAPS": "answer"
   },
   "src/agent_runner/ci/area.py": {
-   "JOB_LIMIT_S": "external",
-   "job_limit_s": "external"
-  },
-  "src/agent_runner/ci/bridge.py": {
-   "LINE_MAX": "size"
-  },
-  "src/agent_runner/ci/jobs.py": {
    "NUMBER_MAX": "integer"
+  },
+  "src/agent_runner/ci/definition.py": {
+   "COMMAND_MAX": "size",
+   "MAX_BYTES": "size",
+   "MAX_CHECKS": "answer",
+   "TIMEOUT_MAX": "time"
+  },
+  "src/agent_runner/ci/github.py": {
+   "ARCHIVE_MAX": "size",
+   "DESCRIPTION_MAX": "external"
   },
   "src/agent_runner/ci/link.py": {
    "LINE_MAX": "size"
+  },
+  "src/agent_runner/ci/repos.py": {
+   "POLL_MAX": "setting"
   },
   "src/agent_runner/config.py": {
    "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "integer",

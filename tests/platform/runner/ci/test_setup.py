@@ -86,9 +86,11 @@ def _flow(tmp_path: Path, double: CiGitHub, web: GitHubWeb, **changes: Any) -> t
     return flow, lines, slept
 
 
-def test_the_manifest_asks_only_for_the_runner_permission() -> None:
+def test_the_manifest_asks_only_for_pull_requests_contents_and_statuses() -> None:
     document = manifest("example-org", public=True)
-    assert document["default_permissions"] == PERMISSIONS == {"organization_self_hosted_runners": "write"}
+    assert document["default_permissions"] == PERMISSIONS
+    assert PERMISSIONS == {"pull_requests": "read", "contents": "read", "statuses": "write"}
+    assert not any(name.startswith(("organization_", "actions")) for name in PERMISSIONS)  # no GitHub Actions
     assert document["default_events"] == []
     assert document["hook_attributes"]["active"] is False
     assert document["redirect_url"] == "https://github.com/organizations/example-org/settings/apps"
@@ -126,7 +128,7 @@ def test_the_app_is_created_and_installed_with_a_person_where_github_wants_one(t
 
 
 def test_the_configuration_gets_the_app_and_the_installations(tmp_path: Path) -> None:
-    second = dict(config_data()["repositories"][0], repo=f"{SECOND}/other", scale_set="agent-ci-other")
+    second = dict(config_data()["repositories"][0], repo=f"{SECOND}/other")
     path = write_config(
         tmp_path / "ci.json",
         app={"key_file": str(tmp_path / "app.pem")},

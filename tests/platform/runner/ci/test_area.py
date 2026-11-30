@@ -1,10 +1,12 @@
-"""The CI area of the runner (`agent_runner.ci.area`): pull requests of the device, CI VMs through the work VM machinery
-and the device's admission, the runner process with the JIT configuration on stdin, audit rows (spec 16 section 17.4).
-Real PostgreSQL, fake Lima and job helper (`tests/platform/runner/workvm/kit.py`)."""
+"""The CI area of the runner (`agent_runner.ci.area`): pull requests of the device, checks in fresh CI VMs through the
+work VM machinery and the device's admission, the head archive unpacked into `/workspace`, the encrypted log, audit
+rows (spec 16 section 18.1). Real PostgreSQL, fake Lima and job helper (`tests/platform/runner/workvm/kit.py`)."""
 
 from __future__ import annotations
 
 import asyncio
+import io
+import tarfile
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -13,8 +15,9 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import RUN_COMMAND, Area, bearer
+from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
 from agent_runner.ci.link import LinkRefused
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.billing_vms import work_vms
@@ -22,16 +25,52 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
 from ..workvm.kit import START, World
-from .kit import ORG, OTHER_OWNER, PR_OWNER, PR_SESSION, PR_TASK, REPO, WG
+from .kit import ORG, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
 
-JIT = "eyJqaXQiOiAidGVzdCJ9" * 4
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
+ARCHIVE = "0123456789abcdef01234567.tar.gz"
+PASSING = "pytest -q"
+TAIL = b"collected 3 items\n...\n============ 3 passed in 0.12s ============\n"
+
+
+def check(name: str = "unit", command: str = PASSING, **changes: Any) -> dict[str, Any]:
+    spec: dict[str, Any] = {"name": name, "command": command, "cwd": ".", "size": "standard", "timeout_seconds": 600}
+    spec.update(changes)
+    return spec
+
+
+def request(name: str = "unit", key: str | None = None, **changes: Any) -> dict[str, Any]:
+    return {
+        "owner": OWNER,
+        "key": key or f"{REPO}#7@{SHA}/{name}",
+        "archive": ARCHIVE,
+        "check": check(name, **changes),
+    }
+
+
+def head_archive() -> bytes:
+    """A GitHub tarball: one top directory `<owner>-<repo>-<sha>/` with the files."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in (("example-repo-aaaaaaa/README.md", b"hello"), ("example-repo-aaaaaaa/app.py", b"x = 1\n")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
 
 
 @pytest.fixture
 def world(runner_dsn: str, tmp_path: Path) -> World:
     assert migrate(runner_dsn).status == "applied"
     return World(dsn=runner_dsn, tmp=tmp_path)
+
+
+@pytest.fixture
+def spool(tmp_path: Path) -> Path:
+    path = tmp_path / "spool"
+    path.mkdir()
+    (path / ARCHIVE).write_bytes(head_archive())
+    return path
 
 
 Body = Callable[[Area, list[Mapping[str, Any]]], Awaitable[Any]]
@@ -51,6 +90,13 @@ def _run(world: World, body: Body, **settings: Any) -> Any:
             await area.close()
 
     return world.run(main)
+
+
+async def _ended(area: Area, check_id: str) -> dict[str, Any]:
+    found = area.checks[check_id]
+    assert found.task is not None
+    await found.task
+    return dict(await area.handle("result", {"check_id": check_id}))
 
 
 async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1) -> None:
@@ -94,16 +140,57 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
     _run(world, body)
 
 
-def test_a_ci_vm_is_admitted_as_kind_ci_and_bills_the_job_s_session(world: World) -> None:
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    logs: list[tuple[str, str, int, str]] = []
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        logs.append((identity.task_id, job_id, total, ref))
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
         with pytest.raises(LinkRefused, match="request_invalid"):
             await area.handle("capacity", {"size": "huge"})
-        answer = await area.handle("vm", {"size": "standard", "owner": OWNER})
-        vm = await records.get(area.db, answer["workvm_id"])
+        check_id = (await area.handle("check", request(cwd="service")))["check_id"]
+        assert (await area.handle("result", {"check_id": check_id}))["state"] in ("queued", "running")
+        answer = await _ended(area, check_id)
+        vm_id = answer["workvm_id"]
+        vm = await records.get(area.db, vm_id)
+        assert vm is None or vm.scope == "ci"
+        assert await records.delete_reason(area.db, vm_id) == "ci_ended"
+        return answer
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    assert answer["state"] == "passed"
+    assert answer["exit_code"] == 0
+    assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
+    assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
+    assert answer["reason"] is None
+    assert world.browser.uploads == [
+        ("/workspace", {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"})
+    ]
+    started = world.started[-1]
+    assert (started["command"], started["cwd"], started["timeout"]) == (PASSING, "/workspace/service", "600")
+    assert [(task, total) for task, _job, total, _ref in logs] == [(PR_TASK, len(TAIL))]
+    assert logs[0][3].startswith("ck-")
+    assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
+    assert not any(PASSING in line or REPO in line for line in world.logs)
+
+
+def test_the_unpack_strips_github_s_top_directory() -> None:
+    assert "--strip-components=1" in UNPACK_SCRIPT
+    assert "--no-same-owner" in UNPACK_SCRIPT
+
+
+def test_a_ci_vm_is_admitted_as_kind_ci_and_metered_for_the_owner(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = (await area.handle("check", request()))["check_id"]
+        while area.checks[check_id].state != "running":
+            await asyncio.sleep(0)
+        vm = await records.get(area.db, str(area.checks[check_id].workvm_id))
         assert vm is not None
-        assert vm.scope == "ci"
-        assert vm.state == "running"
+        assert (vm.scope, vm.state) == ("ci", "running")
         assert (vm.task_id, vm.session_id, vm.requested_by, vm.wg_id) == (PR_TASK, PR_SESSION, PR_SESSION, WG)
         assert await area.workvms.active_ci() == 1
         assert await area.workvms.active() == 0
@@ -112,156 +199,103 @@ def test_a_ci_vm_is_admitted_as_kind_ci_and_bills_the_job_s_session(world: World
             metered = await work_vms(None, conn)
         assert [(m.vm_kind, m.size, m.sessions) for m in metered] == [("ci", "standard", (PR_SESSION,))]
         assert (await area.handle("vms", {}))["vms"] == [{"workvm_id": vm.id, "state": "running"}]
-        await area.handle(
-            "rebind",
-            {
-                "workvm_id": vm.id,
-                "owner": {
-                    "org_id": OTHER_OWNER.org_id,
-                    "wg_id": OTHER_OWNER.wg_id,
-                    "task_id": OTHER_OWNER.task_id,
-                    "session_id": OTHER_OWNER.session_id,
-                },
-            },
-        )
-        rebound = await records.get(area.db, vm.id)
-        assert rebound is not None
-        assert (rebound.task_id, rebound.session_id) == (
-            OTHER_OWNER.task_id,
-            OTHER_OWNER.session_id,
-        )
-        assert await area.handle("end", {"workvm_id": vm.id}) == {}
-        assert await records.delete_reason(area.db, vm.id) == "ci_cancelled"
-        with pytest.raises(LinkRefused, match="not_found"):
-            await area.handle("end", {"workvm_id": vm.id})
+        assert await area.handle("cancel", {"check_id": check_id, "reason": "superseded"}) == {}
+        answer = await _ended(area, check_id)
+        assert (answer["state"], answer["reason"]) == ("cancelled", "superseded")
+        assert answer["log"] is None  # no output, no log
+        assert await area.handle("cancel", {"check_id": check_id, "reason": "closed"}) == {}  # ended: nothing to do
 
-    _run(world, body)
-
-
-def test_refusals_of_the_work_vms_are_answered_with_their_code(world: World) -> None:
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        world.exhausted.add(ORG)
-        with pytest.raises(LinkRefused, match="credit_exhausted"):
-            await area.handle("vm", {"size": "standard", "owner": OWNER})
-        world.exhausted.clear()
-        with pytest.raises(LinkRefused, match="limit_exceeded"):
-            await area.handle("vm", {"size": "xlarge", "owner": OWNER})
-        world.fail.add("start")
-        with pytest.raises(LinkRefused, match="workvm_unavailable"):
-            await area.handle("vm", {"size": "standard", "owner": OWNER})
-        world.fail.clear()
-        world.boundary = False
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False
-        with pytest.raises(LinkRefused, match="workvm_unavailable"):
-            await area.handle("vm", {"size": "standard", "owner": OWNER})
-        for bad in (
-            {"size": "huge", "owner": OWNER},
-            {"size": "standard", "owner": "x"},
-            {"size": "standard", "owner": {**OWNER, "task_id": "nope"}},
-        ):
-            with pytest.raises(LinkRefused, match="request_invalid"):
-                await area.handle("vm", bad)
-
-    _run(world, body)
-
-
-def test_capacity_follows_slots_memory_and_disk(world: World) -> None:
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        world.free_mib = 100
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False
-        world.free_mib = 1_000_000
-        first = await area.handle("vm", {"size": "standard", "owner": OWNER})
-        second = await area.handle("vm", {"size": "standard", "owner": OWNER})
-        assert first["workvm_id"] != second["workvm_id"]
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # both slots held
-
-    _run(world, body)
-
-
-def test_the_disk_quota_bounds_ci_vms(world: World) -> None:
-    world.settings = type(world.settings)(**{**world.settings.__dict__, "disk_quota_gib": 10})
-
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False
-
-    _run(world, body)
-
-
-def test_the_runner_process_gets_the_jit_configuration_on_stdin_and_the_vm_goes_when_it_ends(world: World) -> None:
-    world.scripts[RUN_COMMAND] = (b"done", "exited", 0)
-
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> str:
-        vm_id = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
-        assert await area.handle("run", {"workvm_id": vm_id, "jit": JIT}) == {}
-        await asyncio.gather(*area.watches.values())
-        return str(vm_id)
-
-    vm_id = _run(world, body)
-    started = world.started[-1]
-    assert started["command"] == RUN_COMMAND
-    assert started["stdin"] == JIT + "\n"
-    assert JIT not in started["command"]
-    assert any(line == f"runner.ci vm_deleted workvm_id={vm_id} reason=ci_ended" for line in world.logs)
-
-
-def test_a_job_over_its_limit_is_killed(world: World) -> None:
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        vm_id = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
-        await area.handle("run", {"workvm_id": vm_id, "jit": JIT})
-        await asyncio.gather(*area.watches.values())
-        assert await records.delete_reason(area.db, vm_id) == "ci_timeout"
-
-    _run(world, body, job_limit_s=0.0)
+    _run(world, body, spool=spool)
     assert any(job.state == "killed" for job in world.helper.jobs.values())
 
 
-def test_a_vm_that_stops_answering_goes(world: World) -> None:
+def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool: Path) -> None:
+    world.scripts[PASSING] = (b"", "exited", 0)
+
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        vm_id = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
-        world.helper_fail["wait"] = ShellResult(1, b"", False)
-        await area.handle("run", {"workvm_id": vm_id, "jit": JIT})
-        await asyncio.gather(*area.watches.values())
-        assert await records.delete_reason(area.db, vm_id) == "ci_ended"
+        first = (await area.handle("check", request()))["check_id"]
+        assert (await area.handle("check", request()))["check_id"] == first
+        other = (await area.handle("check", request("lint")))["check_id"]
+        assert other != first
+        await _ended(area, first)
+        await _ended(area, other)
+        assert (await area.handle("check", request()))["check_id"] == first  # ended, still kept
 
-    _run(world, body)
+    _run(world, body, spool=spool)
 
 
-def test_end_stops_a_running_runner(world: World) -> None:
+def test_final_results_are_kept_for_a_while(world: World, spool: Path) -> None:
+    world.scripts[PASSING] = (b"", "exited", 0)
+    now = [100.0]
+
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        vm_id = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
-        await area.handle("run", {"workvm_id": vm_id, "jit": JIT})
-        await asyncio.sleep(0)
-        with pytest.raises(LinkRefused, match="request_invalid"):
-            await area.handle("run", {"workvm_id": vm_id, "jit": JIT})  # one runner per VM
-        assert await area.handle("end", {"workvm_id": vm_id}) == {}
-        assert area.watches == {}
-        assert await records.delete_reason(area.db, vm_id) == "ci_ended"
+        first = (await area.handle("check", request()))["check_id"]
+        await _ended(area, first)
+        now[0] += 3600.0
+        second = (await area.handle("check", request("lint")))["check_id"]  # prunes the first
+        with pytest.raises(LinkRefused, match="not_found"):
+            await area.handle("result", {"check_id": first})
+        await _ended(area, second)
 
-    _run(world, body, poll_s=0.01)
-
-
-def test_closing_the_area_stops_following_its_runners(world: World) -> None:
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> str:
-        vm_id = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
-        await area.handle("run", {"workvm_id": vm_id, "jit": JIT})
-        await asyncio.sleep(0)
-        await area.close()
-        assert area.watches == {}
-        assert await records.delete_reason(area.db, vm_id) == "ci_ended"
-        return str(vm_id)
-
-    _run(world, body, poll_s=0.01)
+    _run(world, body, spool=spool, clock=lambda: now[0])
 
 
-def test_a_runner_that_does_not_start_takes_its_vm_along(world: World) -> None:
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        vm_id = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
+@pytest.mark.parametrize(
+    ("script", "state", "exit_code", "reason"),
+    [
+        ((b"1 failed, 2 passed\n", "exited", 1), "failed", 1, None),
+        ((b"", "timed_out", None), "timed_out", None, None),
+        ((b"", "killed", 137), "cancelled", 137, "cancelled"),
+    ],
+)
+def test_the_state_follows_the_job(
+    world: World, spool: Path, script: tuple[bytes, str, int | None], state: str, exit_code: int | None, reason: Any
+) -> None:
+    world.scripts[PASSING] = script
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool)
+    assert (answer["state"], answer["exit_code"], answer["reason"]) == (state, exit_code, reason)
+    assert answer["log"] is None  # no capture configured
+
+
+def test_a_check_over_its_time_is_killed_on_the_host_clock(world: World, spool: Path) -> None:
+    ticks = iter([0.0, 0.0, 0.0, 0.0])  # prune, VM asked, VM ready, deadline; then far past it
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, clock=lambda: next(ticks, 10_000.0))
+    assert answer["state"] == "timed_out"
+    assert any(job.state == "killed" for job in world.helper.jobs.values())
+
+
+def test_an_organization_without_credit_stops_its_check(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        check_id = (await area.handle("check", request()))["check_id"]
+        while area.checks[check_id].job_id is None:
+            await asyncio.sleep(0)
+        world.exhausted.add(ORG)
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool)
+    assert (answer["state"], answer["reason"]) == ("cancelled", "credit_exhausted")
+
+
+def test_failures_around_the_job_end_the_check_with_error(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[str | None]:
+        reasons: list[str | None] = []
+        world.browser.upload_result = ShellResult(2, b"", False)
+        reasons.append((await _ended(area, (await area.handle("check", request("a")))["check_id"]))["reason"])
+        world.browser.upload_result = ShellResult(0, b"", False)
         world.helper_fail["start"] = ShellResult(1, b"", False)
-        with pytest.raises(LinkRefused, match="start_failed"):
-            await area.handle("run", {"workvm_id": vm_id, "jit": JIT})
-        assert await records.delete_reason(area.db, vm_id) == "ci_cancelled"
+        reasons.append((await _ended(area, (await area.handle("check", request("b")))["check_id"]))["reason"])
         world.helper_fail.clear()
-        other = (await area.handle("vm", {"size": "standard", "owner": OWNER}))["workvm_id"]
+        world.helper_fail["wait"] = ShellResult(1, b"", False)
+        reasons.append((await _ended(area, (await area.handle("check", request("c")))["check_id"]))["reason"])
+        world.helper_fail.clear()
         original = area.workvms.deps.shell_for
 
         def broken(vm: Any) -> Any:
@@ -271,23 +305,158 @@ def test_a_runner_that_does_not_start_takes_its_vm_along(world: World) -> None:
             return call
 
         area.workvms.deps.shell_for = broken
-        with pytest.raises(LinkRefused, match="start_failed"):
-            await area.handle("run", {"workvm_id": other, "jit": JIT})
+        reasons.append((await _ended(area, (await area.handle("check", request("d")))["check_id"]))["reason"])
+
+        def lost_at_start(vm: Any) -> Any:
+            shell = original(vm)
+
+            async def call(argv: Any, **kwargs: Any) -> ShellResult:
+                if len(argv) > 3 and argv[3] == "start":
+                    raise WorkVmError("workvm_unreachable")
+                return await shell(argv, **kwargs)
+
+            return call
+
+        area.workvms.deps.shell_for = lost_at_start
+        reasons.append((await _ended(area, (await area.handle("check", request("e")))["check_id"]))["reason"])
         area.workvms.deps.shell_for = original
-        for bad in ({"workvm_id": "nope", "jit": JIT}, {"workvm_id": other, "jit": "short"}):
-            with pytest.raises(LinkRefused):
-                await area.handle("run", bad)
+        return reasons
+
+    assert _run(world, body, spool=spool) == [
+        "transfer_failed",
+        "start_failed",
+        "vm_lost",
+        "transfer_failed",
+        "start_failed",
+    ]
+
+
+def test_a_failed_capture_keeps_the_state(world: World, spool: Path) -> None:
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+
+    async def capture(*_args: Any) -> dict[str, Any]:
+        raise RuntimeError("store down")
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    assert (answer["state"], answer["log"]) == ("passed", None)
+    assert "runner.ci capture_failed" in "\n".join(world.logs)
+
+
+def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
+        found = []
+        world.exhausted.add(ORG)
+        found.append(await _ended(area, (await area.handle("check", request("a")))["check_id"]))
+        world.exhausted.clear()
+        found.append(await _ended(area, (await area.handle("check", request("b", size="xlarge")))["check_id"]))
+        world.fail.add("start")
+        found.append(await _ended(area, (await area.handle("check", request("c")))["check_id"]))
+        world.fail.clear()
+        return [(answer["state"], answer["reason"], answer["workvm_id"]) for answer in found]
+
+    assert _run(world, body, spool=spool) == [
+        ("error", "credit_exhausted", None),
+        ("error", "limit_exceeded", None),
+        ("error", "workvm_unavailable", None),
+    ]
+
+
+def test_an_unknown_refusal_of_the_work_vms_is_workvm_unavailable(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        async def refuse(*_args: Any, **_kwargs: Any) -> Any:
+            raise OperationFailed("params_invalid", message="x")
+
+        area.workvms.obtain = refuse  # type: ignore[method-assign]
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    assert _run(world, body, spool=spool)["reason"] == "workvm_unavailable"
+
+
+def test_a_check_waiting_for_its_vm_is_cancelled_without_a_vm(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        waiting = asyncio.Event()
+
+        async def obtain(*_args: Any, **_kwargs: Any) -> Any:
+            waiting.set()
+            await asyncio.Event().wait()
+
+        area.workvms.obtain = obtain  # type: ignore[method-assign]
+        check_id = (await area.handle("check", request()))["check_id"]
+        await waiting.wait()
+        await area.handle("cancel", {"check_id": check_id, "reason": "closed"})
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool)
+    assert (answer["state"], answer["reason"], answer["workvm_id"]) == ("cancelled", "closed", None)
+
+
+def test_closing_the_area_stops_the_checks_and_their_vms_go(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[str, str]:
+        check_id = (await area.handle("check", request()))["check_id"]
+        while area.checks[check_id].job_id is None:
+            await asyncio.sleep(0)
+        await area.close()
+        found = area.checks[check_id]
+        assert found.workvm_id is not None
+        assert await records.delete_reason(area.db, found.workvm_id) == "ci_ended"
+        return found.state, str(found.reason)
+
+    assert _run(world, body, spool=spool) == ("error", "vm_lost")
+
+
+def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        bad_requests: list[dict[str, Any]] = [
+            {**request(), "owner": "x"},
+            {**request(), "owner": {**OWNER, "task_id": "nope"}},
+            {**request(), "archive": "../etc/passwd"},
+            {**request(), "archive": 5},
+            {**request(), "key": "bad key"},
+            {**request(), "key": None},
+            {**request(), "check": "x"},
+            request(name="Bad Name"),
+            request(command=""),
+            request(command="a\x00b"),
+            request(cwd="/abs"),
+            request(cwd="a/../b"),
+            request(cwd="bad dir"),
+            request(size="huge"),
+            request(timeout_seconds=5),
+            request(timeout_seconds=True),
+        ]
+        for bad in bad_requests:
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("check", bad)
+        for bad_id in ({"check_id": "nope"}, {"check_id": 5}):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("result", bad_id)
         with pytest.raises(LinkRefused, match="not_found"):
-            await area.handle("run", {"workvm_id": "wvm-00000000", "jit": JIT})
+            await area.handle("result", {"check_id": "ck-000000000000"})
+        with pytest.raises(LinkRefused, match="archive_missing"):
+            await area.handle("check", {**request(), "archive": "missing.tar.gz"})
+        check_id = (await area.handle("check", request()))["check_id"]
+        with pytest.raises(LinkRefused, match="request_invalid"):
+            await area.handle("cancel", {"check_id": check_id, "reason": "because"})
+        await area.handle("cancel", {"check_id": check_id, "reason": "stopped"})
+        await _ended(area, check_id)
+
+    _run(world, body, spool=spool)
+
+
+def test_without_a_spool_the_device_runs_no_checks(world: World) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="checks_unavailable"):
+            await area.handle("check", request())
 
     _run(world, body)
 
 
 def test_a_work_vm_is_no_ci_vm(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        vm = await area.workvms.obtain(bearer(PR_OWNER, START), scope="session", size="standard")
-        with pytest.raises(LinkRefused, match="not_found"):
-            await area.handle("end", {"workvm_id": vm.id})
+        await area.workvms.obtain(bearer(PR_OWNER, START), scope="session", size="standard")
         assert (await area.handle("vms", {}))["vms"] == []
 
     _run(world, body)
@@ -341,25 +510,26 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         "duration_ms": None,
         "workvm_id": None,
     }
+    target = f"pull:7:{SHA[:12]}"
 
     async def body(area: Area, audits: list[Mapping[str, Any]]) -> None:
-        await area.handle("audit", {"task_id": PR_TASK, "target_id": "run:1:2", "result": "denied", "detail": detail})
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "denied", "detail": detail})
         assert audits == [
             {
                 "action": "ci.job",
                 "result": "denied",
                 "task_id": PR_TASK,
                 "target_kind": "ci_job",
-                "target_id": "run:1:2",
+                "target_id": target,
                 "detail": detail,
             }
         ]
         for bad in (
-            {"task_id": "x", "target_id": "run:1:2", "result": "ok", "detail": detail},
+            {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
-            {"task_id": PR_TASK, "target_id": "run:1:2", "result": "maybe", "detail": detail},
-            {"task_id": PR_TASK, "target_id": "run:1:2", "result": "ok", "detail": {**detail, "repo": REPO}},
-            {"task_id": PR_TASK, "target_id": "run:1:2", "result": "ok", "detail": "x"},
+            {"task_id": PR_TASK, "target_id": target, "result": "maybe", "detail": detail},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**detail, "repo": REPO}},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": "x"},
         ):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("audit", bad)

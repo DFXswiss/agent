@@ -43,11 +43,23 @@ def test_settings(home: Path) -> None:
         {"socket": "/x", "gid": True},
         {"socket": "/x", "gid": -1},
         {"socket": 5, "gid": 1},
+        {"socket": "/x", "gid": 1, "spool": "relative"},
+        {"socket": "/x", "gid": 1, "spool": 5},
+        {"socket": "/x", "gid": 1, "merge_gate": "example-org/example-repo"},
+        {"socket": "/x", "gid": 1, "merge_gate": ["no-slash"]},
     ):
         _write(home, bad)
         assert tasks.settings(home) is None
+        assert not tasks.gated(home, "example-org/example-repo")
     _write(home, {"socket": "/run/ci.sock", "gid": 20})
-    assert tasks.settings(home) == (Path("/run/ci.sock"), 20)
+    assert tasks.settings(home) == tasks.AreaSettings(Path("/run/ci.sock"), 20)
+    assert not tasks.gated(home, "example-org/example-repo")  # the gate is off by default
+    _write(home, {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": ["Example-Org/Example-Repo"]})
+    assert tasks.settings(home) == tasks.AreaSettings(
+        Path("/run/ci.sock"), 20, Path("/var/spool"), ("example-org/example-repo",)
+    )
+    assert tasks.gated(home, "example-org/EXAMPLE-repo")
+    assert not tasks.gated(home, "example-org/other")
 
 
 def _context(home: Path) -> Any:
@@ -85,16 +97,18 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         async def transaction(self) -> Any:
             yield None
 
-    monkeypatch.setattr(tasks, "workvms_for", lambda _context: SimpleNamespace(deps=SimpleNamespace(db=None)))
+    monkeypatch.setattr(
+        tasks, "workvms_for", lambda _context: SimpleNamespace(deps=SimpleNamespace(db=None, shell_for=None))
+    )
     monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
     monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env=Env()))
     detail = {
         "stage": "refused",
-        "event": "push",
+        "event": "pull_request",
         "basis": None,
-        "reason": "push_unattributable",
+        "reason": "pull_request_not_from_agent",
         "result": None,
         "size": None,
         "duration_ms": None,
@@ -107,7 +121,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
             await asyncio.sleep(0.01)
         link = RunnerLink(socket)
         await link.call(
-            "audit", task_id="0193000c-0000-7000-8000-0000000000c3", target_id="run:1:1", result="denied", detail=detail
+            "audit", task_id="0193000c-0000-7000-8000-0000000000c3", target_id="pull:1:a", result="denied", detail=detail
         )
         with pytest.raises(LinkRefused, match="internal"):  # the stand-in work VMs cannot answer
             await link.call("capacity", size="standard")

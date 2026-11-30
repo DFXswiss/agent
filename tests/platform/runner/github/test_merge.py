@@ -4,6 +4,7 @@ pipeline against the GitHub double. Without criteria only GitHub's own rules dec
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +147,32 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
         assert (pull.state, pull.merged_sha) == ("closed", op.result["sha"])
         again = await r.run(sid, "github.merge", merge(head), key="again")
         assert refused(again) == "merge_unsupported"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_of_agent_ci_needs_green_checks_per_repository(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Spec 16 section 18.5: off by default (one review is enough, green checks are not required); switched on per
+    repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success`."""
+    github = start_github()
+    head = feature(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        home = Path(r.ok.env.context.config.home)
+        (home / "ci").mkdir(parents=True, exist_ok=True)
+        area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
+        (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+        sid = await r.session()
+        gated = await r.run(sid, "github.merge", merge(head))
+        assert refused(gated) == "rights_denied"
+        assert "green checks of agent CI" in gated.answer["error"]["message"]  # type: ignore[index]
+        assert "they are none" in gated.answer["error"]["message"]  # type: ignore[index]
+        repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
 

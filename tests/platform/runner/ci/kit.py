@@ -1,4 +1,5 @@
-"""Shared values of the CI tests (spec 16 section 17): IDs, a configuration, jobs (no real names, no secrets)."""
+"""Shared values of the CI tests (spec 16 section 18): IDs, a configuration, pull requests (no real names, no
+secrets)."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_runner.ci.attribution import Owner
+from agent_runner.ci.area import Owner
 from agent_runner.ci.repos import CiConfig, parse
 
 ORG = "0193000c-0000-7000-8000-0000000000c1"
@@ -28,14 +29,12 @@ def config_data(**changes: Any) -> dict[str, Any]:
     data: dict[str, Any] = {
         "api_url": "https://api.github.test",
         "app": {"client_id": "Iv23-test", "key_file": "/nonexistent/app.pem"},
-        "listener": "/nonexistent/agent-ci-listener",
         "socket": "/nonexistent/ci.sock",
-        "push_attribution": True,
+        "spool": "/nonexistent/spool",
         "repositories": [
             {
                 "repo": REPO,
                 "installation_id": 11,
-                "scale_set": "agent-ci-example-repo",
                 "org_id": ORG,
                 "wg_id": WG,
                 "task_id": FIXED_TASK,
@@ -57,18 +56,14 @@ def write_config(path: Path, **changes: Any) -> Path:
     return path
 
 
-def job_message(
-    request_id: int = 42, event: str = "pull_request", ref: str = "refs/pull/7/merge", **changes: Any
-) -> dict[str, Any]:
-    message: dict[str, Any] = {
-        "request_id": request_id,
-        "owner": "example-org",
-        "repo": "example-repo",
-        "job_id": f"job-{request_id}",
-        "run_id": 900 + request_id,
-        "workflow_ref": f"example-org/example-repo/.github/workflows/ci.yml@{ref}",
-        "event": event,
-        "labels": ["agent-ci-example-repo"],
+def pull_item(number: int = 7, sha: str = SHA, base: str = "develop", **changes: Any) -> dict[str, Any]:
+    """An open pull request as `GET /repos/{repo}/pulls` lists it."""
+    item: dict[str, Any] = {
+        "number": number,
+        "state": "open",
+        "draft": False,
+        "head": {"sha": sha, "ref": "feature"},
+        "base": {"ref": base},
     }
-    message.update(changes)
-    return message
+    item.update(changes)
+    return item

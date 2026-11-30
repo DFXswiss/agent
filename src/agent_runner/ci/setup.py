@@ -18,9 +18,10 @@ in the controller (`AppApi`):
    the installation ID is then read with the app's JWT (`GET /app/installations`), not from the page.
 4. The configuration gets the app's client ID and each repository's installation ID (`update_config`).
 
-The manifest asks only for the organisation permission **Self-hosted runners: write**
-(`organization_self_hosted_runners`, what an organisation scale set needs; `Metadata: read` is granted to every
-app), no events, the webhook off.
+The manifest asks only for the repository permissions **Pull requests: read** (the open pull requests and their
+heads), **Contents: read** (`.agent/ci.json` and the head archive) and **Commit statuses: write** (the result of each
+check, spec 16 section 18.4); `Metadata: read` is granted to every app. No organisation permission, no Actions
+permission, no events, the webhook off: no GitHub Actions and no GitHub runner (decision of 2026-11-30).
 
 **A person** is needed where GitHub demands one: signing in as an owner of the organisation, two-factor, passkey,
 "Confirm access" (sudo mode). `person_needed` recognises these pages by URL and title; the flow then stops, reports
@@ -53,7 +54,7 @@ APP_URL = "https://agent.dfx.swiss"
 WEB = "https://github.com"
 POLL_S = 10.0
 PERSON_WAIT_S = 1800.0
-PERMISSIONS = {"organization_self_hosted_runners": "write"}
+PERMISSIONS = {"pull_requests": "read", "contents": "read", "statuses": "write"}
 PERSON_PATHS = ("/login", "/session", "/sessions/", "/sudo", "/password_reset")
 PERSON_TITLES = ("sign in to github", "two-factor", "passkey", "device verification")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,98}")

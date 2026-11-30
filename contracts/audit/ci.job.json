@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/ci.job.json",
   "title": "audit detail ci.job",
-  "description": "detail of audit rows with action ci.job: one step of a self-hosted GitHub Actions job (docs/platform/spec/16-ci-runners.md section 17.6): accepted (taken, with the basis of its task), refused (not taken, with the reason; written under the repository's fixed task) or ended (its VM went, with GitHub's result and the end reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
+  "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
   "type": "object",
   "properties": {
     "stage": {

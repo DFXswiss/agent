@@ -664,7 +664,8 @@ class Continued(Strict):
 
 
 class CiJob(Strict):
-    """`ci.job` (spec 16 section 17.6): one step of a GitHub Actions job; IDs and closed codes only."""
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
+    codes only."""
 
     stage: Literal["accepted", "refused", "ended"]
     event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]

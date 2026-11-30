@@ -1,19 +1,25 @@
 """The REST surface of the GitHub App "agent CI" as GitHub answers it (standard library only).
 
-`CiGitHub.handle(method, path, headers)` answers `(status, headers, body)`:
+`CiGitHub.handle(method, path, headers, query="", body=b"")` answers `(status, headers, body)`:
 
 - `POST /app/installations/{id}/access_tokens`: needs `Authorization: Bearer <app JWT>` - three base64url parts, header
   `{"alg": "RS256"}`, claims `iss` = the app's client ID, `exp - iat` at most 600 s (GitHub's limit). The signature
   is not checked here (the controller's tests verify it with the public key); an unknown installation is `404`, a bad
   JWT `401 A JSON web token could not be decoded`. Answers `201 {token, expires_at, permissions}` with the
   installation's permissions.
-- `GET /repos/{owner}/{repo}/actions/runs/{run_id}`: needs an installation token of an installation that holds the
-  repository and `actions: read`, else `403 Resource not accessible by integration`; an unknown run is `404`.
-- `GET /repos/{owner}/{repo}/commits/{sha}/pulls`: the same with `pull_requests: read`; the pull requests GitHub
-  associates with the commit (`[{number, merged_at}]`).
+- The repository routes need an installation token of an installation that holds the repository (`404` otherwise)
+  and the permission (`403 Resource not accessible by integration` otherwise):
+  - `GET /repos/{owner}/{repo}/pulls` (`pull_requests: read`): the open pull requests (`pulls`), as given;
+  - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha>` (`contents: read`): a file of `files` base64-encoded, else
+    `404`;
+  - `GET /repos/{owner}/{repo}/tarball/{sha}` (`contents: read`): `302` to `<origin>/codeload/{owner}/{repo}/
+    legacy.tar.gz/{sha}`, which answers the archive of `archives` without any credential (a request that carries
+    one is `400`);
+  - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`.
 
-`faults` lists one-shot answers by route key (`token`, `run`, `pulls`): `(status, body)` returned once instead of the
-normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request is journaled as `(method, path)`.
+`faults` lists one-shot answers by route key (`token`, `pulls`, `contents`, `tarball`, `statuses`, or a path):
+`(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
+is journaled as `(method, path)`.
 """
 
 from __future__ import annotations
@@ -23,12 +29,19 @@ import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import parse_qs
 
 Answer = tuple[int, dict[str, str], bytes]
 TOKEN = re.compile(r"/app/installations/(\d+)/access_tokens")
-RUN = re.compile(r"/repos/([^/]+/[^/]+)/actions/runs/(\d+)")
-PULLS = re.compile(r"/repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/pulls")
+REPO = r"/repos/([^/]+/[^/]+)"
+PULLS = re.compile(REPO + r"/pulls")
+CONTENTS = re.compile(REPO + r"/contents/(.+)")
+TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40})")
+STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40})")
+CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40})")
 NOT_ACCESSIBLE = {"message": "Resource not accessible by integration"}
+NOT_FOUND = {"message": "Not Found"}
+LEVELS = {"read": 1, "write": 2}
 
 
 CONVERSION = re.compile(r"/app-manifests/([A-Za-z0-9_-]+)/conversions")
@@ -53,10 +66,16 @@ class CiGitHub:
     codes: dict[str, dict[str, Any]] = field(default_factory=dict)
     """One-time codes of created apps -> the app (`create_app`)."""
     app: dict[str, Any] | None = None
-    runs: dict[tuple[str, int], str] = field(default_factory=dict)
-    """`(repo, run_id) -> head_sha`."""
-    pulls: dict[tuple[str, str], list[dict[str, Any]]] = field(default_factory=dict)
-    """`(repo, sha) -> [{number, merged_at}]`."""
+    origin: str = "https://api.github.test"
+    """The double's own origin (API and codeload)."""
+    pulls: dict[str, list[Any]] = field(default_factory=dict)
+    """`repo (lower case) -> [pull request objects]` (the open ones)."""
+    files: dict[tuple[str, str, str], bytes] = field(default_factory=dict)
+    """`(repo, sha, path) -> content`."""
+    archives: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    """`(repo, sha) -> tar.gz`."""
+    statuses: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    """`(repo, sha, body)` of every status posted, in order."""
     expires_at: str = "2026-11-27T12:00:00Z"
     faults: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
     journal: list[tuple[str, str]] = field(default_factory=list)
@@ -87,15 +106,15 @@ class CiGitHub:
             return None
         return claims
 
-    def _installation(self, headers: dict[str, str], repo: str, permission: str) -> Answer | None:
-        """None when the token may read `permission` of `repo`, else GitHub's refusal."""
+    def _installation(self, headers: dict[str, str], repo: str, permission: str, level: str = "read") -> Answer | None:
+        """None when the token holds `permission` at `level` for `repo`, else GitHub's refusal."""
         found = self.tokens.get(headers.get("authorization", "").removeprefix("Bearer "))
         if found is None:
             return self._json(401, {"message": "Bad credentials"})
         installation = self.installations[found]
         if repo.lower() not in installation.repos:
-            return self._json(404, {"message": "Not Found"})
-        if installation.permissions.get(permission) not in ("read", "write"):
+            return self._json(404, NOT_FOUND)
+        if LEVELS.get(installation.permissions.get(permission, ""), 0) < LEVELS[level]:
             return self._json(403, NOT_ACCESSIBLE)
         return None
 
@@ -125,7 +144,7 @@ class CiGitHub:
                 return self._json(400, {"message": "the conversion takes no credential"})
             app = self.codes.pop(match.group(1), None)
             if app is None:
-                return self._json(404, {"message": "Not Found"})
+                return self._json(404, NOT_FOUND)
             self.client_id = app["client_id"]
             return self._json(
                 201,
@@ -141,7 +160,7 @@ class CiGitHub:
             )
         if method == "GET" and (match := ORG.fullmatch(path)):
             ident = self.orgs.get(match.group(1).lower())
-            return self._json(404, {"message": "Not Found"}) if ident is None else self._json(200, {"id": ident})
+            return self._json(404, NOT_FOUND) if ident is None else self._json(200, {"id": ident})
         if method == "GET" and path == "/app/installations":
             claims = self._claims(lowered.get("authorization", ""))
             if claims is None or claims.get("iss") != self.client_id:
@@ -151,9 +170,59 @@ class CiGitHub:
             )
         return None
 
-    def handle(  # noqa: PLR0911, PLR0912 - one branch and return per route and answer
-        self, method: str, path: str, headers: dict[str, str]
-    ) -> Answer:
+    def _token(self, number: int, lowered: dict[str, str]) -> Answer:
+        fault = self._fault("token")
+        if fault is not None:
+            return fault
+        installation = self.installations.get(number)
+        if installation is None:
+            return self._json(404, NOT_FOUND)
+        claims = self._claims(lowered.get("authorization", ""))
+        if claims is None or claims.get("iss") != self.client_id:
+            return self._json(401, {"message": "A JSON web token could not be decoded"})
+        token = f"ghs_double{len(self.tokens) + 1:04d}"
+        self.tokens[token] = number
+        return self._json(201, {"token": token, "expires_at": self.expires_at, "permissions": installation.permissions})
+
+    def _repo_route(  # noqa: PLR0911 - one return per route and answer
+        self, method: str, path: str, lowered: dict[str, str], query: str, body: bytes
+    ) -> Answer | None:
+        routes: list[tuple[str, re.Pattern[str], str, str, str]] = [
+            ("GET", PULLS, "pulls", "pull_requests", "read"),
+            ("GET", CONTENTS, "contents", "contents", "read"),
+            ("GET", TARBALL, "tarball", "contents", "read"),
+            ("POST", STATUSES, "statuses", "statuses", "write"),
+        ]
+        for verb, pattern, key, permission, level in routes:
+            match = pattern.fullmatch(path)
+            if method != verb or match is None:
+                continue
+            repo = match.group(1).lower()
+            refused = self._installation(lowered, repo, permission, level)
+            if refused is not None:
+                return refused
+            fault = self._fault(key)
+            if fault is not None:
+                return fault
+            if key == "pulls":
+                return self._json(200, self.pulls.get(repo, []))
+            if key == "contents":
+                ref = parse_qs(query).get("ref", [""])[0]
+                content = self.files.get((repo, ref, match.group(2)))
+                if content is None:
+                    return self._json(404, NOT_FOUND)
+                encoded = base64.b64encode(content).decode()
+                return self._json(200, {"type": "file", "encoding": "base64", "content": encoded})
+            if key == "tarball":
+                if (repo, match.group(2)) not in self.archives:
+                    return self._json(404, NOT_FOUND)
+                location = f"{self.origin}/codeload/{repo}/legacy.tar.gz/{match.group(2)}"
+                return 302, {"location": location}, b""
+            self.statuses.append((repo, match.group(2), json.loads(body)))
+            return self._json(201, {"state": json.loads(body).get("state")})
+        return None
+
+    def handle(self, method: str, path: str, headers: dict[str, str], query: str = "", body: bytes = b"") -> Answer:
         self.journal.append((method, path))
         lowered = {key.lower(): value for key, value in headers.items()}
         fault = self._fault(path)
@@ -163,36 +232,13 @@ class CiGitHub:
         if answer is not None:
             return answer
         if method == "POST" and (match := TOKEN.fullmatch(path)):
-            fault = self._fault("token")
-            if fault is not None:
-                return fault
-            installation = self.installations.get(int(match.group(1)))
-            if installation is None:
-                return self._json(404, {"message": "Not Found"})
-            claims = self._claims(lowered.get("authorization", ""))
-            if claims is None or claims.get("iss") != self.client_id:
-                return self._json(401, {"message": "A JSON web token could not be decoded"})
-            token = f"ghs_double{len(self.tokens) + 1:04d}"
-            self.tokens[token] = int(match.group(1))
-            body = {"token": token, "expires_at": self.expires_at, "permissions": installation.permissions}
-            return self._json(201, body)
-        if method == "GET" and (match := RUN.fullmatch(path)):
-            refused = self._installation(lowered, match.group(1), "actions")
-            if refused is not None:
-                return refused
-            fault = self._fault("run")
-            if fault is not None:
-                return fault
-            sha = self.runs.get((match.group(1).lower(), int(match.group(2))))
-            if sha is None:
-                return self._json(404, {"message": "Not Found"})
-            return self._json(200, {"id": int(match.group(2)), "head_sha": sha})
-        if method == "GET" and (match := PULLS.fullmatch(path)):
-            refused = self._installation(lowered, match.group(1), "pull_requests")
-            if refused is not None:
-                return refused
-            fault = self._fault("pulls")
-            if fault is not None:
-                return fault
-            return self._json(200, self.pulls.get((match.group(1).lower(), match.group(2)), []))
-        return self._json(404, {"message": "Not Found"})
+            return self._token(int(match.group(1)), lowered)
+        if method == "GET" and (match := CODELOAD.fullmatch(path)):
+            if "authorization" in lowered:
+                return self._json(400, {"message": "codeload takes no credential"})
+            archive = self.archives.get((match.group(1).lower(), match.group(2)))
+            if archive is None:
+                return self._json(404, NOT_FOUND)
+            return 200, {"content-type": "application/x-gzip"}, archive
+        answer = self._repo_route(method, path, lowered, query, body)
+        return answer if answer is not None else self._json(404, NOT_FOUND)

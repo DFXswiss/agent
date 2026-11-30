@@ -8,9 +8,9 @@ Every `running` work VM of this device is billed to the second as `vm_kind` `wor
   `suspended`), split evenly like a workgroup VM; when none holds it, the session that requested it bears it;
 - a **session VM**, a **run VM** (one test run) and a **browser VM** (a platform browser session, KOR-44) belong to
   their session;
-- a **CI VM** (one GitHub Actions job, spec 16 section 17) is billed as `vm_kind` `ci` to the session its row names:
-  the session that created the job's pull request, or the main session of the repository's fixed task - so the hub
-  books it to that task and its workgroup (job -> pull request -> task -> workgroup, decision D-13).
+- a **CI VM** (one check of a pull request head, spec 16 section 18.1) is billed as `vm_kind` `ci` to the session its
+  row names: the session that created the pull request - so the hub books it to that task and its workgroup (check ->
+  pull request -> task -> workgroup, decision D-13).
 
 A stopped VM (paused session) is not running and costs nothing. A login VM (KOR-73, ADR-100 section 3) is the device's
 own work for a Claude login and is not billed. The meter runs only on platform devices.

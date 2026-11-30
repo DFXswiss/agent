@@ -14,7 +14,9 @@
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
   the first criterion not met). The executor reads and checks everything again right before the merge call (a verdict
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
-  with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. GitHub's refusals
+  with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
+  in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
+  the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's refusals
   are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is
   `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from agent_runner.github import access, ops, push
@@ -184,6 +187,7 @@ async def _decide(
     settings: WorkgroupSettings,
     params: Any,
     failure: Callable[..., Exception],
+    gate: bool = False,
 ) -> str:
     """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise."""
     repo, number, head = str(params["repo"]), int(params["number"]), str(params["head_sha"]).lower()
@@ -205,7 +209,7 @@ async def _decide(
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
-    state = (await _checks(github, repo, head))["state"] if wanted.checks_green else None
+    state = (await _checks(github, repo, head))["state"] if wanted.checks_green or gate else None
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)
@@ -220,7 +224,24 @@ async def _decide(
     refused = criteria.refusal(wanted, separate, facts)
     if refused is not None:
         raise failure("rights_denied", message=refused)
+    if gate and state != "success":
+        raise failure("rights_denied", message=GATE.format(state=state))
     return str(pull["base_ref"])
+
+
+GATE = (
+    "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
+    " fix them."
+)
+
+
+def gate_of(context: Any, repo: str) -> bool:
+    """The merge gate of agent CI for `repo` on this device (`ci.tasks.gated`, spec 16 section 18.5); off without a
+    home (tests) and by default."""
+    from agent_runner.ci.tasks import gated  # noqa: PLC0415 - the CI area imports the work VMs
+
+    home = getattr(getattr(context, "config", None), "home", None)
+    return isinstance(home, Path) and gated(home, repo)
 
 
 DIRECT_PUSH = (
@@ -253,6 +274,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                 settings=request.settings,
                 params=request.params,
                 failure=CheckFailed,
+                gate=gate_of(request.context, str(request.params["repo"])),
             )
         except GitHubError as error:
             if error.kind == "not_found":
@@ -265,7 +287,13 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         current = await workgroup_settings.load(conn, ctx.env.storage_key, ctx.operation.wg_id)
     await _decide(
-        github, pool=ctx.context.pool, session=ctx.session, settings=current, params=ctx.params, failure=OperationFailed
+        github,
+        pool=ctx.context.pool,
+        session=ctx.session,
+        settings=current,
+        params=ctx.params,
+        failure=OperationFailed,
+        gate=gate_of(ctx.context, str(ctx.params["repo"])),
     )
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": str(ctx.params.get("method", "merge"))}

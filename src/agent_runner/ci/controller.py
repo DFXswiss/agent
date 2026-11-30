@@ -1,37 +1,43 @@
-"""The CI controller `agent-ci` (decision D-3 (b), spec 16 section 17.5): a service of its own, under its own account,
-next to `agent-runner` on a pool device.
+"""The CI controller `agent-ci` (decision D-3 (b), spec 16 section 18.1): a service of its own, under its own account,
+next to `agent-runner` on a pool device. No GitHub Actions, no GitHub runner, no webhook (decision of 2026-11-30):
+the controller asks GitHub itself and runs every check through `agent-runner`.
 
-Per repository of the configuration one listener (`bridge.Bridge` over the Go sidecar) holds the session of the
-repository's scale set. For each message of the service (`on_batch`):
+Every `poll_seconds` (`poll`), per repository of the configuration:
 
-1. **Offered jobs** (`available`): each job is attributed (`attribution.attribute`, with the runner's records for
-   pull requests and, with `push_attribution`, the app's reads for pushes). A refused job is not acquired; it is
-   audited once per request (`ci.job` `refused` under the repository's fixed task, result `denied`) and counted. An
-   attributed job is acquired only while a CI VM of the repository's size would start now (`capacity`, the device's
-   admission): the controller takes a job only for capacity it has (spec 16 section 6.6); otherwise the job stays at
-   GitHub for a later message or another device (`agent_ci_jobs_deferred_total`).
-2. **Acquired jobs** (`on_acquired`): for each one a runner is started in its own task - a fresh CI VM whose row
-   names the job's task and bearing session (`vm`), a JIT configuration for the runner `agent-ci-<workvm id>`, the
-   runner process in the VM (`run`), then the audit row `accepted`. A failed step ends the VM (`end`) and is audited
-   `ended` with the reason (`vm_refused`, `jit_failed`, `run_failed`).
-3. **Started jobs** (`started`): GitHub gives a job to any idle runner of the scale set (spec 16 section 3.2), so the
-   runner's job may be another accepted job than the one it was started for: the VM's row is then re-bound to that
-   job's task (`rebind`), so its runtime is billed along the right chain. A job the controller never accepted on one
-   of its runners is ended at once (`end`, audit `ended` reason `job_not_accepted`).
-4. **Completed jobs** (`completed`): audited `ended` with GitHub's result and the duration; the VM goes when the
-   runner process exits (the runner area's watch).
+1. **Open pull requests** (`AppGitHub.open_pulls`). A head the controller follows whose pull request is no longer open
+   ends: its checks are cancelled (`closed`). A pull request whose head moved on ends the old head's checks
+   (`superseded`; their statuses become `error` "superseded by a newer head").
+2. **A new head** is attributed (`attribution.attribute`, the runner's records): a pull request that no session of the
+   platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
+   `denied`), counted, and nothing runs, no status is written.
+3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
+   not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
+4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
+   check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 
-Every `SWEEP_S` seconds a runner that got no job within `IDLE_S` seconds is ended (`runner_idle`); the scale set's
-capacity is refreshed (`capacity`: 1 while a CI VM fits, else 0 - the service then holds new jobs back, M-8).
+Every `TICK_S` seconds (`advance`), for every check:
 
-Metrics: `<textfile dir>/agent_ci.prom` every sweep (`Metrics.render`), labels are closed codes only - no repository,
-branch or person names: `agent_ci_jobs_offered_total`, `agent_ci_jobs_accepted_total{basis}`,
-`agent_ci_jobs_refused_total{reason}`, `agent_ci_jobs_deferred_total`, `agent_ci_jobs_ended_total{reason}`,
-`agent_ci_runner_failures_total{stage}`, `agent_ci_jobs_running`, `agent_ci_runners_waiting`,
-`agent_ci_oldest_waiting_seconds`, `agent_ci_listeners_up`, `agent_ci_pickup_seconds_{sum,count}` (acquired ->
-started), `agent_ci_vm_ready_seconds_{sum,count}` and `agent_ci_job_seconds_{sum,count}`.
+- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
+  controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
+  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
+  restarted controller joins a check that still runs), its status says "running".
+- **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
+  `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
+  the task (`task_url`); the check is audited `ended` with the state, the reason, the size, the duration and the VM.
+  The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
+  (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-The controller never stores a JIT configuration, a token or the app key; its log lines carry IDs and codes only.
+A status that GitHub did not take is posted again on the next tick. Statuses are only ever written by the app on the
+commit of the head: the app has no other write right.
+
+Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
+branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
+`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_ended_total{state}`,
+`agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
+`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
+`agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
+
+The controller never stores a token or the app key; its log lines carry IDs and codes only.
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ import argparse
 import asyncio
 import contextlib
 import os
+import secrets
 import tempfile
 import time
 from collections import Counter
@@ -48,60 +55,99 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_runner.ci.attribution import Attribution, Owner, Pulls, Refusal, Runs, attribute
-from agent_runner.ci.jobs import Job, job_of
+from agent_runner.ci.area import Owner
+from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
+from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
+from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import CiConfig, Repository
 from agent_runner.metrics.textfile import Metric, render
 
-IDLE_S = 600.0
-SWEEP_S = 30.0
-RUNNER_PREFIX = "agent-ci-"
+TICK_S = 10.0
+ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
+DEFINITION_CONTEXT = "agent/ci"
+EVENT = "pull_request"
+STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
+FINAL = frozenset(STATUS_OF)
 
 
 class Link(Protocol):
     async def call(self, op: str, **body: Any) -> dict[str, Any]: ...
 
 
-class Listener(Protocol):
-    async def jit(self, name: str) -> str: ...
+class GitHub(Protocol):
+    async def open_pulls(self, repository: Repository) -> list[Pull]: ...
 
-    async def capacity(self, most: int) -> None: ...
+    async def definition(self, repository: Repository, sha: str) -> bytes | None: ...
+
+    async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
+
+    async def status(
+        self,
+        repository: Repository,
+        sha: str,
+        *,
+        state: str,
+        context: str,
+        description: str,
+        target_url: str | None = None,
+    ) -> None: ...
 
 
 @dataclass
-class Runner:
-    """A runner the controller started for an accepted job."""
+class Run:
+    """One check of a head."""
 
-    request_id: int
-    job: Job
-    repository: Repository
-    attribution: Attribution
-    acquired_at: float
-    workvm_id: str | None = None
+    check: Check
+    queued_at: float
+    check_id: str | None = None
     started_at: float | None = None
-    name: str | None = None
+    state: str = "queued"
+    reason: str | None = None
+    want: tuple[str, str] | None = None
+    """The status to post: `(state, description)`."""
+    posted: tuple[str, str] | None = None
+    audited: bool = False
+
+
+@dataclass
+class Head:
+    """The head of an open pull request the controller follows."""
+
+    repository: Repository
+    number: int
+    sha: str
+    attribution: Attribution | None
+    runs: list[Run] = field(default_factory=list)
+    archive: Path | None = None
+    extra: list[tuple[str, str, str]] = field(default_factory=list)
+    """Statuses of other contexts still to post: `(context, state, description)`."""
+
+    @property
+    def done(self) -> bool:
+        return all(run.state in FINAL for run in self.runs)
 
 
 @dataclass
 class Metrics:
-    offered: int = 0
+    accepted: int = 0
+    invalid: int = 0
     deferred: int = 0
-    accepted: Counter[str] = field(default_factory=Counter)
     refused: Counter[str] = field(default_factory=Counter)
     ended: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
+    github: Counter[str] = field(default_factory=Counter)
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
-    ready: list[float] = field(default_factory=lambda: [0.0, 0.0])
     duration: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    polled_at: float | None = None
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
         pair[0] += max(0.0, seconds)
         pair[1] += 1
 
-    def render(self, runners: Sequence[Runner], listeners: int, now: float) -> str:
+    def render(self, heads: Sequence[Head], now: float) -> str:
         def counter(name: str, text: str, label: str | None, values: Mapping[str, int] | int) -> Metric:
             metric = Metric(name, "counter", text)
             if isinstance(values, int):
@@ -116,29 +162,26 @@ class Metrics:
             metric.add((), value)
             return metric
 
-        waiting = [runner for runner in runners if runner.started_at is None]
-        oldest = max((now - runner.acquired_at for runner in waiting), default=0.0)
+        runs = [run for head in heads for run in head.runs]
+        waiting = [run for run in runs if run.state == "queued"]
+        oldest = max((now - run.queued_at for run in waiting), default=0.0)
+        age = 0.0 if self.polled_at is None else now - self.polled_at
         metrics = [
-            counter("agent_ci_jobs_offered_total", "Jobs the scale sets offered.", None, self.offered),
-            counter("agent_ci_jobs_accepted_total", "Jobs taken, by the basis of their task.", "basis", self.accepted),
-            counter("agent_ci_jobs_refused_total", "Jobs not taken, by reason.", "reason", self.refused),
-            counter(
-                "agent_ci_jobs_deferred_total",
-                "Attributed jobs left at GitHub for lack of capacity.",
-                None,
-                self.deferred,
-            ),
-            counter("agent_ci_jobs_ended_total", "Jobs and runners that ended, by reason.", "reason", self.ended),
-            counter("agent_ci_runner_failures_total", "Runner starts that failed, by stage.", "stage", self.failures),
-            gauge("agent_ci_jobs_running", "Runners with a job.", len(runners) - len(waiting)),
-            gauge("agent_ci_runners_waiting", "Runners started that have no job yet.", len(waiting)),
-            gauge("agent_ci_oldest_waiting_seconds", "Age of the oldest runner without a job.", round(oldest, 3)),
-            gauge("agent_ci_listeners_up", "Listeners with an open scale-set session.", listeners),
+            counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
+            counter("agent_ci_heads_refused_total", "Pull request heads not checked, by reason.", "reason", self.refused),
+            counter("agent_ci_definitions_invalid_total", f"Heads with an invalid {PATH}.", None, self.invalid),
+            counter("agent_ci_checks_deferred_total", "Ticks a queued check waited for capacity.", None, self.deferred),
+            counter("agent_ci_checks_ended_total", "Checks that ended, by state.", "state", self.ended),
+            counter("agent_ci_check_failures_total", "Checks the runner did not start, by stage.", "stage", self.failures),
+            counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
+            gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
+            gauge("agent_ci_checks_waiting", "Checks queued for capacity.", len(waiting)),
+            gauge("agent_ci_oldest_waiting_seconds", "Age of the oldest queued check.", round(oldest, 3)),
+            gauge("agent_ci_poll_age_seconds", "Seconds since the last complete poll.", round(age, 3)),
         ]
         for name, text, pair in (
-            ("agent_ci_pickup_seconds", "From acquiring a job to its start on a runner.", self.pickup),
-            ("agent_ci_vm_ready_seconds", "From asking for a CI VM to the VM running.", self.ready),
-            ("agent_ci_job_seconds", "From a job's start to its end.", self.duration),
+            ("agent_ci_pickup_seconds", "From queueing a check to its start.", self.pickup),
+            ("agent_ci_check_seconds", "From a check's start to its end.", self.duration),
         ):
             metrics.append(counter(f"{name}_sum", text, None, 0))
             metrics[-1].samples = [((), round(pair[0], 3))]
@@ -146,17 +189,31 @@ class Metrics:
         return render(metrics)
 
 
-def target_of(job: Job) -> str:
-    """The audit target of a job: GitHub's run ID and the scale set's request ID (IDs, no names)."""
-    return f"run:{job.run_id}:{job.request_id}"
+def target_of(number: int, sha: str, name: str | None = None) -> str:
+    """The audit target of a head or check: pull request number, short head and check name (no repository name)."""
+    return f"pull:{number}:{sha[:12]}" + ("" if name is None else f":{name}")
 
 
-def _owner(value: object) -> Owner | None:
-    if not isinstance(value, dict):
-        return None
-    ids = [value.get(key) for key in ("org_id", "wg_id", "task_id", "session_id")]
-    texts = [ident for ident in ids if isinstance(ident, str)]
-    return Owner(*texts) if len(texts) == len(ids) else None
+def describe(state: str, reason: str | None, duration_ms: int, summary: object) -> str:
+    """The status description of a final check (no output of the check)."""
+    seconds = max(0, duration_ms // 1000)
+    took = f"{seconds // 60}m{seconds % 60:02d}s"
+    text = {
+        "passed": f"passed in {took}",
+        "failed": f"failed in {took}",
+        "timed_out": f"timed out after {took}",
+        "cancelled": f"cancelled ({reason or 'stopped'})",
+        "error": f"error ({reason or 'unknown'})",
+    }[state]
+    if isinstance(summary, dict):
+        counts = [
+            f"{value} {word}"
+            for word in ("passed", "failed", "skipped", "errors")
+            if isinstance(value := summary.get(word), int) and not isinstance(value, bool)
+        ]
+        if counts:
+            text += ": " + ", ".join(counts)
+    return text
 
 
 @dataclass
@@ -167,22 +224,26 @@ class RunnerPulls:
 
     async def find(self, repo: str, number: int) -> Owner | None:
         answer = await self.link.call("pull", repo=repo, number=number)
-        return _owner(answer.get("owner"))
+        value = answer.get("owner")
+        if not isinstance(value, dict):
+            return None
+        ids = [value.get(key) for key in ("org_id", "wg_id", "task_id", "session_id")]
+        texts = [ident for ident in ids if isinstance(ident, str)]
+        return Owner(*texts) if len(texts) == len(ids) else None
 
 
 @dataclass
 class Controller:
     config: CiConfig
     link: Link
-    runs: Runs
+    github: GitHub
     log: Callable[[str], None]
     clock: Callable[[], float] = time.monotonic
-    idle_s: float = IDLE_S
-    runners: dict[int, Runner] = field(default_factory=dict)
-    decided: dict[int, Attribution | Refusal] = field(default_factory=dict)
+    wall: Callable[[], float] = time.time
+    heads: dict[tuple[str, int], Head] = field(default_factory=dict)
+    refused: dict[tuple[str, int], str] = field(default_factory=dict)
+    """Heads not checked: `(repository key, number)` -> head SHA (audited once per head)."""
     metrics: Metrics = field(default_factory=Metrics)
-    tasks: set[asyncio.Task[None]] = field(default_factory=set)
-    listeners: dict[str, Listener] = field(default_factory=dict)
 
     @property
     def pulls(self) -> Pulls:
@@ -193,207 +254,287 @@ class Controller:
     async def _audit(
         self,
         task_id: str,
-        job: Job,
+        target: str,
         stage: str,
         *,
         result: str = "ok",
-        basis: str | None = None,
         reason: str | None = None,
-        github: str | None = None,
+        state: str | None = None,
         size: str | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         detail = {
             "stage": stage,
-            "event": job.event if job.event.replace("_", "").isalpha() and job.event.islower() else "other",
-            "basis": basis,
+            "event": EVENT,
+            "basis": None if stage == "refused" else "pull_request",
             "reason": reason,
-            "result": github,
+            "result": state,
             "size": size,
             "duration_ms": duration_ms,
             "workvm_id": workvm_id,
         }
         try:
-            await self.link.call("audit", task_id=task_id, target_id=target_of(job), result=result, detail=detail)
+            await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
         except (LinkDown, LinkRefused) as error:
-            self.log(f"ci.audit_failed request_id={job.request_id} stage={stage} error={type(error).__name__}")
-
-    # -- messages --------------------------------------------------------------------------------------------------
-
-    async def on_batch(self, repository: Repository, batch: Mapping[str, Any]) -> list[int]:
-        """The request IDs to acquire of one message (module docstring steps 1, 3 and 4)."""
-        for message in _items(batch, "started"):
-            await self.on_started(message)
-        for message in _items(batch, "completed"):
-            await self.on_completed(message)
-        chosen: list[int] = []
-        fits: bool | None = None
-        for message in _items(batch, "available"):
-            job = job_of(message)
-            self.metrics.offered += 1
-            if job is None:
-                self.metrics.refused["message_invalid"] += 1
-                continue
-            if job.request_id in self.runners or job.request_id in chosen:
-                continue
-            decision = self.decided.get(job.request_id)
-            if decision is None:
-                decision = await attribute(job, self.config, self.pulls, self.runs)
-                self.decided[job.request_id] = decision
-                if isinstance(decision, Refusal):
-                    self.metrics.refused[decision.reason] += 1
-                    self.log(f"ci.job_refused request_id={job.request_id} reason={decision.reason}")
-                    await self._audit(repository.task_id, job, "refused", result="denied", reason=decision.reason)
-            if isinstance(decision, Refusal):
-                continue
-            if fits is None:
-                fits = await self._fits(repository)
-            if not fits:
-                self.metrics.deferred += 1
-                continue
-            chosen.append(job.request_id)
-            self.runners[job.request_id] = Runner(job.request_id, job, repository, decision, self.clock())
-            fits = None  # the next job looks again: this one takes the room
-        return chosen
-
-    async def _fits(self, repository: Repository) -> bool:
-        try:
-            return (await self.link.call("capacity", size=repository.size)).get("fits") is True
-        except (LinkDown, LinkRefused):
+            self.log(f"ci.audit_failed target={target} stage={stage} error={type(error).__name__}")
             return False
+        return True
 
-    async def on_acquired(self, listener: Listener, request_ids: Sequence[int], offered: Sequence[int]) -> None:
-        """Start a runner for each acquired job; offered jobs the service did not give are forgotten."""
-        for request_id in offered:
-            if request_id not in request_ids:
-                self.runners.pop(request_id, None)
-        for request_id in request_ids:
-            runner = self.runners.get(request_id)
-            if runner is not None and runner.workvm_id is None and runner.name is None:
-                runner.name = "starting"
-                task = asyncio.ensure_future(self.start(listener, runner))
-                self.tasks.add(task)
-                task.add_done_callback(self.tasks.discard)
+    # -- polling ---------------------------------------------------------------------------------------------------
 
-    async def start(self, listener: Listener, runner: Runner) -> None:
-        """A fresh CI VM, a JIT configuration and the runner process (module docstring step 2)."""
-        owner, size = runner.attribution.owner, runner.repository.size
-        begun = self.clock()
-        stage = "vm_refused"
-        try:
-            answer = await self.link.call("vm", size=size, owner=_owner_body(owner))
-            runner.workvm_id = str(answer["workvm_id"])
-            self.metrics.observe(self.metrics.ready, self.clock() - begun)
-            runner.name = RUNNER_PREFIX + runner.workvm_id
-            stage = "jit_failed"
-            jit = await listener.jit(runner.name)
-            stage = "run_failed"
-            await self.link.call("run", workvm_id=runner.workvm_id, jit=jit)
-        except Exception as error:
-            self.metrics.failures[stage] += 1
-            self.log(f"ci.runner_failed request_id={runner.request_id} stage={stage} error={type(error).__name__}")
-            await self._finish(runner, stage, end_vm=True)
-            return
-        self.metrics.accepted[runner.attribution.basis] += 1
-        self.log(f"ci.job_accepted request_id={runner.request_id} workvm_id={runner.workvm_id}")
-        await self._audit(
-            owner.task_id,
-            runner.job,
-            "accepted",
-            basis=runner.attribution.basis,
-            size=size,
-            workvm_id=runner.workvm_id,
-        )
-
-    async def _finish(
-        self, runner: Runner, reason: str, *, end_vm: bool, github: str | None = None, result: str = "failed"
-    ) -> None:
-        """Forget the runner, end its VM when asked and audit the end."""
-        self.runners.pop(runner.request_id, None)
-        self.decided.pop(runner.request_id, None)
-        self.metrics.ended[reason] += 1
-        if end_vm and runner.workvm_id is not None:
-            with contextlib.suppress(LinkDown, LinkRefused):
-                await self.link.call("end", workvm_id=runner.workvm_id)
-        duration = None if runner.started_at is None else int((self.clock() - runner.started_at) * 1000)
-        await self._audit(
-            runner.attribution.owner.task_id,
-            runner.job,
-            "ended",
-            result=result,
-            basis=runner.attribution.basis,
-            reason=reason,
-            github=github,
-            size=runner.repository.size,
-            duration_ms=duration,
-            workvm_id=runner.workvm_id,
-        )
-
-    def _by_name(self, message: Mapping[str, Any]) -> Runner | None:
-        name = message.get("runner_name")
-        return next((runner for runner in self.runners.values() if runner.name == name), None)
-
-    async def on_started(self, message: Mapping[str, Any]) -> None:
-        """Module docstring step 3."""
-        runner, job = self._by_name(message), job_of(message)
-        if runner is None or job is None:
-            return
-        if job.request_id != runner.request_id:
-            other = self.runners.get(job.request_id)
-            if other is None or other.started_at is not None:
-                self.log(f"ci.job_not_accepted request_id={job.request_id} workvm_id={runner.workvm_id}")
-                await self._finish(runner, "job_not_accepted", end_vm=True)
-                return
-            # the two accepted jobs swap runners: each VM's row follows the job it will carry
-            runner.workvm_id, runner.name, other.workvm_id, other.name = (
-                other.workvm_id,
-                other.name,
-                runner.workvm_id,
-                runner.name,
-            )
-            if other.attribution.owner != runner.attribution.owner:
-                for moved in (other, runner):
-                    if moved.workvm_id is not None:
-                        with contextlib.suppress(LinkDown, LinkRefused):
-                            await self.link.call(
-                                "rebind", workvm_id=moved.workvm_id, owner=_owner_body(moved.attribution.owner)
-                            )
-            runner = other
-        runner.started_at = self.clock()
-        self.metrics.observe(self.metrics.pickup, runner.started_at - runner.acquired_at)
-
-    async def on_completed(self, message: Mapping[str, Any]) -> None:
-        """Module docstring step 4: a job that ran on one of the runners ended."""
-        runner = self._by_name(message)
-        if runner is None or runner.started_at is None:
-            return  # a job GitHub took back before it started: its runner waits for another one
-        result = message.get("result")
-        github = result.lower() if isinstance(result, str) and result.isalpha() and len(result) <= 32 else None
-        self.metrics.observe(self.metrics.duration, self.clock() - runner.started_at)
-        await self._finish(runner, "completed", end_vm=False, github=github, result="ok")
-
-    async def sweep(self) -> None:
-        """End runners without a job for `idle_s` seconds and refresh the capacity of every scale set."""
-        now = self.clock()
-        for runner in list(self.runners.values()):
-            if runner.started_at is None and runner.workvm_id is not None and now - runner.acquired_at >= self.idle_s:
-                self.log(f"ci.runner_idle request_id={runner.request_id} workvm_id={runner.workvm_id}")
-                await self._finish(runner, "runner_idle", end_vm=True)
+    async def poll(self) -> None:
+        """Module docstring steps 1-4 for every repository."""
+        complete = True
         for repository in self.config.repositories:
-            listener = self.listeners.get(repository.scale_set)
-            if listener is not None:
-                with contextlib.suppress(Exception):
-                    await listener.capacity(1 if await self._fits(repository) else 0)
+            try:
+                pulls = await self.github.open_pulls(repository)
+            except GitHubUnavailable as error:
+                self.metrics.github["open_pulls"] += 1
+                self.log(f"ci.github_failed call=open_pulls error={error.kind}")
+                complete = False
+                continue
+            await self._close_gone(repository, {pull.number for pull in pulls})
+            for pull in pulls:
+                await self._pull(repository, pull)
+        if complete:
+            self.metrics.polled_at = self.clock()
+        self.sweep_spool()
 
+    async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:
+        for key, head in list(self.heads.items()):
+            if head.repository.key == repository.key and head.number not in open_numbers:
+                await self._end_head(head, "closed")
+                del self.heads[key]
+        for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
+            del self.refused[key]
 
-def _owner_body(owner: Owner) -> dict[str, str]:
-    return {"org_id": owner.org_id, "wg_id": owner.wg_id, "task_id": owner.task_id, "session_id": owner.session_id}
+    async def _end_head(self, head: Head, reason: str) -> None:
+        """Cancel the checks of a head that is no longer the head of an open pull request."""
+        for run in head.runs:
+            if run.state in FINAL:
+                continue
+            if run.check_id is not None:
+                with contextlib.suppress(LinkDown, LinkRefused):
+                    await self.link.call("cancel", check_id=run.check_id, reason=reason)
+            run.state, run.reason = "cancelled", reason
+            self.metrics.ended["cancelled"] += 1
+            if reason == "superseded":
+                with contextlib.suppress(GitHubUnavailable):
+                    await self.github.status(
+                        head.repository,
+                        head.sha,
+                        state="error",
+                        context=run.check.context,
+                        description="superseded by a newer head",
+                    )
+            await self._audit_end(head, run, duration_ms=None, workvm_id=None)
+        self._drop_archive(head)
+        self.log(f"ci.head_ended number={head.number} reason={reason}")
 
+    async def _pull(self, repository: Repository, pull: Pull) -> None:
+        key = (repository.key, pull.number)
+        head = self.heads.get(key)
+        if head is not None:
+            if head.sha == pull.head_sha:
+                return
+            await self._end_head(head, "superseded")
+            del self.heads[key]
+        if self.refused.get(key) == pull.head_sha:
+            return
+        try:
+            decision = await attribute(repository.repo, pull.number, self.config, self.pulls)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.attribution_failed number={pull.number} error={type(error).__name__}")
+            return  # asked again on the next poll
+        if isinstance(decision, Refusal):
+            self.refused[key] = pull.head_sha
+            self.metrics.refused[decision.reason] += 1
+            self.log(f"ci.head_refused number={pull.number} reason={decision.reason}")
+            await self._audit(
+                repository.task_id,
+                target_of(pull.number, pull.head_sha),
+                "refused",
+                result="denied",
+                reason=decision.reason,
+            )
+            return
+        await self._accept(repository, pull, decision)
 
-def _items(batch: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
-    value = batch.get(key)
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+    async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
+        try:
+            raw = await self.github.definition(repository, pull.head_sha)
+        except GitHubUnavailable as error:
+            self.metrics.github["definition"] += 1
+            self.log(f"ci.github_failed call=definition error={error.kind}")
+            return
+        head = Head(repository, pull.number, pull.head_sha, attribution)
+        if raw is None:
+            self.heads[(repository.key, pull.number)] = head  # nothing to check
+            self.log(f"ci.head_without_checks number={pull.number}")
+            return
+        try:
+            checks = parse(raw, repository.size)
+        except DefinitionError as error:
+            self.metrics.invalid += 1
+            head.extra.append((DEFINITION_CONTEXT, "error", str(error)))
+            self.heads[(repository.key, pull.number)] = head
+            self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
+            await self._post(head)
+            return
+        target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
+        try:
+            await self.github.archive(repository, pull.head_sha, target)
+        except GitHubUnavailable as error:
+            self.metrics.github["archive"] += 1
+            self.log(f"ci.github_failed call=archive error={error.kind}")
+            return
+        now = self.clock()
+        head.archive = target
+        head.runs = [Run(check, now, want=("pending", "queued")) for check in checks]
+        self.heads[(repository.key, pull.number)] = head
+        self.metrics.accepted += 1
+        self.log(f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}")
+        await self._audit(attribution.owner.task_id, target_of(pull.number, pull.head_sha), "accepted")
+        await self._post(head)
+
+    # -- checks ----------------------------------------------------------------------------------------------------
+
+    async def advance(self) -> None:
+        """Start queued checks while there is capacity, read the running ones, post the statuses."""
+        fits: dict[str, bool] = {}
+        for head in list(self.heads.values()):
+            for run in head.runs:
+                if run.state == "queued":
+                    await self._start(head, run, fits)
+                elif run.state == "running":
+                    await self._follow(head, run)
+            await self._post(head)
+            if head.done:
+                self._drop_archive(head)
+
+    async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> None:
+        size = run.check.size
+        if size not in fits:
+            try:
+                fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
+            except (LinkDown, LinkRefused):
+                fits[size] = False
+        if not fits[size] or head.archive is None or head.attribution is None:
+            self.metrics.deferred += 1
+            return
+        fits.pop(size)  # this check takes the room: the next one asks again
+        check = run.check
+        try:
+            answer = await self.link.call(
+                "check",
+                owner=head.attribution.owner.body(),
+                archive=head.archive.name,
+                key=f"{head.repository.key}#{head.number}@{head.sha}/{check.name}",
+                check={
+                    "name": check.name,
+                    "command": check.command,
+                    "cwd": check.cwd,
+                    "size": check.size,
+                    "timeout_seconds": check.timeout_seconds,
+                },
+            )
+        except LinkDown:
+            return  # the runner is away: try again on the next tick
+        except LinkRefused as refused:
+            self.metrics.failures[refused.code] += 1
+            self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
+            await self._ended(head, run, {"state": "error", "reason": refused.code})
+            return
+        run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
+        run.want = ("pending", "running")
+        self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
+        self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
+
+    async def _follow(self, head: Head, run: Run) -> None:
+        try:
+            answer = await self.link.call("result", check_id=run.check_id)
+        except LinkDown:
+            return
+        except LinkRefused as refused:
+            reason = "runner_restarted" if refused.code == "not_found" else refused.code
+            await self._ended(head, run, {"state": "error", "reason": reason})
+            return
+        if answer.get("state") in FINAL:
+            await self._ended(head, run, answer)
+
+    async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
+        state = str(answer.get("state"))
+        reason = answer.get("reason") if isinstance(answer.get("reason"), str) else None
+        duration = answer.get("duration_ms")
+        duration_ms = duration if isinstance(duration, int) and not isinstance(duration, bool) else 0
+        run.state, run.reason = state, reason
+        run.want = (STATUS_OF[state], describe(state, reason, duration_ms, answer.get("summary")))
+        self.metrics.ended[state] += 1
+        if run.started_at is not None:
+            self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
+        workvm = answer.get("workvm_id")
+        self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
+        await self._audit_end(
+            head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None
+        )
+
+    async def _audit_end(self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None) -> None:
+        if run.audited or head.attribution is None:
+            return
+        run.audited = True
+        await self._audit(
+            head.attribution.owner.task_id,
+            target_of(head.number, head.sha, run.check.name),
+            "ended",
+            result="ok" if run.state == "passed" else "failed",
+            reason=run.reason,
+            state=run.state,
+            size=run.check.size,
+            duration_ms=duration_ms,
+            workvm_id=workvm_id,
+        )
+
+    async def _post(self, head: Head) -> None:
+        """Post every status of the head that GitHub does not have yet (module docstring)."""
+        link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
+        for context, state, description in list(head.extra):
+            if await self._status(head, context, state, description, link):
+                head.extra.remove((context, state, description))
+        for run in head.runs:
+            if run.want is not None and run.want != run.posted:
+                state, description = run.want
+                if await self._status(head, run.check.context, state, description, link):
+                    run.posted = run.want
+
+    async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
+        try:
+            await self.github.status(
+                head.repository, head.sha, state=state, context=context, description=description, target_url=link
+            )
+        except GitHubUnavailable as error:
+            self.metrics.github["status"] += 1
+            self.log(f"ci.github_failed call=status error={error.kind}")
+            return False
+        return True
+
+    # -- the spool -------------------------------------------------------------------------------------------------
+
+    def _drop_archive(self, head: Head) -> None:
+        if head.archive is not None:
+            with contextlib.suppress(OSError):
+                head.archive.unlink()
+            head.archive = None
+
+    def sweep_spool(self) -> None:
+        """Delete archives no head holds that are older than `ARCHIVE_KEEP_S` (left by a restart)."""
+        held = {head.archive for head in self.heads.values() if head.archive is not None}
+        now = self.wall()
+        with contextlib.suppress(OSError):
+            for path in self.config.spool.glob("*.tar.gz"):
+                with contextlib.suppress(OSError):
+                    if path not in held and now - path.stat().st_mtime >= ARCHIVE_KEEP_S:
+                        path.unlink()
 
 
 def write_metrics(directory: Path, text: str) -> None:
@@ -413,81 +554,31 @@ def write_metrics(directory: Path, text: str) -> None:
 # -- the service -------------------------------------------------------------------------------------------------
 
 
-Spawn = Callable[[Repository], Any]
-"""Builds the bridge of a repository's listener (production: `listener_bridge`)."""
-
-
-async def listen(controller: Controller, repository: Repository, bridge: Any) -> int:
-    """Serve one run of a repository's listener; returns its exit code."""
-    controller.listeners[repository.scale_set] = bridge
-    offered: list[int] = []
-
-    async def on_batch(batch: Mapping[str, Any]) -> list[int]:
-        chosen = await controller.on_batch(repository, batch)
-        offered[:] = chosen
-        return chosen
-
-    async def on_acquired(ids: Sequence[int]) -> None:
-        await controller.on_acquired(bridge, ids, list(offered))
-
-    return int(await bridge.run(on_batch, on_acquired))
-
-
 async def serve(
     controller: Controller,
-    spawn: Spawn,
     *,
     stopping: asyncio.Event,
     textfile_dir: Path | None,
-    sweep_s: float = SWEEP_S,
-    restart_s: float = 10.0,
+    tick_s: float = TICK_S,
 ) -> None:
-    """Run one listener per repository (restarted `restart_s` after it exits) and the sweep until `stopping`."""
-
-    async def keep(repository: Repository) -> None:
-        while not stopping.is_set():
-            code = await listen(controller, repository, spawn(repository))
-            controller.listeners.pop(repository.scale_set, None)
-            controller.log(f"ci.listener_exited scale_set={repository.scale_set} code={code}")
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stopping.wait(), restart_s)
-
-    keepers = [asyncio.ensure_future(keep(repository)) for repository in controller.config.repositories]
-    await asyncio.sleep(0)  # the listeners start before the first sweep
-    try:
-        while not stopping.is_set():
-            await controller.sweep()
-            if textfile_dir is not None:
-                text = controller.metrics.render(
-                    list(controller.runners.values()), len(controller.listeners), controller.clock()
-                )
-                with contextlib.suppress(OSError):
-                    write_metrics(textfile_dir, text)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stopping.wait(), sweep_s)
-    finally:
-        for keeper in keepers:
-            keeper.cancel()
-        for task in [*keepers, *controller.tasks]:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-
-
-def listener_argv(config: CiConfig, repository: Repository) -> list[str]:
-    """The sidecar's command line: no secret in it (the key file is named, never passed)."""
-    return [
-        str(config.listener),
-        "--url",
-        f"https://github.com/{repository.owner}",
-        "--client-id",
-        str(config.client_id),
-        "--installation-id",
-        str(repository.installation_id),
-        "--key-file",
-        str(config.key_file),
-        "--scale-set",
-        repository.scale_set,
-    ]
+    """Poll every `poll_seconds` and advance every `tick_s` until `stopping`; a tick that fails is a log line and the
+    next tick tries again."""
+    polled: float | None = None
+    while not stopping.is_set():
+        try:
+            now = controller.clock()
+            if polled is None or now - polled >= controller.config.poll_seconds:
+                polled = now
+                await controller.poll()
+            await controller.advance()
+        except Exception as error:  # the service stays; the log names the class only
+            controller.log(f"ci.tick_failed error={type(error).__name__}")
+        if textfile_dir is not None:
+            text = controller.metrics.render(list(controller.heads.values()), controller.clock())
+            with contextlib.suppress(OSError):
+                write_metrics(textfile_dir, text)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stopping.wait(), tick_s)
 
 
 def _owner_of(repository: Repository) -> dict[str, str]:
@@ -525,8 +616,7 @@ async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[
 def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any, Any]], Any] = asyncio.run) -> int:
     """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
     `agent-ci --config <file> setup`: create and install the GitHub App (`setup`)."""
-    from agent_runner.ci.bridge import Bridge  # noqa: PLC0415 - the service only
-    from agent_runner.ci.github import AppRuns  # noqa: PLC0415
+    from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
     from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
 
@@ -550,10 +640,7 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any
         line("agent-ci: the GitHub App is not set up; run `agent-ci --config <file> setup` first")
         return 2
 
-    controller = Controller(config, RunnerLink(config.socket), AppRuns(config, config.key_file.read_bytes), line)
-
-    def spawn(repository: Repository) -> Bridge:
-        return Bridge(listener_argv(config, repository), log=line)
+    controller = Controller(config, RunnerLink(config.socket), AppGitHub(config, config.key_file.read_bytes), line)
 
     async def service() -> None:
         stopping = asyncio.Event()
@@ -562,7 +649,7 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any
             import signal  # noqa: PLC0415
 
             loop.add_signal_handler(getattr(signal, name), stopping.set)
-        await serve(controller, spawn, stopping=stopping, textfile_dir=args.textfile_dir)
+        await serve(controller, stopping=stopping, textfile_dir=args.textfile_dir)
 
     run(service())
     return 0

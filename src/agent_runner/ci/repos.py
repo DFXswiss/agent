@@ -1,36 +1,35 @@
-"""The configuration of the CI controller (spec 16 section 17.1): one JSON file, readable by the controller's account
+"""The configuration of the CI controller (spec 16 section 18): one JSON file, readable by the controller's account
 only (it names the key file of the GitHub App, never the key itself).
 
 ```json
 {
   "api_url": "https://api.github.com",
   "app": {"client_id": "Iv23...", "key_file": "/var/agent-ci/app.pem"},
-  "listener": "/usr/local/libexec/agent-ci-listener",
   "socket": "/var/run/agent-ci/ci.sock",
-  "push_attribution": false,
+  "spool": "/var/agent-ci/spool",
+  "poll_seconds": 60,
+  "task_url": "https://agent.dfx.swiss/tasks/{task_id}",
   "repositories": [
-    {"repo": "example-org/example-repo", "installation_id": 1, "scale_set": "agent-ci-example-repo",
+    {"repo": "example-org/example-repo", "installation_id": 1,
      "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard"}
   ]
 }
 ```
 
-- One entry per repository, one scale set per repository. The scale set is registered at the repository's
-  organisation (the app holds only the organisation permission "Self-hosted runners", spec 16 section 17.9) in its
-  default runner group; `scale_set` is its name and the label its workflows use (`runs-on: agent-ci-example-repo`).
-  Jobs of other repositories that name the label are not taken (`repository_not_served`).
+- No GitHub Actions run anywhere (decision of 2026-11-30): the controller polls the open pull requests of each
+  repository every `poll_seconds` (15-3600, default 60) and starts the checks of `.agent/ci.json` itself.
+- `spool` is the directory where the controller puts the head archive of a pull request for the runner (group
+  readable by the runner's account, nothing else); `task_url` is the optional link of a commit status, `{task_id}` is
+  replaced by the task of the pull request.
 - `app.client_id` and `installation_id` are written by `agent-ci setup` (`setup.update_config`); until then they
   may be absent and the controller does not start (`ready`).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
   workgroup (decision D-12, e.g. a task titled "CI example-org/example-repo"; `session_id` is its main session): it
-  carries scheduled runs and deploys, and the audit rows of jobs that are not taken.
-- `push_attribution` says whether the app may read workflow runs and pull requests (`Actions: read`,
-  `Pull requests: read`). Without it a `push` job cannot be traced to its merged pull request and is not taken
-  (`push_unattributable`); see spec 16 section 13, D-4.
-- `size` is the work VM size of the repository's jobs (`standard`, `large`, `xlarge`).
+  opens the release pull request `develop` -> `main` and carries the audit rows of pull requests that are not checked.
+- `size` is the default work VM size of the repository's checks (`standard`, `large`, `xlarge`).
 
-`load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem), a repository named
-twice (GitHub names compare case-insensitively) and a scale set named twice.
+`load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository
+named twice (GitHub names compare case-insensitively).
 """
 
 from __future__ import annotations
@@ -42,13 +41,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_runner.ci.jobs import NAME, OWNER
-
 SIZES = ("standard", "large", "xlarge")
+OWNER = re.compile(r"[A-Za-z0-9-]{1,39}")
+NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-SCALE_SET = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLIENT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 DEFAULT_API = "https://api.github.com"
+POLL_DEFAULT, POLL_MIN, POLL_MAX = 60, 15, 3600
 
 
 class ConfigError(Exception):
@@ -57,11 +56,20 @@ class ConfigError(Exception):
         self.pointer = pointer
 
 
+def repo_name(value: object) -> str | None:
+    """`<owner>/<name>` when `value` is one, else None."""
+    if not isinstance(value, str):
+        return None
+    owner, slash, name = value.partition("/")
+    if not slash or OWNER.fullmatch(owner) is None or NAME.fullmatch(name) is None or name in (".", ".."):
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class Repository:
     repo: str
     installation_id: int | None
-    scale_set: str
     org_id: str
     wg_id: str
     task_id: str
@@ -83,10 +91,11 @@ class CiConfig:
     api_url: str
     client_id: str | None
     key_file: Path
-    listener: Path
     socket: Path
-    push_attribution: bool
+    spool: Path
     repositories: tuple[Repository, ...]
+    poll_seconds: int = POLL_DEFAULT
+    task_url: str | None = None
 
     @property
     def ready(self) -> bool:
@@ -106,18 +115,14 @@ class CiConfig:
         """The entry of `<owner>/<repo>` (case-insensitive), None when the repository is not served."""
         return next((entry for entry in self.repositories if entry.key == full_name.lower()), None)
 
+    def link(self, task_id: str) -> str | None:
+        return None if self.task_url is None else self.task_url.replace("{task_id}", task_id)
+
 
 def _text(data: Mapping[str, Any], key: str, pointer: str, pattern: re.Pattern[str] | None = None) -> str:
     value = data.get(key)
     if not isinstance(value, str) or not value or (pattern is not None and pattern.fullmatch(value) is None):
         raise ConfigError(f"{pointer}/{key}")
-    return value
-
-
-def _repo_name(value: str, pointer: str) -> str:
-    owner, slash, name = value.partition("/")
-    if not slash or OWNER.fullmatch(owner) is None or NAME.fullmatch(name) is None or name in (".", ".."):
-        raise ConfigError(pointer)
     return value
 
 
@@ -132,16 +137,25 @@ def _repository(data: object, pointer: str) -> Repository:
     size = data.get("size", "standard")
     if size not in SIZES:
         raise ConfigError(f"{pointer}/size")
+    repo = repo_name(data.get("repo"))
+    if repo is None:
+        raise ConfigError(f"{pointer}/repo")
     return Repository(
-        repo=_repo_name(_text(data, "repo", pointer), f"{pointer}/repo"),
+        repo=repo,
         installation_id=installation,
-        scale_set=_text(data, "scale_set", pointer, SCALE_SET),
         org_id=_text(data, "org_id", pointer, UUID),
         wg_id=_text(data, "wg_id", pointer, UUID),
         task_id=_text(data, "task_id", pointer, UUID),
         session_id=_text(data, "session_id", pointer, UUID),
         size=size,
     )
+
+
+def _absolute(data: Mapping[str, Any], key: str) -> Path:
+    value = _text(data, key, "")
+    if not value.startswith("/"):
+        raise ConfigError(f"/{key}")
+    return Path(value)
 
 
 def parse(data: object) -> CiConfig:
@@ -154,19 +168,19 @@ def parse(data: object) -> CiConfig:
     api_url = data.get("api_url", DEFAULT_API)
     if not isinstance(api_url, str) or not api_url.startswith(("https://", "http://127.0.0.1:", "http://localhost:")):
         raise ConfigError("/api_url")
-    push = data.get("push_attribution", False)
-    if not isinstance(push, bool):
-        raise ConfigError("/push_attribution")
+    poll = data.get("poll_seconds", POLL_DEFAULT)
+    if not isinstance(poll, int) or isinstance(poll, bool) or not POLL_MIN <= poll <= POLL_MAX:
+        raise ConfigError("/poll_seconds")
+    task_url = data.get("task_url")
+    if task_url is not None and (not isinstance(task_url, str) or not task_url.startswith("https://")):
+        raise ConfigError("/task_url")
     entries = data.get("repositories")
     if not isinstance(entries, list) or not entries:
         raise ConfigError("/repositories")
     repositories = tuple(_repository(entry, f"/repositories/{index}") for index, entry in enumerate(entries))
     for index, entry in enumerate(repositories):
-        before = repositories[:index]
-        if any(other.key == entry.key for other in before):
+        if any(other.key == entry.key for other in repositories[:index]):
             raise ConfigError(f"/repositories/{index}/repo")
-        if any(other.scale_set == entry.scale_set for other in before):
-            raise ConfigError(f"/repositories/{index}/scale_set")
     client_id = app.get("client_id")
     if client_id is not None:
         client_id = _text(app, "client_id", "/app", CLIENT_ID)
@@ -174,10 +188,11 @@ def parse(data: object) -> CiConfig:
         api_url=api_url.rstrip("/"),
         client_id=client_id,
         key_file=Path(_text(app, "key_file", "/app")),
-        listener=Path(_text(data, "listener", "")),
-        socket=Path(_text(data, "socket", "")),
-        push_attribution=push,
+        socket=_absolute(data, "socket"),
+        spool=_absolute(data, "spool"),
         repositories=repositories,
+        poll_seconds=poll,
+        task_url=task_url,
     )
 
 

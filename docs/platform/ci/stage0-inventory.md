@@ -6,6 +6,12 @@ and **which result decides what**. It holds no production data: the filled-in in
 devices, labels, settings) is kept in the operator's internal infrastructure documentation ([OPS] of spec 16 §16.5),
 because this repository is public ([KONZEPT Teil D Punkt 5](../KONZEPT.md#teil-d--pflege)).
 
+**After the decision of 2026-11-30** ([spec 16 §18](../spec/16-ci-runners.md#18-re-alignment-after-the-decision-of-2026-11-30-ci-entirely-on-agentdfxswiss)):
+no workflow runs on GitHub any more, neither self-hosted nor GitHub-hosted. The inventory below is read once more for
+that switch: per repository, what its `.agent/ci.json` has to cover (the jobs of its current workflows), which
+deploy paths the signed pull deployment replaces (R5), and which workflows the own pull request of R6 removes. Rows on
+scale sets, runner labels and push attribution only describe today's state; they decide nothing any more.
+
 ## 1. Scope after the decisions
 
 | Decision | Consequence for the inventory |

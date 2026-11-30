@@ -42,9 +42,9 @@
   call of the resumed session starts it again (`_resume`) through the queue, in its own slot.
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
 - **browser VMs** (scope `browser`): the VM of a session's platform browser (`agent_runner.workvm.browser`).
-- **CI VMs** (scope `ci`, `agent_runner.ci.area`): one fresh VM per GitHub Actions job, admitted as kind `ci`
-  (`can_start` looks whether one would start now); its row names the job's task and the session that bears its
-  runtime (spec 16 section 17).
+- **CI VMs** (scope `ci`, `agent_runner.ci.area`): one fresh VM per check of a pull request head, admitted as kind
+  `ci` (`can_start` looks whether one would start now); its row names the pull request's task and the session that
+  bears its runtime (spec 16 section 18.1).
 - **login VMs** (scope `login`, `obtain_login`; KOR-73, ADR-100 section 3): the browser sandbox of one Claude login
   (`agent_runner.login.sandbox`): no session, task or organization (`NO_ID`, `session_id` = the login request), no
   credit check, no per-organization or per-owner limit (the capacity queue applies), not billed; deleted by the login

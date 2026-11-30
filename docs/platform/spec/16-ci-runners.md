@@ -1196,6 +1196,11 @@ two research reports of 2026-11-25 that this concept is built from cite it line 
 Stage 1 of §12.2 after the decisions of 2026-11-27 (§13). It runs Linux jobs of configured repositories in
 throw-away VMs of the shared pool and ties every job to a task. Contract changes: `contracts/changes/CI-01.md`.
 
+**Replaced in R2 (§18):** after the decision of 2026-11-30 the scale-set trigger of §17.1 to §17.5 and §17.7 (listener,
+JIT runners, runner process, rebind, push attribution) was removed from the code; what was built in its place is
+§18.1. §17.6 (billing, audit, monitoring) and §17.9 (the app created by agent.dfx.swiss) hold with the changes named
+in §18.1 and §18.4. The text below is kept as the record of the first cut.
+
 ### 17.1 Parts and configuration
 - **`agent-ci`** (`src/agent_runner/ci/controller.py`, entry point `agent-ci --config <file> [--textfile-dir <dir>]`):
   the controller, a service of its own under its own macOS account (D-3 (b)). Its JSON configuration
@@ -1319,24 +1324,69 @@ remote control of the fixed task's browser session.
 „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
-### 18.1 Flow
-1. **Trigger.** The CI controller (D-3 (b), own account, holds the app key) polls the open pull requests of each
-   configured repository (head SHA). A webhook of the app is an optional later addition: it would reach the hub (the
-   only public endpoint) and so needs the metadata rule of D-3 (d); polling is the default. A new head SHA of a pull
-   request a session of the platform created (D-12, `runner.operation` as in §17.3) is a check request; every other
-   pull request is ignored and audited once (`ci.job` refused).
-2. **Definition.** What runs comes from the repository: a file `.agent/ci.yaml` at the head (checks by name, each with
-   command, size, timeout and the `kind` of `test.run`), read through the app. Without the file nothing runs and the
-   status says so; `.github/workflows/` is never read.
-3. **Run.** Per check a `test.run` ([ADR-080](../adr/080-test-runs-as-operations.md)) in a fresh run VM, started by the
-   platform under the session that bears the cost (the creating session of the pull request, or the main session of
-   the repository's fixed task). The source is the tarball of the head SHA fetched through the app instead of a
-   session's workspace export. Admission (kind `ci`), queue, log capture and teardown are those of the test runs.
-4. **Report.** A pending commit status (or check run) per check at the head SHA before the run, success or failure with
-   the run's summary and a link to the task after it; the log stays an encrypted object of the platform and does not go
-   to GitHub. A newer head cancels the runs of the older one.
-5. **Merge gate.** `github.merge` of the platform already requires green checks where the workgroup asks for it; on the
-   Free plan GitHub's required checks are not available for private repositories, so the gate is the platform's.
+### 18.1 Flow (built in R2)
+Two processes on a pool device as in §17.1 (D-3 (b)): the controller `agent-ci` under its own account and the CI area
+of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, no webhook, nothing under
+`.github/workflows/` is read or written.
+
+1. **Trigger** (`src/agent_runner/ci/controller.py`, `poll`). Every `poll_seconds` (15–3600, default 60) the controller
+   lists the open pull requests of each configured repository through the app (`GET /repos/{repo}/pulls`). A pull
+   request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
+   head (`superseded`, their statuses become `error` "superseded by a newer head").
+2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
+   request (`github.create_pull_request` succeeded, the runner's own `runner.operation`, as in §17.3). Every other
+   pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
+   repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`).
+3. **Definition** (`definition.py`): `.agent/ci.json` at the head, read through the app (contents API):
+
+   ```json
+   {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "size": "standard",
+                "timeout_seconds": 3600, "cwd": "."}]}
+   ```
+
+   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}` (status context `agent/<name>`), `command` up to 4096
+   characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
+   3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
+   file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
+   JSON pointer of the first problem.
+4. **Archive.** The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
+   redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
+   runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
+   after 6 h.
+5. **Run** (`area.py`, op `check`). A check starts only while a CI VM of its size would start now (`capacity`, the
+   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
+   scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
+   `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
+   helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
+   ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
+   organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
+   stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
+   test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
+   A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
+   does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
+   (`runner_restarted`) and never repeats it silently (D-14 open).
+6. **Report.** Per check a commit status at the head SHA: `pending` "queued", `pending` "running", then `success`
+   (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
+   2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
+   GitHub did not take is posted again on the next tick (10 s).
+7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
+   of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
+   (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
+   the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
+   until then the owner's rule applies: one review is enough, green checks are not required.
+
+Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
+`:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
+the check's state); metrics `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
+`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_ended_total{state}`,
+`agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
+`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`, pickup and check duration
+sums. Labels are closed codes only.
+
+Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
+requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
+with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
+operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
 ### 18.2 Release `develop` → `main`
 - The fixed task of each repository opens the release pull request `develop` → `main` with its own session (so D-12
@@ -1345,30 +1395,30 @@ requests; no workflow runs there. The platform checks, reports and deploys itsel
   fetches and verifies it itself (signed pull deployment, D-1 (c)); no runner on the server, no push to it. The client
   creates `main` at the live state.
 
-### 18.3 What stays, what goes
+### 18.3 What stayed, what went (R2)
 | Part of stage 1 | Fate |
 |---|---|
 | Attribution pull request → task → workgroup (§17.3), fixed task per repository, refusal of foreign pull requests | stays; the trigger is a pull request head instead of a job |
-| Billing along the chain (§17.6) | stays; the run VMs are billed to the bearing session like every test run |
-| One admission per device, kind `ci`, `can_start` (§17.4) | stays; check runs are admitted as kind `ci` |
-| Audit `ci.job`, metrics `agent_ci.prom` | stay, with the stages requested, started, reported |
-| Controller `agent-ci` (own account), local socket to the runner, app key only on the device, `agent-ci setup` by manifest in the platform browser with the owner per VNC | stay; the manifest permissions change (18.4) |
-| Go sidecar `cmd/agent-ci-listener`, `actions/scaleset`, `bridge.py`, acquisition, JIT configuration, rebind | go |
-| GitHub runner in the work image (`provision.sh`), CI VM with a runner process, teardown reasons `ci_*` | go; check runs use run VMs |
-| `push_attribution`, workflow-run reads | go; a push needs no run, its pull request was checked |
-| Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | go; the double gains pulls, tarball and statuses |
+| Billing along the chain (§17.6) | stays; CI VMs (scope `ci`, `vm_kind` `ci`) are billed to the creating session of the pull request |
+| One admission per device, kind `ci`, `can_start` (§17.4) | stays |
+| Audit `ci.job`, metrics `agent_ci.prom` | stay, with the targets and metrics of 18.1 |
+| Controller `agent-ci` (own account), local socket to the runner, app key only on the device, `agent-ci setup` by manifest in the platform browser with the owner per VNC | stay; the manifest permissions changed (18.4) |
+| Go sidecar `cmd/agent-ci-listener`, `actions/scaleset`, `bridge.py`, `jobs.py`, acquisition, JIT configuration, rebind | removed |
+| GitHub runner in the work image (`provision.sh`), runner process in the CI VM, `make ci-listener-test` | removed; a check is a job of the job helper |
+| `push_attribution`, workflow-run reads, scheduled runs and `workflow_dispatch` under the fixed task | removed; a push needs no run, its pull request was checked |
+| Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | removed; the double serves pulls, contents, tarball, codeload and statuses |
 
 ### 18.4 Permissions of the app "agent CI"
-Repository permissions: Pull requests: read; Contents: read (head tarball, `.agent/ci.yaml`); Commit statuses: write
-(or Checks: write). Metadata: read is granted to every app. No organisation permission, no Actions permission, webhook
-off unless step 1 of 18.1 is extended.
+Repository permissions: Pull requests: read; Contents: read (head tarball, `.agent/ci.json`); Commit statuses: write
+(`setup.PERMISSIONS`). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
+events, webhook off.
 
 ### 18.5 Stages
 | Stage | Content | Exit |
 |---|---|---|
 | R1 | Decisions recorded (§13), this plan | – |
-| R2 | PR #285 re-cut: scale-set parts removed; controller polls pull requests, reads `.agent/ci.yaml`, starts `test.run` with the head tarball under the bearing session, reports statuses; manifest permissions of 18.4; doubles and tests | app uninstalled |
-| R3 | One test repository: checks of agent pull requests, side by side with its existing workflows | configuration entry removed |
+| R2 | PR #285 re-cut as in 18.1 and 18.3: controller polls pull requests, reads `.agent/ci.json`, runs each check in a fresh CI VM with the head archive under the bearing session, reports commit statuses; manifest permissions of 18.4; merge gate per repository, off; doubles and tests | app uninstalled |
+| R3 | One test repository: checks of agent pull requests, side by side with its existing workflows; then its merge gate on | configuration entry removed, gate off |
 | R4 | Release pull request by the fixed task; build and signing of the release in a run VM | – |
 | R5 | Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source | old deploy path kept until R5 holds |
-| R6 | Own pull request: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
+| R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |

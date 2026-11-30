@@ -1,25 +1,45 @@
-"""The CI controller (`agent_runner.ci.controller`): which job it takes, the runner it starts, the chain to the task and
-its workgroup for billing and audit, metrics, the service loop (spec 16 section 17.5). The runner's socket and the
-listener are in-memory doubles here; `test_area.py` and `test_link.py` cover the real ones."""
+"""The CI controller (`agent_runner.ci.controller`): which pull request heads it checks, the checks it starts through
+the runner, the commit statuses, the chain to the task and its workgroup for billing and audit, metrics and the
+service loop (spec 16 section 18.1). The runner's socket and GitHub are in-memory doubles here; `test_area.py`,
+`test_link.py` and `test_github.py` cover the real ones."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import os
-from collections.abc import Sequence
+import signal
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_runner.ci.attribution import Attribution, RunsUnavailable
-from agent_runner.ci.bridge import BridgeError
-from agent_runner.ci.controller import Controller, Metrics, Runner, listener_argv, main, serve, target_of, write_metrics
-from agent_runner.ci.jobs import job_of
+from agent_runner.ci.controller import (
+    ARCHIVE_KEEP_S,
+    Controller,
+    Head,
+    Metrics,
+    Run,
+    describe,
+    main,
+    serve,
+    target_of,
+    write_metrics,
+)
+from agent_runner.ci.definition import Check
+from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.repos import Repository
 
-from .kit import FIXED_TASK, OTHER_OWNER, PR_OWNER, PR_TASK, SHA, config, job_message, write_config
+from .kit import FIXED_TASK, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, write_config
+
+NEW = "b" * 40
+DEFINITION = json.dumps(
+    {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint", "size": "large"}]}
+).encode()
+TASK_URL = "https://agent.test/tasks/{task_id}"
 
 
 class FakeLink:
@@ -27,28 +47,30 @@ class FakeLink:
 
     def __init__(self) -> None:
         self.pulls: dict[int, Any] = {7: PR_OWNER, 8: OTHER_OWNER}
-        self.fits = True
+        self.fits: dict[str, bool] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
-        self.fail: dict[str, Exception] = {}
-        self.next_vm = 0
-
-    def _owner(self, owner: Any) -> dict[str, str] | None:
-        if owner is None:
-            return None
-        return {"org_id": owner.org_id, "wg_id": owner.wg_id, "task_id": owner.task_id, "session_id": owner.session_id}
+        self.fail: dict[str, list[Exception]] = {}
+        self.results: dict[str, dict[str, Any]] = {}
+        self.next_check = 0
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         self.calls.append((op, body))
-        if op in self.fail:
-            raise self.fail[op]
+        failing = self.fail.get(op)
+        if failing:
+            raise failing.pop(0)
         if op == "pull":
-            return {"owner": self._owner(self.pulls.get(body["number"]))}
+            owner = self.pulls.get(body["number"])
+            return {"owner": None if owner is None else owner.body()}
         if op == "capacity":
-            return {"fits": self.fits}
-        if op == "vm":
-            self.next_vm += 1
-            return {"workvm_id": f"wvm-{self.next_vm:08x}", "ready_ms": 5}
+            return {"fits": self.fits.get(body["size"], True)}
+        if op == "check":
+            self.next_check += 1
+            check_id = f"ck-{self.next_check:012x}"
+            self.results[check_id] = {"state": "running"}
+            return {"check_id": check_id}
+        if op == "result":
+            return dict(self.results[body["check_id"]])
         if op == "audit":
             self.audits.append(body)
         return {}
@@ -56,357 +78,337 @@ class FakeLink:
     def ops(self, name: str) -> list[dict[str, Any]]:
         return [body for op, body in self.calls if op == name]
 
-
-class FakeListener:
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
-        self.names: list[str] = []
-        self.capacities: list[int] = []
-
-    async def jit(self, name: str) -> str:
-        if self.fail:
-            raise BridgeError("github_error")
-        self.names.append(name)
-        return f"jit-{name}" * 4
-
-    async def capacity(self, most: int) -> None:
-        if self.fail:
-            raise BridgeError("listener_down")
-        self.capacities.append(most)
+    def finish(self, check_id: str, state: str = "passed", **changes: Any) -> None:
+        self.results[check_id] = {
+            "state": state,
+            "exit_code": 0 if state == "passed" else 1,
+            "duration_ms": 125_000,
+            "summary": {"passed": 3, "failed": 0, "skipped": None, "errors": None},
+            "reason": None,
+            "workvm_id": "wvm-0000000a",
+            **changes,
+        }
 
 
-class Runs:
-    def __init__(self, numbers: Sequence[int] = (8,), fail: bool = False) -> None:
-        self.numbers, self.fail = list(numbers), fail
+class FakeGitHub:
+    """The app's calls at GitHub in memory."""
 
-    async def head_sha(self, repo: str, run_id: int) -> str:
-        if self.fail:
-            raise RunsUnavailable("x")
-        return SHA
+    def __init__(self, spool: Path) -> None:
+        self.spool = spool
+        self.open: list[Pull] = [Pull(7, SHA, "develop")]
+        self.files: dict[str, bytes | None] = {SHA: DEFINITION, NEW: DEFINITION}
+        self.statuses: list[tuple[str, str, str, str, str | None]] = []
+        self.fail: dict[str, list[str]] = {}
+        self.archives: list[Path] = []
 
-    async def pulls_of(self, repo: str, sha: str) -> Sequence[int]:
-        return self.numbers
+    def _fail(self, call: str) -> None:
+        failing = self.fail.get(call)
+        if failing:
+            raise GitHubUnavailable(failing.pop(0))
+
+    async def open_pulls(self, repository: Repository) -> list[Pull]:
+        self._fail("open_pulls")
+        return list(self.open)
+
+    async def definition(self, repository: Repository, sha: str) -> bytes | None:
+        self._fail("definition")
+        return self.files.get(sha)
+
+    async def archive(self, repository: Repository, sha: str, target: Path) -> int:
+        self._fail("archive")
+        target.write_bytes(b"tar.gz of " + sha.encode())
+        self.archives.append(target)
+        return 10
+
+    async def status(
+        self,
+        repository: Repository,
+        sha: str,
+        *,
+        state: str,
+        context: str,
+        description: str,
+        target_url: str | None = None,
+    ) -> None:
+        self._fail("status")
+        self.statuses.append((sha, context, state, description, target_url))
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-def _controller(
-    link: FakeLink | None = None, runs: Runs | None = None, **changes: Any
-) -> tuple[Controller, FakeLink, Clock, list[str]]:
-    fake, clock = link or FakeLink(), Clock()
+def _controller(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
+    spool = tmp_path / "spool"
+    spool.mkdir(parents=True, exist_ok=True)
+    clock = [100.0]
     logs: list[str] = []
-    built = Controller(config(**changes), fake, runs or Runs(), logs.append, clock=clock)
-    return built, fake, clock, logs
+    link, github = FakeLink(), FakeGitHub(spool)
+    settings = config(**{"spool": str(spool), "task_url": TASK_URL, **changes})
+    control = Controller(settings, link, github, logs.append, clock=lambda: clock[0], wall=lambda: 1_000_000.0)
+    return control, link, github, clock, logs
 
 
-def _started(request_id: int, runner_name: str, **changes: Any) -> dict[str, Any]:
-    return {**job_message(request_id, **changes), "runner_name": runner_name, "runner_id": 3}
-
-
-async def _accept(control: Controller, listener: FakeListener, *messages: dict[str, Any]) -> list[int]:
-    repository = control.config.repositories[0]
-    chosen = await control.on_batch(repository, {"available": list(messages)})
-    await control.on_acquired(listener, chosen, chosen)
-    await asyncio.gather(*control.tasks)
-    return chosen
-
-
-def test_an_agent_pull_request_job_is_taken_and_its_runner_started() -> None:
-    control, link, clock, logs = _controller()
-    listener = FakeListener()
-
+def _tick(control: Controller, *, poll: bool = True) -> None:
     async def main_() -> None:
-        assert await _accept(control, listener, job_message(42)) == [42]
-        runner = control.runners[42]
-        assert runner.workvm_id == "wvm-00000001"
-        assert runner.name == "agent-ci-wvm-00000001"
-        assert listener.names == ["agent-ci-wvm-00000001"]
-        assert link.ops("vm") == [{"size": "standard", "owner": link._owner(PR_OWNER)}]
-        assert link.ops("run")[0]["jit"].startswith("jit-agent-ci-wvm-00000001")
-        assert link.audits[-1] == {
-            "task_id": PR_TASK,
-            "target_id": "run:942:42",
-            "result": "ok",
-            "detail": {
-                "stage": "accepted",
-                "event": "pull_request",
-                "basis": "pull_request",
-                "reason": None,
-                "result": None,
-                "size": "standard",
-                "duration_ms": None,
-                "workvm_id": "wvm-00000001",
-            },
-        }
-        # the same job offered again is not taken twice
-        assert await control.on_batch(control.config.repositories[0], {"available": [job_message(42)]}) == []
-        clock.now += 30
-        await control.on_started(_started(42, "agent-ci-wvm-00000001"))
-        clock.now += 600
-        await control.on_completed({**_started(42, "agent-ci-wvm-00000001"), "result": "Succeeded"})
-        ended = link.audits[-1]
-        assert ended["detail"]["stage"] == "ended"
-        assert ended["detail"]["result"] == "succeeded"
-        assert ended["detail"]["duration_ms"] == 600_000
-        assert ended["result"] == "ok"
-        assert control.runners == {}
-        assert link.ops("end") == []
+        if poll:
+            await control.poll()
+        await control.advance()
 
     asyncio.run(main_())
-    assert control.metrics.accepted == {"pull_request": 1}
-    assert control.metrics.pickup == [30.0, 1]
-    assert "ci.job_accepted request_id=42 workvm_id=wvm-00000001" in logs
 
 
-def test_jobs_without_an_agent_pull_request_are_refused_once_under_the_fixed_task() -> None:
-    control, link, _clock, logs = _controller()
-    link.pulls = {}
-    repository = control.config.repositories[0]
-
-    async def main_() -> None:
-        for _ in range(2):
-            assert await control.on_batch(repository, {"available": [job_message(5), {"request_id": "bad"}]}) == []
-
-    asyncio.run(main_())
-    assert len(link.audits) == 1
-    refused = link.audits[0]
-    assert refused["task_id"] == FIXED_TASK
-    assert refused["result"] == "denied"
-    assert refused["detail"]["reason"] == "pull_request_not_from_agent"
-    assert control.metrics.refused == {"pull_request_not_from_agent": 1, "message_invalid": 2}
-    assert control.metrics.offered == 4
-    assert "ci.job_refused request_id=5 reason=pull_request_not_from_agent" in logs
+def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
+    return [(state, description) for _sha, found, state, description, _url in github.statuses if found == context]
 
 
-def test_without_capacity_jobs_stay_at_github() -> None:
-    control, link, _clock, _logs = _controller()
-    link.fits = False
+def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
+    control, link, github, clock, logs = _controller(tmp_path)
+    asyncio.run(control.poll())
+    assert link.ops("pull") == [{"repo": REPO, "number": 7}]
+    assert _statuses(github, "agent/unit") == [("pending", "queued")]
+    assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}"
+    archive = github.archives[0]
+    assert archive.parent == control.config.spool
+    assert archive.exists()
+    clock[0] = 103.0
+    _tick(control, poll=False)
+    started = link.ops("check")
+    assert [body["check"]["name"] for body in started] == ["unit", "lint"]
+    assert started[0] == {
+        "owner": PR_OWNER.body(),
+        "archive": archive.name,
+        "key": f"{REPO}#7@{SHA}/unit",
+        "check": {"name": "unit", "command": "pytest", "cwd": ".", "size": "standard", "timeout_seconds": 3600},
+    }
+    assert [body["size"] for body in link.ops("capacity")] == ["standard", "large"]
+    assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", "running")]
+    _tick(control)  # the same head: nothing new
+    assert len(link.ops("pull")) == 1
+    link.finish("ck-000000000001")
+    link.finish("ck-000000000002", "failed", summary={"passed": 1, "failed": 2, "skipped": None, "errors": None})
+    clock[0] = 200.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")
+    assert _statuses(github, "agent/lint")[-1] == ("failure", "failed in 2m05s: 1 passed, 2 failed")
+    assert not archive.exists()  # every check ended
+    _tick(control, poll=False)
+    assert len(github.statuses) == 6  # nothing posted twice
+    stages = [(audit["task_id"], audit["detail"]["stage"], audit["result"]) for audit in link.audits]
+    assert stages == [(PR_TASK, "accepted", "ok"), (PR_TASK, "ended", "ok"), (PR_TASK, "ended", "failed")]
+    ended = link.audits[1]
+    assert ended["target_id"] == f"pull:7:{SHA[:12]}:unit"
+    assert ended["detail"] == {
+        "stage": "ended",
+        "event": "pull_request",
+        "basis": "pull_request",
+        "reason": None,
+        "result": "passed",
+        "size": "standard",
+        "duration_ms": 125_000,
+        "workvm_id": "wvm-0000000a",
+    }
+    assert control.metrics.accepted == 1
+    assert control.metrics.ended == {"passed": 1, "failed": 1}
+    assert control.metrics.pickup == [6.0, 2]
+    assert "ci.head_accepted number=7 checks=2" in "\n".join(logs)
+    assert not any(REPO in line or "pytest" in line for line in logs)
 
-    async def main_() -> list[int]:
-        return await control.on_batch(control.config.repositories[0], {"available": [job_message(1), job_message(2)]})
 
-    assert asyncio.run(main_()) == []
+def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.open = [Pull(9, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    assert [(a["task_id"], a["result"], a["detail"]["stage"], a["detail"]["reason"]) for a in link.audits] == [
+        (FIXED_TASK, "denied", "refused", "pull_request_not_from_agent")
+    ]
+    assert link.audits[0]["detail"]["basis"] is None
+    assert github.statuses == []
+    assert link.ops("check") == []
+    github.open = [Pull(9, NEW, "develop")]  # a new head is a new decision
+    _tick(control)
+    assert len(link.audits) == 2
+    github.open = []
+    _tick(control)
+    assert control.refused == {}
+    assert control.metrics.refused == {"pull_request_not_from_agent": 2}
+    assert "ci.head_refused number=9 reason=pull_request_not_from_agent" in logs
+
+
+def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.files = {}
+    _tick(control)
+    _tick(control)
+    assert github.statuses == []
+    assert github.archives == []
+    assert link.ops("check") == []
+    assert link.audits == []
+    assert logs.count("ci.head_without_checks number=7") == 1
+
+
+def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.files[SHA] = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    github.fail["status"] = ["server_error"]
+    _tick(control)
+    assert _statuses(github, "agent/ci") == [("error", ".agent/ci.json invalid at /checks/0/name")]
+    _tick(control)
+    assert len(github.statuses) == 1
+    assert control.metrics.invalid == 1
+    assert control.metrics.github == {"status": 1}
+    assert "ci.definition_invalid number=7 pointer=/checks/0/name" in logs
+    assert link.ops("check") == []
+
+
+def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.fits["standard"] = False
+    link.fail["capacity"] = [LinkDown("x")]
+    _tick(control)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
+    assert control.metrics.deferred == 1
+    _tick(control, poll=False)
     assert control.metrics.deferred == 2
-    link.fail["capacity"] = LinkDown("x")
-    assert asyncio.run(main_()) == []
+    link.fits["standard"] = True
+    _tick(control, poll=False)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
+    text = control.metrics.render(list(control.heads.values()), 100.0)
+    assert "agent_ci_checks_running 2" in text
 
 
-def test_the_service_drops_jobs_it_did_not_give_and_scheduled_runs_use_the_fixed_task() -> None:
-    control, link, _clock, _logs = _controller()
-    listener = FakeListener()
-
-    async def main_() -> None:
-        repository = control.config.repositories[0]
-        chosen = await control.on_batch(
-            repository, {"available": [job_message(1, event="schedule", ref="refs/heads/main"), job_message(2)]}
-        )
-        assert chosen == [1, 2]
-        await control.on_acquired(listener, [1], chosen)
-        await asyncio.gather(*control.tasks)
-        assert sorted(control.runners) == [1]
-        await control.on_acquired(listener, [1], [1])  # already starting: no second runner
-
-    asyncio.run(main_())
-    assert link.ops("vm") == [
-        {
-            "size": "standard",
-            "owner": {
-                "org_id": control.config.repositories[0].org_id,
-                "wg_id": control.config.repositories[0].wg_id,
-                "task_id": FIXED_TASK,
-                "session_id": control.config.repositories[0].session_id,
-            },
-        }
+def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    first = github.archives[0]
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error"]  # the superseded status may fail: it is not repeated
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
+    assert not first.exists()
+    assert (SHA, "agent/unit", "error", "superseded by a newer head", None) not in github.statuses
+    assert control.heads[(REPO, 7)].sha == NEW
+    ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [(a["detail"]["result"], a["detail"]["reason"]) for a in ended] == [
+        ("passed", None),
+        ("cancelled", "superseded"),
     ]
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)  # back to the first head: it is checked again, and the new head's checks end
+    assert ("cancel", {"check_id": "ck-000000000003", "reason": "superseded"}) in link.calls
+    assert (NEW, "agent/unit", "error", "superseded by a newer head", None) in github.statuses
 
 
-@pytest.mark.parametrize(("failing", "stage"), [("vm", "vm_refused"), ("jit", "jit_failed"), ("run", "run_failed")])
-def test_a_runner_that_cannot_start_is_ended_and_audited(failing: str, stage: str) -> None:
-    control, link, _clock, logs = _controller()
-    listener = FakeListener(fail=failing == "jit")
-    if failing != "jit":
-        link.fail[failing] = LinkRefused("start_failed")
-
-    asyncio.run(_accept(control, listener, job_message(42)))
-    assert control.runners == {}
-    assert control.metrics.failures == {stage: 1}
-    ended = link.audits[-1]
-    assert ended["detail"]["stage"] == "ended"
-    assert ended["detail"]["reason"] == stage
-    assert ended["result"] == "failed"
-    assert (link.ops("end") != []) == (failing != "vm")
-    assert any(line.startswith(f"ci.runner_failed request_id=42 stage={stage}") for line in logs)
+def test_a_closed_pull_request_ends_its_checks_without_a_status(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    _tick(control)
+    before = len(github.statuses)
+    github.open = []
+    link.fail["cancel"] = [LinkDown("x")]
+    _tick(control)
+    assert [body["reason"] for body in link.ops("cancel")] == ["closed", "closed"]
+    assert len(github.statuses) == before
+    assert control.heads == {}
+    assert "ci.head_ended number=7 reason=closed" in logs
 
 
-def test_a_runner_that_got_another_accepted_job_is_rebound_to_that_job_s_task() -> None:
-    control, link, clock, _logs = _controller()
-    listener = FakeListener()
-
-    async def main_() -> None:
-        await _accept(control, listener, job_message(1), job_message(2, ref="refs/pull/8/merge"))
-        first = control.runners[1]
-        clock.now += 5
-        # GitHub gives job 2 (task of pull request 8) to the runner started for job 1
-        await control.on_started(_started(2, str(first.name), ref="refs/pull/8/merge"))
-        assert control.runners[2].workvm_id == "wvm-00000001"
-        assert control.runners[2].started_at == clock.now
-        assert control.runners[1].workvm_id == "wvm-00000002"
-        assert link.ops("rebind") == [
-            {"workvm_id": "wvm-00000001", "owner": link._owner(OTHER_OWNER)},
-            {"workvm_id": "wvm-00000002", "owner": link._owner(PR_OWNER)},
-        ]
-        # job 1 then starts on the VM it took over: no further rebind
-        await control.on_started(_started(1, "agent-ci-wvm-00000002"))
-        # two jobs of the same task swap without a rebind
-        await _accept(control, listener, job_message(3), job_message(4))
-        await control.on_started(_started(4, str(control.runners[3].name)))
-        # a runner whose partner has no VM yet is moved alone
-        control.runners[5] = Runner(
-            5,
-            control.runners[3].job,
-            control.runners[3].repository,
-            Attribution(OTHER_OWNER, "pull_request", 8),
-            clock.now,
-        )
-        control.runners[5].job = job_of(job_message(5, ref="refs/pull/8/merge")) or control.runners[5].job
-        await control.on_started(_started(5, str(control.runners[3].name), ref="refs/pull/8/merge"))
-
-    asyncio.run(main_())
-    assert len(link.ops("rebind")) == 3
+def test_a_check_the_runner_refuses_or_forgot_ends_with_error(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.fail["check"] = [LinkRefused("archive_missing"), LinkDown("x")]
+    _tick(control)
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (archive_missing)")
+    assert control.heads[(REPO, 7)].runs[1].state == "queued"  # the runner was away: asked again
+    assert control.metrics.failures == {"archive_missing": 1}
+    _tick(control, poll=False)
+    link.fail["result"] = [LinkDown("x"), LinkRefused("not_found")]
+    _tick(control, poll=False)
+    assert control.heads[(REPO, 7)].runs[1].state == "running"
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/lint")[-1] == ("error", "error (runner_restarted)")
 
 
-def test_a_job_the_controller_did_not_take_is_ended_on_its_runner() -> None:
-    control, link, _clock, logs = _controller()
-    listener = FakeListener()
-
-    async def main_() -> None:
-        await _accept(control, listener, job_message(1))
-        await control.on_started(_started(99, "agent-ci-wvm-00000001"))
-        await control.on_started(_started(1, "unknown-runner"))
-        await control.on_started({"runner_name": "agent-ci-wvm-00000001"})
-        await control.on_completed({"runner_name": "unknown"})
-
-    asyncio.run(main_())
-    assert link.ops("end") == [{"workvm_id": "wvm-00000001"}]
-    assert link.audits[-1]["detail"]["reason"] == "job_not_accepted"
-    assert "ci.job_not_accepted request_id=99 workvm_id=wvm-00000001" in logs
-
-
-def test_started_and_completed_jobs_arrive_in_batches() -> None:
-    control, link, _clock, _logs = _controller()
-
-    async def main_() -> None:
-        await _accept(control, FakeListener(), job_message(1))
-        name = "agent-ci-wvm-00000001"
-        repository = control.config.repositories[0]
-        await control.on_batch(repository, {"started": [_started(1, name), "noise"]})
-        await control.on_batch(repository, {"completed": [{**_started(1, name), "result": 5}], "available": "x"})
-
-    asyncio.run(main_())
-    assert control.runners == {}
-    assert link.audits[-1]["detail"]["result"] is None
+def test_failures_at_github_are_retried(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.fail = {"open_pulls": ["unreachable"]}
+    _tick(control)
+    assert control.metrics.polled_at is None
+    assert "ci.github_failed call=open_pulls error=unreachable" in logs
+    github.fail = {"definition": ["server_error"]}
+    _tick(control)
+    assert control.heads == {}
+    github.fail = {"archive": ["not_found"]}
+    _tick(control)
+    assert control.heads == {}
+    _tick(control)
+    assert (REPO, 7) in control.heads
+    assert control.metrics.polled_at == 100.0
+    assert control.metrics.github == {"open_pulls": 1, "definition": 1, "archive": 1}
 
 
-def test_a_service_stopped_before_it_started() -> None:
-    control, _link, _clock, _logs = _controller()
-
-    async def main_() -> None:
-        stopping = asyncio.Event()
-        stopping.set()
-        await serve(control, lambda _repository: FakeBridge([]), stopping=stopping, textfile_dir=None)
-
-    asyncio.run(main_())
-
-
-def test_a_job_github_took_back_leaves_its_runner_waiting() -> None:
-    control, _link, _clock, _logs = _controller()
-
-    async def main_() -> None:
-        await _accept(control, FakeListener(), job_message(1))
-        await control.on_completed({**_started(1, "agent-ci-wvm-00000001"), "result": "canceled"})
-
-    asyncio.run(main_())
-    assert 1 in control.runners
+def test_an_unreachable_runner_delays_the_decision(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    link.fail["pull"] = [LinkDown("x")]
+    link.fail["audit"] = [LinkRefused("request_invalid")]
+    _tick(control)
+    assert control.heads == {}
+    assert "ci.attribution_failed number=7 error=LinkDown" in logs
+    _tick(control)
+    assert (REPO, 7) in control.heads
+    assert any(line.startswith("ci.audit_failed target=pull:7:") for line in logs)
 
 
-def test_the_sweep_ends_idle_runners_and_offers_capacity() -> None:
-    control, link, clock, logs = _controller()
-    listener = FakeListener()
-    control.listeners["agent-ci-example-repo"] = listener
+def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
+    control, link, _github, _clock, _logs = _controller(tmp_path)
 
-    async def main_() -> None:
-        await _accept(control, listener, job_message(1))
-        await control.sweep()
-        assert 1 in control.runners
-        assert listener.capacities == [1]
-        clock.now += 600
-        link.fits = False
-        await control.sweep()
-        control.listeners["agent-ci-example-repo"] = FakeListener(fail=True)
-        await control.sweep()
+    async def find(answer: Any) -> Any:
+        async def call(_op: str, **_body: Any) -> Any:
+            return answer
 
-    asyncio.run(main_())
-    assert control.runners == {}
-    assert listener.capacities == [1, 0]
-    assert link.audits[-1]["detail"]["reason"] == "runner_idle"
-    assert "ci.runner_idle request_id=1 workvm_id=wvm-00000001" in logs
+        link.call = call  # type: ignore[method-assign]
+        return await control.pulls.find(REPO, 7)
+
+    assert asyncio.run(find({"owner": "x"})) is None
+    assert asyncio.run(find({"owner": {"org_id": 5}})) is None
+    assert asyncio.run(find({"owner": PR_OWNER.body()})) == PR_OWNER
 
 
-def test_a_push_job_and_an_unreachable_runner() -> None:
-    control, link, _clock, logs = _controller()
-
-    async def main_() -> None:
-        await _accept(control, FakeListener(), job_message(3, event="push", ref="refs/heads/develop"))
-        assert control.runners[3].attribution == Attribution(OTHER_OWNER, "commit_pull_request", 8)
-        link.fail["audit"] = LinkDown("gone")
-        link.pulls = {}
-        await control.on_batch(control.config.repositories[0], {"available": [job_message(4)]})
-
-    asyncio.run(main_())
-    assert "ci.audit_failed request_id=4 stage=refused error=LinkDown" in logs
+def test_descriptions_carry_state_duration_and_counts_only() -> None:
+    summary = {"passed": 3, "failed": True, "skipped": None, "errors": 1}
+    assert describe("passed", None, 61_000, summary) == "passed in 1m01s: 3 passed, 1 errors"
+    assert describe("timed_out", None, 3_600_000, None) == "timed out after 60m00s"
+    assert describe("cancelled", None, 0, {}) == "cancelled (stopped)"
+    assert describe("cancelled", "credit_exhausted", 0, {}) == "cancelled (credit_exhausted)"
+    assert describe("error", None, -5, None) == "error (unknown)"
+    assert describe("failed", None, 1000, {"passed": None}) == "failed in 0m01s"
 
 
-def test_event_names_in_audit_rows_are_closed_codes() -> None:
-    control, link, _clock, _logs = _controller()
-    link.pulls = {}
-
-    async def main_() -> None:
-        await control.on_batch(control.config.repositories[0], {"available": [job_message(6, event="Odd-Event")]})
-
-    asyncio.run(main_())
-    assert link.audits[0]["detail"]["event"] == "other"
-
-
-def test_metrics_carry_codes_only() -> None:
-    metrics = Metrics()
-    metrics.offered, metrics.deferred = 3, 1
-    metrics.accepted["pull_request"] += 2
+def test_metrics_carry_codes_only(tmp_path: Path) -> None:
+    metrics = Metrics(accepted=2, invalid=1, deferred=3)
     metrics.refused["pull_request_not_from_agent"] += 1
-    Metrics.observe(metrics.pickup, 2.5)
-    Metrics.observe(metrics.duration, -1)
-    job = job_of(job_message(1))
-    assert job is not None
+    metrics.ended["passed"] += 2
+    metrics.failures["archive_missing"] += 1
+    metrics.github["status"] += 1
+    metrics.observe(metrics.pickup, 2.5)
+    metrics.observe(metrics.duration, -1.0)
     repository = config().repositories[0]
-    attribution = Attribution(PR_OWNER, "pull_request", 7)
-    runners = [
-        Runner(1, job, repository, attribution, 10.0),
-        Runner(2, job, repository, attribution, 5.0, started_at=6.0),
-    ]
-    text = metrics.render(runners, 1, 70.0)
-    assert 'agent_ci_jobs_accepted_total{basis="pull_request"} 2' in text
-    assert "agent_ci_runners_waiting 1" in text
-    assert "agent_ci_jobs_running 1" in text
+    check = Check("unit", "pytest", "standard", 600)
+    head = Head(repository, 7, SHA, None, [Run(check, 10.0), Run(check, 20.0, state="running")])
+    text = metrics.render([head], 70.0)
+    assert "agent_ci_heads_accepted_total 2" in text
+    assert 'agent_ci_heads_refused_total{reason="pull_request_not_from_agent"} 1' in text
+    assert 'agent_ci_checks_ended_total{state="passed"} 2' in text
+    assert "agent_ci_checks_waiting 1" in text
+    assert "agent_ci_checks_running 1" in text
     assert "agent_ci_oldest_waiting_seconds 60" in text
+    assert "agent_ci_poll_age_seconds 0" in text
     assert "agent_ci_pickup_seconds_sum 2.5" in text
-    assert "agent_ci_job_seconds_count 1" in text
+    assert "agent_ci_check_seconds_count 1" in text
     assert "example" not in text
-    assert target_of(job) == "run:901:1"
+    metrics.polled_at = 50.0
+    assert "agent_ci_poll_age_seconds 20" in metrics.render([], 70.0)
+    assert target_of(7, SHA) == "pull:7:aaaaaaaaaaaa"
+    assert target_of(7, SHA, "unit") == "pull:7:aaaaaaaaaaaa:unit"
+    assert not Head(repository, 7, SHA, None).runs
+    assert Head(repository, 7, SHA, None).done
 
 
 def test_metrics_are_written_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -422,79 +424,67 @@ def test_metrics_are_written_atomically(tmp_path: Path, monkeypatch: pytest.Monk
     assert sorted(path.name for path in tmp_path.iterdir()) == ["agent_ci.prom"]
 
 
-class FakeBridge:
-    """A listener run: one batch, then it exits."""
-
-    def __init__(self, batches: list[dict[str, Any]], code: int = 0) -> None:
-        self.batches, self.code = batches, code
-        self.jits: list[str] = []
-
-    async def run(self, on_batch: Any, on_acquired: Any) -> int:
-        for batch in self.batches:
-            chosen = await on_batch(batch)
-            await on_acquired(chosen)
-        await asyncio.sleep(0)
-        return self.code
-
-    async def jit(self, name: str) -> str:
-        self.jits.append(name)
-        return "jit-" * 8
-
-    async def capacity(self, most: int) -> None:
-        return None
+def test_the_spool_keeps_held_and_young_archives(tmp_path: Path) -> None:
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    spool = control.config.spool
+    held = github.archives[0]
+    old, young, other = spool / "old.tar.gz", spool / "young.tar.gz", spool / "notes.txt"
+    for path in (old, young, other):
+        path.write_bytes(b"x")
+    stale = 1_000_000.0 - ARCHIVE_KEEP_S - 1
+    for path in (old, other, held):
+        os.utime(path, (stale, stale))
+    control.sweep_spool()
+    assert sorted(path.name for path in spool.iterdir()) == sorted([held.name, "young.tar.gz", "notes.txt"])
+    missing, _link2, _github2, _clock2, _logs2 = _controller(tmp_path / "x", spool="/nonexistent/spool")
+    missing.sweep_spool()
 
 
-def test_the_service_runs_listeners_and_writes_metrics(tmp_path: Path) -> None:
-    control, link, _clock, logs = _controller()
-    spawned: list[FakeBridge] = []
+def test_the_service_polls_advances_and_writes_metrics(tmp_path: Path) -> None:
+    control, link, github, clock, logs = _controller(tmp_path, poll_seconds=15)
+    ticks: list[int] = []
+    original = control.advance
 
-    def spawn(repository: Any) -> FakeBridge:
-        bridge = FakeBridge([{"available": [job_message(len(spawned) + 1)]}], code=len(spawned))
-        spawned.append(bridge)
-        return bridge
+    async def advance() -> None:
+        ticks.append(1)
+        clock[0] += 10.0
+        if len(ticks) == 2:
+            raise RuntimeError("one bad tick")
+        await original()
+
+    control.advance = advance  # type: ignore[method-assign]
 
     async def main_() -> None:
         stopping = asyncio.Event()
 
         async def stop_later() -> None:
-            while len(spawned) < 2:
-                await asyncio.sleep(0.01)
-            await asyncio.sleep(0.05)
+            while len(ticks) < 4:
+                await asyncio.sleep(0.005)
             stopping.set()
 
         stopper = asyncio.ensure_future(stop_later())
-        await serve(control, spawn, stopping=stopping, textfile_dir=tmp_path, sweep_s=0.01, restart_s=0.01)
+        await serve(control, stopping=stopping, textfile_dir=tmp_path, tick_s=0.001)
         await stopper
 
     asyncio.run(main_())
-    assert spawned[0].jits == ["agent-ci-wvm-00000001"]
-    assert "ci.listener_exited scale_set=agent-ci-example-repo code=0" in logs
-    assert "agent_ci_listeners_up" in (tmp_path / "agent_ci.prom").read_text(encoding="utf-8")
-    assert link.ops("run")
+    assert len(link.ops("pull")) == 1
+    assert sum(1 for op, _body in link.calls if op == "result") >= 1
+    assert "ci.tick_failed error=RuntimeError" in logs
+    assert "agent_ci_checks_running" in (tmp_path / "agent_ci.prom").read_text(encoding="utf-8")
+    assert len(github.archives) == 1
 
 
-def test_the_service_without_a_textfile_and_with_an_unwritable_one(tmp_path: Path) -> None:
-    control, _link, _clock, _logs = _controller()
+def test_the_service_with_an_unwritable_textfile(tmp_path: Path) -> None:
+    control, _link, _github, _clock, _logs = _controller(tmp_path)
 
     async def run_once(directory: Path | None) -> None:
         stopping = asyncio.Event()
-        asyncio.get_running_loop().call_later(0.05, stopping.set)
-
-        def spawn(_repository: Any) -> FakeBridge:
-            return FakeBridge([])
-
-        await serve(control, spawn, stopping=stopping, textfile_dir=directory, sweep_s=0.01, restart_s=0.01)
+        asyncio.get_running_loop().call_later(0.02, stopping.set)
+        await serve(control, stopping=stopping, textfile_dir=directory, tick_s=0.005)
 
     asyncio.run(run_once(None))
     asyncio.run(run_once(tmp_path / "missing"))
-
-
-def test_the_listener_command_line_names_the_key_file_but_holds_no_secret() -> None:
-    settings = config()
-    argv = listener_argv(settings, settings.repositories[0])
-    assert argv[0] == "/nonexistent/agent-ci-listener"
-    assert argv[argv.index("--key-file") + 1] == "/nonexistent/app.pem"
-    assert "https://github.com/example-org" in argv  # the organisation's scale set (spec 16 section 17.9)
 
 
 def test_main_refuses_a_bad_configuration_and_starts_the_service(
@@ -505,22 +495,23 @@ def test_main_refuses_a_bad_configuration_and_starts_the_service(
     assert main(["--config", str(broken)]) == 2
     assert "ci configuration invalid" in capsys.readouterr().out
     key = tmp_path / "app.pem"
-    key.write_text("not used before the first push job", encoding="utf-8")
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    key.write_bytes(pem)
     good = write_config(
         tmp_path / "ci.json",
+        api_url="http://127.0.0.1:9",
         app={"client_id": "Iv23-test", "key_file": str(key)},
         socket=str(tmp_path / "missing.sock"),
-        listener="/bin/false",
+        spool=str(tmp_path),
     )
     ran: list[Any] = []
 
     def run(coroutine: Any) -> None:
         async def stopped() -> None:
             task = asyncio.ensure_future(coroutine)
-            await asyncio.sleep(0.05)
-            import os  # noqa: PLC0415
-            import signal  # noqa: PLC0415
-
+            await asyncio.sleep(0.2)
             os.kill(os.getpid(), signal.SIGTERM)
             await task
 
@@ -529,4 +520,4 @@ def test_main_refuses_a_bad_configuration_and_starts_the_service(
 
     assert main(["--config", str(good), "--textfile-dir", str(tmp_path)], run=run) == 0
     assert ran == [True]
-    assert json.loads(good.read_text(encoding="utf-8"))["repositories"]
+    assert "ci.github_failed call=open_pulls error=unreachable" in capsys.readouterr().out
