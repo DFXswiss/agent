@@ -21,6 +21,6 @@ ADR-027 section 3 (additive). Decisions: [docs/platform/decisions/FIX-02.md](../
   or `server_error` (`model.retry`); an older runner ignores the field.
 
 ## Guest
-Version 0.8.0: the contracts the guest bundles change. The runner sends `known` only to guests from 0.8.0
+Version 0.12.0: the contracts the guest bundles change. The runner sends `known` only to guests from 0.12.0
 (`guest_features.KNOWN_EXPORT`); an older guest cannot request `a38_review` (its bundled contracts refuse the
 parameter), so it never receives the new result field.

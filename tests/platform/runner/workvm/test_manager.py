@@ -322,7 +322,7 @@ def test_a_guest_before_the_known_export_gets_full_exports(world: World) -> None
 def test_mirror_sends_only_changed_files_across_the_guest_link(world: World) -> None:
     """FIX-02: after the first mirror, the export names the mirrored files as known, so an unchanged workspace
     crosses the guest link as a manifest only and a changed file alone with its content."""
-    guest_version(world, "0.8.0")
+    guest_version(world, "0.12.0")
     world.workspace = {f"repo/f{index}.txt": b"x" * 16384 for index in range(20)}
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
@@ -352,7 +352,7 @@ def test_mirror_sends_only_changed_files_across_the_guest_link(world: World) -> 
 
 @pytest.mark.parametrize("refusal", ["request_invalid", "size_exceeded"])
 def test_mirror_through_a_guest_without_known_exports_everything(world: World, refusal: str) -> None:
-    guest_version(world, "0.8.0")  # a golden record that claims more than the guest knows
+    guest_version(world, "0.12.0")  # a golden record that claims more than the guest knows
     world.workspace = {"a": b"1", "b": b"2"}
 
     async def body(vms: WorkVms) -> list[int]:
@@ -369,7 +369,7 @@ def test_mirror_through_a_guest_without_known_exports_everything(world: World, r
 
 
 def test_an_export_that_leaves_out_a_needed_file_is_repeated_in_full(world: World) -> None:
-    guest_version(world, "0.8.0")
+    guest_version(world, "0.12.0")
     world.workspace = {"a": b"1", "b": b"2"}
 
     async def body(vms: WorkVms) -> dict[str, Any]:
@@ -408,7 +408,7 @@ def test_push_export_refuses_an_export_without_the_needed_content(world: World, 
 
 def test_mirrors_of_one_session_run_one_after_the_other(world: World) -> None:
     """A repeated call while the first mirror still runs waits for it and then sends only what is left."""
-    guest_version(world, "0.8.0")
+    guest_version(world, "0.12.0")
     world.workspace = {"a": b"1", "b": b"2"}
 
     async def body(vms: WorkVms) -> list[int]:

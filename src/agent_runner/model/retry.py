@@ -15,7 +15,8 @@ idle until a person wrote again, although the person's instruction was not done.
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
   is still idle (or suspended by the idle timer: it is resumed first) gets the continuation `CONTINUATION` with the
   platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure (`prompt_id`), recorded first with
-  the person of the interrupted turn (`credentials.acting.continuation`), so the continued turn keeps that person's
+  the person of the interrupted turn (`credentials.acting.turn_actor`, `credentials.acting.continuation` with the
+  cause `retry`), so the continued turn keeps that person's
   GitHub connection. Under the deliverer's lock of the session, like every other prompt. A row is dropped when the
   session ended, when a person's prompt waits for it (it starts the next turn anyway) or while a credit or model pause
   holds the session (`billing.pause.deferred`: that pause continues the turn itself). A guest that cannot be reached
@@ -50,6 +51,8 @@ CONTINUATION = (
     " early. Continue the interrupted work where you stopped."
 )
 LINE = speaker.check(speaker.PLATFORM_RETRY)
+CAUSE = "retry"
+"""The cause of its `runner.platform_prompt` row (HOT-28)."""
 WAITING = frozenset({"idle", "suspended"})
 
 
@@ -157,7 +160,8 @@ async def _continue(deliverer: Any, session_id: str) -> None:
     attempts, failed_at, _continued = found
     continued = prompt_id(session_id, failed_at)
     async with env.transaction() as conn:
-        actor = await acting.continuation(conn, session_id, continued)
+        actor = await acting.turn_actor(conn, session_id)
+        await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
             await speaker.register(

@@ -174,37 +174,43 @@ def test_a_prompt_without_known_author_leaves_the_turn_without_acting_user(rig: 
 
 
 def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: Rig) -> None:
-    """FIX-02: the continuation the platform hands over by itself (credit back, model pause, model rate limit) acts
-    for the person whose turn it continues - once, only in its own session, and never over another person's open
-    turn."""
+    """FIX-02: the continuation after a model rate limit (cause `retry`, no pause row) takes the session's
+    `turn_actor` and acts for the person whose turn it continues - once, only in its own session, and never over
+    another person's open turn."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)
         turns = Turns(kit, await kit.session(actor=None))
         other = await kit.session(2, actor=None)
+
+        async def retry(session: str, prompt_id: str) -> str | None:
+            async with env.pool.connection() as conn:
+                actor = await acting.turn_actor(conn, session)
+                await acting.continuation(conn, session_id=session, prompt_id=prompt_id, actor_id=actor, cause="retry")
+            return actor
+
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET turn_open = false")
         await turns.accepted(await turns.prompt(ALICE))
         await turns.idle()  # the turn ended early (a rate limit): alice stays the last acting user
         continued = uuid7()
-        async with env.pool.connection() as conn:
-            assert await acting.continuation(conn, turns.sid, continued) == ALICE
-            assert await acting.continuation(conn, turns.sid, continued) == ALICE  # a repeated hand-over
+        assert await retry(turns.sid, continued) == ALICE
+        assert await retry(turns.sid, continued) == ALICE  # a repeated hand-over keeps the first row
         await turns.accepted(continued)
         assert await turns.turn() == (ALICE, True)
         assert await turns.request() == ALICE
-        async with env.pool.connection() as conn:
-            cur = await conn.execute("SELECT count(*) FROM runner.platform_prompt")
-            assert await cur.fetchone() == (0,)  # used once
+        rows = await env.rows("SELECT cause, accepted_at IS NOT NULL FROM runner.platform_prompt")
+        assert rows == [("retry", True)]  # used once
         await turns.idle()
         await turns.accepted(continued)  # a replayed acceptance is no continuation any more
         assert await turns.turn() == (None, True)
         await turns.idle()
         # a continuation recorded for this session does not act in another one
         elsewhere = uuid7()
+        assert await retry(turns.sid, elsewhere) is None  # the last turn had nobody
+        assert await retry(other, uuid7()) is None
         async with env.pool.connection() as conn:
-            assert await acting.continuation(conn, turns.sid, elsewhere) is None  # the last turn had nobody
-            assert await acting.continuation(conn, other, uuid7()) is None
+            assert await acting.turn_actor(conn, uuid7()) is None  # an unknown session
         await turns.journal(
             "session.state", {"state": "prompt_accepted", "prompt_id": elsewhere, "at": REQUESTED_AT}, other
         )
@@ -215,8 +221,7 @@ def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: R
         await turns.accepted(await turns.prompt(ALICE))
         await turns.idle()
         late = uuid7()
-        async with env.pool.connection() as conn:
-            assert await acting.continuation(conn, turns.sid, late) == ALICE
+        assert await retry(turns.sid, late) == ALICE
         await turns.accepted(await turns.prompt(BOB))
         await turns.accepted(late)
         assert await turns.turn() == (None, True)

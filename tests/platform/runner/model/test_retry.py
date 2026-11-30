@@ -97,9 +97,9 @@ def test_a_rate_limited_turn_is_continued_for_its_person_after_the_backoff(store
         assert f"runner.model retry_continued session_id={sid} attempt=1 actor=yes" in found.log()
         # the continuation acts for alice once the guest accepts it
         recorded = await found.env.rows(
-            "SELECT actor_id::text FROM runner.platform_prompt WHERE prompt_id = %s", continued
+            "SELECT actor_id::text, cause FROM runner.platform_prompt WHERE prompt_id = %s", continued
         )
-        assert recorded == [(ALICE,)]
+        assert recorded == [(ALICE, retry.CAUSE)]
         await observe(found, sid, {"state": "prompt_accepted", "prompt_id": continued, "at": "x"})
         assert await row(found, sid) is not None  # its own continuation keeps the row
         await retry.run_once(found.deliverer)  # handed over already: nothing twice
@@ -253,6 +253,7 @@ def test_a_vanished_session_drops_its_retry(store_dsn: str, monkeypatch: Any) ->
         assert await row(found, sid) is None
         assert found.guest.texts() == []
         async with found.env.pool.connection() as conn:
-            assert await acting.continuation(conn, sid, retry.prompt_id(sid, at(T0))) == ALICE
+            assert await acting.turn_actor(conn, sid) == ALICE  # nothing was handed over for it
+        assert await found.env.rows("SELECT 1 FROM runner.platform_prompt WHERE session_id = %s", sid) == []
 
     run(store_dsn, body)

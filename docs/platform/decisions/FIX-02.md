@@ -32,7 +32,7 @@ on every call.
   key is known; the manifest still lists every file with its SHA-256 and names the left-out ones in `omitted`
   (contracts: [changes/FIX-02](../../../contracts/changes/FIX-02.md)). After the first mirror only changed files cross
   the link; an unchanged workspace is a manifest.
-- The runner sends `known` only to guests from 0.8.0 (`guest_features.KNOWN_EXPORT`, the HOT-23 rule), asks again
+- The runner sends `known` only to guests from 0.12.0 (`guest_features.KNOWN_EXPORT`, the HOT-23 rule), asks again
   without it when a guest refuses the field all the same, and exports again in full when an export left out a file
   the plan needs (`PushPlan.incomplete`).
 - The mirrors of one work VM and session run one after the other (`WorkVms.mirror_locks`), so a repeated call waits
@@ -73,11 +73,13 @@ platform starts by itself has no such author, and its operations are refused alt
 instruction: the continuation after credit (`billing.pause`) and after a model pause (`model.fallback`) - and, with
 this change, after a model rate limit. Changed:
 
-- `credentials.acting.continuation` records a platform prompt before it is registered, with the session's
-  `turn_actor` at that moment (the person of the interrupted turn; it stays after `idle`). When the guest accepts the
-  prompt, that person acts in the new turn (`prompt_accepted`), once and only in that session; another person's open
-  turn still makes it unknown, as before. Migration `0040`, table `runner.platform_prompt`. All three continuations use
-  it.
+- HOT-28 (merged meanwhile, migration `0040`, table `runner.platform_prompt`) already keeps the person for the
+  continuations after credit and after a model pause: `credentials.acting.continuation` stores the prompt before it is
+  registered with the acting user its pause recorded, and when the guest accepts it, that person acts in the new turn
+  (`prompt_accepted`), once and only in that session; another person's open turn still makes it unknown. The
+  continuation after a model rate limit (section 5) uses the same path with the cause `retry`; it has no pause row, so
+  it takes the session's `turn_actor` when it is handed over (`acting.turn_actor`; the person of the interrupted turn,
+  it stays after `idle`). Migration `0041` allows the cause `retry`.
 - A refusal for a missing acting user now logs why: `no_acting_user operation_id= session_id= turn_open=<bool>
   last_prompt=<author|no_author|none>` (`acting.unknown_cause`), so the next case names its cause.
 
@@ -88,12 +90,12 @@ names the error class (`error`: `rate_limit`, `overloaded`, `server_error`, ...)
 dropped the class; the model fallback acts only on used-up quota readings, so nothing continued the turn and the
 posting waited for a new prompt (the person wrote twice, 17:04:39 and 17:06:04). Changed:
 
-- The guest journals the class with the `idle` state (`stop_error`, guest 0.8.0; `hook_addons.idle`,
+- The guest journals the class with the `idle` state (`stop_error`, guest 0.12.0; `hook_addons.idle`,
   `control_routes.control.turn_ended`).
 - `model.retry`: an `idle` with `rate_limit`, `overloaded` or `server_error` of a main session is continued by the
   platform after 1, 3 and 10 minutes (at most three continuations until a turn ends normally), with the platform's
   sender line and the person of the interrupted turn (section 4). It does nothing when a person's prompt waits, the
-  session ended, or a credit or model pause holds the session (that pause continues it). Migration `0040`, table
+  session ended, or a credit or model pause holds the session (that pause continues it). Migration `0041`, table
   `runner.turn_retry`; run by the daemon task `model_fallback`.
 
 ## 6. Measurement

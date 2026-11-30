@@ -97,7 +97,7 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   manifest of the last mirror of this session), deletions applied, files the VM created and the workspace never had
   are kept (build outputs, `node_modules`). Only changed files cross the link from the session's VM to the runner
   (FIX-02): the export names the keys of the last mirror's files (`known`), and the guest sends their content only
-  when it changed (a guest before 0.8.0 sends every file). The mirrors of one VM and session run one after the other,
+  when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
   so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
   checks run outside the runner's event loop. Each mirror logs `runner.workvm push` with the files, bytes, the bytes
   that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
