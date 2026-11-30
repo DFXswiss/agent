@@ -17,6 +17,7 @@ from agent_runner.config import (
     NAMES,
     OPERATOR_GITHUB_ONE_USER,
     PREFIX,
+    REMOVED_CAPACITY_SETTINGS,
     RETIRED_NAMES,
     Config,
     check_platform,
@@ -57,7 +58,8 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.platform_root_key == root_key
     # one small size for every session VM; more need means more VMs (HOT-32)
     assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib) == (4, 8192, 20)
-    assert cfg.pool_size == 2
+    assert cfg.pool_size == 1
+    assert (cfg.ignored, cfg.test_pool_empty) == ((), False)
     assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
     # no fixed number of sessions or VMs: the free resources decide (`vm.room`, ADR-075 addendum 2)
     assert (cfg.vm_load_max_percent, cfg.retired) == (85, ())
@@ -88,8 +90,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 57
-    assert not RETIRED_NAMES & set(NAMES)
+    assert len(NAMES) == len(set(NAMES)) == 58
+    assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
+    assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
     assert "TEST_MODE" in NAMES
     assert frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"}) == HUB_NAMES
@@ -222,7 +225,6 @@ INTEGER_CASES = {
     "VM_CPUS": (1, 256),
     "VM_MEMORY_MIB": (1024, 4_194_304),
     "VM_DISK_GIB": (5, 65_536),
-    "POOL_SIZE": (0, 64),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     "VM_LOAD_MAX_PERCENT": (10, 100),
     "SESSION_IDLE_SECONDS": (60, 604_800),
@@ -241,9 +243,41 @@ def test_integers(name: str, base: dict[str, str]) -> None:
         refused(base, name)
 
 
-def test_pool_zero_disables_pool(base: dict[str, str]) -> None:
-    base["AGENT_RUNNER_POOL_SIZE"] = "0"
-    assert load(base).pool_size == 0
+def test_pool_size_is_fixed_at_one() -> None:
+    """ADR-009 addendum (2026-11-26): the warm pool is 1 on every device, a constant and no setting."""
+    assert config_module.POOL_SIZE == 1
+    assert "POOL_SIZE" not in NAMES
+    assert "POOL_SIZE" not in config_module._INTEGERS
+    assert config_module.RETIRED_NAMES == ("POOL_SIZE",)
+
+
+@pytest.mark.parametrize("value", ["0", "1", "2", "4", "64", "65", "-1", "abc", ""])
+@pytest.mark.parametrize("kind", [None, "org", "platform"])
+def test_retired_pool_size_is_ignored(value: str, kind: str | None, base: dict[str, str]) -> None:
+    """A left-over AGENT_RUNNER_POOL_SIZE (any value, every device kind) is no config_invalid and is not read."""
+    base["AGENT_RUNNER_POOL_SIZE"] = value
+    cfg = load(base, device_kind=kind)
+    assert cfg.ignored == ("POOL_SIZE",)
+    assert cfg.pool_size == 1
+    assert "AGENT_RUNNER_POOL_SIZE" not in environment(cfg)
+
+
+def test_test_pool_empty_holds_the_pool_empty_in_test_mode_only(base: dict[str, str]) -> None:
+    """The E2E clone-path tests (E2E-07, PERF-02) hold the pool empty; outside test mode that is refused."""
+    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "1"
+    cfg = load(base)
+    assert (cfg.test_pool_empty, cfg.pool_size) == (True, 0)
+    env = environment(cfg)
+    assert env["AGENT_RUNNER_TEST_POOL_EMPTY"] == "1"
+    assert load(env) == cfg
+    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "0"
+    assert load(base).pool_size == 1
+    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "yes"
+    refused(base, "TEST_POOL_EMPTY")
+    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "1"
+    base["AGENT_RUNNER_TEST_MODE"] = "0"
+    base["AGENT_RUNNER_HUB_URL"] = "https://hub.example.org"
+    refused(base, "TEST_POOL_EMPTY")
 
 
 @pytest.mark.parametrize("value", ["0", "1"])
@@ -508,6 +542,17 @@ def test_login_automation_invalid(value: str, base: dict[str, str]) -> None:
     refused(base, "LOGIN_AUTOMATION")
 
 
+def test_login_sandbox(base: dict[str, str]) -> None:
+    """KOR-73, ADR-100 section 3: a login VM per login unless `process` is set; the environment keeps only `process`."""
+    assert load(base).login_sandbox == "vm"
+    assert "AGENT_RUNNER_LOGIN_SANDBOX" not in environment(load(base))
+    base["AGENT_RUNNER_LOGIN_SANDBOX"] = "process"
+    assert load(base).login_sandbox == "process"
+    assert environment(load(base))["AGENT_RUNNER_LOGIN_SANDBOX"] == "process"
+    base["AGENT_RUNNER_LOGIN_SANDBOX"] = "auto"
+    refused(base, "LOGIN_SANDBOX")
+
+
 @pytest.mark.parametrize("value", ["", "wp-run01-", "arp", "a" * 32])
 def test_vm_prefix(value: str, base: dict[str, str]) -> None:
     base["AGENT_RUNNER_VM_PREFIX"] = value
@@ -540,7 +585,6 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
             "AGENT_RUNNER_VM_CPUS": "8",
             "AGENT_RUNNER_VM_MEMORY_MIB": "16384",
             "AGENT_RUNNER_VM_DISK_GIB": "40",
-            "AGENT_RUNNER_POOL_SIZE": "0",
             "AGENT_RUNNER_MEMORY_RESERVE_MIB": "1024",
             "AGENT_RUNNER_VM_LOAD_MAX_PERCENT": "70",
             "AGENT_RUNNER_SESSION_IDLE_SECONDS": "600",
@@ -773,7 +817,7 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
 
 
-@pytest.mark.parametrize("name", sorted(RETIRED_NAMES))
+@pytest.mark.parametrize("name", sorted(REMOVED_CAPACITY_SETTINGS))
 def test_old_fixed_limits_are_ignored_not_refused(base: dict[str, str], name: str) -> None:
     """ADR-075 addendum 2: a fixed capacity limit of an older runner.env - with any value - is ignored (no
     `config_invalid`), named in `retired` for the one line in the log, and never written back."""

@@ -20,7 +20,7 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
 | [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
-| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A21 |
+| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A23 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
 ## Teil A – Das Konzept
@@ -354,8 +354,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „keine technische anforderung sondern eine aussage die erklärt wie ich es nutzen will, es können auch
   10 sein, oder 1000“
 - **Bezug:** präzisiert [Idee 31](#k-idee-31) und [§16 Punkt 1](#k-16-b1).
-- **Umsetzung:** Grenzen als Einstellungen ([A5](#a-5), [A14](#a-14); offen – KOR-45); Volumenfestigkeit KOR-35
-  (offen).
+- **Umsetzung:** gebaut – Grenzen als Einstellungen ([A5](#a-5), [A14](#a-14);
+  [ADR-088](adr/088-full-subagents-and-limits-as-settings.md), KOR-45; Prüfung `tests/platform/fixed_limits.json`);
+  Volumenfestigkeit [ADR-086](adr/086-volume-resilience.md) (KOR-35; Volumentests `web/e2e/volume/`).
 
 <a id="e-03"></a>
 
@@ -615,7 +616,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   funktioniert, sowas darf nicht passieren können“
 - **Bezug:** gilt für jede Korrektur; erster Fall: Datenmenge legt eine Ansicht lahm ([§6 Punkt 3](#k-6-b3),
   [Idee 31](#k-idee-31), [Idee 32](#k-idee-32)).
-- **Umsetzung:** teils – Grundsatz für alle Pakete; erster Fall KOR-35 (offen).
+- **Umsetzung:** gilt für jedes Paket; erster Fall gebaut – [ADR-086](adr/086-volume-resilience.md) (KOR-35;
+  Vollständigkeitsprüfung `web/e2e/volume/completeness.ts`).
 
 <a id="e-20"></a>
 
@@ -626,7 +628,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „ich hätte gern auf agent.dfx.swiss einen "Community" Bereich, dort soll es einen Chat geben wo man
   als eine Art Gruppenchat mit allen Nutzern von agent.dfx.swiss chatten kann.“
 - **Bezug:** neu; das Konzept kennt keinen Bereich über Organizations hinweg ([§12](#k-12) gilt je Ebene).
-- **Umsetzung:** offen – KOR-26.
+- **Umsetzung:** gebaut – [ADR-069](adr/069-community-chat.md) (KOR-26; `src/agent_hub/community/`,
+  Tests `tests/platform/hub/community/`).
 
 <a id="e-21"></a>
 
@@ -770,6 +773,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [§4 Punkt 4](#k-4-b4) und [§7](#k-7); die zentrale Anmeldung und Messung regelt [E-31](#e-31).
 - **Umsetzung:** gebaut – [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68: Karte auf der Startseite, Seite
   „Meine Abos“) auf den Messungen von [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69).
+  Korrigiert 2026-11-26 ([ADR-091](adr/091-subscriptions-at-a-glance.md) §3): überall das verbleibende Kontingent
+  („frei“) statt des verbrauchten, je Abo alle Fenster mit Balken und Reset, das bindende Fenster hervorgehoben und
+  ein Abo ohne Rest darin als „gerade nicht nutzbar bis …“ markiert, je Anbieter „jetzt nutzbar: X von N“ und die
+  nächste Freigabe. Aus den vorhandenen Bausteinen: Zustand, bindendes Fenster und Freigabe je Abo nach der einen
+  Regel von [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6 im Hub (auf alle Abos
+  erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
+  gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
+  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27).
 
 <a id="e-31"></a>
 
@@ -839,7 +850,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (zur Anmeldung von fünf neuen Abos, die nur nacheinander ging, weil die Plattform nur ein Postfach je Konto hält)
 - **Bezug:** präzisiert [§16 Punkt 1](#k-16-b1) (Hunderte parallele Hauptagenten und temporäre Umgebungen) für die
   Vorgänge der Plattform; ergänzt [E-31](#e-31) (jedes Abo zentral angemeldet) und [E-32](#e-32).
-- **Umsetzung:** offen – Postfach je Abo und parallele Anmeldungen in KOR-73.
+- **Umsetzung:** gebaut für die Abo-Anmeldung – [ADR-100](adr/100-parallel-subscription-logins.md) (KOR-73): Postfach je
+  Abo, Anmeldungen nebeneinander, jede in einer eigenen Login-VM, Prüfung für Menschen durch den Inhaber, Registrierung.
 
 <a id="e-34"></a>
 
@@ -907,6 +919,161 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Recherche (Trennung fremden Codes vom Klartext der Workgroups): das Gate U bleibt Empfehlung (D-7, D-20 in
   [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)); [E-25](#e-25) (Härtung nur auf Bestellung).
 - **Umsetzung:** offen – [spec/16-ci-runners.md](spec/16-ci-runners.md).
+
+<a id="e-37"></a>
+
+### E-37 – Was eine Plattform-Operation sein kann, braucht keine VM
+
+- **Datum:** 2026-11-26
+- **Regel:** Ein Vorgang, den die Plattform selbst ausführen kann, ist ein Werkzeug der Plattform und braucht keine
+  Arbeits- oder Browser-VM, zum Beispiel ein Postfach lesen. Eine Sitzung nennt nur den Zugang, etwa das Postfach mit
+  Namen oder ID. Den geheimen Teil wie das Passwort sieht sie nicht, die Plattform nutzt ihn auf dem Gerät. Eine VM bekommt
+  nur, was wirklich eine braucht, etwa eine Webseite im Browser bedienen oder Software bauen und testen.
+- **Wortlaut:** „wenn ein agent einen unbuntu braucht um ein e-mail postfach abzurufen dann haben wir was falsch gemacht“
+  (als fünf Agenten für neue Abos je eine Arbeits-VM starten mussten, nur um ihre Anmeldemail zu lesen)
+- **Bezug:** ergänzt [E-33](#e-33) (parallel, jeder Vorgang in seiner eigenen Sandbox) und [§10 Punkt 3](#k-10-b3)
+  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen).
+- **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
+  [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
+  (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).
+
+<a id="e-38"></a>
+
+### E-38 – Ein eigener Tresor nur für Agenten: Konzept, noch nicht umsetzen
+
+- **Datum:** 2026-11-26
+- **Regel:** agent.dfx.swiss bekommt einen eigenen Tresor für die Zugänge der Agenten, getrennt vom internen Tresor des
+  Betreibers für seine Mitarbeiter: eigene Daten, eigene Schlüssel, kein Abgleich. Agenten benutzen die Geheimnisse
+  daraus, ohne sie zu sehen ([E-37](#e-37)). Bisher ist das **nur ein Konzept**
+  ([ADR-101](adr/101-agent-vault.md), Status „Proposed“). Gebaut wird erst, wenn der Auftraggeber es beauftragt.
+- **Wortlaut:** „wir sollten auch sowas anbiten wie dfxvault.com aber nur für agents, überlege dir dafür bitte ein
+  konzept. (nein wir nehmen das nicht auf die selbe plattofrm, dfxvault ist nur für dfx intern, agent braucht as
+  eigenes)“ und zum vorgelegten Konzept: „nur als Konzept anlegen, noch nicht umsetzen“
+- **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf. Als
+  Arbeitsweise nie Pflicht und nie von selbst an ([E-32](#e-32)).
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-101](adr/101-agent-vault.md).
+
+<a id="e-39"></a>
+
+### E-39 – Prüfungen für Menschen löst der Mensch, die Plattform öffnet ihm dafür die Fernsteuerung
+
+- **Datum:** 2026-11-26
+- **Regel:** Stößt ein Agent auf eine Prüfung, die einen Menschen verlangt, etwa ein Bilderrätsel, Cloudflare oder ein
+  Captcha, dann umgeht er sie nicht und bricht nicht einfach ab. Die Plattform hält den Vorgang an und öffnet dem Inhaber
+  die Fernsteuerung der betroffenen Sandbox: ein Live-Bild mit Klick- und Eingabeweitergabe, wie VNC, direkt auf
+  agent.dfx.swiss. Er löst die Prüfung selbst, danach läuft der Vorgang weiter. Klicken darf nur der Mensch mit seiner
+  eigenen Identität, nie ein Agent.
+- **Wortlaut:** „bei so einer situation bitte vnc öffnene, dann mach ich das kurz“ (als die Agenten bei der Registrierung
+  neuer Claude-Konten vor einem Bilderrätsel anhielten)
+- **Bezug:** ergänzt [E-33](#e-33) (jeder Vorgang in seiner eigenen Sandbox) und [E-05](#e-05) (Fehlendes wird angestoßen).
+  Die Plattform umgeht nie eine Prüfung.
+- **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
+  Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+
+<a id="e-40"></a>
+
+### E-40 – Angemeldet bleiben: Neuladen und neue Tabs verlangen keine neue Anmeldung
+
+- **Datum:** 2026-11-26
+- **Regel:** Wer sich auf agent.dfx.swiss angemeldet hat, bleibt in diesem Browser angemeldet und entsperrt – nach dem
+  Neuladen, nach dem Schliessen und erneuten Öffnen des Tabs und nach einem Neustart des Browsers –, bis er sich
+  abmeldet. Die Anmeldung erneuert sich selbst, solange der Browser genutzt wird. „Angemeldet bleiben“ ist wählbar und
+  voreingestellt an; ausgeschaltet gilt das bisherige Verhalten. Abmelden entfernt alles, was der Browser dafür hält.
+- **Wortlaut:** „ich will auf agent eingeloggt bleiben, auch wenn ich reload mache oder tab schliesse und komplett neu
+  öffne“
+- **Bezug:** ändert die bisherige Festlegung, dass Identitäts- und Bereichsschlüssel nur im Speicher liegen und ein
+  Neuladen den Passkey verlangt ([spec/06-web.md](spec/06-web.md) §2.3); setzt [Idee 30](#k-idee-30) (Verschlüsselung
+  ohne Nachteile für die Bedienung) für die Anmeldung um.
+- **Umsetzung:** gebaut – [ADR-102](adr/102-stay-signed-in.md) (KOR-76): der Gerätschlüssel des Browsers
+  ([ADR-006](adr/006-passkey-prf-key-management.md)) öffnet die Identität beim Start, die Sitzung erneuert sich mit dem
+  noch gültigen Sitzungsschlüssel (`POST /v1/session/renew`), „Angemeldet bleiben“ auf der Anmeldeseite und in den
+  Einstellungen.
+
+<a id="e-41"></a>
+
+### E-41 – Tasks erfassen wie Tickets in Jira
+
+- **Datum:** 2026-11-26
+- **Regel:** Ein Task lässt sich erfassen wie ein Ticket in Jira, ohne dass dabei ein Agent zu arbeiten beginnt. Ein
+  erfasster Task hat einen Titel und eine Beschreibung („Thema xy muss man anschauen“). Er lässt sich einer Person,
+  einem Thema, einer GitHub-Organisation und einem Repository zuordnen und mit einer Dringlichkeit versehen; sein
+  Status ist todo, inProgress oder completed. Erfassen, Zuordnen und Ändern gehen in der Weboberfläche und mit dem
+  Agentenwerkzeug ([E-04](#e-04)); die Aufgabenübersicht ([E-21](#e-21)) filtert nach diesen Feldern. Ein Agent
+  arbeitet an einem erfassten Task erst, wenn ihn jemand startet oder einem Agenten zuordnet; dann ist der Status
+  inProgress, mit dem Abschluss completed. Eine Anfrage an einen Agenten erzeugt weiterhin sofort einen Task mit
+  Agent; er trägt dieselben Felder.
+- **Wortlaut:** „das entspricht nicht meinen anforderungen, ich will einen erfassten task, analog einem jira ticket“
+  (zu einem Task, der nur aus dem Chat mit einem Agenten bestand) und „ok, das bitte hinzufügen, ich will tasks
+  erfassen können, analog jira, also thema xy muss man anschauen, task soll man einer person zuordnen können, einem
+  thema zuordnen können, einer github orga zuordnen können, einem repo zuordnen können, mit dringlichkeit versehen
+  können, und status, todo, inProgress, completed.“
+- **Bezug:** erweitert [§2 Punkt 5](#k-2-b5) (Task mit ID, Kurzbeschreibung und Workgroup) um diese Felder und um das
+  Erfassen ohne Agent; ändert [Idee 43](#k-idee-43) (jeder Task erhält seinen Hauptagenten) dahin, dass ein erfasster
+  Task seinen Agenten erst beim Start bekommt; ergänzt [E-21](#e-21). Einzelheiten: Auslegung [A22](#a-22).
+- **Umsetzung:** gebaut – [ADR-107](adr/107-captured-tasks.md) (KOR-77); die Aufgabenübersicht als Dashboard über
+  alle Organisationen mit diesen Filtern und Zählern [ADR-108](adr/108-task-dashboard.md).
+
+<a id="e-42"></a>
+
+### E-42 – Eine Landing-Page wie dfx.swiss, gebaut von einem Agenten mit Fable 5.2
+
+- **Datum:** 2026-11-26
+- **Regel:** agent.dfx.swiss hat eine öffentliche Landing-Page, die das Projekt vorstellt und in etwa aussieht wie
+  dfx.swiss: oben rechts der Login-Button, unten der Footer. Bauen muss sie ein Agent mit dem Modell Fable 5.2. Er sieht
+  sich an, was agent kann, und entscheidet selbst, wie man es am besten vermarktet und präsentiert.
+- **Wortlaut:** „auf agent.dfx.swiss soll es in etwa gleich aussehen wie auf dfx.swiss, also eine landing-page welche
+  das projekt vorstellt, oben rechts Login Button, unten den Footer und co“ und „die Landing page für agent soll
+  zwingend ein Fable 5.2 agent bauen, er soll sich dabei ansehen was agent kann und selber entscheiden wir man das am
+  besten vermakrtet und präsentiert“
+- **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran. Einzelheiten: Auslegung [A23](#a-23).
+- **Umsetzung:** in Arbeit – Aufgabe auf agent mit Fable 5.2. Die Plattform kennt noch keine Modellwahl je Task; das
+  Modell kam über die Modellvorgabe des Auftraggebers, die Sitzung hat es bestätigt.
+
+<a id="e-43"></a>
+
+### E-43 – Ein Task sieht aus wie Claude Code, lokal gestartet
+
+- **Datum:** 2026-11-27 (Präzisierung am Abend desselben Tages)
+- **Regel:** Die erste Eingabe eines Tasks bleibt, wie sie ist. Sobald die Hauptsession in ihrer VM angelegt ist, ist
+  die Task-Seite im Browser vom lokal gestarteten Claude-Code-Terminal nicht zu unterscheiden: die echte Ausgabe der
+  TUI über die ganze Fläche, dunkel, in Terminalschrift, Farben und Symbolen von Claude Code, ohne Web-Rahmen, Karten
+  oder Chat-Blasen; die Navigation ist eine schlanke Leiste. Es gibt genau ein Eingabefeld: es sieht aus wie die
+  Eingabebox von Claude Code und steht an ihrer Stelle, darunter die Statuszeile der TUI. Enter sendet, Umschalt+Enter
+  macht einen Zeilenumbruch, Esc unterbricht den laufenden Turn. Auch auf dem Handy wie ein Terminal, lesbar, die
+  Eingabe unten. Eingaben bleiben signierte Prompts; das Terminal selbst nimmt keine Tastendrücke an. Der Chat bleibt
+  als zweite Ansicht.
+- **Wortlaut:** „ich will auf agent.dfx.swiss die selbe UI Ansicht haben wenn ich eine Claude Session starte wie wenn
+  ich claude local starten würde“ und, auf die Wahl zwischen Terminal-Ansicht mit Eingabefeld (A), Chat im
+  Claude-Code-Stil (B) und echt interaktivem Terminal (C): „A, das allererste Eingabefeld bleibt wie es heute ist, dann
+  wird eine neue Session in einer VM angelegt und von da an soll alles im Claude Code UI Style angezeigt werden“; am
+  Abend als Abnahme: „es soll wirklich gleich aussehen wie das claude terminal, im browser“
+- **Bezug:** ändert [§6 Punkt 6](#k-6-b6) (Standardansicht: Chat) – Standardansicht ist jetzt die Terminalansicht
+  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox; §6 Punkt 7 gilt weiter: die
+  Terminalansicht bleibt read-only, Prompts kommen nur über dieses Eingabefeld. Ein echt interaktives Terminal (C) hat
+  der Auftraggeber nicht gewählt; was deshalb anders bleibt als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab,
+  Pfeiltasten, Slash-Befehle), nennt [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“).
+- **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
+  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)).
+
+<a id="e-44"></a>
+
+### E-44 – Sitzungs-VMs starten einheitlich und klein, lieber mehrere: Größe nach Erfahrung nur als Konzept
+
+- **Datum:** 2026-11-27
+- **Regel:** Sitzungs-VMs für Claude starten vorerst alle in derselben, kleinen Größe. Braucht es mehr, kommen weitere
+  VMs dazu statt einer größeren, nach der Platzprüfung des Geräts, die HOT-32 baut. Später soll ein Workspace, der in
+  früheren Läufen nachweislich viel Speicher brauchte, direkt eine große VM bekommen, etwa nach dem gemessenen
+  Spitzenspeicher seiner früheren Läufe. „Workspace“ meint dabei das Repository beziehungsweise den Arbeitsbereich einer
+  Aufgabe. Dieser zweite Teil ist **nur ein Konzept**; gebaut wird er erst, wenn der Auftraggeber es beauftragt.
+- **Wortlaut:** „die grösse der vm sollten wir zum start immer gleich halten für claude sachen und eher klein, lieber
+  mehrere vm.“ und „später sollten wir das optimieren, ein Workspace von dem wir aus der vergangenheit wissen er braucht
+  viel Speicher dem kann man dann direkt eine grosse geben, das aber nur als Konzept erfassen, noch nicht jetzt
+  umsetzen“
+- **Bezug:** präzisiert [Idee 38](#k-idee-38) (automatische Ressourcenwahl; eine Workgroup kann mehrere VMs verwenden)
+  und [E-08](#e-08) (Arbeits-VM auf Anforderung): Die automatische Wahl nimmt eine einheitliche kleine Größe, mehr
+  Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)).
+- **Umsetzung:** nicht beauftragt – nur Konzept.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -1008,6 +1175,19 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   VM je Job); dass sie auf denselben Geräten läuft, ist entschieden durch [E-36](#e-36) (2026-11-26) und gilt
   seither als Regel, nicht mehr als Auslegung ([Teil D](#teil-d--pflege) Punkt 4); der Anker bleibt für Verweise
   ([spec/16-ci-runners.md §6.6](spec/16-ci-runners.md#66-shared-capacity)).
+<a id="a-22"></a>
+- **A22 – Einzelheiten der erfassten Tasks:** Zu [E-41](#e-41), nicht Wortlaut des Auftraggebers. Zuständig sein kann
+  jedes Mitglied der Organization, auch ein Agenten-Konto ([E-26](#e-26)). Themen sind eine einfache Liste je
+  Organization, beim Erfassen anlegbar. GitHub-Organisation und Repository kommen aus den verbundenen GitHub-Zugängen
+  ([E-29](#e-29)) und sind optional. Die Dringlichkeit hat vier Stufen: niedrig, normal (voreingestellt), hoch,
+  dringend. Ein laufender Agenten-Task steht auf inProgress, ein geschlossener auf completed.
+<a id="a-23"></a>
+- **A23 – Was „in etwa gleich wie dfx.swiss“ heisst:** Zu [E-42](#e-42), nicht Wortlaut des Auftraggebers. Aufbau und
+  Erscheinungsbild wie dfx.swiss: Kopfzeile mit Logo und Login oben rechts, Abschnitte, Footer mit den Einträgen von
+  dfx.swiss (etwa Impressum, Datenschutz, Haftungsausschluss, Bedingungen, Support, Status, GitHub, Brand Kit), die auf
+  die bestehenden DFX-Seiten verweisen. Der Inhalt handelt von agent.dfx.swiss, in Deutsch und Englisch, mit nur wahren
+  Aussagen über Vorhandenes. Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
+  wie Einladungen und Links in eine Organization bleiben.
 
 ## Teil D – Pflege
 
@@ -1046,21 +1226,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-11-26. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-11-27. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
-| [E-19](#e-19), [E-02](#e-02) Datenmenge | Nicht jede Liste ist gegen beliebige Datenmengen geprüft | KOR-35 |
-| [E-20](#e-20) Community | Kein Community-Bereich | KOR-26 |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions), D-1) |
-| [A5](#a-5), [A14](#a-14) Grenzen | Subagenten je Task, Tiefe und Meldegrenzen sind feste Werte | KOR-45 |
-| [A8](#a-8), [A9](#a-9) Testläufe | Kein Testlauf als eigene Operation; getestet wird nur in der Arbeits-VM | KOR-43 |
-| [A10](#a-10) Subagenten | Ein Subagent endet nach einem Turn und bekommt keine Folge-Anweisung | KOR-45 |
-| [A11](#a-11) Lesen über Workgroups | Eine Session liest nur in ihrer eigenen Workgroup, andere sieht sie nur namentlich | KOR-45 |
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
-| [A18](#a-18) Blockierter Versuch | Ablehnungen durch den Kernel werden nicht je Session gezählt | KOR-60 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

@@ -11,7 +11,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.keys orgs=<verified org logs> scope_keys=<n>
     runner.status.vm vm_id=… lima_name=… state=… wg_id=<id|none> golden_version=…      (per VM, not deleted)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
-    runner.status.pool size=<POOL_SIZE> ready=<n>
+    runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
         cpu_load_pct=… cpu_load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import psycopg
@@ -278,6 +279,19 @@ def _report(ctx: Any, found: list[checks.Check]) -> int:
     return EXIT_FAILURE if overall == checks.FAIL else EXIT_OK
 
 
+def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, int]]], bool] | None = None) -> int:
+    """The work VM slots of this device for the volume check: as many as the RAM holds (`accounts.slot_count`, at
+    least 1, no setting, ADR-059 addendum 4) once the slot accounts are installed (`agent-runner workvm install`),
+    else 0; in self mode the RAM alone."""
+    count = accounts.slot_count(capacity_module.physical_memory_mib(), config.memory_reserve_mib)
+    if config.workvm_slots_self:
+        return count
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the daemon's area, only here
+
+    probe = workvm_service.installed if installed is None else installed
+    return count if probe(accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)) else 0
+
+
 def daemon_path(config: Config, ctx: Any) -> str:
     """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
     plist = service.read_plist(service.plist_path(config, ctx.host))
@@ -313,6 +327,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_subscriptions(config),
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
+        checks.check_workvm_volume(config, workvm_slots(config), options.volume, options.fstab),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

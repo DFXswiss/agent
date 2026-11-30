@@ -487,10 +487,35 @@
           "type": "string",
           "description": "free text",
           "maxLength": 4096
+        },
+        "github_org": {
+          "type": "string",
+          "description": "the GitHub organisation or account of the task (ADR-107 section 4); empty clears it",
+          "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$"
+        },
+        "github_repo": {
+          "type": "string",
+          "description": "the repository owner/name of the task (ADR-107 section 4); empty clears it",
+          "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100})?$"
         }
       },
       "required": [
         "title"
+      ],
+      "additionalProperties": false
+    },
+    "body_topic_profile": {
+      "type": "object",
+      "description": "A topic of the organization's captured tasks (ADR-107 section 3); header ref = the topic ID, the newest event of a ref wins.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-100 characters, single line (UTF-8 body JSON, non-ASCII allowed)",
+          "pattern": "^[^\r\n]{1,100}$"
+        }
+      },
+      "required": [
+        "name"
       ],
       "additionalProperties": false
     },
@@ -1091,6 +1116,30 @@
             },
             "type": {
               "type": "string",
+              "const": "github.update_pull_request"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_github_update_pull_request"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "github.list_pull_requests"
             },
             "params": {
@@ -1551,6 +1600,30 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_github_merge"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mail.find"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mail_find"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"

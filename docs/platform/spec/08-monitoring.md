@@ -70,6 +70,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `refused`) | counter | `reason` |
 | `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session) | counter | `result` |
 | `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053) | counter | – |
+| `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned on demand instead of taken from the warm pool), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check; the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7) | counter | – |
 | `agent_runner_device_model_spend_usd` (platform key, daily) | gauge | `window` |
 | `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `exhausted`, `blocked`, `deferred`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052, `exhausted` ADR-081) | gauge | `state` |
 | `agent_runner_operator_subscription_sessions` (sessions bound to a token file) | gauge | `file` (file name without `.token`, chosen by the operator) |
@@ -123,7 +124,8 @@ Alert rules (all `severity` + `component="agent-platform"`):
 Runner alerts outside the textfile: `runner.alert <name>` log lines, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
-§2.3, KOR-10) and `outbox_discarded` (audit; ADR-047). No alert rule watches them yet; they are read in the audit log
+§2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the
+runner took the hub's position, `05-runner.md` §2.3, HOT-25) and `outbox_discarded` (audit; ADR-047). No alert rule watches them yet; they are read in the audit log
 and the runner log.
 
 ## 6. Display in agent.dfx.swiss

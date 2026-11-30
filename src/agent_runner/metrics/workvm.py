@@ -13,11 +13,18 @@ listing fails is left out of the host values (`runner.metrics workvm_list_failed
 
 `slots` is the state of the work VM slots for the device metrics (`agent_runner_workvm_slots{state}`,
 `agent_runner_workvm_requests_waiting`, `agent_runner_workvm_stopped`; ADR-059 addendum 4).
+
+Start phases (device counters of 08-monitoring.md section 3, read from `WorkVms.start_times`): the number of VM starts
+(`agent_runner_workvm_starts_total`), of those cloned on demand (`agent_runner_workvm_cold_starts_total`), and the
+summed seconds of each phase (`agent_runner_workvm_start_<phase>_seconds_total`, phases `queue`, `clone`, `boot`,
+`ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean). Without the
+daemon's work VMs every value is 0.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -26,7 +33,7 @@ from agent_runner.metrics import vm
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
-from agent_runner.workvm.manager import SlotState
+from agent_runner.workvm.manager import SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -54,6 +61,30 @@ async def slots(context: Any) -> SlotState | None:
     """The work VM slots held, free and waited for now (ADR-059 addendum 4); None without the daemon's work VMs."""
     workvms = existing(context)
     return None if workvms is None else await workvms.slot_state()
+
+
+def _start_times(context: Any) -> StartTimes:
+    workvms = existing(context)
+    return StartTimes() if workvms is None else workvms.start_times
+
+
+def starts(context: Any, _dropped: int) -> int:
+    """`agent_runner_workvm_starts_total` (module docstring)."""
+    return _start_times(context).starts
+
+
+def cold_starts(context: Any, _dropped: int) -> int:
+    """`agent_runner_workvm_cold_starts_total` (module docstring)."""
+    return _start_times(context).cold
+
+
+def start_seconds(phase: str) -> Callable[[Any, int], float]:
+    """The reader of `agent_runner_workvm_start_<phase>_seconds_total` (module docstring)."""
+
+    def read(context: Any, _dropped: int) -> float:
+        return round(_start_times(context).seconds[phase], 3)
+
+    return read
 
 
 async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[WorkvmEntry, ...]:

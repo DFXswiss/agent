@@ -128,6 +128,12 @@ Operation types and parameter examples:
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
+  When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
+  `github.commit` and `github.push` go to the account's fork by themselves: the platform finds the fork (also under
+  another name) or creates it when the repository allows forks, brings the fork's base branch up to date first, and
+  `github.create_pull_request` then opens the pull request from the fork. Always name the original repository; the
+  result names the fork it used (`fork`). When no fork can be used, the answer is `repo_read_only` at once with the
+  missing right and what a person can do; ask the person with `human.question` instead of trying another way.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused):
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
@@ -135,7 +141,10 @@ Operation types and parameter examples:
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
 - `github.create_pull_request` – open a pull request (`body` and `draft` optional):
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
-- `github.comment` – comment on an issue or a pull request:
+- `github.comment` – comment on an issue or a pull request. For an A38 review comment add `"a38_review": true`: the
+  platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
+  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Put the
+  finished text into `body` directly, not into a file of the work VM:
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
 - `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
   `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and
@@ -151,6 +160,10 @@ Operation types and parameter examples:
 - `github.update_issue` – close or reopen an issue (`state_reason` only together with `state`), change its title or
   text or replace its labels; name at least one of `state`, `title`, `body` and `labels`:
   `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
+- `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
+  mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
+  `labels` (it never merges, closes or approves):
+  `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
   `{"type": "github.list_pull_requests", "params": {"repo": "example-org/example-repo", "state": "open", "per_page": 10}}`
@@ -221,6 +234,11 @@ Operation types and parameter examples:
 - `github.merge` – merge a pull request at exactly `head_sha` when your instruction asks for it; the workgroup may
   require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing:
   `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
+- `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
+  sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
+  `wait_seconds` (up to 300) the platform waits for a new mail for you. Never read a mailbox in a work VM and never
+  ask for a mailbox password:
+  `{"type": "mail.find", "params": {"mailbox": "signup", "from": "noreply@example.com", "wait_seconds": 300, "body": true}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

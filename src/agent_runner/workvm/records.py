@@ -3,7 +3,7 @@
 `runner.workvm` holds one row per work VM the runner created (scope `task`, `session`, `run` for the fresh VM of one
 test run, migration 0022, or `browser` for the VM of a platform browser session, migration 0028); the partial unique
 indexes make "one live task VM per task", "one live session VM per session" and "one VM per slot that is not stopped"
-(migration 0038: a stopped VM keeps its disk but gives its slot back) database rules. `runner.workvm_wait` mirrors the
+(migration 0042: a stopped VM keeps its disk but gives its slot back) database rules. `runner.workvm_wait` mirrors the
 requests that wait for a slot (for `agent-runner status`).
 `runner.workvm_mirror` keeps the SHA-256 manifest of the workspace files last mirrored into a VM (per VM, session and
 root directory), so the next mirror sends only changed files. `runner.workvm_image` lists the work images (`ready`: the
@@ -36,7 +36,7 @@ LIVE_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 MEMORY_STATES = ("starting", "running", "stopping", "deleting")
 """States in which a work VM holds its RAM (a stopped VM gives it back, 05-runner.md section 3.4)."""
 SLOT_STATES = MEMORY_STATES
-"""States in which a work VM holds its slot (a stopped VM gives it back, 05-runner.md section 3.7, migration 0038)."""
+"""States in which a work VM holds its slot (a stopped VM gives it back, 05-runner.md section 3.7, migration 0042)."""
 
 
 @dataclass(frozen=True)
@@ -168,7 +168,7 @@ async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None
 
 
 async def used_slots(db: Any) -> set[int]:
-    """Slots held now: by a work VM that is not stopped (`SLOT_STATES`) and by pool entries (migration 0038)."""
+    """Slots held now: by a work VM that is not stopped (`SLOT_STATES`) and by pool entries (migration 0042)."""
     rows = await _rows(
         db,
         "SELECT slot FROM runner.workvm WHERE state = ANY(%s) UNION SELECT slot FROM runner.workvm_pool",

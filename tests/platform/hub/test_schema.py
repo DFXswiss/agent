@@ -283,6 +283,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("number", BI),  # KOR-52, migration 0037 (ADR-095)
         ("analysis", J),  # KOR-53, migration 0039 (ADR-097)
+        ("status", T),  # KOR-77, migration 0044 (ADR-107)
+        ("urgency", T),
+        ("assignee_id", U),
+        ("topic_id", U),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -508,6 +512,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("expires_at", TS),
         ("org_id", U),  # KOR-47, migration 0022
+        ("slot", U),  # KOR-73, migration 0041 (ADR-100)
     ],
     # credential-change notices for devices (HUB-13, ADR-035, migration 0003)
     "credential_notice": [("device_id", U), ("owner_id", U), ("kind", T), ("changed_at", TS)],
@@ -543,6 +548,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "quota_unreadable": [("owner_id", U), ("since", TS), ("device_id", U)],
     # the use of a further subscription as its owner's client tells it (KOR-69, migration 0034, ADR-090 section 3)
     "subscription_use": [("credential_id", U), ("owner_id", U), ("pool", BOOL), ("orgs", J), ("set_at", TS)],
+    # the tokens per person on each subscription (KOR-75, migration 0042, ADR-103)
+    "subscription_usage": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("user_id", U),
+        ("org_id", U),
+        ("session_id", U),
+        ("slot", TS),
+        ("requests", BI),
+        ("input_tokens", BI),
+        ("output_tokens", BI),
+        ("cache_read_tokens", BI),
+        ("cache_write_tokens", BI),
+    ],
+    # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
+    "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
     # the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)
     "subscription_quota": [
         ("credential_id", U),
@@ -831,6 +852,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "charge_daily": ("org_id", "day", "wg_id", "device_id", "kind"),
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
+    "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
     "context_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
     "ui_health_daily": ("day", "version", "view"),
@@ -906,8 +928,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'hub'"
         " ORDER BY p.proname"
     ).fetchall()
-    # the append-only guard and the numbering triggers of the main agents (KOR-52, migration 0037)
-    assert functions == [("refuse_change",), ("session_agent_path",), ("task_number",)]
+    # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
+    # the ticket fields (KOR-77, migration 0044)
+    assert functions == [("refuse_change",), ("session_agent_path",), ("task_number",), ("task_status",)]
 
 
 def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connection[Any]) -> None:
@@ -982,6 +1005,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
         ("subscription_quota", "(owner_id)"),
+        ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
+        ("subscription_usage", "(owner_id)"),
+        ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
+        ("mailbox_use", "USING gin (wgs)"),
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
@@ -989,6 +1016,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
+        ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
+        ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
+        ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1023,6 +1053,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("wg_access", "access", ["read", "write"]),
         ("scope_epoch", "scope", ["org", "wg", "cred"]),
         ("task", "state", ["scheduling", "starting", "working", "idle", "failed", "closed"]),
+        ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
+        ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
@@ -1079,7 +1111,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         (
             "device_request",
             "kind",
-            ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status"],
+            ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open"],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         ("github_default", "scope", ["org", "wg"]),
@@ -1097,7 +1129,9 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     definition = _check_values(owner, table, column)
     listed = re.findall(r"'([^']*)'::text", definition)
     assert set(values) <= set(listed)
-    assert set(listed) - set(values) <= {"session.state"}  # no other value is allowed
+    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107)
+    tied = {"closed", "completed"} if table == "task" else set()
+    assert set(listed) - set(values) <= {"session.state"} | tied
 
 
 def test_context_reasons_equal_the_contract(owner: psycopg.Connection[Any], repo_root: Any) -> None:
@@ -1124,6 +1158,8 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("user_settings", "model_access", "'auto'::text"),
         ("user_settings", "locale", "'en'::text"),
         ("session", "agent_kind", "'claude-code'::text"),
+        ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
+        ("task", "urgency", "'normal'::text"),
     ],
 )
 def test_defaults(owner: psycopg.Connection[Any], table: str, column: str, default: str) -> None:
@@ -1178,7 +1214,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert database_acl is not None
     assert not re.search(r"[{,]=", database_acl[0])
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
-    for function in ("refuse_change", "task_number", "session_agent_path"):
+    for function in ("refuse_change", "task_number", "session_agent_path", "task_status"):
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
         assert function_acl is not None
         assert function_acl[0] is not None

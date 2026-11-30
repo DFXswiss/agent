@@ -51,12 +51,12 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
 
 | Tool | Input | Output |
 |---|---|---|
-| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?}` | job |
+| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?}` | job, or `starting` |
 | `workvm_output` | `{job_id, offset?, limit?, wait_seconds?}` | job |
 | `workvm_kill` | `{job_id, signal?}` | job |
 | `workvm_status` | `{}` | `{workvm, jobs}` |
 | `workvm_sync` | `{direction, path?}` | `{direction, path, files, bytes, deleted, skipped}` |
-| `workvm_browse` | `{url, action?, selector?, text?, wait_ms?, path?}` | `{url, final_url, status, title, text, screenshot?, job_id}` |
+| `workvm_browse` | `{url, action?, selector?, text?, wait_ms?, path?}` | `{url, final_url, status, title, text, screenshot?, job_id}`, or `starting` |
 
 - `workvm_browse` drives the preinstalled Chromium (Playwright) through the helper `/usr/local/bin/workvm-browse` in
   the VM: `action` `read` (default: open `url`, wait for load and `wait_ms`, return the visible text ≤ 32768
@@ -81,10 +81,26 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   survive the end of the job (`KillMode=process`); `systemctl` services are real services of the VM.
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
-  last_used_at}` and the last 50 jobs `{job_id, command, state, exit_code, started_at, duration_ms}`.
+  last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,
+  duration_ms}`. While an implicit start of the session's scope is in flight (§7) the VM is reported `starting` - also
+  before its row exists, then with the shape of the VM about to start (`created_at` = the moment the start began) -
+  with `started_at` (the moment the start began) and `queue_position` (its place in the device's capacity queue, 1 at
+  the head where it is cloned and booted; null while it does not wait there: formal checks, warm pool).
+- `starting` (`workvm_exec`, `workvm_browse`; `mcp/objects.json#/$defs/output_workvm_starting`): `{workvm_id, state:
+  "starting", started_at, queue_position, message}` - the implicit start goes on and nothing ran; the sentence tells
+  the session to call again in a minute or to follow the start with `workvm_status`. It comes when the start did not
+  end within the wait of the call: at most 15 s, and never longer than the guest waits for the call minus the runner's
+  reserve for its answer (`workvm_exec`: `wait_seconds` + 5 s, at most 33 s, minus 3 s; `workvm_browse`: 33 s minus
+  8 s). A guest before 0.11.0 does not know this answer (nor `started_at` and `queue_position`, which it does not get):
+  it gets the tool error `unavailable` "The work VM is starting or being removed. Try again shortly.".
 - `workvm_sync`: `to_vm` mirrors the workspace (or `path` below it) into `/workspace`: changed files only (SHA-256
   manifest of the last mirror of this session), deletions applied, files the VM created and the workspace never had
-  are kept (build outputs, `node_modules`). `from_vm` needs `path` (a directory of the workspace): the files of
+  are kept (build outputs, `node_modules`). Only changed files cross the link from the session's VM to the runner
+  (FIX-02): the export names the keys of the last mirror's files (`known`), and the guest sends their content only
+  when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
+  so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
+  checks run outside the runner's event loop. Each mirror logs `runner.workvm push` with the files, bytes, the bytes
+  that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
   `/workspace/<path>` in the VM – without `.git` directories, git-ignored files (`.gitignore` rules, also without a
   repository), links, special files and the protected names of 05 §5.3 – are merged into the workspace's `path`:
   the runner exports the workspace's `path`, overlays the VM's files, applies deletions only for files the mirror had
@@ -92,8 +108,12 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   on the host and imports it (`replace=true`). The answer counts added/changed (`files`), `deleted` and `skipped`.
   Limits of the guest import (512 MiB, 100 000 entries) apply.
 - Errors (`tool_error`): no VM → `not_found` ("No work VM: request one with workvm.request."); VM starting or
-  stopped → the call starts it and waits (counts against `wait_seconds`; still starting → `unavailable`); unknown job
-  → `not_found`; invalid input → `params_invalid`; runner without work VM support → `unavailable`.
+  stopped → the call starts it and waits (counts against `wait_seconds`; still starting → `unavailable`, but
+  `workvm_exec` and `workvm_browse` during an implicit start answer `starting`, above); a VM being removed, and
+  `workvm_output`, `workvm_kill` and `workvm_sync` during an implicit start → `unavailable` ("The work VM is starting or
+  being removed. Try again shortly."); a failed implicit start → `unavailable` ("No work VM could be obtained: ...")
+  for every call that waited for it, else once for the next `workvm_exec` or `workvm_browse` of the scope (§7);
+  unknown job → `not_found`; invalid input → `params_invalid`; runner without work VM support → `unavailable`.
 - A stopped VM (idle) starts automatically on the next `workvm_exec`, `workvm_output` or `workvm_sync`.
 
 ## 4. Work image (`images/workvm.yaml`, `images/workvm/`)
@@ -131,6 +151,18 @@ against a closed schema and treats any other answer as `unavailable`.
   (`WORKVM_VOLUME_QUOTA_GIB`) so work VMs can never fill the device's main volume. `_config/` of each Lima home
   belongs to the slot account (0700) like in any Lima home: Lima writes `_config/networks.yaml` at the first start
   (decision HOT-18, replacing the root-owned `_config` of KOR-29 M3).
+- The mount point of `addVolume` does not survive a restart (the volume then hangs under `/Volumes/AgentWorkVM`).
+  `workvm install` therefore writes `/etc/fstab` `UUID=<volume UUID> /var/agent-workvm apfs rw` and, when the volume
+  hangs elsewhere, mounts it back (`diskutil mount -mountPoint`); it never adds a second volume. Running `install`
+  again is the update step of an existing installation; `uninstall` removes the entry with the volume (HOT-25). The
+  daemon (unprivileged) offers no work VM while the volume `AgentWorkVM` (found by name in `diskutil list`, checked
+  at most once a minute) does not hang at `/var/agent-workvm` and logs `runner.workvm volume_missing` at the start;
+  `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
+  volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM mountpoint=<where it hangs|-> ok=yes|no`.
+- A slot whose home is missing has no Lima home and therefore no instance: the runner then lists no instance there
+  and counts a deletion as done, so a work VM left from before the restart is marked deleted and the daemon task never
+  fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
+  reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
   …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself;
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
@@ -273,6 +305,28 @@ machine-id at first boot (cloud-init new instance-id).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).
+- Implicit start in flight: a cold start can take minutes, longer than one tool call may wait. The runner keeps the
+  start in progress per scope - the task (main sessions), or the session of a subagent, as the session's VM is
+  resolved - and runs it as its own asyncio task. A further `workvm_exec` or `workvm_browse` of the scope joins that
+  start instead of starting another VM (the lookup and the insertion of the marker happen without a suspension point,
+  so concurrent calls never start twice); the call waits for it within its budget and answers `starting` (§3) while it
+  goes on, and the start goes on when a call gives up. The marker goes when the start ends - created, failed or
+  cancelled. A start that fails or is cancelled is logged (`runner.workvm implicit_start_failed workvm_id= scope=
+  error=<code or exception type | cancelled>`), and the countdown ends with exactly one `deleted` event (reason
+  `failed`): a row it already inserted is torn down with its instance like any VM (shielded `delete`, which writes the
+  event), so no `starting` row keeps its slot. Every call waiting for a failed start gets the failure (`unavailable`,
+  "No work VM could be obtained: ..."); when none waited - a cold start takes far longer than a call waits - the
+  failure is kept and answered once to the next `workvm_exec` or `workvm_browse` of the scope before any new start.
+  A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
+  VM leaves the task scope's failure), when its session ends (the task scope's with the last active session of the
+  task) and when its task closes. A session end or task close first cancels a start of those scopes still in flight
+  and waits for it: it is torn down like any cancelled start (one `deleted` event, no live row) and keeps no failure,
+  so no start runs on for an ended session or a closed task. The teardown of a failed or cancelled start itself
+  cannot be cancelled: it runs shielded to its end, a cancel that arrives meanwhile takes effect afterwards, and a
+  start that is already being cancelled is only waited for, not cancelled again.
+  Calls waiting for a cancelled start get `unavailable` ("The start of the work VM was cancelled ..."); the next call
+  starts anew. Markers and kept failures live in the runner's memory only: a restart forgets them, and the
+  reconciliation deletes what a start left (reason `restart`).
 - Credit (KOR-43): on a platform device an organization whose credit is used up gets no new work VM or run VM
   (`credit_exhausted`). The tool waits within its `wait_seconds`; a queued request answers `unavailable` with "capacity
   queue" text and keeps the place.
@@ -293,6 +347,13 @@ machine-id at first boot (cloud-init new instance-id).
   entry; a request that finds no slot or RAM deletes the oldest ready entry first, but only when the RAM of all ready
   entries would make it fit. Boundary failure and restart delete the pool. Larger sizes are always cloned on demand.
   Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
+- Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
+  scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms=` - waiting in the capacity queue (from entering
+  it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl start`)
+  and the ready check (until the job helper answers); a VM from the warm pool has no clone, boot or ready phase - and
+  adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` and
+  `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3). A failed start logs `start_failed`
+  as before and is not counted.
 - Scale: one device holds `floor((RAM − reserve − workgroup VMs) / 8 GiB)` standard work VMs (512 GiB, 32 GiB reserve:
   60); more parallel agents need more execution devices (ADR-059 decision 11).
 
@@ -310,6 +371,9 @@ machine-id at first boot (cloud-init new instance-id).
 - Event `workvm.state` (same scope, author and right): `{workvm_id, state: "starting"|"created"|"stopped"|"deleted",
   scope, size, cpus, memory_mib, disk_gib, implicit, reason (deleted and stopped), started_at, ended_at, runtime_ms}`;
   `starting` announces an implicit start, `stopped` a paused session's VM (KOR-43). Run VMs write none (§12).
+  `started_at` and `ended_at` (as the times of `workvm_status`) are UTC with `Z`: a time read back from the store
+  comes in PostgreSQL's session time zone (the device's local zone) and is converted to UTC before it is written,
+  never formatted as it is (a device in CET wrote `started_at` one hour late until KOR-29-implicit-start).
 - `workvm.run` of a job whose output is longer than its tail (64 KiB) carries `log` `{object_id, bytes, stored_bytes,
   truncated}`: the runner keeps the complete output (at most `LOG_MAX_MIB`, its last part) as an encrypted log object
   (§12.3) and writes the final event once it is stored.
@@ -483,7 +547,8 @@ use. The work VM and its free browser (`workvm_browse`) stay as they are and unw
 ### 13.3 Helper in the VM (`/usr/local/bin/workvm-browser`, work image)
 Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /usr/local/bin/workvm-browser …`:
 - `serve` – the daemon (transient unit `workvm-browser`, started by `call` when absent): one persistent Chromium
-  context (headless, viewport 1280×800, profile `/var/lib/workvm-browser/profile`, downloads
+  context (with a window on the virtual display `:99` of Xvfb when installed - a person can take it over by VNC,
+  ADR-106 -, else headless; viewport 1280×800, profile `/var/lib/workvm-browser/profile`, downloads
   `/var/lib/workvm-browser/downloads`), dialogs accepted and reported, listening on `/run/workvm-browser.sock` (root,
   0600).
 - `call` – reads one JSON request `{tool, arguments}` on stdin (`browser_navigate` never carries `query`: the runner
@@ -502,6 +567,12 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
 - `selftest` – starts the daemon, opens `about:blank`, prints `{"ok":true}`.
 The runner caps every answer (header line ≤ 4 KiB, call answer ≤ 4 MiB, frame ≤ 512 KiB), validates it against a
 closed schema and treats anything else as a failed helper (`vm_lost`).
+
+`/usr/local/bin/workvm-vnc` (Python, ADR-106 §2; packages `xvfb`, `x11vnc`): `start` reads a one-time password
+(8 letters or digits) on stdin and serves the display `:99` with `x11vnc` on the VM's loopback port 5900 for exactly
+that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced); `connect` joins stdin and
+stdout with that port (one long-lived process per viewer, the runner carries the bytes through the hub's tunnel);
+`stop` ends the server and removes the password file below `/run/workvm-vnc` (0700); `selftest` checks the packages.
 
 ### 13.4 Tools (03-api.md §8.1)
 Forwarded like the work VM tools (§3: journal `workvm.call`, no read audit, visible as `session.tool`). Without an

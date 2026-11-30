@@ -100,6 +100,17 @@ Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `
 indexes `session (wg_id, created_at DESC, id DESC)`, `operation (wg_id, created_at DESC, id DESC)` and `audit (wg_id,
 seq DESC) WHERE wg_id IS NOT NULL` for the session reads of one workgroup's usage, operations and audit.
 
+Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), migration `0044_captured_tasks`): `task.status` text
+NOT NULL (`todo`, `inProgress`, `completed`; default `inProgress`), `task.urgency` text NOT NULL (`low`, `normal`,
+`high`, `urgent`; default `normal`), `task.assignee_id` uuid NULL (a user of the organization) and `task.topic_id` uuid
+NULL (the `ref` of a sealed `topic.profile` event of the organization) - IDs and codes only. Existing tasks are
+`completed` when closed and `inProgress` otherwise. The BEFORE INSERT OR UPDATE trigger `task_status` keeps closed ⇔
+completed (a row written `closed` gets `completed`, a row leaving `closed` with `completed` gets `inProgress`) and the
+check `task_status_closed` states it. A captured task is a row without any session: state `idle`, status `todo`, one
+transition `idle`. Indexes `task (wg_id, status, last_activity_at DESC, id DESC)` and the partial `(wg_id,
+assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE topic_id IS NOT NULL` bound the filtered
+lists.
+
 Device failure (KOR-58, ADR-087, migration `0031_device_failure`): `device.offline_since` (hub time the device went
 offline; cleared by a connect or heartbeat); `session.interrupted_at` (an active session of a failed device; it
 stays) and `interruption_ended_at` (its device was back before a move; interrupted while the first is newer),
@@ -165,9 +176,9 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 
 | Table | Columns | Notes |
 |---|---|---|
-| `credential` | `id` PK, `owner_id` (a user, or an organization for a company GitHub account), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47) | at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github` and `claude_subscription` primary; several `github` records per owner (GitHub identities, ADR-078) and up to 40 `claude_subscription` records per user (KOR-69, hub migration 0033, ADR-090: further ones never primary), company records only of kind `github` and never primary; **hard-deleted** on disconnect (only mutable content table) |
+| `credential` | `id` PK, `owner_id` (a user, or an organization for a company GitHub account), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47) | at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription` and `mailbox` primary; several `github` records per owner (GitHub identities, ADR-078), up to 40 `claude_subscription` records per user (KOR-69, hub migration 0033, ADR-090: further ones never primary) and up to 100 `mailbox` records per user (KOR-74, hub migration 0040, ADR-099: the first one primary, further ones never), company records only of kind `github` and never primary; **hard-deleted** on disconnect (only mutable content table) |
 | `github_default` | (`scope` CHECK in (`org`,`wg`), `scope_id`) PK, `identity_id` → `credential.id` ON DELETE CASCADE, `set_by`, `set_at` | default GitHub identity of an organization or workgroup (KOR-47); only company records of that organization |
-| `device_request` | `id` PK, `user_id`, `device_id`, `kind` CHECK in (`github.connect`,`claude.login`,`credential.check`,`mailbox.check`,`github.pull_status`), `state` CHECK in (`pending`,`delivered`,`answered`,`failed`,`expired`), `envelope` text, `org_id` NULL (a `github.connect` for a company account, KOR-47), `created_at`, `expires_at` (+15 min) | |
+| `device_request` | `id` PK, `user_id`, `device_id`, `kind` CHECK in (`github.connect`,`claude.login`,`credential.check`,`mailbox.check`,`github.pull_status`), `state` CHECK in (`pending`,`delivered`,`answered`,`failed`,`expired`), `envelope` text, `org_id` NULL (a `github.connect` for a company account, KOR-47), `slot` NULL (the root's subject, KOR-73, migration 0041: replacement only within one slot), `created_at`, `expires_at` (+15 min) | |
 | `device_response` | (`request_id`,`seq`) PK, `envelope` text, `created_at` | |
 
 ### 2.8 Metrics, usage, quotas
@@ -179,6 +190,8 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
 | `quota_snapshot` | (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id` | windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05) |
 | `subscription_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at` | the plaintext mirror of a further subscription's sealed use (KOR-69, hub migration 0034, ADR-090 §3), sent by the owner's client; it only decides which devices hear of the subscription (`device/state` `subscriptions.shared`), the runner acts on the sealed use |
+| `subscription_usage` | (`credential_id` → `credential` ON DELETE CASCADE, `slot`, `user_id`, `session_id`) PK, `owner_id`, `org_id`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); indexes (`user_id`, `slot`), (`owner_id`) | the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content |
+| `mailbox_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `wgs` jsonb (non-empty array of workgroup IDs), `set_at` | the plaintext mirror of a mailbox's sealed release (KOR-74, hub migration 0040, ADR-099 §3), sent by the owner's client; it only decides which mailboxes a device is answered for a workgroup (`GET /v1/device/mailboxes`), the runner acts on the sealed release |
 | `subscription_quota` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id` | the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`) |
 | `quota_limit` | `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at` | the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50) |
 | `operator_quota` | `device_id` PK, `at`, `snapshot` jsonb (array), `received_at` | the newest `operator_quota` snapshot of a platform device (file names, states, windows; never a token) |
@@ -195,7 +208,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `audit_checkpoint` [AO] | (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature` | hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`) |
 
 `action` values (closed list, `contracts/enums/audit-actions.json`; the subset runners may send via the outbox is `contracts/enums/outbox-audit-actions.json`, `03-api.md` §6.1): authentication (`auth.register`, `auth.login`,
-`auth.recovery` (detail `step`: `begin`, `finish`, `rotate`), `auth.passkey_add`, `auth.passkey_remove`, `auth.session_end`, `auth.refused`), invitations,
+`auth.recovery` (detail `step`: `begin`, `finish`, `rotate`), `auth.passkey_add`, `auth.passkey_remove`, `auth.session_end`, `auth.session_renew` (rule E-40, ADR-102), `auth.refused`), invitations,
 log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `session.<state>`, `session.control`,
 `operation.<state>`, `credential.put`, `credential.delete`, `device_request.<state>`, `device.enroll`,
 `device.certify`, `device.connect`, `device.disconnect`, `whiteboard.notify`, `ping.delivered`,
@@ -243,16 +256,22 @@ wipe never changes the identity (legacy rule).
 | `github_identity_cache`, `github_selection`, `github_default` (KOR-47) | identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to | the last answer of the hub is kept, so a restart without the hub never acts with another account (ADR-078 §3) |
 | `device_request` | `id` PK, `kind`, `user_id`, `state`, `updated_at` | local progress of multi-step requests |
 | `browser_session` (KOR-44, migration 0028) | `browser_id` PK (`br-<12 hex>`), `operation_id` NULL (implicit open), `session_id`, `task_id`, `org_id`, `wg_id`, `workvm_id` NULL, `state` CHECK in (`open`,`closed`), `seq`, `frame_seq`, `idle_seconds`, `url`, `ready_ms`, `implicit`, `opened_at`, `last_call_at`, `closed_at`, `close_reason` | one open row per session (unique partial index); a row stays open across a lost VM or a restart (13-work-vm.md §13.2); `runner.workvm` scope `browser` holds its VM |
+
+`runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
 | `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL | pings this device hands to a guest: the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; rows of sessions ended an hour ago are deleted (RUN-14) |
 
 Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,
 `operation_result`, `metric_pending`, `read_event`, `operator_binding` – the operator's token file a session is bound
 to, file name only, ADR-052; KOR-50 / ADR-081: `access_limit` – used-up or blocked subscription accesses kept across
-restarts, `model_pause` – sessions paused for model quota, `dfx_key` – the sealed envelope of an org device's DFX key
+restarts, `model_pause` – sessions paused for model quota; FIX-02 (migration 0041): `turn_retry` – turns a model rate
+limit ended and their continuation, and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
-when each was handed over, accepted and its turn ended, no text, ADR-088 §1; KOR-70: `golden_switch` – a workgroup VM
+when each was handed over, accepted and its turn ended, no text, ADR-088 §1; HOT-28 (migration 0040): `platform_prompt`
+– the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
+cause (`credit`, `model`) and when the guest accepted it, no text, and `actor_id` on `credit_pause` and `model_pause`
+– the acting user of the turn a pause interrupted; KOR-70: `golden_switch` – a workgroup VM
 replaced by one of a newer golden while sessions on it were paused, `golden_switch_hold` – since when a cause holds
 an outdated VM, and the column `context_session.checkpoint_state` – what the newest checkpoint request ended with,
 ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh checkpoints and failed attempts,

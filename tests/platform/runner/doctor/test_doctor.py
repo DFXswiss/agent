@@ -177,7 +177,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     found = check_map(out)
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "golden", "landlock", "login_cli", "hub", "clock", "textfile",
-        "operator_subscriptions", "operator_github", "test_mode", "sync",
+        "operator_subscriptions", "operator_github", "test_mode", "workvm_volume", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -192,6 +192,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["operator_subscriptions"] == [("ok", "off", None)]
     assert found["test_mode"] == [("warn", "test_mode_on", None)]
     assert found["operator_github"] == [("ok", "off", None)]
+    assert found["workvm_volume"] == [("ok", "off", None)]
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
@@ -677,7 +678,7 @@ def test_status_of_a_working_device(case: Case) -> None:
     assert by_name["runner.status.session"] == [
         {"session_id": pid("s1"), "state": "working", "wg_id": pid("wg"), "vm_id": "vm-00000001", "depth": 0}
     ]
-    assert by_name["runner.status.pool"] == [{"size": 2, "ready": 1}]
+    assert by_name["runner.status.pool"] == [{"size": 1, "ready": 1}]
     assert "SECRET" not in out
 
 
@@ -817,3 +818,99 @@ def test_the_operator_subscriptions_are_counted_without_names(tmp_path: Path) ->
     bad.unlink()
     assert found() == checks.Check("operator_subscriptions", "ok", "usable", 2)
     assert org not in repr(found())
+
+
+def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `WORKVM_SLOTS` any more (ADR-059 addendum 4): the slots follow the RAM, and the volume is checked once the
+    slot accounts are installed; a device without the accounts has none (`off`)."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.doctor import cli as doctor_cli  # noqa: PLC0415
+    from agent_runner.vm import capacity as capacity_module  # noqa: PLC0415
+
+    def config(self_mode: bool = False) -> Config:
+        return cast(Config, SimpleNamespace(workvm_slots_self=self_mode, memory_reserve_mib=None, vm_prefix="dfx-",
+                                            workvm_ssh_port_base=47200))  # fmt: skip
+
+    asked: list[list[str]] = []
+
+    def installed(answer: bool) -> Any:
+        def probe(slots: Any) -> bool:
+            asked.append([account for _, account, _ in slots])
+            return answer
+
+        return probe
+
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3 * 8400)
+    assert doctor_cli.workvm_slots(config(), installed(True)) == 3
+    assert doctor_cli.workvm_slots(config(), installed(False)) == 0
+    assert asked == [["dfx-wvm00", "dfx-wvm01", "dfx-wvm02"]] * 2
+    assert doctor_cli.workvm_slots(config(self_mode=True), installed(False)) == 3  # self mode: no accounts
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 8400)
+    monkeypatch.setattr("agent_runner.workvm.service.installed", lambda slots: False)
+    assert doctor_cli.workvm_slots(config()) == 0  # the daemon's own probe
+
+
+def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
+    """HOT-25: after a restart without the fstab entry the volume hangs under /Volumes; doctor names it, and warns while
+    the entry for this volume's UUID is missing."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.errors import RunnerError  # noqa: PLC0415
+    from agent_runner.workvm.volume import Volume  # noqa: PLC0415
+
+    uuid = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
+    entry = f"UUID={uuid} /var/agent-workvm apfs rw\n"
+
+    def config(self_mode: bool = False) -> Config:
+        return cast(Config, SimpleNamespace(workvm_slots_self=self_mode))
+
+    def check(found: Volume | Exception | None, fstab: str | None = entry, slots: int = 2) -> checks.Check:
+        def find() -> Volume | None:
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        return checks.check_workvm_volume(config(), slots, find, lambda: fstab)
+
+    here = Volume("disk3s7", uuid, "/private/var/agent-workvm")
+
+    def result(found: Volume | Exception | None, fstab: str | None = entry) -> tuple[str, str, object]:
+        done = check(found, fstab)
+        return done.result, done.detail, done.value
+
+    assert check(None, slots=0) == checks.Check("workvm_volume", "ok", "off")
+    assert checks.check_workvm_volume(config(True), 2, lambda: None, lambda: "") == checks.Check(
+        "workvm_volume", "ok", "self"
+    )
+    assert result(here) == ("ok", "mounted", "/var/agent-workvm")
+    assert result(RunnerError("workvm_volume", "diskutil")) == ("fail", "unreadable", None)
+    assert result(None) == ("fail", "missing", "AgentWorkVM")
+    assert result(Volume("disk3s7", uuid, "/Volumes/AgentWorkVM")) == ("fail", "not_mounted", "/Volumes/AgentWorkVM")
+    assert result(Volume("disk3s7", uuid, "")) == ("fail", "not_mounted", "-")
+    assert result(here, "") == ("warn", "fstab_missing", "/var/agent-workvm")
+    assert result(here, "UUID=OTHER /var/agent-workvm apfs rw\n") == ("warn", "fstab_missing", "/var/agent-workvm")
+    assert result(here, None) == ("warn", "fstab_unreadable", "/etc/fstab")
+    options = checks.DoctorOptions()
+    found = options.volume()
+    assert found is None or isinstance(found, Volume)
+    assert isinstance(options.fstab(), str | None)
+
+
+def test_the_fstab_reads_as_empty_when_missing_and_as_none_when_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from agent_runner.workvm import volume  # noqa: PLC0415
+
+    monkeypatch.setattr(volume, "FSTAB", str(tmp_path / "fstab"))
+    assert checks.read_fstab() == ""
+    (tmp_path / "fstab").write_text("x\n")
+    assert checks.read_fstab() == "x\n"
+    (tmp_path / "fstab").write_bytes(b"\xff\xfe")
+    assert checks.read_fstab() is None
+    monkeypatch.setattr(volume, "FSTAB", str(tmp_path))
+    assert checks.read_fstab() is None

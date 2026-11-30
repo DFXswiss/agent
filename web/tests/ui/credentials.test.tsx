@@ -2,7 +2,7 @@
 // jsdom (06-web.md sections 5.2, 8.2, 11 job 5): every state of the forms, the device-request flows with sealed device
 // responses (Claude login relay and automation, credential and mailbox checks), the list with delete, and that no
 // token, key or password reaches the DOM.
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -582,7 +582,9 @@ describe('model access', () => {
 });
 
 describe('quotas', () => {
-  it('shows bars with reset times, "not available" without rows, failures and reloads', async () => {
+  it('shows bars of what is left with reset times, "not available" without rows, failures and reloads', async () => {
+    // before the 5-hour reset (a window whose reset has passed is free again)
+    vi.useFakeTimers({ now: Date.parse('2026-11-21T12:30:00.000Z'), toFake: ['Date'] });
     const t = await world();
     let answer: () => unknown = () => ({
       quotas: [
@@ -607,12 +609,15 @@ describe('quotas', () => {
     t.client.on('GET /v1/me/quotas', () => answer());
     mount(t, [{ path: '/settings', element: <QuotasSection /> }], '/settings');
     expect(screen.getByTestId('quotas.loading')).toBeVisible();
-    expect(await screen.findByTestId('quotas.bar.five_hour.used')).toHaveTextContent('42%');
+    expect(await screen.findByTestId('quotas.bar.five_hour.free')).toHaveTextContent('58% free');
+    expect(screen.getByTestId('quotas.bar.five_hour.meter')).toHaveAttribute('value', '0.58');
     expect(screen.getByTestId('quotas.bar.five_hour')).toHaveTextContent('5 hours');
     expect(screen.getByTestId('quotas.bar.five_hour.reset')).toHaveTextContent(/^Resets /);
     expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1')).toHaveTextContent('Week, claude-opus-4-1');
     expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.reset')).toHaveTextContent('Reset time unknown');
-    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.meter')).toHaveAttribute('value', '1');
+    // 120 % used: nothing left
+    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.meter')).toHaveAttribute('value', '0');
+    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.free')).toHaveTextContent('0% free');
     answer = () => {
       throw new HubError('unavailable', 503);
     };
@@ -627,6 +632,24 @@ describe('quotas', () => {
     act(() => setQuotas(t.store, [], Date.parse('2026-11-21T12:00:00.000Z')));
     expect(screen.getByTestId('quotas.unreadable')).toHaveTextContent('Quotas cannot be read');
     expect(screen.queryByTestId('quotas.unavailable')).toBeNull();
+  });
+
+  it('sets nothing when a read fails after the section was left', async () => {
+    const t = await credWorld();
+    let refuse: (error: Error) => void = () => undefined;
+    t.client.on(
+      'GET /v1/me/quotas',
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    const { router } = mount(t, [{ path: '/settings', element: <QuotasSection /> }], '/settings');
+    await waitFor(() => expect(t.client.of('GET /v1/me/quotas')).toHaveLength(1));
+    await act(() => router.navigate('/elsewhere'));
+    expect(screen.queryByTestId('quotas.section')).toBeNull();
+    await act(async () => refuse(new HubError('unavailable', 503)));
+    expect(screen.queryByTestId('quotas.load-failed')).toBeNull();
   });
 });
 

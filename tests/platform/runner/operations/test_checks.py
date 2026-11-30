@@ -45,6 +45,18 @@ SETTINGS = WorkgroupSettings(
     pr_draft_default=False,
 )
 VALID: dict[str, dict[str, Any]] = {
+    "mail.find": {
+        "mailbox": "signup-1",
+        "from": "anthropic.com",
+        "subject": "Sign in",
+        "since": "2026-11-26T10:00:00.000Z",
+        "until": "2026-11-26T11:00:00.000Z",
+        "folder": "all",
+        "limit": 1,
+        "body": True,
+        "id": "spam:42",
+        "wait_seconds": 300,
+    },
     "github.list_repositories": {},
     "github.checkout": {"repo": REPO, "ref": "v1.2.3"},
     "github.get_pull_request": {"repo": REPO, "number": 7},
@@ -57,6 +69,7 @@ VALID: dict[str, dict[str, Any]] = {
     "github.get_issue": {"repo": REPO, "number": 7, "comments_page": 2, "comments_per_page": 100},
     "github.create_issue": {"repo": REPO, "title": "Login fails", "body": "", "labels": ["bug"]},
     "github.update_issue": {"repo": REPO, "number": 7, "state": "closed", "state_reason": "not_planned"},
+    "github.update_pull_request": {"repo": REPO, "number": 7, "title": "Fix", "body": "", "draft": False, "labels": []},
     "github.list_pull_requests": {"repo": REPO, "state": "closed", "base": "develop", "sort": "updated"},
     "github.request_connection": {},
     "github.list_identities": {},
@@ -111,6 +124,13 @@ def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
 @pytest.mark.parametrize("op_type", sorted(VALID))
 def test_every_type_accepts_valid_parameters(op_type: str) -> None:
     assert checks.check(request(op_type, VALID[op_type])) == checks.effective(op_type, VALID[op_type], SETTINGS)
+
+
+def test_a_comment_may_ask_for_the_a38_check() -> None:
+    """FIX-02: `a38_review` passes the formal checks as a boolean and nothing else."""
+    params = {"repo": REPO, "number": 1, "body": "x", "a38_review": True}
+    assert checks.check(request("github.comment", params))["a38_review"] is True
+    assert refused("github.comment", {**params, "a38_review": "yes"}).code == "params_invalid"
 
 
 def test_unknown_types_are_refused() -> None:
@@ -351,14 +371,18 @@ def test_push_needs_a_commit_of_this_task() -> None:
     assert failed.code == "not_found"
 
 
-def test_subagent_models_come_from_the_catalog_of_the_access_kind() -> None:
+def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:
     checks.check(request("subagent.request", with_("subagent.request", model_id=None)))
+    # a model of another access kind than the parent's: the child's start finds the access that serves it (HOT-31)
     other = replace(SESSION, model_access="subscription")
-    assert refused("subagent.request", VALID["subagent.request"], session=other).code == "model_not_allowed"
+    checks.check(request("subagent.request", VALID["subagent.request"], session=other))
+    checks.check(request("subagent.request", with_("subagent.request", model_id="claude-opus-5-5")))
     unknown = replace(SESSION, model_access=None)
     assert refused("subagent.request", VALID["subagent.request"], session=unknown).code == "model_not_allowed"
-    params = with_("subagent.request", model_id="claude-opus-5-5")
-    assert refused("subagent.request", params).code == "model_not_allowed"
+    params = with_("subagent.request", model_id="vendor/not-in-catalog")
+    failed = refused("subagent.request", params, session=other)
+    assert failed.code == "model_not_allowed"
+    assert failed.message == "The model is not in the model catalog of any model access."
 
 
 def test_effective_parameters_normalise_branches_and_take_the_draft_default() -> None:
@@ -406,6 +430,46 @@ def test_an_issue_update_changes_something_and_gives_a_reason_only_with_a_state(
 def test_an_issue_update_with_one_field_passes(params: dict[str, Any]) -> None:
     full = {"repo": REPO, "number": 7, **params}
     assert checks.check(request("github.update_issue", full)) == full
+
+
+PULL_FIELDS = ["/params/body", "/params/draft", "/params/labels", "/params/title"]
+
+
+@pytest.mark.parametrize(
+    ("params", "pointers"),
+    [
+        ({}, PULL_FIELDS),
+        ({"github_identity": "0193000c-0000-7000-8000-00000000000c"}, PULL_FIELDS),
+        ({"title": ""}, ["/params/title"]),
+        ({"title": "t" * 257}, ["/params/title"]),
+        ({"body": "b" * 65537}, ["/params/body"]),
+        ({"draft": "no"}, ["/params/draft"]),
+        ({"labels": ["a,b"]}, ["/params/labels"]),
+        ({"title": "x", "state": "closed"}, ["/params/state"]),
+        ({"title": "x", "merge": True}, ["/params/merge"]),
+        ({"title": "x", "merge_method": "squash"}, ["/params/merge_method"]),
+        ({"title": "x", "event": "APPROVE"}, ["/params/event"]),
+    ],
+)
+def test_a_pull_request_update_changes_something_and_cannot_merge_close_or_approve(
+    params: dict[str, Any], pointers: list[str]
+) -> None:
+    failed = refused("github.update_pull_request", {"repo": REPO, "number": 7, **params})
+    assert (failed.code, failed.pointers) == ("params_invalid", pointers)
+
+
+@pytest.mark.parametrize("params", [{"title": "New"}, {"body": ""}, {"draft": True}, {"draft": False}, {"labels": []}])
+def test_a_pull_request_update_with_one_field_passes(params: dict[str, Any]) -> None:
+    full = {"repo": REPO, "number": 7, **params}
+    assert checks.check(request("github.update_pull_request", full)) == full
+
+
+def test_a_pull_request_update_of_a_foreign_repository_is_refused() -> None:
+    failed = refused("github.update_pull_request", with_("github.update_pull_request", repo="foreign-org/secret"))
+    assert failed.code == "repo_not_allowed"
+    assert refused("github.update_pull_request", VALID["github.update_pull_request"], connected=False).code == (
+        "github_not_connected"
+    )
 
 
 def test_the_issue_and_list_types_keep_their_params_and_the_pull_list_base_loses_refs_heads() -> None:

@@ -8,16 +8,27 @@ import {
   attentionGroup,
   type AttentionRow,
   before,
+  CATEGORIES,
   type Category,
   FRAME_MS,
   flushAttention,
   frames,
   groupFailed,
+  type GroupFilter,
+  groupKey,
   groupLoading,
   groupPage,
+  inList,
   isAttentionRow,
   isCategory,
   isSummary,
+  type ListKind,
+  matches,
+  type Overview,
+  OVERVIEW_CATEGORIES,
+  OVERVIEW_LIST,
+  overviewOf,
+  OVERVIEWS,
   putSummary,
   queueAttention,
   staleRow,
@@ -25,10 +36,10 @@ import {
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { at, record } from './rows';
 
-const ids = (store: Store, category: Category, org = 'o') =>
+const ids = (store: Store, category: ListKind, org = 'o') =>
   attentionGroup(store.getState().attention, org, category).ids;
 
-function page(store: Store, category: Category, rows: AttentionRow[], nextBefore: string | null = null, first = true) {
+function page(store: Store, category: ListKind, rows: AttentionRow[], nextBefore: string | null = null, first = true) {
   groupPage(store, { org: 'o', category, rows, nextBefore, first });
 }
 
@@ -58,9 +69,20 @@ describe('validation', () => {
     expect(isAttentionRow(null)).toBe(false);
     expect(isCategory('done')).toBe(true);
     expect(isCategory('idle')).toBe(false);
-    const summary = { needs_decision: 1, needs_decision_mine: 0, blocked: 2, working: 3, done_since: 4 };
+    const summary = {
+      needs_decision: 1,
+      needs_decision_mine: 0,
+      blocked: 2,
+      working: 3,
+      done_since: 4,
+      open_working: 3,
+      open_waiting: 1,
+      open_no_agent: 5,
+    };
     expect(isSummary(summary)).toBe(true);
     expect(isSummary({ ...summary, working: -1 })).toBe(false);
+    expect(isSummary({ ...summary, open_no_agent: undefined })).toBe(false);
+    expect(isSummary({ ...summary, open_waiting: 1.5 })).toBe(false);
     expect(isSummary([])).toBe(false);
   });
 });
@@ -105,7 +127,16 @@ describe('groups', () => {
     expect(attentionGroup(store.getState().attention, 'o', 'working').code).toBe('forbidden');
     groupLoading(store, 'o', 'blocked');
     expect(attentionGroup(store.getState().attention, 'o', 'blocked').code).toBeNull();
-    const summary = { needs_decision: 1, needs_decision_mine: 1, blocked: 0, working: 0, done_since: 0 };
+    const summary = {
+      needs_decision: 1,
+      needs_decision_mine: 1,
+      blocked: 0,
+      working: 0,
+      done_since: 0,
+      open_working: 0,
+      open_waiting: 1,
+      open_no_agent: 0,
+    };
     putSummary(store, 'o', summary);
     expect(store.getState().attention.summaries.o).toEqual(summary);
   });
@@ -189,6 +220,155 @@ describe('groups', () => {
     // a page row a newer frame moved to another category meanwhile stays out of the page's group
     page(store, 'needs_decision', [record('q', { since: at(1), updated_at: at(1), seq: 1 })]);
     expect(ids(store, 'needs_decision')).toEqual([]);
+  });
+});
+
+describe('the overview of the open tasks', () => {
+  it('puts every record of an open task into exactly one number and a closed one into none', () => {
+    const cases: [Partial<AttentionRow>, Overview | null][] = [
+      [{ category: 'working', reason: 'working' }, 'working'],
+      [{ category: 'working', reason: 'queued' }, 'working'],
+      [{ category: 'working', reason: 'quota_wait' }, 'working'],
+      [{ category: 'needs_decision', reason: 'question' }, 'waiting'],
+      [{ category: 'needs_decision', reason: 'approval' }, 'waiting'],
+      [{ category: 'needs_decision', reason: 'device_missing' }, 'waiting'],
+      [{ category: 'blocked', reason: 'session_failed' }, 'no_agent'],
+      [{ category: 'done', reason: 'idle' }, 'no_agent'],
+      // a reason a later release adds stays in its category's number
+      [{ category: 'done', reason: 'captured' }, 'no_agent'],
+      [{ category: 'done', reason: 'closed' }, null],
+      [{ category: 'archived', reason: 'idle' }, null],
+    ];
+    for (const [fields, expected] of cases) expect(overviewOf(record('t', fields))).toBe(expected);
+    // the categories split into the three numbers without overlap
+    const owners = OVERVIEWS.flatMap((name) => OVERVIEW_CATEGORIES[name]);
+    expect([...owners].sort()).toEqual([...CATEGORIES].sort());
+    expect(OVERVIEW_LIST).toEqual({ working: 'working', waiting: 'needs_decision', no_agent: 'no_agent' });
+    expect(inList('no_agent', record('t', { category: 'blocked' }))).toBe(true);
+    expect(inList('no_agent', record('t', { category: 'done', reason: 'closed' }))).toBe(false);
+    expect(inList('blocked', record('t', { category: 'blocked' }))).toBe(true);
+  });
+
+  it('keeps the list "No agent" newest first and moves records in and out of it', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    setActiveOrg(store, 'o');
+    groupPage(store, {
+      org: 'o',
+      category: 'no_agent',
+      rows: [
+        record('idle', { category: 'done', reason: 'idle', since: at(2) }),
+        record('closed', { category: 'done', reason: 'closed', since: at(3) }),
+        record('stuck', { category: 'blocked', reason: 'session_failed', since: at(4) }),
+        record('run', { category: 'working', reason: 'working', since: at(5) }),
+      ],
+      nextBefore: null,
+      first: true,
+    });
+    expect(ids(store, 'no_agent')).toEqual(['stuck', 'idle']);
+    expect(before('no_agent', record('a', { since: at(2) }), record('b', { since: at(1) }))).toBe(true);
+    // the stuck task runs again, the idle one is closed, a new task lies idle
+    queueAttention(store, record('stuck', { category: 'working', reason: 'working', since: at(6), updated_at: at(6) }));
+    queueAttention(store, record('idle', { category: 'done', reason: 'closed', since: at(2), updated_at: at(7) }));
+    queueAttention(store, record('new', { category: 'done', reason: 'idle', since: at(8), updated_at: at(8) }));
+    vi.advanceTimersByTime(FRAME_MS);
+    expect(ids(store, 'no_agent')).toEqual(['new']);
+    vi.useRealTimers();
+  });
+
+  it('narrows the list "No agent" like a category', () => {
+    const store = createStore();
+    const mine: GroupFilter = { owner: 'me', after: null };
+    groupPage(store, {
+      org: 'o',
+      category: 'no_agent',
+      filter: mine,
+      rows: [
+        record('a', { category: 'blocked', reason: 'session_failed', since: at(2) }),
+        record('b', { category: 'done', reason: 'idle', since: at(1) }),
+      ],
+      owners: { a: 'me', b: 'other' },
+      nextBefore: null,
+      first: true,
+    });
+    expect(attentionGroup(store.getState().attention, 'o', 'no_agent', mine).ids).toEqual(['a']);
+    expect(groupKey('o', 'no_agent')).not.toBe(groupKey('o', 'no_agent', mine));
+  });
+});
+
+describe('narrowed groups', () => {
+  const MINE: GroupFilter = { owner: 'me', after: null };
+  const TODAY: GroupFilter = { owner: null, after: at(2) };
+  const narrowed = (store: Store, category: Category, filter: GroupFilter) =>
+    attentionGroup(store.getState().attention, 'o', category, filter);
+
+  it('are groups of their own: keyed, idle, loading and failing apart from the whole category', () => {
+    const store = createStore();
+    expect(groupKey('o', 'blocked')).not.toBe(groupKey('o', 'blocked', MINE));
+    expect(groupKey('o', 'done', TODAY)).not.toBe(groupKey('o', 'done', { owner: null, after: at(3) }));
+    expect(narrowed(store, 'needs_decision', MINE)).toMatchObject({ filter: MINE, status: 'idle', ids: [] });
+    groupLoading(store, 'o', 'needs_decision', MINE);
+    expect(narrowed(store, 'needs_decision', MINE).status).toBe('loading');
+    expect(attentionGroup(store.getState().attention, 'o', 'needs_decision').status).toBe('idle');
+    groupFailed(store, 'o', 'needs_decision', 'forbidden', MINE);
+    expect(narrowed(store, 'needs_decision', MINE)).toMatchObject({ status: 'error', code: 'forbidden' });
+    expect(attentionGroup(store.getState().attention, 'o', 'needs_decision').code).toBeNull();
+  });
+
+  it('match a record by category, known owner and the bound', () => {
+    const store = createStore();
+    const mine = narrowed(store, 'needs_decision', MINE);
+    const today = narrowed(store, 'done', TODAY);
+    expect(matches(mine, record('a'), { a: 'me' })).toBe(true);
+    expect(matches(mine, record('a'), { a: 'other' })).toBe(false);
+    expect(matches(mine, record('a'), {})).toBe(false);
+    expect(matches(mine, record('a', { category: 'blocked' }), { a: 'me' })).toBe(false);
+    expect(matches(today, record('d', { category: 'done', since: at(2) }), {})).toBe(true);
+    expect(matches(today, record('d', { category: 'done', since: at(1) }), {})).toBe(false);
+  });
+
+  it('page with the owners of their tasks and take in changed records only when they match', () => {
+    const store = createStore();
+    setActiveOrg(store, 'o');
+    const change = (row: AttentionRow) => {
+      queueAttention(store, row);
+      flushAttention(store);
+    };
+    groupPage(store, {
+      org: 'o',
+      category: 'needs_decision',
+      filter: MINE,
+      rows: [record('a', { since: at(1) })],
+      owners: { a: 'me' },
+      nextBefore: null,
+      first: true,
+    });
+    page(store, 'blocked', [record('b', { category: 'blocked' }), record('c', { category: 'blocked' })]);
+    groupPage(store, {
+      org: 'o',
+      category: 'blocked',
+      rows: [],
+      owners: { b: 'me', c: 'other' },
+      nextBefore: null,
+      first: false,
+    });
+    groupPage(store, { org: 'o', category: 'done', filter: TODAY, rows: [], nextBefore: null, first: true });
+    expect(narrowed(store, 'needs_decision', MINE).ids).toEqual(['a']);
+    expect(store.getState().attention.owners).toEqual({ a: 'me', b: 'me', c: 'other' });
+    // a task of the user's that comes to need a decision enters; one of another owner does not
+    change(record('b', { since: at(2), updated_at: at(2) }));
+    change(record('c', { since: at(3), updated_at: at(3) }));
+    change(record('u', { since: at(4), updated_at: at(4) }));
+    expect(narrowed(store, 'needs_decision', MINE).ids).toEqual(['a', 'b']);
+    expect(ids(store, 'needs_decision')).toEqual([]);
+    // a decision answered leaves the narrowed group
+    change(record('a', { category: 'working', since: at(5), updated_at: at(5) }));
+    expect(narrowed(store, 'needs_decision', MINE).ids).toEqual(['b']);
+    // "today": only records finished at or after the bound
+    change(record('b', { category: 'done', since: at(6), updated_at: at(6) }));
+    change(record('c', { category: 'done', since: at(1), updated_at: at(6) }));
+    expect(narrowed(store, 'done', TODAY).ids).toEqual(['b']);
+    expect(narrowed(store, 'needs_decision', MINE).ids).toEqual([]);
   });
 });
 

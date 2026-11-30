@@ -35,10 +35,16 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/task-overview.spec.ts',
   '**/devices/waiting.spec.ts',
   '**/devices/attention.spec.ts',
+  '**/devices/home-counts.spec.ts',
   '**/devices/pulls.spec.ts',
   '**/devices/browser.spec.ts',
+  '**/devices/claude-code.spec.ts',
   '**/devices/subscriptions.spec.ts',
   '**/devices/agents.spec.ts',
+  // captured tasks (E-41, ADR-107): capture, filter, edit and start on a phone too
+  '**/devices/tickets.spec.ts',
+  // the task dashboard (ADR-108): filters and counters over two organizations on a phone too
+  '**/devices/dashboard.spec.ts',
 ];
 /** The volume gate (ADR-086 §4, KOR-35): its own projects, each in a lane of its own (own hub and data set). */
 const VOLUME_SPECS = '**/volume/*.spec.ts';

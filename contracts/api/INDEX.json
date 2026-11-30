@@ -176,6 +176,23 @@
       "owner": "CTR-01"
     },
     {
+      "method": "POST",
+      "path": "/v1/session/renew",
+      "name": "session-renew",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/session-renew.request.json",
+      "response": "api/session-renew.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-76"
+    },
+    {
       "method": "GET",
       "path": "/v1/me",
       "name": "me",
@@ -2634,6 +2651,25 @@
       "owner": "KOR-41"
     },
     {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/fields",
+      "name": "task-fields-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-fields-put.request.json",
+      "response": "api/task-fields-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-77"
+    },
+    {
       "method": "GET",
       "path": "/v1/platform/waiting",
       "name": "platform-waiting",
@@ -2725,6 +2761,25 @@
       "read_resource": "org.attention.summary",
       "streaming": false,
       "owner": "KOR-39"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts",
+      "name": "orgs-tasks-counts",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks-counts.request.json",
+      "response": "api/orgs-tasks-counts.response.json",
+      "read_resource": "org.tasks.counts",
+      "streaming": false,
+      "owner": "KOR-77"
     },
     {
       "method": "GET",
@@ -3004,6 +3059,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/subscriptions/usage",
+      "name": "subscriptions-usage",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-usage.request.json",
+      "response": "api/subscriptions-usage.response.json",
+      "read_resource": "me.subscriptions.usage",
+      "streaming": false,
+      "owner": "KOR-75"
+    },
+    {
+      "method": "GET",
       "path": "/v1/subscriptions/{id}",
       "name": "subscription-get",
       "section": "4.8",
@@ -3113,6 +3185,97 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-69"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/mailboxes",
+      "name": "mailboxes-list",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/mailboxes-list.request.json",
+      "response": "api/mailboxes-list.response.json",
+      "read_resource": "me.mailboxes",
+      "streaming": false,
+      "owner": "KOR-74"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/mailboxes/{id}",
+      "name": "mailbox-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/mailbox-get.request.json",
+      "response": "api/mailbox-get.response.json",
+      "read_resource": "mailbox",
+      "streaming": false,
+      "owner": "KOR-74"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/mailboxes/{id}",
+      "name": "mailbox-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/mailbox-put.request.json",
+      "response": "api/mailbox-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-74"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/mailboxes/{id}",
+      "name": "mailbox-delete",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/mailbox-delete.request.json",
+      "response": "api/mailbox-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-74"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/mailboxes",
+      "name": "device-mailboxes-list",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-mailboxes-list.request.json",
+      "response": "api/device-mailboxes-list.response.json",
+      "read_resource": "device.mailboxes",
+      "streaming": false,
+      "owner": "KOR-74"
     },
     {
       "method": "GET",
@@ -3286,6 +3449,44 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-56"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vnc/{request}",
+      "name": "vnc-client",
+      "section": "4.10",
+      "auth": "browser",
+      "rights": [
+        "owner"
+      ],
+      "path_params": {
+        "request": "uuid"
+      },
+      "request_kind": "stream",
+      "request": "ws/vnc/query.json",
+      "response": "ws/vnc/record.json",
+      "read_resource": null,
+      "streaming": true,
+      "owner": "ADR-106"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/vnc/{request}",
+      "name": "device-vnc",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "request": "uuid"
+      },
+      "request_kind": "stream",
+      "request": "ws/vnc/query.json",
+      "response": "ws/vnc/record.json",
+      "read_resource": null,
+      "streaming": true,
+      "owner": "ADR-106"
     }
   ]
 }

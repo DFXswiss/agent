@@ -279,7 +279,8 @@
         "merge_pending",
         "merge_unsupported",
         "workspace_dirty",
-        "device_failed"
+        "device_failed",
+        "repo_read_only"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -447,6 +448,25 @@
         "closed"
       ]
     },
+    "task_status": {
+      "type": "string",
+      "description": "the ticket status of a task (ADR-107 section 1): todo before an agent started, inProgress, completed exactly when closed",
+      "enum": [
+        "todo",
+        "inProgress",
+        "completed"
+      ]
+    },
+    "task_urgency": {
+      "type": "string",
+      "description": "the urgency of a task (ADR-107 section 1); default normal",
+      "enum": [
+        "low",
+        "normal",
+        "high",
+        "urgent"
+      ]
+    },
     "attention_category": {
       "type": "string",
       "description": "category of a task's attention record (ADR-076, contracts/enums/attention.json)",
@@ -507,6 +527,7 @@
         "member.profile",
         "device.profile",
         "member.name",
+        "topic.profile",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -548,7 +569,8 @@
         "claude.login",
         "credential.check",
         "mailbox.check",
-        "github.pull_status"
+        "github.pull_status",
+        "vnc.open"
       ]
     },
     "request_state": {
@@ -1001,6 +1023,7 @@
             "member.profile",
             "device.profile",
             "member.name",
+            "topic.profile",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",

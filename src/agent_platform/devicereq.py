@@ -43,7 +43,7 @@ from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_response, seal_request, verify_response
 
-KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check")
+KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open")
 ENDED = frozenset({"answered", "failed", "expired"})
 FAILURE_CODES = frozenset(
     {
@@ -61,16 +61,49 @@ FAILURE_CODES = frozenset(
         "sso_required",
         "github_not_connected",
         "forbidden",
+        "no_screen",
     }
 )
 REQUEST_FAILED = "request_failed"
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
-PROGRESS_STAGES = frozenset({"browser_started", "email_entered", "magic_link_received", "authorized"})
+PROGRESS_STAGES = frozenset(
+    {
+        "browser_started",
+        "email_entered",
+        "magic_link_received",
+        "authorized",
+        "mail_code_received",
+        "registered",
+        "verified",
+    }
+)
+FALLBACK_REASONS = frozenset(
+    {
+        "disabled",
+        "no_sandbox",
+        "human_check",
+        "consent_missing",
+        "account_missing",
+        "unknown_page",
+        "mail_timeout",
+        "browser_failed",
+    }
+)
+"""Why a login's automation gave up (`authorize.reason`, KOR-73)."""
+IMAGE_DATA_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+IMAGE_DATA_MAX = 136536
+MAX_FRAMES = 100
+MAX_SIDE = 4096
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
 USER_CODE_RE = re.compile(r"[A-Z0-9-]{4,16}")
 CODE_RE = re.compile(r"[!-~]{1,512}")
 POLL_S = 2.0
 WAIT_MAX_S = 600
+VNC_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+VNC_PASSWORD_RE = re.compile(r"[A-Za-z0-9]{8}")
+VNC_IDLE_MAX = 900
+VNC_REASONS = frozenset({"ended", "idle", "closed", "unpaired", "timeout", "broken", "unreachable"})
+"""Why a VNC connection ended (`vnc.open` `done.reason`, ADR-106)."""
 
 Keys = tuple[bytes, bytes]
 
@@ -108,14 +141,36 @@ def _github(body: dict[str, Any]) -> bool:
     )
 
 
+def _count(value: object, most: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= most
+
+
+def _image(value: object) -> bool:
+    """The picture of a check for humans (`verify.image`, KOR-73): JPEG in base64 with its size."""
+    return (
+        isinstance(value, dict)
+        and _keys(value, {"width", "height", "data"})
+        and _count(value["width"], MAX_SIDE)
+        and _count(value["height"], MAX_SIDE)
+        and isinstance(value["data"], str)
+        and 4 <= len(value["data"]) <= IMAGE_DATA_MAX
+        and IMAGE_DATA_RE.fullmatch(value["data"]) is not None
+    )
+
+
 def _login(body: dict[str, Any]) -> bool:
     step = body.get("step")
     if step == "authorize":
         return (
-            _keys(body, {"step", "url"}, frozenset({"automation"}))
+            _keys(body, {"step", "url"}, frozenset({"automation", "reason"}))
             and _match(body.get("url"), URL_RE)
             and body.get("automation", "failed") == "failed"
+            and body.get("reason", "human_check") in FALLBACK_REASONS
         )
+    if step == "verify":
+        return _keys(body, {"step", "frame", "image"}) and _count(body["frame"], MAX_FRAMES) and _image(body["image"])
+    if step == "needs_human":
+        return _keys(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
     if step == "progress":
         return _keys(body, {"step", "stage"}) and body.get("stage") in PROGRESS_STAGES
     email_valid = "email" not in body or _match(body["email"], EMAIL_RE, 254)
@@ -126,12 +181,28 @@ def _check(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "valid"}) and isinstance(body.get("valid"), bool)
 
 
+def _vnc(body: dict[str, Any]) -> bool:
+    """A response to `vnc.open` (ADR-106): the connection's key and one-time password, or why it ended."""
+    if body.get("step") == "vnc":
+        seconds = body.get("idle_seconds")
+        return (
+            _keys(body, {"step", "key", "password", "idle_seconds"})
+            and _match(body.get("key"), VNC_KEY_RE)
+            and _match(body.get("password"), VNC_PASSWORD_RE)
+            and isinstance(seconds, int)
+            and not isinstance(seconds, bool)
+            and 1 <= seconds <= VNC_IDLE_MAX
+        )
+    return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in VNC_REASONS
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
     "credential.check": _check,
     "mailbox.check": _check,
     "github.pull_status": valid_response,
+    "vnc.open": _vnc,
 }
 
 
@@ -214,9 +285,11 @@ def submit(
     follows: str = "",
     *,
     org: str | None = None,
+    slot: str | None = None,
 ) -> dict[str, Any]:
-    """Seal and post a request to the device `(id, keys)` (with `org`: the plaintext `org_id` of a company account);
-    the prepared request `{id, kind, device, keys}`."""
+    """Seal and post a request to the device `(id, keys)` (with `org`: the plaintext `org_id` of a company account;
+    with `slot`: the plaintext subject of a root, the subscription of a `claude.login`, so logins of different
+    subscriptions run side by side, ADR-100 section 2); the prepared request `{id, kind, device, keys}`."""
     device, keys = target
     header = {
         "v": 1,
@@ -229,7 +302,9 @@ def submit(
         "enc_alg": ENC_ALG,
     }
     envelope = seal_request(header, keys[0], body_json(body), account.signer.sig)
-    plain = {} if org is None else {"org_id": org}
+    plain: dict[str, Any] = {} if org is None else {"org_id": org}
+    if slot is not None:
+        plain["slot"] = slot
     answer = account.call("POST", "/v1/device-requests", {"envelope": envelope, **plain})
     if answer.get("request_id") != header["id"] or not isinstance(answer.get("state"), str):
         raise unverified("response_invalid")

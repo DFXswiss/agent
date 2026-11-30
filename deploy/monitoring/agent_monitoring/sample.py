@@ -50,6 +50,12 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_vm_start_failures_total": 1,
             "agent_runner_operator_github_connects_total": 0,
             "agent_runner_operator_github_connect_failures_total": 0,
+            "agent_runner_workvm_starts_total": 3 + step,
+            "agent_runner_workvm_cold_starts_total": 1 + step,
+            "agent_runner_workvm_start_queue_seconds_total": 0.5 + 2.0 * step,
+            "agent_runner_workvm_start_clone_seconds_total": 12.25 + 12.0 * step,
+            "agent_runner_workvm_start_boot_seconds_total": 30.0 + 25.0 * step,
+            "agent_runner_workvm_start_ready_seconds_total": 4.125 + 4.0 * step,
             # every placement reason and room check result (HOT-32): sessions in a VM with room, one full VM
             **{
                 f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7 + step, "new_vm": 2}.get(reason, 0)

@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
+from agent_hub.attention.derive import OVERVIEW, overview_of
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -139,6 +140,8 @@ class HubFake:
         self.platform_devices: dict[str, Identity] = {}
         self.sign_answers = True
         self.old_hub = False  # refuses `remote` like a hub of before KOR-42
+        self.events_before = True  # pages newest first (`before`, KOR-44)
+        self.event_page_bytes: int | None = None  # bounds event pages in bytes as well (HOT-29; None: by count only)
         self.routes: list[tuple[str, str, Callable[..., tuple[int, Any]]]] = []
         self.lock = threading.RLock()
         body = {"seq": 0, "prev": "", "type": "root", "by": "platform-root", "ts": now_ms_text(), "v": 1}
@@ -536,6 +539,7 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/tasks", self.r_wg_tasks),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
+            ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
             *self.routes,
         ]
         for route_method, pattern, handler in table:
@@ -832,20 +836,40 @@ class HubFake:
         return 404, {"error": "identity_unproven"}
 
     def r_events(self, request: Request, body: Any, scope: str) -> tuple[int, Any]:
+        """As the hub (`agent_hub.events.read`): ascending after `after`, or newest first below `before` (refused
+        with `request_invalid` while `events_before` is off, a hub before KOR-44), at most `limit` events and, when
+        `event_page_bytes` is set, at most that many bytes of them (always the first; None: a hub before HOT-29,
+        whose pages are bounded by their count only)."""
         if self._member(request, self.org_of_wg(scope) or scope) is None:
             return 404, {"error": "not_found"}
-        kinds = set(request.query.get("kinds", "").split(","))
-        after = int(request.query.get("after", "0"))
-        task, ref = request.query.get("task"), request.query.get("ref")
+        query = request.query
+        backwards = "before" in query
+        if backwards and ("after" in query or not self.events_before):
+            return 400, {"error": "request_invalid"}
+        kinds = set(query.get("kinds", "").split(","))
+        cursor = int(query.get("before" if backwards else "after", "0"))
+        limit = int(query.get("limit", "200"))
+        filters = {name: query[name] for name in ("task", "session", "ref") if name in query}
+        stored = self.events.get(scope, [])
         found = [
             item
-            for item in self.events.get(scope, [])
-            if item["scope_seq"] > after
+            for item in (reversed(stored) if backwards else stored)
+            if (item["scope_seq"] < cursor if backwards else item["scope_seq"] > cursor)
             and item["event"]["header"]["kind"] in kinds
-            and (task is None or item["event"]["header"]["task"] == task)
-            and (ref is None or item["event"]["header"]["ref"] == ref)
+            and all(item["event"]["header"][name] == value for name, value in filters.items())
         ]
-        return 200, {"events": found, "next_after": None, "head": len(self.events.get(scope, []))}
+        page: list[Json] = []
+        used = 0
+        for item in found[:limit]:
+            size = len(json.dumps(item, separators=(",", ":")))
+            if page and self.event_page_bytes is not None and used + size > self.event_page_bytes:
+                break
+            page.append(item)
+            used += size
+        last = page[-1]["scope_seq"] if len(found) > len(page) else None
+        if backwards:
+            return 200, {"events": page, "next_after": None, "head": len(stored), "next_before": last}
+        return 200, {"events": page, "next_after": last, "head": len(stored)}
 
     def r_candidates(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
         return 200, {"candidates": self.candidates.get(wg, [])}
@@ -918,6 +942,19 @@ class HubFake:
         end = start + int(request.query.get("limit", "50"))
         return 200, {"tasks": rows[start:end], "next_before": str(end) if end < len(rows) else None}
 
+    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
+        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds (rows of an older hub without
+        ticket fields count as inProgress/completed and normal)."""
+        if self._member(request, org) is None:
+            return 404, {"error": "not_found"}
+        rows = [t["task"] for t in self.tasks.values() if self.org_of_wg(t["task"]["wg_id"]) == org]
+        by_status = {"todo": 0, "inProgress": 0, "completed": 0}
+        by_urgency = {"low": 0, "normal": 0, "high": 0, "urgent": 0}
+        for row in rows:
+            by_status[row.get("status", "completed" if row["state"] == "closed" else "inProgress")] += 1
+            by_urgency[row.get("urgency", "normal")] += 1
+        return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+
     # --- the situation view (the shapes of 03-api.md section 4.6 and agent_hub's attention endpoints) ---
 
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
@@ -927,10 +964,17 @@ class HubFake:
     def r_attention(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
         if self._member(request, org) is None:
             return 404, {"error": "not_found"}
-        category = request.query.get("category")
-        if category not in ("needs_decision", "blocked", "working", "done"):
+        category, overview = request.query.get("category"), request.query.get("overview")
+        if overview is not None:
+            if overview not in OVERVIEW or category is not None:
+                return 400, {"error": "invalid"}
+            found = self._attention_rows(request, org)
+            rows = [(t, a) for t, a in found if overview_of(a["category"], a["reason"]) == overview]
+            category = OVERVIEW[overview][0]
+        elif category not in ("needs_decision", "blocked", "working", "done"):
             return 400, {"error": "invalid"}
-        rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]
+        else:
+            rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]
         if request.query.get("mine") == "1":
             rows = [(t, a) for t, a in rows if t["owner_id"] == request.user]
         ascending = category == "needs_decision"
@@ -966,6 +1010,10 @@ class HubFake:
             "blocked": count("blocked"),
             "working": count("working"),
             "done_since": count("done"),
+            **{
+                f"open_{name}": sum(1 for _t, a in rows if overview_of(a["category"], a["reason"]) == name)
+                for name in OVERVIEW
+            },
         }
 
 

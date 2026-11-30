@@ -45,11 +45,20 @@ def test_create_list_prompt_show(tool: Tool, hub: HubFake, account: User) -> Non
     assert listed["tasks"] == [
         {
             "task_id": task,
+            # the place of the row, as in the dashboard of `task overview` (ADR-108)
+            "org_id": listed["org_id"],
+            "wg_id": wg,
             "state": "scheduling",
             "title": "Fix the login bug",
             "number": 1,
             "agent": "Fix the login bug #1",
             "name_source": "automatic",
+            # the ticket fields of ADR-107: an agent task is inProgress with the default urgency
+            "status": "inProgress",
+            "urgency": "normal",
+            "assignee_id": None,
+            "topic_id": None,
+            "topic": None,
             "created_at": listed["tasks"][0]["created_at"],
             "last_activity_at": listed["tasks"][0]["last_activity_at"],
         }
@@ -79,11 +88,15 @@ def test_show_leaves_out_what_does_not_verify_and_marks_locked_events(tool: Tool
     forged: Any = json.loads(json.dumps(stored[1]))
     forged["event"]["ct"] = forged["event"]["ct"][:-4] + "AAAA"
     stored.append({**forged, "scope_seq": len(stored) + 1})
-    # a hub that answers events of another task for this one
+    # a hub that answers events of another task for this one (of the kinds asked for)
     foreign = [item for item in stored if item["event"]["header"]["task"] == other]
-    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: (
-        (200, {"events": [*[i for i in stored if i["event"]["header"]["task"] == task], *foreign], "next_after": None}),
-    )[0]
+
+    def mixed(body: object, request: Any) -> tuple[int, Any]:
+        kinds = request.query["kinds"].split(",")
+        items = [*[i for i in stored if i["event"]["header"]["task"] == task], *foreign]
+        return 200, {"events": [i for i in items if i["event"]["header"]["kind"] in kinds], "next_after": None}
+
+    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = mixed
     shown = tool.run("task", "show", "--task", task)[1]
     assert [event["body"]["text"] for event in shown["events"]] == ["Hello"]
     assert shown["unverified"] == 3
@@ -111,7 +124,7 @@ def test_no_device_and_bad_input(tool: Tool, hub: HubFake, account: User) -> Non
         assert tool.run(*argv)[1]["error"] == "invalid_argument", argv
     assert tool.run("task", "create", "--wg", uuid7(), "--text", "Hello")[1]["error"] == "no_org"
     with pytest.raises(PlatformError):
-        tasks.task_list(None, wg, "bogus")  # type: ignore[arg-type]
+        tasks.task_list(None, wg, tasks.ListQuery(state="bogus"))  # type: ignore[arg-type]
 
 
 def test_refusals_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
@@ -132,10 +145,19 @@ def test_refusals_and_malformed_answers(tool: Tool, hub: HubFake, account: User)
     hub.hooks[("GET", f"/v1/workgroups/{wg}/tasks")] = lambda body, request: (200, {"tasks": ["x"]})
     assert tool.run("task", "list", "--wg", wg)[1]["tasks"] == []
     del hub.hooks[("GET", f"/v1/workgroups/{wg}/tasks")]
-    # paging: a second page after `next_after` (then the one page of the main agent's name, KOR-52)
-    pages = iter([(200, {"events": [], "next_after": 5}), *[(200, {"events": [], "next_after": None})] * 2])
+    # paging: the titles on a second page after `next_after`, then the chat's newest page (`next_before`), then the
+    # one page of the main agent's name (KOR-52)
+    pages = iter(
+        [
+            (200, {"events": [], "next_after": 5}),
+            (200, {"events": [], "next_after": None}),
+            (200, {"events": [], "next_after": None, "next_before": None}),
+            (200, {"events": [], "next_after": None}),
+        ]
+    )
     hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: next(pages)
-    assert tool.run("task", "show", "--task", task)[1]["events"] == []
+    shown = tool.run("task", "show", "--task", task)[1]
+    assert (shown["events"], shown["next_before"]) == ([], None)
 
 
 def test_follow_returns_new_events_and_the_next_position(
