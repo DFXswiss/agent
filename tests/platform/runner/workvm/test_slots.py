@@ -591,10 +591,13 @@ def test_a_vm_a_working_session_used_seconds_ago_does_not_give_way(world: World)
             conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (main_of(TASK_B),))
         suspended = await vms.give_way(2 * 8192)  # no working session may use TASK_B's VM any more
         world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.helper.jobs["0193000c-0000-7000-8000-000000000002"] = Job(command="sleep 100")
+        busy = await vms.give_way(8192)  # not used for the idle time, but a job runs in it: it keeps running
+        world.helper.jobs.clear()
         idle = await vms.give_way(8192)  # TASK's VM was not used for the idle time
-        return [kept, suspended, idle]
+        return [kept, suspended, busy, idle]
 
-    assert world.run(body) == [0, 8192, 8192]
+    assert world.run(body) == [0, 8192, 0, 8192]
     assert [reason for state, reason in states(world) if state == "stopped"] == ["idle", "idle"]
     assert sorted(row["task_id"] for row in rows(world) if row["state"] == "stopped") == sorted([TASK, TASK_B])
 
