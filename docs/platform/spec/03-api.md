@@ -588,10 +588,16 @@ outbox audit action `session.model_switched` `{from_access,to_access,from_model,
 which the hub creates no notification, and the cause `model_unavailable` (a session waits because no subscription
 with access to its model is free; the model on both sides, `until` null; same gate), which notifies like a switch.
 
-HOT-28 adds the outbox audit action `session.continued` `{cause: credit|model, prompt_id, triggered_by}` (target the
-session): the runner handed a session the continuation it writes itself for a turn it interrupted (a credit pause or a
-model pause); `triggered_by` is the acting user of the interrupted turn the continuation keeps (null: that turn had
-none). An older hub refuses the unknown action for that one item.
+HOT-28 adds the outbox audit action `session.continued` `{cause: credit|model, continuation_id, triggered_by}` (target
+the session): the runner handed a session the continuation it writes itself for a turn it interrupted (a credit pause
+or a model pause); `continuation_id` is the ID of the continuation prompt, `triggered_by` the acting user of the
+interrupted turn the continuation keeps (null: that turn had none). An older hub refuses the unknown action for that
+one item. HOT-41 renamed the key `prompt_id` of HOT-28 to `continuation_id`: the audit chain refuses every detail key
+that names plaintext such as a prompt; a hub that still receives the old key refuses only that item.
+
+A content refusal of one item never fails the push: besides a `HubError` below 500, a body outside its model, a value
+the database refuses as data and any other check of the item that fails (e.g. an audit row the audit chain refuses)
+reject that item with `request_invalid` and its `outbox.rejected` row; the sequence continues (HOT-41).
 
 Processing is strictly in `origin_seq` order. Rule set (pattern of the legacy `/sync/push`): `origin_seq` must
 be `last+1` (`409 origin_seq_gap` with `detail.expected`; a runner that no longer holds `detail.expected` – it
