@@ -35,6 +35,7 @@ from agent_platform import (
     registry,
     relay,
     remote,
+    rules,
     session,
     sessions,
     tasks,
@@ -258,12 +259,18 @@ def cmd_claude_sync(account: Account, args: argparse.Namespace, context: Context
 def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.interval < 1 or (args.iterations is not None and args.iterations < 1):
         raise PlatformError("invalid_argument")
+
+    def round_upkeep(account: Account) -> None:
+        upkeep.sync(account)
+        # the personal rules of the Claude Code sessions of this computer follow the stored ones (ADR-111)
+        rules.refresh(account, context.environ)
+
     return claude.watch(
         lambda: context.account(args),
         context.environ,
         interval=args.interval,
         iterations=args.iterations,
-        upkeep=upkeep.sync,
+        upkeep=round_upkeep,
     )
 
 

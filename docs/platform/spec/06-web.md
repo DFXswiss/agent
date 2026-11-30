@@ -1122,6 +1122,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   in now/again" of a subscription with its own mailbox is automatic and goes only to such a device
   (`no_device_available` otherwise).
 
+### 8.2a Personal rules (ADR-111, rule E-46)
+
+Settings section "Personal rules" (`settings/personal-rules`, after the connected agents): one Markdown field with a
+character count (at most 20 000 characters, the count turns red above), "Save rules" and "Remove rules". The rules
+are the user's credential record `personal_rules` (`core/credentials/rules.ts`), sealed in the browser under the
+user's `CK` like every credential (§8.2); saving stores a new version without trailing white space, removing deletes
+the record. A record that does not open or holds a body outside the contract is named with its code and never shown;
+saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
+stored credentials (§8.2) shows the record with its length.
+
 ### 8.3 Connected agents (KOR-24, `11-agent-access.md`)
 
 - `/settings` → "Connected agents": `GET /v1/me/agents`, each with name and computer (opened from the sealed label),

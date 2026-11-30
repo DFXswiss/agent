@@ -31,6 +31,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536
+        },
+        "personal_rules": {
+          "type": "string",
+          "description": "the task owner's personal harness rules, verbatim (ADR-111; guest 0.14.0 and later): the guest renders them as the last block of the harness file. An older guest gets them inside context_markdown instead",
+          "minLength": 1,
+          "maxLength": 20000
         }
       },
       "required": [

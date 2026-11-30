@@ -68,6 +68,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | mailboxes-release | settings/mailboxes (release a mailbox to workgroups whose sessions read it with `mail.find`, ADR-099 §3) | `mailbox release --id --wg --none` | done |
 | mailboxes-check | settings/mailboxes (check a mailbox on a device, `mailbox.check` with the mailbox) | `mailbox check --id --device --wait` | done |
 | mailboxes-delete | settings/mailboxes (delete a mailbox) | `mailbox delete --id` | done |
+| rules-show | settings/personal-rules (the personal rules every new session reads; ADR-111) | `rules show` | done |
+| rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
+| rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
 | model-quotas | settings/model-quotas (model access and quotas of the active organization: own subscription, operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, summary; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |

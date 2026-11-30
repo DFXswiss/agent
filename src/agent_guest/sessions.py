@@ -426,9 +426,14 @@ class SessionManager:
         except DriverError:
             raise SessionError("request_invalid") from None
         context = data["harness"]["context_markdown"]
+        rules = data["harness"].get("personal_rules")
         prompt = data.get("initial_prompt")
         texts = [context] if prompt is None else [context, prompt["text"]]
-        if not context.strip() or any("\x00" in text or not _encodable(text) for text in texts):
+        if rules is not None:
+            texts.append(rules)
+        if not context.strip() or (rules is not None and not rules.strip()):
+            raise SessionError("request_invalid")
+        if any("\x00" in text or not _encodable(text) for text in texts):
             raise SessionError("request_invalid")
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
@@ -456,7 +461,12 @@ class SessionManager:
             rules = harness.load_rules(self.paths.rules_file)
         except harness.HarnessError:
             raise SessionError("sandbox_failed") from None
-        text = harness.render(rules, self._facts(data, restarted), data["harness"]["context_markdown"])
+        text = harness.render(
+            rules,
+            self._facts(data, restarted),
+            data["harness"]["context_markdown"],
+            data["harness"].get("personal_rules"),
+        )
         model, prompt = data["model"], data.get("initial_prompt")
         start = _Start(
             token=new_token(),

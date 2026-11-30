@@ -288,7 +288,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                    "enum": [
+                        "github",
+                        "anthropic_api_key",
+                        "claude_subscription",
+                        "mailbox",
+                        "dfx_debug",
+                        "personal_rules",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -301,7 +308,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                    "enum": [
+                        "github",
+                        "anthropic_api_key",
+                        "claude_subscription",
+                        "mailbox",
+                        "dfx_debug",
+                        "personal_rules",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],

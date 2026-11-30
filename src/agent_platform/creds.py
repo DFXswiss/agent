@@ -94,6 +94,9 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
         return {"api_url": body["api_url"], "wgs": list(body.get("use", {"wgs": []})["wgs"])}
+    if kind == "personal_rules":
+        # the text itself: `agent-platform rules show` (ADR-111)
+        return {"characters": len(body["text"])}
     return {}
 
 

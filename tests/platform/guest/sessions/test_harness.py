@@ -107,6 +107,29 @@ def test_unusable_context_is_refused(context: str) -> None:
         harness.render(RULES, facts(), context)
 
 
+def test_the_personal_rules_are_the_last_block_verbatim() -> None:
+    """ADR-111 section 4: after every block of the platform (also a restart notice), headings of the user included;
+    they are no fact lines."""
+    rules = "\n# My rules\n\n- Answer in German.\n## Style\nShort.\n\n"
+    text = harness.render(RULES, facts(restarted=True), CONTEXT, rules)
+    before, block = text.split("\n\n" + harness.PERSONAL_RULES_HEADING + "\n\n", 1)
+    assert "## Restarted session" in before
+    assert block == "# My rules\n\n- Answer in German.\n## Style\nShort.\n"
+    assert harness.PERSONAL_RULES_HEADING not in harness.render(RULES, facts(), CONTEXT)
+
+
+def test_the_rules_of_the_image_explain_the_personal_rules(repo_root: Path) -> None:
+    rules = harness.load_rules(str(repo_root / "images" / "harness" / "RULES.md"))
+    assert "\n## Personal rules of the task owner\n" in rules.text
+    assert f"`{harness.PERSONAL_RULES_HEADING}`" in rules.text
+
+
+@pytest.mark.parametrize("rules", ["", " \n\t", "a\x00b", "x" * (harness.MAX_PERSONAL_RULES_CHARS + 1)])
+def test_unusable_personal_rules_are_refused(rules: str) -> None:
+    with pytest.raises(harness.HarnessError):
+        harness.render(RULES, facts(), CONTEXT, rules)
+
+
 def test_tool_list_is_the_tool_list_of_the_contracts(contracts_dir: Path, schemas: SchemaSet) -> None:
     names = {path.name.removesuffix(".input.json") for path in (contracts_dir / "mcp" / "tools").glob("*.input.json")}
     listed = [name for name, _, _ in harness.TOOLS]

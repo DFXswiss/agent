@@ -1092,6 +1092,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-109](adr/109-prompt-attachments.md) (ATT-01); Anhänge mit dem Agentenwerkzeug
   ([E-04](#e-04)) folgen in einem eigenen Paket.
 
+<a id="e-46"></a>
+
+### E-46 – Persönliche Harness-Regeln je Nutzer, in jeder neuen Session
+
+- **Datum:** 2026-11-30
+- **Regel:** Jeder Nutzer legt auf agent.dfx.swiss seine persönlichen Harness-Regeln fest und bearbeitet sie dort
+  (und mit dem Agentenwerkzeug, [E-04](#e-04)). Sie werden zentral und je Nutzer gespeichert, Ende-zu-Ende
+  verschlüsselt wie andere Inhalte ([§5](#k-5)), und jede neue Session des Nutzers hat sie ohne Zutun im Kontext – auf
+  DFX-Geräten, auf eigenen Geräten und in den lokal gestarteten Claude-Code-Sessions, unabhängig von Repository und
+  Gerät. Sie sind dauerhafte Anweisungen wie eine persönliche globale `CLAUDE.md`, aber zentral verwaltet.
+- **Wortlaut:** Anforderung „2. Personal Harness Rules“ aus „DFX Agent – Neue Anforderungen“ (Teil 2 von 3):
+
+  > - Jeder Nutzer kann auf `agent.dfx.swiss` seine persönlichen Harness-Regeln definieren und bearbeiten.
+  > - Die Regeln werden zentral und benutzerspezifisch gespeichert.
+  > - Die persönlichen Regeln sind standardmässig immer im Kontext des Agents enthalten und werden bei jeder neuen
+  >   Session automatisch geladen.
+  > - Dies gilt sowohl für lokale als auch für remote ausgeführte Agent-Sessions.
+  > - Die Regeln sind unabhängig vom jeweiligen Repository und Gerät.
+  > - Der Nutzer muss die Regeln nicht bei jeder Session erneut eingeben.
+  > - Die Regeln dienen als dauerhafte, nutzerspezifische Anweisungen, vergleichbar mit einer persönlichen globalen
+  >   `CLAUDE.md`, jedoch zentral über `agent.dfx.swiss` verwaltet.
+- **Bezug:** ergänzt [§10 Punkt 1](#k-10-b1) (standardisiertes Harness je Session) um einen Block des Nutzers; die
+  Regeln sind vertrauliche Inhalte nach [§5 Punkt 1](#k-5-b1) und [§5 Punkt 2](#k-5-b2). Sie heben keine Regel des
+  Harness auf ([§10 Punkt 2](#k-10-b2) bis [§10 Punkt 5](#k-10-b5) gelten weiter). [Idee 43](#k-idee-43) (frischer
+  Kontext je Task) bleibt: die Regeln sind Anweisungen des Nutzers, keine Historie anderer Tasks.
+- **Umsetzung:** gebaut – [ADR-111](adr/111-personal-harness-rules.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
