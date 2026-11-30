@@ -16,7 +16,7 @@ A prompt is delivered only when **all** of these hold:
    the event was not delivered before (final delivery rows, the hub's delivered list after a wipe).
 4. `open_prompt`: the stored event is opened again with the author's verified key and the scope key (signature and
    decryption into memory only); the body is `{text, attachments}` with a non-empty text and at most ten checked
-   attachment references (ADR-102; the files themselves are fetched and checked by `prompts.attachments`).
+   attachment references (ADR-109; the files themselves are fetched and checked by `prompts.attachments`).
 
 A failed check means: not delivered, audited `runner.inbound_rejected` (source `event`, metadata only) and counted.
 """
@@ -74,7 +74,7 @@ def check_route(
 
 @dataclass(frozen=True)
 class Opened:
-    """A verified prompt: its text and its checked attachment references (ADR-102; empty for text only)."""
+    """A verified prompt: its text and its checked attachment references (ADR-109; empty for text only)."""
 
     text: str
     attachments: tuple[dict[str, object], ...] = ()

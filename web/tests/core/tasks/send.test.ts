@@ -694,7 +694,7 @@ describe('follow-ups and Retry', () => {
   });
 });
 
-describe('attachments of prompts (ADR-102)', () => {
+describe('attachments of prompts (ADR-109)', () => {
   const ref = {
     object: '0190f000-0000-7000-8000-00000000f001',
     name: 'shot.png',

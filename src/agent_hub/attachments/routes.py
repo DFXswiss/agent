@@ -1,4 +1,4 @@
-"""Routes of the attachments of prompts (03-api.md sections 4.6 and 6.1, ADR-102 section 3).
+"""Routes of the attachments of prompts (03-api.md sections 4.6 and 6.1, ADR-109 section 3).
 
 | Route | Right |
 |---|---|

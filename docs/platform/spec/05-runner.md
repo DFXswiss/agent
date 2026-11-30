@@ -666,7 +666,7 @@ session and the person it works for, never a person as sender. The runner checks
 before sending; an older guest's `400 request_invalid` to a request with `speaker` makes it send the request again
 without (log `speaker_unsupported`).
 
-**Attachments (ATT-01, ADR-102 §5).** A prompt whose body names attachments (`04-crypto.md` §4.14) is handed over
+**Attachments (ATT-01, ADR-109 §5).** A prompt whose body names attachments (`04-crypto.md` §4.14) is handed over
 only after its files are in the workspace: before step 1 the runner fetches every chunk
 (`GET /v1/device/attachments/{object}/chunks/{index}`), checks count, size and digest against the verified reference,
 decrypts with `WK` of the reference's epoch and imports the files with the guest's file import (`replace`) into

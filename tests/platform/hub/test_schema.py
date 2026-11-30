@@ -368,7 +368,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
-    # 2.4.5 attachments of prompts (ATT-01, ADR-102, migration 0042)
+    # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
         ("org_id", U),

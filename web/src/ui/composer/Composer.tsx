@@ -13,7 +13,7 @@
 // /v1/tasks/{task}/placement`, best effort), since a request without `placement` takes the default.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization), a choice "GitHub account" goes with the task (`github_identity`; default automatic).
-// Files and images (ADR-102, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
+// Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -94,7 +94,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     const startedAt = Date.now();
     setStatus({ kind: 'sending', startedAt, assigning: false });
     try {
-      // the files first: the prompt names only objects the hub holds complete (ADR-102)
+      // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, org, wg);
       const known = prepared.current;
       const task =

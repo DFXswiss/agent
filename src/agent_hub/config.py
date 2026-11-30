@@ -123,7 +123,7 @@ DEFAULT_LOG_KEEP = 500
 MAX_LOG_KEEP = 999_999
 DEFAULT_LOG_ORG_BYTES = 100 * GIB
 DEFAULT_ATTACHMENT_ORG_BYTES = 50 * GIB
-"""The sealed bytes of every attachment of prompts of one organisation (ADR-102 section 3)."""
+"""The sealed bytes of every attachment of prompts of one organisation (ADR-109 section 3)."""
 MAX_CONTEXT_BYTES = 2**53 - 1
 DEFAULT_SUBAGENT_MAX_DEPTH = 5
 """Nesting depth of subagents (ADR-088 section 2; main session 0; 0 = no limit)."""
@@ -260,7 +260,7 @@ class HubConfig:
     log_org_bytes: int = DEFAULT_LOG_ORG_BYTES
     """`AGENT_HUB_LOG_ORG_BYTES`: the sealed log bytes of all tasks of one organisation (apart from the checkpoints)."""
     attachment_org_bytes: int = DEFAULT_ATTACHMENT_ORG_BYTES
-    """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-102
+    """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-109
     section 3)."""
     downloads_dir: Path | None = None
     """`AGENT_HUB_DOWNLOADS_DIR`: the download area of an own device (ADR-074 section 7); None = no downloads."""

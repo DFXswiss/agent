@@ -1,4 +1,4 @@
-// The attachment format (04-crypto.md section 4.14, ADR-102) beyond the shared vectors: a file of several chunks, the
+// The attachment format (04-crypto.md section 4.14, ADR-109) beyond the shared vectors: a file of several chunks, the
 // limits of pieces, files and lists, and every field rule of a reference.
 import { describe, expect, it } from 'vitest';
 import * as attachment from '../../../src/core/crypto/attachment';

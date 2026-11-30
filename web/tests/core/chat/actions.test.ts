@@ -134,7 +134,7 @@ describe('sendPrompt', () => {
     expect(events[3]).not.toBe(events[2]);
   });
 
-  it('re-sends the identical event only for the same text and the same files (ADR-102)', async () => {
+  it('re-sends the identical event only for the same text and the same files (ADR-109)', async () => {
     const t = await taskWorld();
     const events: unknown[] = [];
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, (body) => {

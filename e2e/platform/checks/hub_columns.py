@@ -61,7 +61,7 @@ CATEGORIES: dict[str, str] = {
     "contexts": "Context checkpoints (ADR-072): IDs, epoch, chunk counts, sizes, digest and chunk hashes, the signed "
     "manifest, times; pull-request links: opaque tag, epoch, task and session or the user who linked it, the sealed "
     "body of fixed length (ADR-084); restore outcomes",
-    "attachments": "Attachments of prompts (ADR-102): object, workgroup, organization and uploading user IDs, chunk "
+    "attachments": "Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk "
     "count, sizes, chunk hashes and the digest, upload and commit times",
     "profiles": "Rights profiles (ADR-094): names of own profiles, the operation types they allow, their read reach, "
     "who changed them and when; the profile snapshot of a task or a child session",

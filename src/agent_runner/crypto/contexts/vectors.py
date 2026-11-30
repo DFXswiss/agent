@@ -2,7 +2,7 @@
 
 Vectors of the context checkpoints and pull-request links (`contracts/vectors/context.json`, 04-crypto.md
 sections 3 and 4.11, ADR-072), of the logs (`contracts/vectors/runlog.json`, section 4.12, ADR-080, below) and of the
-attachments of prompts (`contracts/vectors/attachment.json`, section 4.14, ADR-102, below), discovered by the generator
+attachments of prompts (`contracts/vectors/attachment.json`, section 4.14, ADR-109, below), discovered by the generator
 of `agent_hub.crypto.vectors` through `SECTIONS`.
 
 Positive part: one checkpoint of one chunk (workgroup key, salt, `k_ctx`, the compressed archive, the sealed chunk,
@@ -477,7 +477,7 @@ def build_runlog() -> Json:
     }
 
 
-# -- attachments of prompts (`contracts/vectors/attachment.json`, 04-crypto.md section 4.14, ADR-102) -----------------
+# -- attachments of prompts (`contracts/vectors/attachment.json`, 04-crypto.md section 4.14, ADR-109) -----------------
 #
 # Positive part: one attachment of one chunk (a small PNG-like file) with workgroup key, salt, `k_att`, the file, the
 # sealed chunk and the reference a prompt body carries; one standalone chunk at index 3 with its AAD. A file of more
@@ -531,7 +531,7 @@ def build_attachment() -> Json:
     chunks = [b64u_encode(chunk) for chunk in sealed]
     base = {"workgroup_key": b64u_encode(wk), "ref": ref, "chunks": chunks}
     return {
-        "about": "Attachments of prompts of 04-crypto.md section 4.14 (ADR-102): k_att from WK and the salt of the "
+        "about": "Attachments of prompts of 04-crypto.md section 4.14 (ADR-109): k_att from WK and the salt of the "
         "reference, sealed chunks of at most 1 MiB, the reference with the digest a prompt body carries.",
         "workgroup_key": b64u_encode(wk),
         "salt": b64u_encode(salt),

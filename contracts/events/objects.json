@@ -20,7 +20,7 @@
     },
     "attachment_ref": {
       "type": "object",
-      "description": "one file attached to a prompt (ADR-102, 04-crypto.md section 4.14): the sealed object at the hub, its file name and media type (only here, inside the prompt's ciphertext), its length in bytes, the workgroup epoch of its key, the salt of its key and the digest over the SHA-256 of its sealed chunks in index order",
+      "description": "one file attached to a prompt (ADR-109, 04-crypto.md section 4.14): the sealed object at the hub, its file name and media type (only here, inside the prompt's ciphertext), its length in bytes, the workgroup epoch of its key, the salt of its key and the digest over the SHA-256 of its sealed chunks in index order",
       "properties": {
         "object": {
           "$ref": "../common.json#/$defs/uuid"
@@ -576,7 +576,7 @@
         },
         "attachments": {
           "type": "array",
-          "description": "files and images attached to the prompt (ADR-102, 04-crypto.md section 4.14): each a sealed object at the hub, named and bound by this reference; empty for a prompt of text only",
+          "description": "files and images attached to the prompt (ADR-109, 04-crypto.md section 4.14): each a sealed object at the hub, named and bound by this reference; empty for a prompt of text only",
           "items": {
             "$ref": "#/$defs/attachment_ref"
           },

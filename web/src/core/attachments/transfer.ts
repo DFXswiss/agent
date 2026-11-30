@@ -1,4 +1,4 @@
-// Files and images attached to a prompt (ADR-102; 03-api.md sections 4.6 and 10; 04-crypto.md section 4.14).
+// Files and images attached to a prompt (ADR-109; 03-api.md sections 4.6 and 10; 04-crypto.md section 4.14).
 //
 // - `pendingFile`: a file the person chose, dropped or pasted, with a name and media type the prompt body accepts
 //   (`fileName`, `mediaType`), checked against the limits (`checkFiles`: at most 10 per prompt, 1 byte to 32 MiB

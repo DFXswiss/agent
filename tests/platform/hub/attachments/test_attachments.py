@@ -1,5 +1,5 @@
 """U-HUB-attachments: files and images attached to prompts as sealed objects of a workgroup - upload, commit, the
-members' and the devices' reads, the quota and the removal of abandoned uploads (ADR-102 section 3; 03-api.md sections
+members' and the devices' reads, the quota and the removal of abandoned uploads (ADR-109 section 3; 03-api.md sections
 4.6 and 6.1; 04-crypto.md section 4.14)."""
 
 from __future__ import annotations

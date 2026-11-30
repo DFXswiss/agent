@@ -1,4 +1,4 @@
-// The files and images of a prompt in the chat (ADR-102, 06-web.md section 5.2): below the prompt's bubble, one entry
+// The files and images of a prompt in the chat (ADR-109, 06-web.md section 5.2): below the prompt's bubble, one entry
 // per attachment the verified prompt names. An image (PNG, JPEG, GIF, WebP) is fetched, checked and opened at once and
 // shown as a picture (a `data:` URL of the opened bytes: the hub's CSP allows `img-src 'self' data:`); a click shows it
 // in full size and again small. Every other file is a named entry with its size that fetches, opens and saves the file

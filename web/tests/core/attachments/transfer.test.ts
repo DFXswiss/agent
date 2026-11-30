@@ -1,4 +1,4 @@
-// Attachments of prompts (ADR-102) against the scriptable client of the task world: names and media types the prompt
+// Attachments of prompts (ADR-109) against the scriptable client of the task world: names and media types the prompt
 // body accepts, the limits of the composer, the upload of a sealed file chunk by chunk with its commit, and the
 // download of a complete object with the key of the reference's epoch.
 import { describe, expect, it } from 'vitest';

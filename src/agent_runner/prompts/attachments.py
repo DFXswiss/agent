@@ -1,4 +1,4 @@
-"""Files and images attached to a prompt, put into the session's workspace before the prompt is typed (ADR-102
+"""Files and images attached to a prompt, put into the session's workspace before the prompt is typed (ADR-109
 section 5; 04-crypto.md section 4.14; 03-api.md section 6.1 `GET /v1/device/attachments/{object}/chunks/{index}`).
 
 The verified prompt body names each attachment (`agent_runner.crypto.attachment.check_refs`). Before the delivery

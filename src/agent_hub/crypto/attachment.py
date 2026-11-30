@@ -1,4 +1,4 @@
-"""Files and images attached to a prompt (04-crypto.md section 4.14, ADR-102).
+"""Files and images attached to a prompt (04-crypto.md section 4.14, ADR-109).
 
 An attachment is one file of 1 to `MAX_BYTES` bytes, split into pieces of at most `CHUNK_BYTES` and sealed by the
 author's browser under a key of the prompt's workgroup:

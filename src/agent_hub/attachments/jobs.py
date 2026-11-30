@@ -1,5 +1,5 @@
 """Jobs of the attachments area (ADR-027 section 4): `attachments.expire` removes the uploads of attachments that
-received no chunk for 6 hours (a browser that gave up: a new attempt uploads a new object; ADR-102 section 3). A
+received no chunk for 6 hours (a browser that gave up: a new attempt uploads a new object; ADR-109 section 3). A
 prompt names only complete objects, so removing such an upload loses nothing."""
 
 from __future__ import annotations

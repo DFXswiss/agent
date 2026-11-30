@@ -1,4 +1,4 @@
-"""Attachments of prompts (ADR-102, 03-api.md sections 4.6 and 6.1).
+"""Attachments of prompts (ADR-109, 03-api.md sections 4.6 and 6.1).
 
 The hub stores the encrypted files that members attach to prompts (`hub.attachment_object`, `hub.attachment_chunk`)
 without any key: `store` holds the rules, `routes` the browser and device API, `jobs` removes stale uploads. The

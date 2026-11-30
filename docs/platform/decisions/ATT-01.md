@@ -1,6 +1,6 @@
 # ATT-01 – files and images attached to prompts
 
-Package of [E-43](../KONZEPT.md#e-43); architecture in [ADR-102](../adr/102-prompt-attachments.md). Small decisions
+Package of [E-45](../KONZEPT.md#e-45); architecture in [ADR-109](../adr/109-prompt-attachments.md). Small decisions
 taken while building it:
 
 1. **One chunk size for every file (1 MiB).** Large enough that a screenshot is one or two requests, small enough

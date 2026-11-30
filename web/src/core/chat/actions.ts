@@ -72,7 +72,7 @@ export async function loadChat(context: TasksContext, task: string): Promise<Tas
   }
 }
 
-/** Sends `text` with the files it names (ADR-102) as a further prompt of `task`; returns the session the hub routed it
+/** Sends `text` with the files it names (ADR-109) as a further prompt of `task`; returns the session the hub routed it
  *  to. */
 export async function sendPrompt(
   context: TasksContext,

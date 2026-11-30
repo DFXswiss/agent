@@ -1,5 +1,5 @@
 """U-HUB-crypto (attachments): the attachments of prompts of `agent_hub.crypto.attachment` (04-crypto.md section 4.14,
-ADR-102) and their vectors `contracts/vectors/attachment.json`."""
+ADR-109) and their vectors `contracts/vectors/attachment.json`."""
 
 from __future__ import annotations
 

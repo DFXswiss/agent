@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of the attachments of prompts (ADR-102, ATT-01): upload, commit and read of a sealed attachment of a workgroup, and the device's read of its chunks.",
+  "description": "Endpoints of the attachments of prompts (ADR-109, ATT-01): upload, commit and read of a sealed attachment of a workgroup, and the device's read of its chunks.",
   "rights": [
     "task:write",
     "wg:read",

@@ -1,4 +1,4 @@
-// Files and images attached to a prompt (04-crypto.md section 4.14, ADR-102), twin of `agent_hub.crypto.attachment`
+// Files and images attached to a prompt (04-crypto.md section 4.14, ADR-109), twin of `agent_hub.crypto.attachment`
 // (vectors `contracts/vectors/attachment.json`). The browser seals the file before it uploads it and opens it when the
 // chat shows it; the hub never sees name, type or content:
 //

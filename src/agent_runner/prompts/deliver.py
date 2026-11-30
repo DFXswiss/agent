@@ -34,7 +34,7 @@
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
 
   The initial prompt of a start goes on the agent's command line (`first.py`, channel `start`); it is never sent
-  again while the start runs. A prompt with attachments (ADR-102) never goes on the command line: the session starts
+  again while the start runs. A prompt with attachments (ADR-109) never goes on the command line: the session starts
   without it and the delivery hands it over like a follow-up.
 - **Attachments** (`attachments.py`): before a prompt that names files is registered, its files are downloaded from
   the hub, checked against the verified references, decrypted and imported into `attachments/<event id>/` of the
@@ -161,7 +161,7 @@ class Deliverer:
         self.stop = stop
         """Schedules the stop of a session (the session area's `schedule_stop`) for the control hint `stop`."""
         self.attachments = attachments
-        """Fetches the files a prompt names (ADR-102); None (a test without a hub): such a prompt waits (backoff)."""
+        """Fetches the files a prompt names (ADR-109); None (a test without a hub): such a prompt waits (backoff)."""
         self.resumer = Resumer(env)
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
@@ -362,7 +362,7 @@ class Deliverer:
                         continue
                     if opened.attachments:
                         # the files must be in the workspace before the agent reads the prompt: the session starts
-                        # without it and the delivery imports them and types it (ADR-102 section 5)
+                        # without it and the delivery imports them and types it (ADR-109 section 5)
                         self.line(f"first_prompt_deferred session_id={session.id} event_id={head.event_id}")
                         return None
                     text = opened.text
@@ -515,7 +515,7 @@ class Deliverer:
                     env, guest, vm_id=row.id, session_id=session.id, prompt_id=head.event_id, text=text, line=line
                 )
         except PromptRefused as refused:
-            # an attachment the hub does not hold complete or that does not verify or open (ADR-102 section 5)
+            # an attachment the hub does not hold complete or that does not verify or open (ADR-109 section 5)
             async with env.transaction() as conn:
                 await queue.set_state(conn, head.event_id, "refused", expected=("registered",))
                 await self.reject(conn, refused.code, head.event_id, session.id)

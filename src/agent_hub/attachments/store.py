@@ -1,4 +1,4 @@
-"""Attachments of prompts at the hub (ADR-102 section 3; 03-api.md sections 4.6 and 6.1; 04-crypto.md section 4.14).
+"""Attachments of prompts at the hub (ADR-109 section 3; 03-api.md sections 4.6 and 6.1; 04-crypto.md section 4.14).
 
 **Upload** (`PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` `{ct}`, `wg:write` checked by the route):
 the first chunk creates the object (`uploading`) for the workgroup and the uploading user; another workgroup or user

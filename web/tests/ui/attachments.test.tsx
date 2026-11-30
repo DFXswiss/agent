@@ -1,4 +1,4 @@
-// U-WEB-ui-attachments (ADR-102): files and images in the composers (button, paste, drop, limits, removal, upload
+// U-WEB-ui-attachments (ADR-109): files and images in the composers (button, paste, drop, limits, removal, upload
 // before the prompt, no second upload for a retry to the same workgroup) and in the chat (pictures shown from the
 // opened bytes, other files saved on click, failures) in jsdom against the core task world.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';

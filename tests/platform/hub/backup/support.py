@@ -507,7 +507,7 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
             ),
-            # an attachment of a prompt (ATT-01, ADR-102)
+            # an attachment of a prompt (ATT-01, ADR-109)
             (
                 "INSERT INTO hub.attachment_object (id, org_id, wg_id, author_id, state, chunks, size, digest,"
                 " created_at, updated_at, completed_at)"

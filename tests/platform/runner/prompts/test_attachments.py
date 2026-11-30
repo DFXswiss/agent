@@ -1,7 +1,7 @@
 """U-RUN-prompts (attachments): the files a prompt names are fetched from the hub, checked against the verified
 references, opened and imported into `attachments/<event id>/` of the workspace before the prompt is typed with their
 paths; the first prompt of a start with files waits for the delivery; missing, damaged or unreadable files refuse the
-prompt, an unreachable hub or guest is retried (ADR-102 section 5; 04-crypto.md section 4.14)."""
+prompt, an unreachable hub or guest is retried (ADR-109 section 5; 04-crypto.md section 4.14)."""
 
 from __future__ import annotations
 

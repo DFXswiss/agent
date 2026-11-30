@@ -1,5 +1,5 @@
 {
-  "about": "Attachments of prompts of 04-crypto.md section 4.14 (ADR-102): k_att from WK and the salt of the reference, sealed chunks of at most 1 MiB, the reference with the digest a prompt body carries.",
+  "about": "Attachments of prompts of 04-crypto.md section 4.14 (ADR-109): k_att from WK and the salt of the reference, sealed chunks of at most 1 MiB, the reference with the digest a prompt body carries.",
   "chunks": [
     "IT-f_kU6ztx6SBykLy8FGkgBmbGcwgHhBz3e9l5_GXQvBL8ZXa87DJO-PQtB_H4pbW5j9-w3vtW6DgvvP5WVQkq_S1gN0tWV4lUIPKEgHvE"
   ],

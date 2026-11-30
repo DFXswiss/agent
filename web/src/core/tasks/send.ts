@@ -20,7 +20,7 @@
 //
 // `sendFollowUp` seals another `prompt` of a task (`POST /v1/tasks/{task}/prompts`, section 4.6.3); `retryPrompt` is
 // the countdown's "Retry" after `failed`: the task's newest prompt again as a follow-up. A prompt names the files
-// attached to it (ADR-102, `core/attachments/transfer.ts`) in its `attachments`; they are committed at the hub before
+// attached to it (ADR-109, `core/attachments/transfer.ts`) in its `attachments`; they are committed at the hub before
 // the prompt is sealed, and a retry names the same objects again.
 import { b64uDecode } from '../encoding/b64u';
 import { bodyJson } from '../encoding/json';
@@ -167,7 +167,7 @@ export interface PreparedTask {
   readonly wg: string;
   readonly taskId: string;
   readonly prompt: string;
-  /** The files the prompt names (ADR-102; committed at the hub before the prompt was sealed). */
+  /** The files the prompt names (ADR-109; committed at the hub before the prompt was sealed). */
   readonly attachments: readonly AttachmentRef[];
   readonly title: string;
   /** The chosen device and VM (null: the workgroup default, else automatic). */
@@ -503,7 +503,7 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
 
 // --- follow-ups ---
 
-/** Seals `text` with the files it names (ADR-102) as a further `prompt` of `task`. */
+/** Seals `text` with the files it names (ADR-109) as a further `prompt` of `task`. */
 export async function prepareFollowUp(
   context: TasksContext,
   task: TaskRow,
@@ -536,7 +536,7 @@ export async function sendFollowUp(context: TasksContext, task: TaskRow, event: 
 }
 
 /** The newest verified prompt of a task in the store (bodies without text are skipped), or null: its text and the
- *  files it names (none when its `attachments` are not valid references, ADR-102). */
+ *  files it names (none when its `attachments` are not valid references, ADR-109). */
 export function latestPromptBody(
   store: Store,
   task: TaskRow,

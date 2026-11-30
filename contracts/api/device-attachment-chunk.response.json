@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-attachment-chunk.response.json",
   "title": "GET /v1/device/attachments/{object}/chunks/{index} response",
-  "description": "Body of a successful response to GET /v1/device/attachments/{object}/chunks/{index} (03-api.md section 6.1, ADR-102 section 3): one sealed chunk of a complete attachment.",
+  "description": "Body of a successful response to GET /v1/device/attachments/{object}/chunks/{index} (03-api.md section 6.1, ADR-109 section 3): one sealed chunk of a complete attachment.",
   "type": "object",
   "properties": {
     "ct": {

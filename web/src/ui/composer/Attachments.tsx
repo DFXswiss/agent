@@ -1,4 +1,4 @@
-// Files and images attached to a prompt in the composers (ADR-102, 06-web.md section 4.3): a button "Attach file"
+// Files and images attached to a prompt in the composers (ADR-109, 06-web.md section 4.3): a button "Attach file"
 // (a hidden file input, several files at once), dropping files onto the composer and pasting an image into the prompt
 // field. The chosen files are listed with name and size and can be removed before sending; the limits (10 files,
 // 1 byte to 32 MB each) are checked at once (`checkFiles`). The files are read into memory when chosen and uploaded
