@@ -27,6 +27,7 @@ from agent_runner.mac.box import BoxShell, SshControl
 from agent_runner.mac.manager import NO_STOCK, Macs, _no_offer
 from agent_runner.mac.mdm import MdmEraser
 from agent_runner.mac.restore import DfuRestore
+from agent_runner.mac.screen import MacScreen
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
 from agent_runner.store.migrate import migrate
@@ -109,7 +110,12 @@ def test_macs_for_builds_once_and_none_before_enrollment(monkeypatch: pytest.Mon
     assert asyncio.run(_no_offer(cast(Any, None), "x")) is None
     with_mdm = service.build_erasers(config(tmp_path, mac_mdm_command=Path("/opt/mdm")), None, deps.now, None)
     assert cast(DfuRestore, with_mdm["restore"]).follow is with_mdm["mdm"]
-    assert isinstance(deps.shell_for(cast(Any, SimpleNamespace(name="mini-01", host="h", ssh_port=22))), BoxShell)
+    a_box = cast(Any, SimpleNamespace(name="mini-01", host="h", ssh_port=22))
+    assert isinstance(deps.shell_for(a_box), BoxShell)
+    assert deps.screen_for is not None
+    screen = deps.screen_for(a_box)
+    assert isinstance(screen, MacScreen)
+    assert screen.argv(["true"])[-3:] == ["agentctl@h", "--", "true"]
     assert deps.exhausted(ORG) is True
     env.device_kind = "org"
     assert deps.exhausted(ORG) is False
@@ -338,6 +344,7 @@ def test_the_capacity_counts_the_stock(world: MacWorld) -> None:
             await db.close()
 
     assert asyncio.run(capacity.USAGE(None)) == NO_USAGE
+    assert asyncio.run(capacity.RECLAIM(None, 4096)) == 0  # a box holds no RAM of the controller
     assert asyncio.run(report()) == {}
     for name, state in (("a", "free"), ("b", "assigned"), ("c", "erasing"), ("d", "setup"), ("e", "retired")):
         world.add(name, state=state)
