@@ -842,82 +842,38 @@ will ich den task, nicht claude code"; ADR-105 addendum): a person chooses it, a
 composer (WEB-04), an analysis or the hosted orchestrator started an agent. The plain link of a task opens Details
 (§5.2b).
 
-The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
-"ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
-tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
-the look of Claude Code started locally.
+**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
+main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
+ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
+front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events
+(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters per event); a refusal shows as a
+red `⎿` line (`task.terminal.local-session.failed`). There is no `ClaudeInput` and no chat composer (the chat shows
+`chat.local-session`), Esc is a key of the terminal. A line below the screen names `agent-platform local open <session>`;
+every other reader sees the screen read-only with the line `task.terminal.local-session.read-only`. After the session ended the
+tab is as for every task (a prompt starts a platform session).
+
+The page is indistinguishable from Claude Code started locally (acceptance of E-43):
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`), real selectable and
-  searchable text, newest at the bottom, earlier pages on demand. It follows a new main session after a resume or
-  failover and grows live with the events of the stream.
-- **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
-  version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
-  (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
-  The timeline's items have renderers of their own (`ui/claude-items/<kind>.tsx`, registry `claudeItems`,
-  `Timeline look="claude"`):
-  - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
-    the working directory (`countdown`);
-  - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
-    as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's
-    `undelivered` mark of section 5.2 as a line below in the warning colour), and in the conversation once it was
-    delivered;
-  - an answer: `●` and its Markdown in Claude Code's manner;
-  - a run of reading, searching, shell and MCP calls and hook decisions of one session: one dim line "Read 1 file,
-    searched for 2 patterns, called platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the
-    denials below it (`⎿ 1 action not run · permission denied`, `│ Reason: PreToolUse:Grep hook error: …`) and
-    "Interrupted · What should Claude do instead?" for a call without result; a click opens the calls, each
-    `● Name(args)` (green, red when it failed) with `⎿` and its result ("Read 2 lines", "Found 1 file", the output
-    folded after three lines into "… +N lines (ctrl+o to expand)", "Error: …" in red); every other tool call
-    (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is such a `● Name(args)` of its own;
-  - a file change: `● Update(path)`, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
-    green; a new file `● Write(path)` with `⎿ Wrote 3 lines to path`; runs of file changes `● Update(N files)`. The
-    successful edit tool call of a file change is not drawn as well (`withoutFileCalls`; the guest journals it as
-    `session.tool` and as `session.file`); one without a file item of the same session (a path outside the workspace)
-    stays a `● Update(path)` without result lines;
-  - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`), after the session's last
-    own work in the turn (answers, tool calls, hook decisions, file changes) and measured from the prompt to its end;
-    platform events that come later and a platform subagent's work, which runs on as a session of its own, do not count. A prompt that stands between two answers of the same turn of
-    Claude Code (`session.output` `turn`) was written during that turn and is drawn, once delivered, right after the
-    turn's last answer (`deliveredOrder`); its turn counts from the end of the one it waited for. Every other prompt
-    stays where it was written (one written before a turn's first answer splits that turn's line); a withdrawn prompt
-    starts no turn; a tool call after a turn's last answer counts to the next turn;
-  - a subagent's items indented by two columns per level of the session tree;
-  - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
-    session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
-    end of an operation as `● … finished: Done`, a session failure and a guest error as `●` and the text in Claude Code's
-    red or warning colour (the cause of a failed start, as the chat's status row gives it, a red `⎿` line below), work VM states and session transitions as dim `✻` lines, the waiting card and the model access
-    card as a `●` notice in the warning colour with their controls. Controls and boxes reused from the chat (the
-    connect controls, the log of a job or test run) are drawn as lines inside the tab (`CLAUDE_LINES`): no frame, no
-    fill, no rounding, a control in Claude Code's permission blue.
-- **Detailed transcript:** Ctrl+O switches it on and off, as in Claude Code, and so does a click on "ctrl+o to
-  expand" in the status line (`claude.status.expand`; a touch screen has no Ctrl+O): every tool call and hook
-  decision expanded (`chat.hook` with `data-decision`; the chat shows only `deny`), and above each prompt, answer and platform item a
-  right-aligned dim line with its time (with milliseconds) and who wrote it – the author of a prompt, the model of an
-  answer, the subagent. The status line says so ("Showing detailed transcript · ctrl+o to toggle") and switches back on
-  a click. The tab Chat keeps the times and authors on every item.
-- **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
-  chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
-  turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
-  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on")
-  and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
-  everyone. The spinner's time counts from the start of the running turn (`turnSince`: a waiting or withdrawn prompt
-  does not restart it). The lines between the conversation and the input (start, spinner, model access, queued
-  messages) take at most 40 % of the height and scroll on their own (`claude.above-input`), a labelled region a
-  keyboard reaches, so it scrolls also without a control in it; as a focusable element it is at least 44 pixels high
-  (section 12), so while it holds only the spinner line the input stands 4 pixels lower than on Claude Code's line
-  grid (ADR-105 addendum, "Still different").
-- **Start and work:** above the input, where Claude Code has its spinner: until the main session works, and after its
-  start failed, the start as lines (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason
-  with its action, the steps; the catalog error and "Retry" for writers); while it works `✻ Working… (12s)`
-  (`claude.spinner`).
-- Readers see the protocol, no input, a quiet "You have read access" and the status line with "ctrl+o to expand".
-
-**Local sessions ([E-47](../KONZEPT.md#e-47), removed by [ADR-484](../adr/484-cloud-task-window.md)).** The web has no
-input of its own for a local session any more: an ended local session shows its text protocol like every other
-session (a stored `session.input` reads as a prompt, a stored `session.status` that was not taken over reads as its
-failure reason), and writers have the prompt input, whose prompt starts the task on the platform. The reasons
-`local_session_removed` and `local_unreachable` are said in words from the error catalog.
+  title, the tabs), below it the terminal of the main session (§5.5, read-only, always Follow; no label, no mode
+  controls; history and replay stay in the session detail). It follows a new main session after a resume or failover.
+  Theme, terminal font and line height 1 as a local terminal (`core/terminal/screen.ts` `THEME`, `xterm.ts`
+  `FONT_FAMILY`); the font fits 160 × 48 into the window, on a phone (< 768 px) the rows into its height, at least 9 px,
+  the columns scrolling inside the terminal.
+- **One input:** the TUI's input box is found on the screen after every write (the guest's rule: last `❯` row below a
+  `─` rule, up to the next rule). The input (`terminal.input`, `data-placement="box"`, `data-box="<top>-<bottom>"`) lies
+  exactly over these rows – rules and marker in the colours copied from the screen, text in the cell grid, growing
+  upwards with the text – so the TUI's status line below it stays visible and the page never shows two inputs. While
+  the screen has no box the same input is docked below the screen (`data-placement="docked"`). The text area covers the
+  box and at least 44 px (touch target); on a phone its text stays in view while the columns scroll.
+- **Keys:** Enter sends the same signed `prompt` as the chat; Shift+Enter and Alt+Enter start a line; Enter while an IME
+  composes is the IME's; Esc anywhere interrupts the turn (`interrupt`). A refused send or control and "offline" are
+  lines above the box (`⎿ …`, failures as alert). What stays different from local: ADR-105.
+- **Start:** until the main session works, and after its start failed, the start as terminal lines above the screen
+  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps;
+  the catalog error and "Retry" for writers); before the main session exists the input is docked below.
+- Model access card and queue as in §5.2; readers see the TUI with its own box, no input, and a quiet "You have read
+  access".
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
@@ -1184,10 +1140,6 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
-- **Review verdict.** "Review passed on …" / "Review rejected on …" with the short head from the newest succeeded
-  `review.verdict` of the task on that pull request (repository and number of the device's result,
-  `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
-  commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -1844,9 +1796,8 @@ The Tailwind `gray` scale maps to the DFX neutrals: `50 #f6f8fc`, `100 #eef3fa`,
 The `blue` scale is `50 #e6f0ff`, `100 #d4e5ff`, `200 #b3d1ff`, `300 #5fa8ff`, `400 #3d8bfa`,
 `500 #1e6ef7`, `600 #1e6ef7`, `700 #1e6ef7`, `800 #0b57cf`, `900 #0a4080`, and `950 #081e3a`.
 Existing `bg-blue-700` primary buttons therefore use `#1e6ef7`, which has 4.55:1 contrast with white.
-Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the text protocol of the task tab
-"Claude Code" (`.claude-protocol` in `src/index.css`, fixed colours that do not follow these scales), and command blocks
-stay dark.
+Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the terminal, and command blocks stay
+dark.
 Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
 The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
 Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
@@ -1861,7 +1812,8 @@ Work sidebar with medium neutral links and an active entry in `blue-800` on `blu
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
-VM or session start indicator prohibited by principle 5.
+VM or session start indicator prohibited by principle 5. The local dashboard in `src/agent_cli/static/` uses the same
+DFX Work design.
 
 ### 12.3b One presentation per piece of information
 
