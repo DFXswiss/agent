@@ -31,7 +31,7 @@ plaintext of confidential content to the hub.
 | UI | React 18, React Router 6 (data router) | |
 | Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | |
 | Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
-| Markdown | `react-markdown` (no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"`, only `http(s):`/`mailto:` URLs) | chat outputs and whiteboards |
+| Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
 | Lint/format | ESLint (`--max-warnings 0`), Prettier (`singleQuote`, `printWidth 120`) as in the DFX `app` repo | dev only |
@@ -124,7 +124,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | chat (§5.2), tabs: Chat, Sessions, Pull requests (§5.6), Operations, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -286,32 +286,54 @@ uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is 
 
 The home of an organization shows where people are needed, across all workgroups the user reads:
 
+- **Overview of the open tasks** first, at the very top (contracts/changes/HOME-COUNTS.md): three numbers over every
+  organization of the user and every workgroup they read – "In progress" (`open_working`: category `working`),
+  "Waiting for a question" (`open_waiting`: `needs_decision`) and "No agent" (`open_no_agent`: `blocked` and `done`
+  without `done/closed`); every task that is not closed counts in exactly one. The hub counts them from the attention
+  records (`…/attention/summary` of each org, summed). A number is a button: it shows exactly its tasks of the shown
+  organization right below (`?show=working|waiting|no_agent`, the lists `working`, `needs_decision` and
+  `…/attention?overview=no_agent`) instead of the groups, and names every other organization with tasks in it as a link
+  to the same list there; "Show everything" brings the groups back. The shown organization's numbers follow its live
+  channel, the others are loaded again after a reconnect and every 30 s.
 - **Counters** at the top: "Waiting for me" (`needs_decision` tasks the user owns), "Stuck", "Running", "Finished
-  today" (`GET /v1/orgs/{org}/attention/summary`, `since` = local midnight). The navigation entry Home (sidebar,
-  navigation row, phone bottom bar) carries the "waiting for me" count as a badge. Below them the organization's
+  today" (`GET /v1/orgs/{org}/attention/summary`, `since` = local midnight). Each counter links the task overview
+  filtered to the tasks it counts (§5.1a, `/o/:org/tasks?situation=mine|blocked|working|done`). The navigation entry
+  Home (sidebar, navigation row, phone bottom bar) carries the "waiting for me" count as a badge. Below them the
+  organization's
   subscriptions ("Subscriptions: n available · m used up – next release 14:05", `GET /v1/orgs/{org}/quotas`, refreshed
   every minute, a link to the section of §8.2; hidden without any subscription to list or when the hub cannot answer;
   KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the counters a
-  card with every subscription of the user, measured centrally – per provider a collapsible line with the time to
-  the reset, a bar and the used share of the week as the total of all its accounts, never its fullest account (named
-  as such: "all 9", with one account "1 account"); opened, the 5-hour window, the week and the week per model as
-  totals, every account with its own bar and the age of its reading, and the age of the provider's newest read. A
-  total counts the accounts that have a reading of that window: the used share is their mean, every account weighted
-  equally (an account without the window does not count), the time the one to the next reset among them; without a
-  week the headline is the fullest total window (ADR-091 §3). Amber from 70 % used, red from 90 %, a reading older
-  than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the browser (name, note,
-  address, logged in or not, use; ADR-090), for the platform role `operator` also the token-file subscriptions of `GET
-  /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer fails is left out; a token file
-  named like an own record, ignoring case, is not listed again – the record's row stays, with the file's reading when it
-  has none); refreshed every minute. Every account names the source of its reading (device or token file); a closed
-  provider line one of whose counted headline readings is older than 60 minutes is marked old. Without any subscription
-  the card leads to "Add subscription". The card links the page `/subscriptions`: the same provider lines with
-  "detailed" (opens all; the user's own choices come back when it is switched off) and "sort by used" (providers by
-  their headline total), and a table with provider, account, name, status (logged in, not logged in with "Log in now",
-  not readable, cannot be opened), note, use, listed (record or token file), plan, used and reset per window, measuring
-  device, checked (time of the reading) and changed (time of the record). The card, the page and their texts load
-  lazily. The settings link the page.
+  card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
+  less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
+  `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – per provider a
+  collapsible line with the time to the reset, a bar and the share left of all its accounts together, never its
+  fullest account (named as such: "all 9", with one account "1 account"): the mean of what each subscription has left
+  in its binding window – the smaller rest of its 5-hour window and its week (a week per model does not count,
+  ADR-081 §2), so a subscription whose 5 hours or week are used up counts 0 % however much the other has; unreadable
+  subscriptions are left out and named with their number ("1 not readable"); next to it "usable now: X of N" and,
+  when an account waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"); opened, the
+  5-hour window, the week and the week per model as totals, every account with the source and age of its reading and
+  ALL its windows (5 hours, week, week per model; a token file its binding one), each with share left, bar and time to
+  its reset, and the age of the provider's newest read. A total counts the accounts that have a reading of that window:
+  what is left is the mean of their shares left, every account weighted equally (an account without the window does
+  not count), the time the one to the next reset among them. Whether an account is usable, the window that binds it
+  ("binding") and the release of an exhausted one ("not usable now until 14:05 (in 1 h 30 min)") are the hub's, by
+  the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
+  now" and the next release count them as that summary does (ADR-091 §3). Amber at 30 % left or less, red at 10 % or
+  less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
+  browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
+  token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
+  fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
+  stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
+  reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
+  minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
+  `/subscriptions`: the same provider lines with "detailed" (opens all; the user's own choices come back when it is
+  switched off) and "least free first" (providers by what is left of their headline), and a table with provider,
+  account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note, use,
+  listed (record or token file), plan, free (share left) and reset per window, measuring device, checked (time of the
+  reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
+  page.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
   `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
@@ -428,6 +450,14 @@ with `task.set_title` (shown as "renamed by session").
 2. Encrypt `task.meta` and `prompt` (scope wg, `lh` = verified head), `POST /v1/tasks`.
 3. Navigate to `/o/:org/t/:task` immediately; the chat shows the prompt and the countdown panel.
 
+Files and images (ATT-01, ADR-109): the composer of the home screen, of the task list and of the chat takes files
+by the button "Attach file" (several at once), by dropping them onto the composer and by pasting an image into the
+prompt field. They are listed with name and size, can be removed and are checked at once (at most 10 per prompt,
+1 byte to 32 MB each; a file that cannot be read says so). Sending first seals and uploads each file
+(`04-crypto.md` §4.14: `PUT …/attachments/{object}/chunks/{index}`, then `POST …/commit`) and then seals the
+prompt with their references in `attachments`; a failed send keeps the uploaded references, so a retry to the same
+workgroup uploads nothing again and re-sends the identical prompt.
+
 ### 4.4 Countdown panel
 
 - Starts at `min(estimate_ms, 10000)` from the `POST /v1/tasks` response, counting down in whole seconds (tenths
@@ -487,12 +517,43 @@ workgroup merged with per-workgroup cursors (a row is shown only when no unloade
 "only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
 `decisions/KOR-32.md`.
 
+**Situation filter.** The first filter, "Situation", offers the four counters of §4.0 ("Waiting for me", "Stuck",
+"Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`, the counters link it;
+an unknown value is ignored). Chosen, the list shows exactly the tasks its counter counts: the hub's attention list of
+that category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished today" with `since` = local
+midnight) with the entries, actions and paging of §4.0, and the other filters give way to it. "All tasks" returns to
+the full list.
+
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
 once 50 rows match or no list has a further page; a load already running is awaited, a replaced request stops. Then the
 list says "Searched the N most recent tasks." ("Searched X of N tasks." once the hub reports a total) with a "Search
 further" button that starts the next request of at most 10 pages. While a search is active, "Search further" replaces
 "Load more".
+
+**Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), E-41).** Beside the composer of §5.1 and in §5.1a,
+"Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
+included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
+input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
+starts. Rows show status, urgency, person and topic. Both lists filter by person, topic, urgency and status at the hub
+(`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
+search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
+organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
+task without a main session "Start agent" (its first prompt: title, blank line, description; editable).
+
+**Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
+user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
+and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
+offer the organization and the workgroups of all of them. On top the counters of the start page's three groups of
+the open tasks ("In progress", "Waiting for a question", "No agent"; the hub's `overview`, a captured task that was
+never started has no agent), then per status and per urgency
+(`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
+counter sets that filter, a second click clears it (the three groups are also a filter of both task lists). They load
+again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
+after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
+the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
+dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
+route's organization.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -527,10 +588,35 @@ error code).
 Below the resume notice the task page shows the newest switch of the model access of one of its sessions (audit row
 `session.model_switched`, read from `GET /v1/orgs/{org}/audit?action=session.model_switched&task=`): "Model switched:
 Claude subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
-the time, `unusable`, `released`; an operator subscription is named "operator subscription"). It is read when the page opens, when the task or its main session changes state and
+the time, `unusable`, `released`; an operator subscription is named "operator subscription"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (Claude subscription)" / "Zugang erneuert – weiter (Claude-Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
 
-### 5.2 Chat (`/o/:org/t/:task`, tab Chat)
+### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
+
+The page is indistinguishable from Claude Code started locally (acceptance of E-43):
+
+- **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
+  title, the tabs), below it the terminal of the main session (§5.5, read-only, always Follow; no label, no mode
+  controls; history and replay stay in the session detail). It follows a new main session after a resume or failover.
+  Theme, terminal font and line height 1 as a local terminal (`core/terminal/screen.ts` `THEME`, `xterm.ts`
+  `FONT_FAMILY`); the font fits 160 × 48 into the window, on a phone (< 768 px) the rows into its height, at least 9 px,
+  the columns scrolling inside the terminal.
+- **One input:** the TUI's input box is found on the screen after every write (the guest's rule: last `❯` row below a
+  `─` rule, up to the next rule). The input (`terminal.input`, `data-placement="box"`, `data-box="<top>-<bottom>"`) lies
+  exactly over these rows – rules and marker in the colours copied from the screen, text in the cell grid, growing
+  upwards with the text – so the TUI's status line below it stays visible and the page never shows two inputs. While
+  the screen has no box the same input is docked below the screen (`data-placement="docked"`). The text area covers the
+  box and at least 44 px (touch target); on a phone its text stays in view while the columns scroll.
+- **Keys:** Enter sends the same signed `prompt` as the chat; Shift+Enter and Alt+Enter start a line; Enter while an IME
+  composes is the IME's; Esc anywhere interrupts the turn (`interrupt`). A refused send or control and "offline" are
+  lines above the box (`⎿ …`, failures as alert). What stays different from local: ADR-105.
+- **Start:** until the main session works, and after its start failed, the start as terminal lines above the screen
+  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps;
+  the catalog error and "Retry" for writers); before the main session exists the input is docked below.
+- Model access card and queue as in §5.2; readers see the TUI with its own box, no input, and a quiet "You have read
+  access".
+
+### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
 - When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
   subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see
@@ -538,7 +624,11 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
-  - `prompt` – right-aligned bubble with author name.
+  - `prompt` – right-aligned bubble with author name; plain text (not Markdown) whose bare `http(s):`/`mailto:` URLs
+    are links (§2.1 rules); below it the prompt's attachments (ATT-01, ADR-109): an image
+    (PNG, JPEG, GIF, WebP) fetched, checked against the reference and opened at once and shown as a picture
+    (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
+    with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.
   - `session.output` – Markdown (§2.1 rules), per session; subagent outputs are indented with the subagent label.
   - `session.tool` – collapsed row "Read src/app.py", "Edit …" (expand: input/result summaries, error flag).
   - `operation.params` / `operation.result` + `operation` rows – inline card with type, state badge (live), and
@@ -546,7 +636,8 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
     "duplicate of …" linking the original. Listed issues and pull requests (`github.list_issues`,
     `github.list_pull_requests`) show number (linked), title, state, draft and labels, with "more on page n" and
     the size-limit notice; a read issue (`github.get_issue`) shows title, author, state reason, its text and its page of
-    comments; `github.update_issue` shows the new state and reason (KOR-25). Texts from GitHub are untrusted: they are
+    comments; `github.update_issue` shows the new state and reason (KOR-25), `github.update_pull_request` the pull
+    request (linked) and its state (HOT-30). Texts from GitHub are untrusted: they are
     rendered only as text (never as Markdown or HTML), and only `https:` URLs become links.
   - `session.file` – "Changed `path`" with an expandable patch (monospace, no syntax highlighting dependency). The
     patch is rendered only while expanded and at most 20 000 characters at a time ("Show more"). Two or more
@@ -953,8 +1044,10 @@ newest `CK` after a rotation.
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – the summary ("Subscriptions: n available · m used up – next release 14:05"), the user's own
   subscription (its windows, or "Not readable" honestly, with the last observed limit time), the operator's
-  subscriptions when the organization may use them (label, state, used share or "quota not readable", release or
-  "used up until", last observed limit) and whether DFX access over OpenRouter is available.
+  subscriptions when the organization may use them (label, state, what is left of the binding window or "quota not
+  readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.
+  Shares here and in the section "My own subscription" are what is left, as on the page "My subscriptions"
+  (`freePercent`, ADR-091 §3).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →

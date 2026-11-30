@@ -533,6 +533,9 @@
   "src/agent_hub/vmswitch/service.py": {
    "REQUESTED_MAX": "answer"
   },
+  "src/agent_hub/vnc/relay.py": {
+   "RECORD_MAX": "size"
+  },
   "src/agent_hub/whiteboards/read.py": {
    "HISTORY_MAX": "page",
    "LIST_MAX": "page",
@@ -834,6 +837,9 @@
   "src/agent_runner/model/provision.py": {
    "MAX_KEY_BYTES": "size"
   },
+  "src/agent_runner/model/revocation.py": {
+   "MAX_TRIES": "retry"
+  },
   "src/agent_runner/model/uncounted.py": {
    "MAX_ITEMS": "page"
   },
@@ -1065,6 +1071,12 @@
   "src/agent_runner/vm/pool.py": {
    "MAX_PARALLEL_FILLS": "rate",
    "max_vms": "setting"
+  },
+  "src/agent_runner/vnc/screen.py": {
+   "ANSWER_LIMIT": "size"
+  },
+  "src/agent_runner/vnc/tunnel.py": {
+   "RECORD_MAX": "size"
   },
   "src/agent_runner/workvm/accounts.py": {
    "MAX_SLOTS": "open",
@@ -1859,6 +1871,7 @@
    "/$defs/params_github_list_pull_requests/properties/page/maximum": "time",
    "/$defs/params_github_list_pull_requests/properties/per_page/maximum": "time",
    "/$defs/params_github_update_issue/properties/labels/maxItems": "answer",
+   "/$defs/params_github_update_pull_request/properties/labels/maxItems": "answer",
    "/$defs/params_mail_find/properties/limit/maximum": "page",
    "/$defs/params_mail_find/properties/wait_seconds/maximum": "time",
    "/$defs/params_review_verdict/properties/evidence/maxItems": "size",
@@ -1885,6 +1898,7 @@
    "/$defs/result_github_list_reviews/properties/verdicts/maxItems": "page",
    "/$defs/result_github_merge_base/properties/conflicts/maxItems": "answer",
    "/$defs/result_github_update_issue/properties/labels/maxItems": "answer",
+   "/$defs/result_github_update_pull_request/properties/labels/maxItems": "answer",
    "/$defs/result_mail_find/properties/messages/maxItems": "page",
    "/$defs/result_mail_find/properties/waited_seconds/maximum": "time",
    "/$defs/result_test_run/properties/exit_code/anyOf/0/maximum": "integer",
@@ -1934,6 +1948,9 @@
    "/$defs/pull_address/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/0/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/1/properties/number/maximum": "integer"
+  },
+  "contracts/requests/vnc.open.response.json": {
+   "/oneOf/0/properties/idle_seconds/maximum": "time"
   },
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",

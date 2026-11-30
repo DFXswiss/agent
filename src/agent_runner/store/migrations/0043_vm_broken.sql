@@ -1,4 +1,5 @@
 -- A stopped workgroup VM whose restart failed is set aside and replaced (HOT-34, 05-runner.md section 3.3).
+-- Number 0043: 0042 is `0042_workvm_slots.sql` of HOT-32, which is merged first.
 --
 -- `vm_broken`: one row per VM whose restart failed (`limactl start` twice, or the guest never became healthy). The VM
 -- keeps its row, its Lima instance and its disk for the analysis, but no session is placed on it any more: its

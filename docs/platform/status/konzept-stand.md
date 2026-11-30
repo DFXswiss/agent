@@ -5,6 +5,16 @@
   anmelden, je mit eigenem Postfach und eigener Browser-Sandbox, Prüfung für Menschen durch den Inhaber,
   Registrierung neuer Konten). Damit ist E-33 auf `develop` gebaut (nicht live) und E-39 für die Abo-Anmeldung
   begonnen; Zählung und Tabellen unten bleiben beim Stand `232b3fa7ce`.
+- **Nachtrag 2026-11-27 (DOC-12):** Die Abweichungen aus
+  [Abschnitt 6](#6-abweichungen-der-dokumentation-vom-gebauten-stand) sind in der Dokumentation angeglichen, ohne eine
+  Regel zu ändern: KONZEPT.md Umsetzung von E-02, E-19, E-20 und E-37 (gebaut mit KOR-74, ADR-099, E2E-74); Teil D
+  ohne die geschlossenen Zeilen zu E-19/E-02, E-20, A5/A14, A8/A9, A10, A11 und A18; spec/01-requirements.md R-16
+  K-10.3, K-28, K-46, R-E E-02, E-19, E-20, E-26, E-28, E-37 und R-8.4 (ADR-024 ersetzt durch ADR-089, Rest KOR-55);
+  adr/README.md Linktext der Zeile 096 und die fehlenden Spalten der Zeile 101. E-37 bis E-42 stehen inzwischen auf
+  `develop`; das Konzept zum Agent-Tresor (E-38) ist dort [ADR-101](../adr/101-agent-vault.md), nicht ADR-099 wie in
+  Abschnitt 2.5 notiert. Wo Abschnitt 2.5 (E-39) und Abschnitt 4 (Kette 3) „ADR-101“ für die Fernsteuerung auf
+  `ad5f2026-vnc` nennen, ist das die Nummer jenes Branches; auf `develop` ist 101 der Tresor, die Fernsteuerung braucht
+  eine freie Nummer. Die Tabellen unten bleiben beim Stand vom 26.11.
 - **Produktion** (2026-11-26, 17 Uhr, Angabe des Auftraggebers): Hub und Weboberfläche auf `develop`-Commit
   `9273856bb`, Runner und Gast auf Release 34 (`682fc189`). Was danach auf `develop` kam, ist noch nicht live
   ([Abschnitt 5](#5-produktionsstand)).
@@ -36,8 +46,8 @@ Keine Termine.
 |---|---|---|---|---|---|---|---|
 | A – Konzept (Grundprinzip, §1–§14, Ideen 26–47, §16; je Punkt) | 125 | 119 | 6 | 0 | 0 | 0 | 0 |
 | B – Regeln auf `develop` (E-01 – E-36) | 36 | 30 | 0 | 2 | 0 | 0 | 4 |
-| B – Regeln und Entscheide auf Branches (E-37 – E-42, ADR-098 §7) | 7 | 1 | 0 | 5 | 0 | 1 | 0 |
-| **Teil B gesamt** | **43** | **31** | **0** | **7** | **0** | **1** | **4** |
+| B – Regeln und Entscheide auf Branches (E-37 – E-42, E-44, ADR-098 §7) | 8 | 1 | 0 | 5 | 0 | 2 | 0 |
+| **Teil B gesamt** | **44** | **31** | **0** | **7** | **0** | **2** | **4** |
 
 Kurz:
 
@@ -54,7 +64,7 @@ Kurz:
 - **Auf Branches:** E-37 (Postfach als Plattform-Werkzeug) ist auf `develop` schon gebaut (KOR-74, ADR-099, E2E-74),
   die Regel selbst steht erst auf `ad5f2026-doc-11`. In Arbeit sind E-39 (Fernsteuerung), E-40 (angemeldet bleiben,
   PR 266), E-41 (Tasks wie Tickets), E-42 (Landing-Page) und ADR-098 §7. E-38 (Agent-Tresor) ist ausdrücklich nur
-  Konzept.
+  Konzept, ebenso E-44 (einheitlich kleine Sitzungs-VMs, Größe nach Erfahrung; PR 284).
 - **Die Dokumentation hinkt dem Code hinterher:** Teil D von KONZEPT.md, Block R-16 und Block R-E führen elf gebaute
   Punkte noch als „offen“ oder „teils“. Auf den Branches kollidieren Nummern: E-37, ADR-099 und KOR-74 je zweimal
   (Abschnitt 6).
@@ -105,7 +115,7 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
 | [§6 P3](../KONZEPT.md#k-6-b3) Smartphone, präzise Zeiten | erledigt | R-6.6; E2E-29, -58 | – | – | – | – |
 | [§6 P4](../KONZEPT.md#k-6-b4) vollständiges Audit | erledigt | R-6.7; ADR-063; E2E-15, -47 | – | – | – | – |
 | [§6 P5](../KONZEPT.md#k-6-b5) Append-only Log mit Wiederholung | erledigt | R-6.8, R-6.9; ADR-013; E2E-14, -33 | – | – | – | – |
-| [§6 P6](../KONZEPT.md#k-6-b6) Chat als Standardansicht | erledigt | R-6.10; E2E-13 | – | – | – | – |
+| [§6 P6](../KONZEPT.md#k-6-b6) Chat als Standardansicht (geändert durch [E-43](../KONZEPT.md#e-43): Standard ist die Claude-Code-Ansicht, der Chat der zweite Tab) | erledigt | R-6.10; E2E-13; E-43: [ADR-105](../adr/105-claude-code-view-as-task-default.md) | – | – | – | – |
 | [§6 P7](../KONZEPT.md#k-6-b7) Terminalansicht read-only | erledigt | R-6.11, R-6.12; ADR-016; E2E-12, -35 | – | – | – | – |
 | [§7 P1](../KONZEPT.md#k-7-b1) Gerät → VM → Session | erledigt | R-7.1; E2E-17 | – | – | – | – |
 | [§7 P2](../KONZEPT.md#k-7-b2) Metriken sichtbar und historisiert | erledigt | R-7.2, R-7.3; E2E-17, -47 | – | – | – | – |
@@ -251,6 +261,7 @@ and A23“) und sind dort schon fortlaufend nach E-36 nummeriert. Sie verlinken 
 | E-40 – Angemeldet bleiben | in Arbeit | PR 266 (Entwurf, `ad5f2026-stay-signed-in`, 3 vor, 23 hinter `develop`): `POST /v1/session/renew`, Gerätschlüssel des Browsers, Schalter auf der Anmeldeseite und in den Einstellungen | Nummern angleichen (PR nennt E-37, ADR-099, KOR-74 – alle drei anders vergeben), auf `develop` bringen, prüfen, mergen, ausliefern | PR 266 | S | Umnummerierung |
 | E-41 – Tasks erfassen wie Tickets in Jira (mit A22) | in Arbeit | `ad5f2026-e41-build` (13 Commits: Task-Übersicht über alle Organisationen mit Zählern, Filtern und Reihenfolge) | Felder Person, Thema, GitHub-Organisation, Repository, Dringlichkeit, Status todo/inProgress/completed; Erfassen ohne Agent, Start durch Person; Werkzeug (E-04) – Umfang des Branches gegen die Regel zu prüfen | `ad5f2026-e41-build` | M | Idee 43 und §2 P5 werden geändert |
 | E-42 – Landing-Page wie dfx.swiss, gebaut mit Fable 5.2 (mit A23) | in Arbeit | Regel: „in Arbeit – Aufgabe auf agent mit Fable 5.2“; unter den Branches vom 26.11. keiner erkennbar zugeordnet | Seite selbst; die Plattform kennt keine Modellwahl je Task (laut Regel) | Aufgabe auf agent | M | Modellwahl je Task (Lücke) |
+| [E-44](../KONZEPT.md#e-44) – Sitzungs-VMs einheitlich und klein, lieber mehrere; Größe nach Erfahrung nur als Konzept | nur Konzept | PR 284: Regel in KONZEPT.md, Umsetzung „nicht beauftragt – nur Konzept“; präzisiert Idee 38 und E-08 | ausdrücklich nicht beauftragt („das aber nur als Konzept erfassen, noch nicht jetzt umsetzen“): einheitliche kleine Größe, mehr VMs statt einer größeren, große VM nach gemessenem Spitzenspeicher früherer Läufe | – | M | Auftrag des Auftraggebers; Platzprüfung des Geräts (HOT-32) |
 
 ## 3. Offene Entscheidungen des Auftraggebers
 
