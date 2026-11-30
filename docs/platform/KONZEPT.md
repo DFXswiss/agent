@@ -1092,6 +1092,57 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-109](adr/109-prompt-attachments.md) (ATT-01); Anhänge mit dem Agentenwerkzeug
   ([E-04](#e-04)) folgen in einem eigenen Paket.
 
+<a id="e-46"></a>
+
+### E-46 – Orchestrator-Modus: eine Session, die nur überwacht und delegiert
+
+- **Datum:** 2026-11-30
+- **Regel:** Eine Agent-Session kann in den Orchestrator-Modus versetzt werden. Darin überwacht sie andere Sessions,
+  liest deren Status, Fortschritt und Ergebnisse und gibt ihnen Anweisungen – sonst nichts. Jede eigene operative
+  Arbeit ist gesperrt; die Sperre setzt die Plattform technisch durch, ein Hinweis im Harness allein genügt nicht.
+- **Wortlaut:**
+  > ## 3. Orchestrator Mode
+  >
+  > Eine Agent-Session kann in einen speziellen Orchestrator-Modus versetzt werden. In diesem Modus ist jegliche
+  > eigenständige operative Arbeit vollständig verboten.
+  >
+  > ### Ausschliesslich erlaubte Aktionen
+  >
+  > - Andere Agent-Sessions überwachen.
+  > - Status, Fortschritt und Ergebnisse anderer Sessions auslesen.
+  > - Anweisungen an andere Sessions vergeben.
+  >
+  > ### Verbotene Aktionen
+  >
+  > Alle Aktionen ausserhalb der ausdrücklich erlaubten Überwachung und Anweisung anderer Sessions sind verboten. Dies
+  > umfasst insbesondere:
+  >
+  > - Eigenständige Ausführung jeglicher operativer Arbeiten.
+  > - Dateien erstellen, bearbeiten oder löschen.
+  > - Code schreiben oder verändern.
+  > - Terminalbefehle zur operativen Arbeit ausführen.
+  > - GitHub Issues erstellen oder bearbeiten.
+  > - Pull Requests erstellen, bearbeiten oder reviewen.
+  > - Sonstige eigenständige Aktionen ausserhalb der Orchestrierung.
+  >
+  > ### Technische Durchsetzung
+  >
+  > - Die Einschränkungen müssen auf Harness-Ebene technisch erzwungen werden.
+  > - Ein entsprechender System-Prompt allein ist nicht ausreichend.
+  > - Der Orchestrator erhält ausschliesslich Zugriff auf die für die Überwachung und Anweisung anderer Sessions
+  >   erforderlichen Funktionen.
+  > - Alle anderen Funktionen und Tools sind gesperrt.
+  >
+  > **Grundprinzip:** Der Orchestrator arbeitet niemals selbst. Er überwacht und delegiert ausschliesslich.
+- **Bezug:** schränkt den delegierten Hauptorchestrator ([Idee 34](#k-idee-34)) und das Harness ([§10](#k-10),
+  [Punkt 5](#k-10-b5)) ein; ergänzt den gehosteten Orchestrator mit dem festen Profil `orchestrator`
+  ([ADR-111](adr/111-hosted-orchestrator.md) §3).
+- **Umsetzung:** teils – der Hook sperrt jedes Werkzeug, das das Profil zurückhält (nicht nur `Write`/`Edit`), der
+  Orchestrator erhält kein `WebSearch`, und das Profil gilt auch nach einer Pause (Resume) im Gast. Offen und vom
+  Auftraggeber zu entscheiden sind die Punkte, in denen das Profil `orchestrator` von ADR-111 mehr erlaubt als diese
+  Regel (Issues, Pull Requests und Merge, Fragen an Personen, Lesen von Dateien im eigenen Arbeitsbereich, die
+  Verwaltungsbefehle des Agentenwerkzeugs) und ob jede Session in den Modus versetzt werden kann.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

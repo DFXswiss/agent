@@ -10,7 +10,7 @@ import pytest
 from agent_guest import sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import hooks as control_hooks
-from agent_guest.policy import TOOL_FORBIDDEN, WEB_SEARCH_ACCESS, Decision, Policy
+from agent_guest.policy import REASONS, TOOL_FORBIDDEN, WEB_SEARCH_ACCESS, Decision, Policy
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
@@ -97,6 +97,55 @@ def test_the_analysis_profile_withholds_web_search(
     if decision == "deny":
         assert record["reason"] == TOOL_FORBIDDEN.format(name="WebSearch")
         assert answer["hookSpecificOutput"]["permissionDecisionReason"] == record["reason"]
+
+
+ORCHESTRATOR = {"name": "orchestrator", "operations": ["subagent.request", "github.merge"], "reads": "all"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "expected"),
+    [
+        ("WebSearch", SEARCH, ("deny", 2)),
+        ("mcp__platform__workvm_exec", {"command": "ls"}, ("deny", 2)),
+        ("mcp__platform__browser_navigate", {"url": "https://example.com/"}, ("deny", 2)),
+        ("NotebookEdit", {}, ("deny", 2)),
+        ("mcp__platform__get_task", {}, ("allow", 1)),
+        ("mcp__platform__request_operation", {}, ("allow", 1)),
+    ],
+)
+def test_the_hook_denies_every_tool_the_orchestrator_profile_withholds(
+    *,
+    hook_client: HookClient,
+    context: ControlContext,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, object],
+    expected: tuple[str, int],
+) -> None:
+    """E-48: a withheld tool is denied by the PreToolUse hook (rule 2, before every other rule), not only left out of
+    the offer - also `WebSearch` of a subscription session; the read tools and `request_operation` stay."""
+    decision, rule = expected
+    monkeypatch.setattr(control_hooks, "session_access", lambda ctx, session_id: "subscription")
+    monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: ORCHESTRATOR)
+    answer = hook_client.post("PreToolUse", tool_body("PreToolUse", tool, arguments)).json()
+    assert answer["hookSpecificOutput"]["permissionDecision"] == decision
+    (record,) = bodies(context, "session.hook")
+    assert (record["tool"], record["decision"], record["rule"]) == (tool, decision, rule)
+    if decision == "deny":
+        assert record["reason"] == TOOL_FORBIDDEN.format(name=tool)
+
+
+def test_the_orchestrator_keeps_its_own_sentence_for_writing(
+    hook_client: HookClient, context: ControlContext, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Write`/`Edit` of the orchestrator are left to rule 5 and its sentence `write_orchestrator` (ADR-111)."""
+    monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: ORCHESTRATOR)
+    body = tool_body("PreToolUse", "Write", {"file_path": f"{session.workspace}/x.txt"})
+    answer = hook_client.post("PreToolUse", body).json()
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    (record,) = bodies(context, "session.hook")
+    assert (record["rule"], record["reason"]) == (5, REASONS["write_orchestrator"])
 
 
 def test_the_profile_is_read_from_the_session_meta(context: ControlContext, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -60,7 +60,10 @@ def test_the_orchestrator_is_offered_no_file_writing_and_no_development_tools() 
     assert {"Edit", "Write", "NotebookEdit", "mcp__platform__workvm_exec", "mcp__platform__browser_navigate"} <= set(
         hidden
     )
-    assert not {"Read", "WebSearch"} & set(hidden)
+    assert "Read" not in hidden
+    assert "WebSearch" in hidden  # E-48: the orchestrator only monitors and instructs
+    assert "mcp__platform__get_task" not in hidden
+    assert "mcp__platform__request_operation" not in hidden
     assert not {"Edit", "Write"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
     assert profiles.writes_files(None)
     assert profiles.writes_files(READ_ONLY)

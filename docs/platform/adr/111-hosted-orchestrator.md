@@ -104,6 +104,25 @@ of the orchestrator. So:
 - Work that needs a checkout, a commit, a work VM or a test run is a task of its own in the right workgroup, created and
   instructed through the agent tool; those tasks run with the rights of their workgroup, not with this profile.
 
+### 3a. The orchestrator mode of E-46 (addition)
+[E-46](../KONZEPT.md#e-46) asks for an orchestrator mode on the harness level: only monitoring and instructing,
+"Alle anderen Funktionen und Tools sind gesperrt". It adds to this profile, without a second one:
+- **The hook denies every withheld tool**, not only `Write` and `Edit`: a tool that `profiles.disallowed_tools`
+  withholds from the session (the work VM, browser and debug tools without their type, `NotebookEdit`, `WebSearch`) is
+  denied by the PreToolUse hook with rule 2 (`tool_forbidden`) before every other rule. Before, those tools were only
+  left out of the offer (`--disallowedTools`). This holds for every profile.
+- **No `WebSearch`** for the profile `orchestrator` (like `analysis`): it is not a function for monitoring or
+  instructing sessions.
+- **The profile survives a pause.** A resume of a suspended session on its own VM sent no profile (the request
+  amenders ran only for a moved session), so the guest of the hosted orchestrator – kept across every pause, §4 –
+  forgot the profile and offered and allowed `Write` and `Edit` again. A request amender may now hold for every start
+  (`RequestAmender.on_resume`); the profile amender does.
+- Open for the owner (E-46 says more than this profile, the two requirements read differently): issues, comments,
+  pull requests and `github.merge`, `human.question`/`human.approval`, `task.set_title`, `mail.find`, `dfx_debug`,
+  the GitHub reads, `Read`/`Glob`/`Grep` in the workspace and the management commands of the agent tool stay allowed
+  here; whether any session (not only the hosted one) can be put into the mode is not built. Nothing of that is
+  changed until the owner decides.
+
 ### 4. Hosted and lasting: a pause and a VM switch keep it
 "No context checkpoint" (ADR-082 §6.6) concerns the **workgroup key**: a checkpoint sealed under `WK` would show the
 orchestrator's reads of all the user's organizations to every reader of that workgroup. It stays: the orchestrator

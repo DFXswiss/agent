@@ -6,8 +6,10 @@ absent: no profile, every right). The guest is the third of three checks (hub, r
 * ``disallowed_tools(profile)``: the tools the agent is not offered at all (``--disallowedTools``): the work VM tools
   without ``workvm.request`` and the browser tools without ``browser.open`` among the allowed types, and the model's
   own ``WebSearch`` for the profile ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs
-  no outside source), and Claude Code's file-writing tools for the profile ``orchestrator`` (ADR-111 section 3; the
-  PreToolUse policy denies ``Write`` and ``Edit`` of such a session as well, ``writes_files``);
+  no outside source) and ``orchestrator`` (E-48: it only monitors and instructs), and Claude Code's file-writing tools
+  for the profile ``orchestrator`` (ADR-111 section 3; the PreToolUse policy denies ``Write`` and ``Edit`` of such a
+  session as well, ``writes_files``). The PreToolUse hook denies every tool listed here, not only the file-writing
+  ones (``control_routes/hooks.py``);
 * ``refusal(profile, op_type)``: the local error of an operation the profile does not allow (``rights_denied``); the
   control process marks such a request ``local_check: "rejected"`` when it records it (``control_routes/pending.py``),
   so the runner registers it as rejected and never executes it.
@@ -24,9 +26,10 @@ from agent_guest.policy import PLATFORM_PREFIX, PLATFORM_TOOLS, WEB_SEARCH_TOOL
 
 TOOL_TYPES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "browser.open", "dfx_debug": "dfx.debug"}
 """Name prefixes of the platform tools that stand for an operation type (`contracts/ops/classes.json` `tools`)."""
-NO_WEB_SEARCH = frozenset({"analysis"})
-"""Profiles whose sessions are not offered the model's own web search (ADR-097 section 2)."""
 ORCHESTRATOR = "orchestrator"
+NO_WEB_SEARCH = frozenset({"analysis", ORCHESTRATOR})
+"""Profiles whose sessions are not offered the model's own web search (ADR-097 section 2; the orchestrator only
+monitors and instructs other sessions, E-48)."""
 """The profile of the hosted orchestrator (ADR-111 section 3): it orchestrates and never changes a file itself."""
 FILE_WRITE_TOOLS = ("Edit", "NotebookEdit", "Write")
 """Claude Code's tools that write files: never offered to a session with the profile ``orchestrator``."""
