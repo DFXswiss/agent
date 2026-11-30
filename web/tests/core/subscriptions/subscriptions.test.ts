@@ -543,6 +543,53 @@ describe('token files named like an own record', () => {
       [id(1), 'record', 12],
       ['operator:other', 'operator', 5],
     ]);
+    expect(rows.slice(0, 3).map((row) => [row.state, row.release])).toEqual([
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it('keeps the lock of an exhausted file on the record, with or without a reading of its own', async () => {
+    const t = await credWorld();
+    const root = await ed25519KeyPair(await seed('platform root'));
+    const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
+    const entries = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
+      { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
+      { type: 'org_operator_subscriptions', org: t.org, granted: true },
+    ]);
+    setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
+    setProfile(t.store, { orgs: [{ org_id: t.org, role: 'admin', private: false, default_wg: t.wg }] });
+    // the own reading of 1 shows room: the runner's lock came from a refused request below 100 %
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [item(1, { reading: measured([win('seven_day', 12)]) }), item(2)],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Kuno' });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Abo5' });
+    const exhausted = (label: string, used: number) => ({
+      label,
+      state: 'exhausted',
+      readable: true,
+      used_percent: used,
+      resets_at: LATER,
+      limited_at: AT,
+      until: LATER,
+      fetched_at: AT,
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({
+      own: { windows: [], unreadable: null, limited: null },
+      operator: { granted: true, subscriptions: [exhausted('kuno', 40), exhausted('abo5', 60)] },
+      platform: { available: true },
+      summary: { usable: 0, exhausted: 2, next_release: LATER },
+    }));
+    const rows = await loadSubscriptions(t.context);
+    expect(rows.map((row) => [row.key, row.source, row.state, row.release])).toEqual([
+      [id(2), 'record', 'exhausted', ms(LATER)],
+      [id(1), 'record', 'exhausted', ms(LATER)],
+    ]);
+    expect(rows.map((row) => row.reading?.windows[0]?.usedPercent)).toEqual([60, 12]);
+    const limited = { state: 'limited', release: ms(LATER) };
+    for (const row of rows) expect(availabilityOf(row, ms(AT))).toMatchObject(limited);
   });
 });
 

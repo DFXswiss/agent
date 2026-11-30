@@ -321,13 +321,23 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
       a.key.localeCompare(b.key),
   );
   // a token file whose name equals the name of an own record (ignoring case) is that subscription: the record's row
-  // stays, with the file's reading when it has none of its own, and the file is not listed again (nothing twice)
+  // stays, with the file's reading when it has none of its own and the file's lock when the file is `exhausted` (the
+  // runner's lock may come from a refused request below 100 %), and the file is not listed again (nothing twice)
   const byName = new Map(rows.flatMap((row) => (row.name === null ? [] : [[row.name.toLowerCase(), row] as const])));
   const files: SubscriptionRow[] = [];
   for (const file of await operatorRows(context)) {
     const record = byName.get(file.key.slice('operator:'.length).toLowerCase());
-    if (record === undefined) files.push(file);
-    else if (record.reading === null) rows[rows.indexOf(record)] = { ...record, reading: file.reading };
+    if (record === undefined) {
+      files.push(file);
+      continue;
+    }
+    const locked = file.state === 'exhausted';
+    rows[rows.indexOf(record)] = {
+      ...record,
+      reading: record.reading ?? file.reading,
+      state: locked ? file.state : record.state,
+      release: locked ? file.release : record.release,
+    };
   }
   return [...rows, ...files];
 }
