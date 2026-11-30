@@ -11,9 +11,10 @@ the host):
   everywhere; symbolic links only below `work/` and only with a relative target that stays inside the workspace
   (the guest keeps such links, review KOR-33 no. 5). Transcript lines are not checked one by one (review no. 13):
   the archive's integrity is the AEAD of its chunks, the digest and the signed manifest, and Claude Code tolerates
-  damaged lines of its own transcripts; the export already cut an incomplete last line of every `.jsonl`. The highest `version` field of the transcript lines that parse is kept
-  (`Context.max_version`, the version rule of `restore.compatible`); a line that does not parse, a version with
-  absurdly many digits or a nesting deeper than the parser takes is ignored for it. The conversation file itself
+  damaged lines of its own transcripts; the export already cut an incomplete last line of every `.jsonl`. The
+  highest `version` field of the transcript lines that parse is kept (`Context.max_version`, the version rule of
+  `restore.compatible`); a line that does not parse, a version with absurdly many digits or a nesting deeper than
+  the parser takes is ignored for it. The conversation file itself
   (`transcript/projects/<key of cwd>/<claude_session_id>.jsonl`) must hold a complete turn - a `user` and an
   `assistant` record -, otherwise the archive is `context_incomplete`: a checkpoint taken before Claude Code wrote
   its first turn is never sealed, and restoring one could only fail the agent's start (`agent_start_failed`), so a
