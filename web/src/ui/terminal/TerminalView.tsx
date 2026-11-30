@@ -12,7 +12,7 @@
 //
 // There is no input path: the screens have input disabled and no handlers (`xterm.ts`), paste is cancelled; selection
 // and copy work. The one exception is variant `task` of a local session for its starter (`onInput`, KONZEPT E-46,
-// ADR-110 section 8): the screens take the keyboard and paste and hand what was typed to `onInput`. The label "Read-only view – prompts are entered in the chat" is always visible. The screens keep the
+// ADR-112 section 8): the screens take the keyboard and paste and hand what was typed to `onInput`. The label "Read-only view – prompts are entered in the chat" is always visible. The screens keep the
 // recorded geometry and scroll horizontally on narrow screens; the font follows the container width.
 //
 // Variant `task` (the task tab "Claude Code", KONZEPT E-43, ADR-105) is the terminal alone, as a local terminal shows
@@ -80,7 +80,7 @@ export interface TerminalViewProps {
   /** Variant `task`: drawn over the screen, in its coordinates. */
   readonly children?: ReactNode;
   /**
-   * Variant `task` of a local session for its starter (ADR-110 section 8): the screens take the keyboard and paste,
+   * Variant `task` of a local session for its starter (ADR-112 section 8): the screens take the keyboard and paste,
    * and every typed piece goes here; absent: read-only. Read when the screens open.
    */
   readonly onInput?: (data: string) => void;

@@ -2082,6 +2082,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
+            "local": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],
     },

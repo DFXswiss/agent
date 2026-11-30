@@ -722,6 +722,21 @@
     "body_session_terminal": {
       "$ref": "../guest/journal/record.json#/$defs/body_session_terminal"
     },
+    "body_session_input": {
+      "type": "object",
+      "description": "keys the starter of a local session typed into its terminal (ADR-112): the text a terminal emulator produces for them, typed into the tmux session by the runner of the starter's Mac",
+      "properties": {
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "body_session_status": {
       "description": "status of a session (03-api.md section 10): an error, a state, or an operation the platform holds until the task owner acts (KOR-25)",
       "oneOf": [

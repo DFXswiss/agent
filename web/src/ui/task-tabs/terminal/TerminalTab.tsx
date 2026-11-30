@@ -8,7 +8,7 @@
 // session. The model access card and the queue of waiting instructions appear as in the chat; readers see the TUI as
 // it is (its own box included) and a quiet "You have read access".
 //
-// A local session (KONZEPT E-46, ADR-110 section 8) runs on its starter's own Mac: for the starter the screen itself
+// A local session (KONZEPT E-46, ADR-112 section 8) runs on its starter's own Mac: for the starter the screen itself
 // takes the keyboard while the session lives (`InputQueue` → `session.input` events), there is no `ClaudeInput`, and a
 // line names the command that reopens it locally; every other reader sees it read-only with a line saying so.
 import { lazy, Suspense, useMemo, useState } from 'react';

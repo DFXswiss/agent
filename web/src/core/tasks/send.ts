@@ -128,7 +128,7 @@ function fail(code: string): never {
 
 /**
  * A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`; the
- * keys typed into a local session (`session.input`, ADR-110) also name their `session`.
+ * keys typed into a local session (`session.input`, ADR-112) also name their `session`.
  */
 export async function sealWg(
   context: TasksContext,

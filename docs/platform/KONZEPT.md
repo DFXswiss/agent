@@ -1125,7 +1125,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
   Plattform-VMs gelten §6 Punkt 7, E-43 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
   lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
-- **Umsetzung:** gebaut – [ADR-110](adr/110-local-agent-desktop-launcher.md) (LCL-01).
+- **Umsetzung:** gebaut – [ADR-112](adr/112-local-agent-desktop-launcher.md) (LCL-01).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

@@ -743,6 +743,38 @@
       "source": "ADR-075"
     },
     {
+      "code": "local_device_forbidden",
+      "statuses": [
+        403
+      ],
+      "origin": "hub",
+      "source": "ADR-112"
+    },
+    {
+      "code": "input_forbidden",
+      "statuses": [
+        403
+      ],
+      "origin": "hub",
+      "source": "ADR-112"
+    },
+    {
+      "code": "session_ended",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "ADR-112"
+    },
+    {
+      "code": "session_local",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "ADR-112"
+    },
+    {
       "code": "placement_invalid",
       "statuses": [
         409
