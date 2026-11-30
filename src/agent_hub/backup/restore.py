@@ -712,10 +712,8 @@ def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
     count = 0
     for rule in RULES:
         table = tables[rule.table]
-        if rule.seeded:
-            staged = connection.execute(f"SELECT EXISTS (SELECT 1 FROM {staging_name(table.name)})").fetchone()
-            if cast(tuple[bool], staged)[0]:
-                connection.execute(f"DELETE FROM hub.{table.name}")
+        if rule.seeded:  # the seeded rows give way to exported ones, if the files hold any
+            connection.execute(f"DELETE FROM hub.{table.name} WHERE EXISTS (SELECT 1 FROM {staging_name(table.name)})")
         columns = ", ".join(_quoted(name) for name in table.names)
         cursor = connection.execute(
             f"INSERT INTO hub.{table.name} ({columns}) SELECT {columns} FROM ({merged_sql(table)}) m"
