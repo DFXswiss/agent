@@ -618,8 +618,11 @@ def expand(source: Path, target: Path, blobs: Blobs, limits: tarsafe.Limits) -> 
         return None
     result = Expanded()
     complete: dict[str, dict[str, Any]] = {}
+    held = _held(source, limits, [repo["dir"] for repo in repos])
     for repo in repos:
-        sizes = [blobs.size(sha) for path, sha in repo["files"].items() if path not in set(repo["deleted"])]
+        # only the files the archive left out come from the blobs: not deleted and not held (changed) in it
+        skip = set(repo["deleted"]) | held[repo["dir"]]
+        sizes = [blobs.size(sha) for path, sha in repo["files"].items() if path not in skip]
         if all(size is not None for size in sizes):
             complete[repo["dir"]] = repo
         else:
@@ -642,6 +645,17 @@ def expand(source: Path, target: Path, blobs: Blobs, limits: tarsafe.Limits) -> 
                 info.size, info.mode, info.mtime = len(data), 0o644, 0
                 writer.add(info, io.BytesIO(data))
     return result
+
+
+def _held(source: Path, limits: tarsafe.Limits, directories: Sequence[str]) -> dict[str, set[str]]:
+    """The paths (in the repository) of the non-directory members the archive holds in each repository directory."""
+    found: dict[str, set[str]] = {directory: set() for directory in directories}
+    with source.open("rb") as handle:
+        for entry in tarsafe.entries(handle, limits=limits, links="symlinks"):
+            owned = None if entry.kind == "dir" else _owner(entry.path, directories)
+            if owned is not None:
+                found[owned[0]].add(owned[1])
+    return found
 
 
 def _moved(path: str, pending: set[str]) -> str:
