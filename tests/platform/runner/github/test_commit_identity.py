@@ -153,6 +153,47 @@ def test_a_signing_key_signs_exactly_the_commit_github_stores(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """FIX-02: the acting identity (the own primary record) holds no key, a company record of the same GitHub account
+    does: the commit is signed with that key and GitHub verifies it. A key of another account is never used, and
+    `signing: none` still turns signing off."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        other = identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, signing_key=signing_key())
+        kit.hub.add(other, owner=ORG_A, kind="org")
+        sid = await r.session()
+        await kit.checkout(sid)
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert double_commit(github, op.result["commit_sha"]).signature is None  # only another account has a key
+        keyed = kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        sha = op.result["commit_sha"]
+        made = double_commit(github, sha)
+        assert made.signature is not None
+        assert (made.committer.name, made.author.name) == ("octo-user", "octo-user")
+        verification = github.double.world.repo("octo-org", "hello").verification(sha)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        assert op.checked is not None
+        assert op.checked["data"]["commit"]["signer"]["github_identity"] == keyed
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
+        assert op.result is not None
+        assert double_commit(github, op.result["commit_sha"]).signature is None
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=seeded())
 
@@ -226,7 +267,7 @@ def test_a_signing_key_that_is_gone_at_execution_is_identity_unavailable(
             nothing: Any = None
             ctx = OperationContext(r.ok.env.context, operation_of(ALICE, "github.commit"), nothing, {}, {}, 1, None)
             with pytest.raises(OperationFailed) as failed:
-                await commit._seed(ctx, signer)
+                await commit.signing_seed(ctx, signer)
             assert failed.value.code == "identity_unavailable"
 
     run10(store_dsn, github, tmp_path, body)

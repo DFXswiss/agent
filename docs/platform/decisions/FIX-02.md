@@ -2,7 +2,8 @@
 
 A session that had finished an A38 review text needed minutes to post it: its work VM calls timed out again and
 again, before posting it rebuilt the A38 format check by hand, its posting step was then refused because the turn had
-no acting user, and a model rate limit stopped it until the person wrote again. All four causes are closed as classes
+no acting user, and a model rate limit stopped it until the person wrote again. Two further defects of the same issue:
+most task commits were pushed unsigned, and a task could not rebase its pull-request branch. All are closed as classes
 ([KONZEPT.md E-19](../KONZEPT.md#e-19)); the check is a platform operation that needs no VM
 ([KONZEPT.md E-37](../KONZEPT.md#e-37)).
 
@@ -98,7 +99,34 @@ posting waited for a new prompt (the person wrote twice, 17:04:39 and 17:06:04).
   session ended, or a credit or model pause holds the session (that pause continues it). Migration `0041`, table
   `runner.turn_retry`; run by the daemon task `model_fallback`.
 
-## 6. Measurement
+## 6. Task commits pushed unsigned
+
+Observed: DFXswiss/backend #6391-#6394, DFXswiss/app #1703 and DFXswiss/packages #270 carry commits with
+`verification.verified == false`; DFXswiss/app #1706 is verified. `github.commit` signed only when the record the
+operation acts with holds a signing key (`signing_key`, created at connection time with `POST /user/ssh_signing_keys`).
+The acting identity is usually the person's own primary record, connected without a key; the key lives on another
+record of the **same GitHub account** (the one #1706 was committed with). So most commits went out unsigned, and the
+default `signing: none` hid it.
+
+Changed (`commit.account_signer`): when the committer record has no key, the commit is signed with the key of another
+record of the same account (`user_id` equal) that the acting user may use - the own primary record or a cached own or
+company record. The key is registered at that account, so GitHub verifies the commit as the committer's. A key of
+another account is never used; `signing: none` still turns signing off; only when no record of the account holds a key
+does the commit stay unsigned, as before. `github.rebase` signs every commit it writes the same way.
+
+## 7. A task could not rebase its pull-request branch
+
+`github.push` only fast-forwards, and `github.merge_base` needs the pull request's head in the base repository (a fork's
+head is `merge_unsupported`), so on a fork - the usual case without write access to the base repository - a task
+could not bring its branch up to date. New type `github.rebase` (`github/rebase.py`): only a fork, only a branch whose
+head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
+upstream with the three-way merge of `merge3` (no `git` binary, ADR-015); any conflict stops it and moves nothing; every
+new commit keeps its author and message and is signed by the committer identity; the branch is moved with
+`force: true` only while it is still at the head the pre-check read (a lease, optionally pinned by `expected_sha`).
+Merge commits on the branch and more than 100 commits are refused. Its new head counts as a commit of the task, so the
+next push or rebase of the branch is allowed.
+
+## 8. Measurement
 
 The result's `a38.timings_ms` and the log line `runner.github a38_review` record every step from the operation
 reaching the runner ("comment text ready") to the posted comment: `queued`, `account`, `check`, `post`, `total`; a

@@ -211,6 +211,12 @@
       "params": "ops/dfx.debug.params.json",
       "result": "ops/dfx.debug.result.json",
       "dedupe": false
+    },
+    {
+      "type": "github.rebase",
+      "params": "ops/github.rebase.params.json",
+      "result": "ops/github.rebase.result.json",
+      "dedupe": false
     }
   ]
 }

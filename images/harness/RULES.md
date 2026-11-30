@@ -244,6 +244,12 @@ Operation types and parameter examples:
   groupBy, orderBy, limit and offset as the dfx-debug CLI takes them; the server's allowlist decides tables and
   columns. There is no write. Never sign in to the DFX API yourself and never ask for its signature:
   `{"type": "dfx.debug", "params": {"table": "buy_crypto", "select": [{"kind": "aggregate", "column": "id", "aggregate": "count", "as": "n"}], "where": {"kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass"}, "limit": 1}}`
+- `github.rebase` – bring your own pull-request branch of a fork up to date: the platform replays its commits onto a
+  branch of the repository the fork was made from, signs every new commit and moves the branch with force only while
+  it is still where it was read (a lease; `expected_sha` pins it). Only a branch whose head this task created; a
+  conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
+  and `expected_sha` optional):
+  `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

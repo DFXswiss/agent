@@ -285,6 +285,38 @@
       ],
       "additionalProperties": false
     },
+    "params_github_rebase": {
+      "type": "object",
+      "description": "github.rebase (FIX-02): the task's own branch of a fork (its head a commit of this task) replayed onto a branch of the repository the fork was made from, every new commit signed; moved with force only while the branch is still at the head read (lease; expected_sha pins it)",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "onto": {
+          "$ref": "#/$defs/branch"
+        },
+        "upstream": {
+          "$ref": "#/$defs/repo",
+          "description": "the repository the fork was made from (default: the fork's parent)"
+        },
+        "expected_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "onto"
+      ],
+      "additionalProperties": false
+    },
     "params_github_create_pull_request": {
       "type": "object",
       "properties": {
@@ -743,6 +775,53 @@
       "required": [
         "branch",
         "sha",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_rebase": {
+      "type": "object",
+      "description": "FIX-02: up_to_date true moves nothing (new_sha = old_sha); commits = the commits written again",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "onto": {
+          "$ref": "#/$defs/branch"
+        },
+        "upstream": {
+          "$ref": "#/$defs/repo"
+        },
+        "old_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "new_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "commits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "up_to_date": {
+          "type": "boolean"
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        }
+      },
+      "required": [
+        "branch",
+        "onto",
+        "upstream",
+        "old_sha",
+        "new_sha",
+        "base_sha",
+        "commits",
+        "up_to_date",
         "url"
       ],
       "additionalProperties": false
@@ -1477,6 +1556,9 @@
         },
         {
           "$ref": "#/$defs/result_dfx_debug"
+        },
+        {
+          "$ref": "#/$defs/result_github_rebase"
         }
       ],
       "description": "result of any operation type"

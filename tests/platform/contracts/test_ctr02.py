@@ -815,6 +815,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # contracts/changes/FIX-02.md: the task's own fork branch replayed onto its upstream, moved with a lease
+    "github.rebase": (
+        "repo branch onto upstream expected_sha github_identity",
+        "branch onto upstream old_sha new_sha base_sha commits up_to_date url",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

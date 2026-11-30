@@ -35,8 +35,12 @@ with a valid `login` and `user_id` is `identity_unavailable`, and so is a token 
 (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
 each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when the
-committer identity holds a signing key, else `none`; `key` without one is `identity_unavailable`. The data keeps author
+(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when a
+signing key of the committer's GitHub account is usable: the committer identity's own, or else (FIX-02,
+`account_signer`) the key of another record of the **same account** the acting user may use - the acting user's
+primary record or a cached own or company record - whose key is registered at that account, so GitHub verifies the
+commit; only without any such key it is `none`. `key` without one is `identity_unavailable`; `none` turns signing off.
+The signer is the record whose key signs. The data keeps author
 and committer as `{name: login, email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing
 choice and the committer identity (`signer`, to open its key at execution); never a token or key.
 
@@ -98,7 +102,7 @@ from agent_runner.operations.extensions import (
 from agent_runner.operations.rules import COMMIT_LIMITS, find_secret, path_valid
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session as store_session
-from agent_runner.sync.http import HubRefusal
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 MAX_CHANGES = COMMIT_LIMITS["files"]
 MAX_FILE = COMMIT_LIMITS["file_bytes"]
@@ -298,7 +302,60 @@ async def _person(
         raise _unavailable()
     # the account behind the token (the acting identity was checked by the resolution, remembered per version)
     await identity.check_account(request.context, request.operation, data, version)
-    return {"name": named[1], "email": signing.noreply(*named), "signing": key, "data": data}
+    return {
+        "name": named[1],
+        "email": signing.noreply(*named),
+        "signing": key,
+        "data": data,
+        "account": named[0],
+    }
+
+
+async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int) -> bool:
+    """The record of `data` opens, names GitHub account `account` and holds a signing key."""
+    try:
+        async with ops.identity_body(request.context, request.operation, data) as body:
+            named = people.login_of(body)
+            return named is not None and named[0] == account and isinstance(body.get("signing_key"), dict)
+    except ops.NotConnected:
+        return False
+
+
+async def account_signer(
+    request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
+) -> dict[str, Any] | None:
+    """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
+    the acting user's primary record, then every cached record (the user's own and the task organization's records are
+    listed at the hub first when none is cached). Its key is registered at that account, so GitHub verifies the
+    commit as that account's. None when there is none."""
+    context, user, org = request.context, resolved.acting_user, request.session.org_id
+    own = await identity.primary(context, request.operation)
+    if own is not None and await _keyed(request, own.data(), account):
+        return own.data()
+    for owner in (user, org):
+        try:
+            await identities.known(context, owner)
+        except (HubRefusal, HubTransportError):
+            continue  # the cached records are still looked at
+    async with store_session(context.pool) as conn:
+        cached = await identities.cached_ids(conn)
+    for identity_id in cached:
+        try:
+            found = await identities.meta(context, identity_id)
+        except (HubRefusal, RecordRefused):
+            continue
+        if found is None or identity.usable(context, book, found.owner, found.owner_kind, user=user, org_id=org) is None:
+            continue
+        data = {
+            **resolved.data(),
+            "github_identity": found.id,
+            "identity_owner": found.owner,
+            "identity_kind": found.owner_kind,
+            "identity_primary": False,
+        }
+        if await _keyed(request, data, account):
+            return data
+    return None
 
 
 async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
@@ -317,15 +374,21 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         if found is None:
             raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
-    choice = params.get("signing", "key" if committer["signing"] else "none")
-    if choice == "key" and not committer["signing"]:
+    signer: dict[str, Any] | None = committer["data"]
+    if not committer["signing"] and params.get("signing") != "none":
+        # the committer's own record holds no key: a record of the same account that does signs (FIX-02)
+        signer = await account_signer(request, book, resolved, committer["account"])
+    elif not committer["signing"]:
+        signer = None
+    choice = params.get("signing", "key" if signer is not None else "none")
+    if choice == "key" and signer is None:
         raise _unavailable(NO_KEY)
     return {
         "author": {"name": author["name"], "email": author["email"]},
         "committer": {"name": committer["name"], "email": committer["email"]},
         "co_authors": co_authors,
         "signing": choice,
-        "signer": committer["data"],
+        "signer": committer["data"] if signer is None else signer,
     }
 
 
@@ -476,8 +539,9 @@ def full_message(message: str, co_authors: Sequence[Mapping[str, str]]) -> str:
     return message + ("\n" if message.endswith("\n") else "\n\n") + lines
 
 
-async def _seed(ctx: OperationContext, signer: Mapping[str, Any]) -> bytes:
-    """The committer identity's signing seed (`identity_unavailable` when it is gone or not valid)."""
+async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any]) -> bytes:
+    """The signing seed of the signer record (`identity_unavailable` when it is gone or not valid); also used by
+    `github.rebase`."""
     try:
         async with ops.identity_body(ctx.context, ctx.operation, signer) as body:
             key = body.get("signing_key")
@@ -496,7 +560,7 @@ async def _attributed(
     message = full_message(body["message"], found["co_authors"])
     out = {**body, "message": message, "author": author.api(), "committer": committer.api()}
     if found["signing"] == "key":
-        seed = await _seed(ctx, found["signer"])
+        seed = await signing_seed(ctx, found["signer"])
         text = signing.commit_text(body["tree"], list(body["parents"]), author, committer, message)
         out["signature"] = signing.sign(seed, text)
     return out
