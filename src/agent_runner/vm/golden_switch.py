@@ -217,6 +217,9 @@ class GoldenSwitch:
             current = await records.get(self.env.db, row.id)
             if current is None or current.state not in SWITCH_STATES:
                 return False
+            if await records.is_broken(self.env.db, current.id):
+                # set aside by a session start after this pass read its list (HOT-34): its disk is kept
+                return False
             try:
                 return await self._switch(current, golden)
             except (RunnerError, LimaError) as exc:

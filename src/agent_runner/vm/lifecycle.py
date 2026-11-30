@@ -410,6 +410,7 @@ class VmManager:
         env = self.env
         assert old.org_id is not None
         assert old.wg_id is not None
+        await self._refuse_set_aside(old, "replacement")
         recorded = await records.switched_to(env.db, old.id)
         found = None if recorded is None else await records.get(env.db, recorded)
         if found is not None and found.state == "running":
@@ -425,7 +426,14 @@ class VmManager:
 
     async def restart_for_switch(self, row: VmRow) -> VmRow:
         """Start a stopped VM so its checkpoints can be taken (no other workgroup's VM is stopped for it)."""
+        await self._refuse_set_aside(row, "restart")
         return await self._restart(row, evict=False)
+
+    async def _refuse_set_aside(self, row: VmRow, step: str) -> None:
+        """A VM set aside after a failed restart is neither replaced (deleted) nor started for the golden switch: it
+        keeps its disk for the analysis (HOT-34). Checked here as well, so no caller can do it by mistake."""
+        if await records.is_broken(self.env.db, row.id):
+            raise RunnerError("vm_set_aside", step)
 
     async def stop_for_switch(self, row: VmRow) -> VmRow:
         """Stop a running VM; the retire hooks take the final checkpoints of its sessions first."""

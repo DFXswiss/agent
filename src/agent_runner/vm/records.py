@@ -446,6 +446,12 @@ async def mark_broken(db: Any, vm_id: str, code: str, at: datetime) -> bool:
         return bool(cur.rowcount == 1)
 
 
+async def is_broken(db: Any, vm_id: str) -> bool:
+    """Whether the VM was set aside after a failed restart (read again under a workgroup lock, HOT-34)."""
+    rows = await _rows(db, "SELECT 1 FROM runner.vm_broken WHERE vm_id = %s", (vm_id,))
+    return bool(rows)
+
+
 async def broken(db: Any) -> list[BrokenVm]:
     """The live VMs set aside after a failed restart, oldest first."""
     rows = await _rows(

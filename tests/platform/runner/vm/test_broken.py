@@ -173,6 +173,32 @@ def test_without_slot_or_golden_the_replacement_waits(harness: Harness) -> None:
     assert [item["vm_id"] for item in harness.sql("SELECT vm_id FROM runner.vm_broken")] == [old.id]
 
 
+def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
+    """The restart times out twice, then the slot check refuses the new VM (no CPU left): `capacity_exhausted` - the
+    hub places the next attempt -, not `vm_set_aside`; the VM stays set aside."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    old = stopped_vm(harness)
+    time_out_starts_of(harness, old.lima_name)
+
+    async def body(manager: VmManager) -> Any:
+        admission = manager.env.admission
+        allowed = iter([True])  # the restart gets its slot, the replacement does not
+
+        async def cpu_ok() -> bool:
+            return next(allowed, False)
+
+        admission.cpu_ok = cpu_ok  # type: ignore[method-assign]
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A)
+        return caught.value.code, caught.value.name
+
+    assert harness.run(body) == ("capacity_exhausted", "cpu")
+    assert harness.sql("SELECT vm_id FROM runner.vm_broken") == [{"vm_id": old.id}]
+    assert [(r["id"], r["state"]) for r in harness.live()] == [(old.id, "stopped")]
+    assert ("vm.broken_replace_failed", {"wg_id": WG_A}) not in harness.logs
+
+
 def test_the_replacement_is_a_placement_like_any_other(harness: Harness) -> None:
     """HOT-32 (#286): every placement is logged and counted; the replacement of a VM set aside is a new VM."""
     harness.add_golden()
@@ -207,6 +233,56 @@ def test_a_failed_health_restart_sets_the_vm_aside(harness: Harness) -> None:
     aside, again = harness.run(body)
     assert [item.vm_id for item in aside] == [row.id]
     assert again.id != row.id
+
+
+def test_a_vm_set_aside_during_the_pass_is_not_switched(harness: Harness) -> None:
+    """Review of #305: a session start sets a VM aside while the switch pass is busy with an earlier VM (the pass read
+    its list before). Under the workgroup lock the visit reads it again: the VM stays stopped, it is not deleted."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = stopped_vm(harness, WG_B)
+    second = stopped_vm(harness)
+    if first.id > second.id:  # the pass visits by VM ID: `first` is the earlier one
+        first, second = second, first
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+    harness.add_golden("g2", minute=5)
+
+    async def body(manager: VmManager) -> Any:
+        switch = manager.golden_switch
+        original = switch._switch
+
+        async def busy_with(row: Any, golden: Any) -> bool:
+            if row.id == first.id:  # meanwhile a session start of the other workgroup sets `second` aside
+                await records.mark_broken(manager.env.db, second.id, "lima_timeout", manager.env.now())
+            return await original(row, golden)
+
+        switch._switch = busy_with  # type: ignore[method-assign]
+        return await switch.run_pass()
+
+    assert harness.run(body) == [first.id]
+    states = {r["id"]: r["state"] for r in harness.vms()}
+    assert states[second.id] == "stopped"
+    assert states[first.id] == "deleted"
+
+
+def test_no_caller_replaces_or_starts_a_vm_set_aside(harness: Harness) -> None:
+    """The same guard inside `replacement` and `restart_for_switch`: neither deletes nor starts such a VM."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    old = stopped_vm(harness)
+
+    async def body(manager: VmManager) -> Any:
+        await records.mark_broken(manager.env.db, old.id, "lima_timeout", manager.env.now())
+        golden = await records.ready_golden(manager.env.db)
+        assert golden is not None
+        with pytest.raises(RunnerError) as replaced:
+            await manager.replacement(golden, old, replaced_by=False)
+        with pytest.raises(RunnerError) as restarted:
+            await manager.restart_for_switch(old)
+        return (replaced.value.code, replaced.value.name), (restarted.value.code, restarted.value.name)
+
+    assert harness.run(body) == (("vm_set_aside", "replacement"), ("vm_set_aside", "restart"))
+    assert [(r["id"], r["state"]) for r in harness.live()] == [(old.id, "stopped")]
 
 
 def test_the_golden_switch_leaves_a_vm_set_aside_alone(harness: Harness) -> None:
