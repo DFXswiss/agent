@@ -402,9 +402,7 @@ def _scan(
 def _decide(base: Base, scan: _Scan, plan: _Plan, counts: Reduction) -> dict[str, Any]:
     """Drop the ignored untracked entries of one repository; its `git.json` entry."""
     rules = _ordered(scan.ignores)
-    tracked_dirs = {
-        "/".join(path.split("/")[:depth]) for path in base.files for depth in range(1, path.count("/") + 1)
-    }
+    tracked_dirs = {"/".join(path.split("/")[:depth]) for path in base.files for depth in range(1, path.count("/") + 1)}
     for path, rel, is_dir, size in scan.untracked:
         if is_dir and rel in tracked_dirs:
             continue  # a directory with tracked files stays, whatever ignores it
@@ -453,17 +451,17 @@ def _git_member(repos: list[dict[str, Any]]) -> tuple[tarfile.TarInfo, bytes]:
     return info, data
 
 
-def reduce(
-    source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limits: tarsafe.Limits
-) -> Reduction:
+def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limits: tarsafe.Limits) -> Reduction:
     """Write the archive `source` without what git holds to `target` (module docstring); the measurement."""
     by_dir = {base.dir: base for base in bases}
     counts = Reduction()
     with source.open("rb") as first:
         plan = _plan(first, by_dir, limits, counts)
-    with source.open("rb") as second, target.open("wb") as out, tarfile.open(
-        fileobj=out, mode="w|", format=tarfile.PAX_FORMAT
-    ) as written:
+    with (
+        source.open("rb") as second,
+        target.open("wb") as out,
+        tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
+    ):
         for index, entry in enumerate(tarsafe.entries(second, limits=limits, links="symlinks")):
             if index == 1 and plan.repos:
                 info, data = _git_member(plan.repos)
@@ -627,9 +625,11 @@ def expand(source: Path, target: Path, blobs: Blobs, limits: tarsafe.Limits) -> 
         else:
             result.pending.append(Pending(repo["dir"], repo["repo"], repo["commit"], repo["branch"]))
     pending = {item.dir for item in result.pending}
-    with source.open("rb") as second, target.open("wb") as out, tarfile.open(
-        fileobj=out, mode="w|", format=tarfile.PAX_FORMAT
-    ) as written:
+    with (
+        source.open("rb") as second,
+        target.open("wb") as out,
+        tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
+    ):
         writer = _Writer(written)
         present = _copy(second, writer, limits, pending=pending, complete=set(complete))
         for directory, repo in complete.items():
