@@ -20,7 +20,7 @@ function Toast({ notice }: { readonly notice: CredentialRotationNotice }) {
   }, [app, notice.id]);
   return (
     <li
-      className="pointer-events-auto flex max-w-full items-center gap-3 rounded bg-gray-900 px-4 py-2 text-white shadow"
+      className="pointer-events-auto flex max-w-full items-center gap-3 rounded-[var(--r-md)] bg-[var(--navy-900)] px-4 py-2 text-white shadow"
       data-testid="credential-rotation.item"
     >
       <span data-status={result.status}>
@@ -57,4 +57,4 @@ export function CredentialRotationToasts() {
   );
 }
 
-export const headerItem = { id: 'credentials', order: 91, Component: CredentialRotationToasts };
+export const headerItem = { id: 'credentials', order: 91, slot: 'footer', Component: CredentialRotationToasts };

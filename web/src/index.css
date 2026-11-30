@@ -43,14 +43,105 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    /* DFX Work pod: design-draft/pod/tokens.css and the light roles of design-draft/pod/brand.css. */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+    --sp-7: 32px;
+    --sp-8: 40px;
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 16px;
+    --r-xl: 24px;
+    --r-pill: 999px;
+    --fs-xs: 12px;
+    --fs-sm: 14px;
+    --fs-base: 16px;
+    --fs-md: 18px;
+    --fs-lg: 20px;
+    --fs-xl: 26px;
+    --fs-2xl: 32px;
+    --fs-3xl: 40px;
+    --fs-4xl: 56px;
+    --fw-light: 300;
+    --fw-regular: 400;
+    --fw-medium: 500;
+    --fw-semibold: 600;
+    --fw-bold: 700;
+    --fw-black: 900;
+    --lh-tight: 1.1;
+    --lh-snug: 1.25;
+    --lh-normal: 1.45;
+    --lh-relaxed: 1.6;
+    --ls-tight: -0.02em;
+    --ls-normal: 0;
+    --ls-wide: 0.08em;
+    --ls-caps: 0.14em;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+    --font-mono: 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --navy-950: #051426;
+    --navy-900: #081e3a;
+    --navy-800: #0a3055;
+    --navy-700: #0b3560;
+    --navy-600: #0d4070;
+    --navy-550: #0a4080;
+    --navy-500: #1d3555;
+    --navy-400: #475776;
+    --neutral-0: #ffffff;
+    --neutral-25: #fbfcff;
+    --neutral-50: #f6f8fc;
+    --neutral-100: #eef3fa;
+    --neutral-150: #eef2f7;
+    --neutral-200: #dde5f0;
+    --neutral-500: #8d98aa;
+    --neutral-600: #566174;
+    --neutral-900: #0b1426;
+    --blue-50: #e6f0ff;
+    --blue-300: #5fa8ff;
+    --blue-500: #1e6ef7;
+    --blue-600: #0b57cf;
+    --red-500: #f5516c;
+    --red-600: #e73955;
+    --red-soft: rgba(245, 81, 108, 0.1);
+    --bg: var(--neutral-50);
+    --surface: var(--neutral-0);
+    --surface-2: var(--neutral-100);
+    --surface-raised: var(--neutral-25);
+    --border: var(--neutral-200);
+    --text: var(--neutral-900);
+    --text-secondary: var(--neutral-600);
+    --text-tertiary: var(--neutral-500);
+    --primary: var(--blue-500);
+    --primary-hover: var(--blue-600);
+    --primary-soft: var(--blue-50);
+    --primary-text: var(--neutral-0);
+    --ok: #34d399;
+    --warn: #ffc15c;
+    color-scheme: light;
+  }
+
   html {
     font-family: theme('fontFamily.sans');
   }
 
   body {
-    background-color: theme('colors.gray.50');
-    color: theme('colors.gray.900');
-    -webkit-font-smoothing: antialiased;
+    @apply antialiased;
+    background-color: var(--bg);
+    color: var(--text);
+  }
+
+  select {
+    appearance: none;
+    padding-right: 40px !important;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238d98aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 16px center;
+    background-size: 16px;
   }
 
   /* Section 12.3: the keyboard focus is always visible. */

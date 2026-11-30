@@ -598,7 +598,10 @@ describe('community navigation', () => {
   it('shows the entry with the unread badge, on the phone in More and as a dot', () => {
     const w = world();
     setActiveOrg(w.store, 'o1');
-    const entries = [{ id: 'home', order: 10, to: '/o/:org', labelKey: 'home.nav' }, ...nav];
+    const entries: NavEntry[] = [
+      { id: 'home', order: 10, group: 'work', to: '/o/:org', labelKey: 'home.nav' },
+      ...nav,
+    ];
     shell(w, entries);
     expect(screen.getByTestId('shell.nav.community')).toHaveAttribute('href', '/community');
     expect(screen.queryByTestId('shell.nav.community.badge')).toBeNull();

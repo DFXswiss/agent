@@ -1,13 +1,10 @@
 // Navigation built from the discovered entries (`screens/<area>/nav.ts`, ADR-027 section 4): `:org` is filled with
 // the active org; entries that need an org are hidden while none is active. Layout of 06-web.md section 12.1: below
-// `md` the bottom navigation (`ui/responsive/BottomNav.tsx`) replaces it; from `md` it is a row under the header; from
-// `lg` a left sidebar with the entries first (Home and Tasks on top, KOR-32) and the workgroups of the active org
-// below them. An entry is marked as the current page only on its own path (Home is not current on every org page), an
-// entry with `nested` also on the pages below it ("Subscriptions" on its sub-page "Who used how much").
+// `md` the bottom navigation (`ui/responsive/BottomNav.tsx`) replaces it; from `md` to `lg` it is a row under the
+// header, while the sidebar owns navigation from `lg`. An entry is marked as the current page only on its own path.
 // Entries may hide themselves or show a badge (`NavEntry.hidden`/`badge`, e.g. the community's unread count).
 import { NavLink } from 'react-router-dom';
 import { badgeText, type NavEntry, navEntries, useNavState } from '../nav';
-import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
@@ -33,26 +30,25 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
   return (
     <nav
       aria-label={t('shell.nav.label')}
-      className="hidden border-gray-200 bg-white md:block md:border-b lg:w-60 lg:shrink-0 lg:border-b-0 lg:border-r lg:p-2"
+      className="hidden overflow-x-auto border-b border-[var(--border)] bg-[var(--surface)] md:block lg:hidden"
       data-testid="shell.nav"
     >
-      <ul className="flex flex-wrap gap-x-4 px-4 lg:flex-col lg:gap-1 lg:px-2">
+      <ul className="flex min-w-max gap-1 px-4">
         {links.map((link) => (
           <li key={link.id}>
             <NavLink
-              className="flex min-h-11 min-w-11 items-center rounded px-2 font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:text-blue-800 lg:px-4 lg:aria-[current=page]:bg-blue-50"
+              className="flex min-h-11 min-w-11 items-center rounded-[var(--r-md)] px-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] aria-[current=page]:bg-[var(--primary-soft)] aria-[current=page]:text-[var(--primary)]"
               to={link.to}
-              end={link.end}
-              data-testid={`shell.nav.${link.id}`}
+              end
+              data-testid={link.id === 'settings' ? 'shell.settings' : `shell.nav.${link.id}`}
             >
-              {link.label}
+              <span data-testid={link.id === 'settings' ? 'shell.nav.settings' : undefined}>{link.label}</span>
               <NavBadge count={badges.get(link.id)!} testId={`shell.nav.${link.id}.badge`} />
               {link.Badge !== undefined && org !== null && <link.Badge org={org} />}
             </NavLink>
           </li>
         ))}
       </ul>
-      <div className="hidden lg:mt-4 lg:block">{org !== null && <SidebarWorkgroups org={org} />}</div>
     </nav>
   );
 }
@@ -63,7 +59,7 @@ export function NavBadge({ count, testId }: { readonly count: number; readonly t
   if (text === null) return null;
   return (
     <span
-      className="ml-2 min-w-5 rounded-full bg-red-700 px-1.5 text-center font-mono text-[11px] leading-[18px] text-white"
+      className="dw-count"
       data-testid={testId}
     >
       {text}

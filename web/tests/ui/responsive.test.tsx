@@ -145,6 +145,7 @@ describe('bottom navigation', () => {
     expect(within(sheet).getByTestId('shell.more.members')).toHaveAttribute('aria-current', 'page');
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.tasks')).toBeNull();
+    expect(within(sheet).getByTestId('shell.more.header.org-switcher')).toBeInTheDocument();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
     fireEvent.click(within(sheet).getByTestId('shell.more.settings'));
     expect(harness.router.state.location.pathname).toBe('/settings');
@@ -154,6 +155,12 @@ describe('bottom navigation', () => {
     expect(screen.queryByTestId('shell.more')).toBeNull();
     // the sidebar lists the readable workgroups of the active org and marks the one in view
     await act(async () => harness.router.navigate(`/o/${ids.org}/w/${ids.wg}`));
+    const sidebar = await screen.findByTestId('shell.sidebar');
+    expect(within(sidebar).getByRole('heading', { name: 'Work' })).toBeInTheDocument();
+    expect(within(sidebar).getByRole('heading', { name: 'Workgroups' })).toBeInTheDocument();
+    expect(within(sidebar).getByRole('heading', { name: 'Organisation' })).toBeInTheDocument();
+    expect(within(sidebar).getByTestId('shell.settings')).toHaveAttribute('href', '/settings');
+    expect(within(sidebar).getByTestId('shell.sidebar.person')).toHaveTextContent('Ada');
     const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
     expect(workgroup).toHaveAttribute('aria-current', 'page');
     expect(workgroup).toHaveTextContent(/Default|Unnamed workgroup/);

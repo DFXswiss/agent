@@ -112,16 +112,19 @@ export function OrgSwitcher() {
   const close = () => setOpenKey((key) => key + 1);
   return (
     <>
-      <details key={openKey} className="relative" data-testid="org-switcher">
-        <summary className="flex min-h-11 cursor-pointer items-center px-2" data-testid="org-switcher.current">
+      <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
+        <summary
+          className="flex min-h-11 cursor-pointer items-center rounded-[var(--r-md)] px-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--primary-soft)]"
+          data-testid="org-switcher.current"
+        >
           {active === null ? t('orgs.switcher.label') : <OrgName org={active} fallback={t('orgs.unnamed')} />}
         </summary>
-        <div className="absolute right-0 z-10 flex w-64 flex-col gap-1 rounded border border-gray-200 bg-white p-2 shadow">
+        <div className="absolute bottom-full right-0 z-10 flex w-64 flex-col gap-1 rounded-[var(--r-lg)] border border-[var(--border)] bg-[var(--surface-raised)] p-2 shadow-[0_12px_32px_rgba(11,20,38,0.12)] md:bottom-auto lg:bottom-full">
           <ul aria-label={t('orgs.switcher.label')} data-testid="org-switcher.list">
             {orgs.map((org) => (
               <li key={org.org_id}>
                 <Link
-                  className="flex min-h-11 items-center px-2 aria-[current=true]:font-semibold"
+                  className="flex min-h-11 items-center rounded-[var(--r-md)] px-2 hover:bg-[var(--primary-soft)] aria-[current=true]:font-semibold aria-[current=true]:text-[var(--primary)]"
                   to={`/o/${encodeURIComponent(org.org_id)}`}
                   aria-current={org.org_id === active}
                   onClick={close}
@@ -129,7 +132,7 @@ export function OrgSwitcher() {
                   data-org={org.org_id}
                 >
                   <OrgName org={org.org_id} fallback={t('orgs.unnamed')} />
-                  {org.private && <span className="ml-2 text-sm text-gray-600">{t('orgs.private')}</span>}
+                  {org.private && <span className="ml-2 text-sm text-[var(--text-tertiary)]">{t('orgs.private')}</span>}
                 </Link>
               </li>
             ))}
@@ -152,4 +155,4 @@ export function OrgSwitcher() {
   );
 }
 
-export const headerItem = { id: 'org-switcher', order: 10, Component: OrgSwitcher };
+export const headerItem = { id: 'org-switcher', order: 10, slot: 'footer', Component: OrgSwitcher };
