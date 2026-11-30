@@ -22,8 +22,8 @@ the start in flight and answers within the guest's budget.
 
 `oneOf` the previous result and `output_workvm_starting`.
 
-Version 0.8.0: the contracts the guest bundles change. The runner gives the `starting` answer and the two status fields
-only to guests from 0.8.0 (`agent_runner.subagents.guest_features.START_ANSWER`); an older guest gets the existing
+Version 0.11.0: the contracts the guest bundles change. The runner gives the `starting` answer and the two status fields
+only to guests from 0.11.0 (`agent_runner.subagents.guest_features.START_ANSWER`); an older guest gets the existing
 tool error `unavailable` "The work VM is starting or being removed. Try again shortly." and the status without
 `started_at` and `queue_position`.
 

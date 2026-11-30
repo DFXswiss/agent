@@ -52,7 +52,7 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
     return created
 
 
-async def current_guest_vm(vms: WorkVms, guest_version: str = "0.8.0") -> None:
+async def current_guest_vm(vms: WorkVms, guest_version: str = "0.11.0") -> None:
     """The workgroup VM of `session()` on a golden with `guest_version` (`guest_features.current_guest`)."""
     async with vms.deps.db.connection() as conn:
         await conn.execute(
@@ -235,7 +235,7 @@ def test_a_guest_before_the_starting_answer_gets_a_prompt_tool_error(
     gate = Gate()
 
     async def body(vms: WorkVms) -> tuple[CallFailed, dict[str, Any]]:
-        await current_guest_vm(vms, "0.7.0")
+        await current_guest_vm(vms, "0.10.0")
         vms.deps.base_for = gate.base_for
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", EXEC)

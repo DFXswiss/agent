@@ -91,7 +91,7 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   the session to call again in a minute or to follow the start with `workvm_status`. It comes when the start did not
   end within the wait of the call: at most 15 s, and never longer than the guest waits for the call minus the runner's
   reserve for its answer (`workvm_exec`: `wait_seconds` + 5 s, at most 33 s, minus 3 s; `workvm_browse`: 33 s minus
-  8 s). A guest before 0.8.0 does not know this answer (nor `started_at` and `queue_position`, which it does not get):
+  8 s). A guest before 0.11.0 does not know this answer (nor `started_at` and `queue_position`, which it does not get):
   it gets the tool error `unavailable` "The work VM is starting or being removed. Try again shortly.".
 - `workvm_sync`: `to_vm` mirrors the workspace (or `path` below it) into `/workspace`: changed files only (SHA-256
   manifest of the last mirror of this session), deletions applied, files the VM created and the workspace never had
