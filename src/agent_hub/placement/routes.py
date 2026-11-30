@@ -1,5 +1,6 @@
 """Routes of the placement area (03-api.md sections 4.5, 4.6; ADR-075 section 6): `GET`/`PUT
-/v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`) and `PUT /v1/tasks/{task}/placement` (`task:write`).
+/v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`; with `vm_per_task`, the test workgroup of ADR-111) and `PUT
+/v1/tasks/{task}/placement` (`task:write`).
 
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
 it at once ("Choose automatically" while the chosen device is offline or full).
@@ -8,6 +9,7 @@ it at once ("Choose automatically" while the chosen device is offline or full).
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import Any, cast
 from uuid import UUID
 
@@ -36,6 +38,13 @@ class PlacementRequest(BaseModel):
     vm_id: str | None
 
 
+class WorkgroupPlacementRequest(PlacementRequest):
+    """Body of `PUT /v1/workgroups/{wg}/placement`: also whether the workgroup is a test workgroup (ADR-111)."""
+
+    vm_per_task: bool | None = None
+    """None (absent): unchanged."""
+
+
 def parsed(body: PlacementRequest) -> tuple[UUID | None, str | None]:
     """The device and VM of a request (`400 request_invalid` with the pointer for a malformed one)."""
     device = None if body.device_id is None else body_id(body.device_id, "/device_id")
@@ -47,14 +56,19 @@ def parsed(body: PlacementRequest) -> tuple[UUID | None, str | None]:
 def _get(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return {"placement": service.json(service.default(connection, wg))}
+        return {
+            "placement": service.json(service.default(connection, wg)),
+            "vm_per_task": service.vm_per_task(connection, wg),
+        }
 
 
-def _put(context: HubContext, user: UUID, wg: UUID, device: UUID | None, vm: str | None) -> dict[str, Any]:
+def _put(
+    context: HubContext, user: UUID, wg: UUID, device: UUID | None, vm: str | None, *, per_task: bool | None
+) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        pin = service.set_default(connection, user, wg, device=device, vm=vm, now=context.clock())
-    return {"placement": service.json(pin)}
+        pin = service.set_default(connection, user, wg, device=device, vm=vm, now=context.clock(), per_task=per_task)
+        return {"placement": service.json(pin), "vm_per_task": service.vm_per_task(connection, wg)}
 
 
 def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | None, vm: str | None) -> dict[str, Any]:
@@ -79,11 +93,12 @@ async def get_placement(context: Context, principal: CurrentPrincipal, wg: str) 
 
 @router.put("/v1/workgroups/{wg}/placement", auth="browser", right="wg:write")
 async def put_placement(
-    context: Context, principal: CurrentPrincipal, wg: str, body: PlacementRequest
+    context: Context, principal: CurrentPrincipal, wg: str, body: WorkgroupPlacementRequest
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     device, vm = parsed(body)
-    return await asyncio.to_thread(_put, context, user, path_id(wg), device, vm)
+    put = functools.partial(_put, per_task=body.vm_per_task)
+    return await asyncio.to_thread(put, context, user, path_id(wg), device, vm)
 
 
 @router.put("/v1/tasks/{task}/placement", auth="browser", right="task:write")

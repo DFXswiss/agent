@@ -26,6 +26,13 @@ steps once a supported golden is ready (logged `vm.guest_unsupported`): a sessio
 would hang there - but gets a running, stopped or new VM of a current guest; a resumed session moves to it like after a
 switch (restored from its checkpoint, `prompts.resume`).
 
+A session of a test workgroup (`dedicated=<task>`, the hub's `vm_dedicated`, ADR-111) skips these steps: it takes a
+VM of `prefer` made for the same task (its parent's for a subagent, its own for a resume), else a fresh VM of the
+newest golden (pool or clone; the hub's VM limit does not apply to it) that is made for this task only
+(`runner.vm.dedicated_task_id`). No other session ever chooses such a VM, the golden switch leaves it alone, and
+`dedicated_pass()` (task `vm-pool`) deletes it once no session on it lives any more and it was not used for
+`DEDICATED_GRACE_S` - its task was closed or its sessions ended.
+
 The choice runs under an
 asyncio lock per `wg_id`, and the session row names its VM (`records.assign_session`) before the lock is released, so
 two starts of one workgroup never both take the last place of a VM. A restart or a clone needs a free slot (section
@@ -38,6 +45,10 @@ Further rules:
   (unreachable, `broken`, or not assigned to its workgroup) is reported through `on_unreachable` (the session start
   fails its sessions with `guest_unreachable`) and restarted once; when it fails again after that restart it is
   stopped and reported (`vm.unhealthy_stopped`).
+- A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
+  deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
+  newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt.
+- `replace_pass()` (task `vm-pool`) carries out `agent-runner vm replace VM_ID` with the steps of the golden switch.
 - `idle_pass()` (task `vm-idle`, every 60 s): a running VM without an active session whose last use is
   `VM_IDLE_SECONDS` ago is stopped. "Last use" is the newest of creation, assignment, `last_session_at` (set by
   `touch(vm_id)`, which the session start calls on every session transition) and the session timestamps.
@@ -76,7 +87,7 @@ from agent_runner.vm import guest_stand, records
 from agent_runner.vm.capacity import Capacity, lru_victim
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
-from agent_runner.vm.golden_switch import GoldenSwitch, judge
+from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
 from agent_runner.vm.records import GoldenRef, VmRow
@@ -87,6 +98,9 @@ UNBOUNDED = sys.maxsize
 STOPPED_STATES = ("stopped", "stopping")
 # A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
 RECONCILE_WAIT_S = 60.0
+# A VM made for one task (ADR-111) is deleted at the earliest this long after its last use, so a resume that has made
+# it but not yet named it on the session row never loses it.
+DEDICATED_GRACE_S = 300.0
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
 
@@ -109,6 +123,8 @@ class VmManager:
         self._refill_wanted = asyncio.Event()
         self._failures: dict[str, int] = {}
         self._recovered: set[str] = set()
+        # Workgroup VMs whose instance was found missing, waiting for their fresh successor (`rebuild_pass`).
+        self._rebuild: dict[str, VmRow] = {}
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
@@ -186,21 +202,49 @@ class VmManager:
         session_id: str | None = None,
         prefer: Sequence[str] = (),
         new_allowed: bool = True,
+        dedicated: str | None = None,
     ) -> VmRow:
-        """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order)."""
+        """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); with
+        `dedicated` (a task of a test workgroup, ADR-111) a VM made for that task only."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         async with self.lock(wg_id):
-            row = await self._choose(org_id, wg_id, prefer, new_allowed=new_allowed)
+            if dedicated is None:
+                row = await self._choose(org_id, wg_id, prefer, new_allowed=new_allowed)
+            else:
+                row = await self._dedicated(org_id, wg_id, prefer, dedicated)
             if session_id is not None:
                 await records.assign_session(self.env.db, session_id, row.id)
             return row
 
+    async def _dedicated(self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str) -> VmRow:
+        """The VM of a session of a test workgroup's task (ADR-111): one of `prefer` made for the same task (its
+        parent's VM for a subagent, its own for a resume), else a fresh VM of the current golden - from the pool or a
+        clone, never a VM another session used - made for this task."""
+        env = self.env
+        mine = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id == task_id]
+        own = {row.id: row for row in await self._supported(mine)}
+        for vm_id in prefer:
+            found = own.get(vm_id)
+            if found is not None and found.state == "running":
+                await self.touch(found.id)
+                return found
+            if found is not None and found.state in STOPPED_STATES:
+                return await self._restart(found)
+        golden = await records.ready_golden(env.db)
+        if golden is None:
+            raise RunnerError("capacity_exhausted", "golden")
+        row = await self._new_vm(golden, org_id, wg_id)
+        row = await records.update(env.db, row.id, dedicated_task_id=task_id)
+        env.log("vm.dedicated", {"vm_id": row.id, "task_id": task_id, "golden_version": row.golden_version})
+        return row
+
     async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str], *, new_allowed: bool) -> VmRow:
         env = self.env
-        live = await self._supported(await records.of_workgroup(env.db, wg_id))
+        shared = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id is None]
+        live = await self._supported(shared)
         by_id = {row.id: row for row in live}
         for vm_id in prefer:
             found = by_id.get(vm_id)
@@ -450,7 +494,8 @@ class VmManager:
                     current = await records.get(env.db, victim.vm_id)
                     if current is not None and current.state == "running":
                         env.log("vm.lru_stop", {"vm_id": current.id})
-                        await self._stop(current)
+                        with contextlib.suppress(LimaNotFound):  # its instance was gone: the row is gone too
+                            await self._stop(current)
                         return
         raise RunnerError("capacity_exhausted")
 
@@ -464,11 +509,74 @@ class VmManager:
         stopping = await env.set_state(row, "stopping")
         try:
             await env.blocking(env.lima.stop, row.lima_name)
+        except LimaNotFound:
+            await self._lost(stopping)  # never back to `running`: the next probe would only find it gone again
+            raise
         except LimaError:
             await env.set_state(stopping, "running")
             raise
         self._failures.pop(row.id, None)
         return await env.set_state(stopping, "stopped")
+
+    async def _lost(self, row: VmRow) -> None:
+        """The instance of the VM is gone (deleted or moved away outside the runner, HOT-38): the row is deleted at
+        once and a fresh VM of the newest golden is made for its workgroup by `rebuild_pass` (outside the slot lock
+        this may run under); the sessions keep their `vm_id` and continue from their checkpoints on another VM of the
+        workgroup at their next prompt (`prompts.resume`). A VM made for one task (ADR-111) is not rebuilt: its task's
+        next session gets a fresh VM of its own anyway."""
+        env = self.env
+        env.log("vm.instance_missing", {"vm_id": row.id, "lima_name": row.lima_name})
+        self._forget(row.id)
+        await env.delete(row)
+        if row.dedicated_task_id is None and row.wg_id is not None and row.org_id is not None:
+            self._rebuild[row.id] = row
+            self.wake_refill()
+
+    async def replace_pass(self) -> list[str]:
+        """Carry out the operators' requests to replace a workgroup VM (`agent-runner vm replace`, HOT-38) with the
+        rules of the switch to the newest golden (`GoldenSwitch.replace`): its idle sessions are paused, the final
+        checkpoints taken at the stop, a fresh VM of the newest golden takes over, then the old one is deleted - never
+        while a session on it works (the request waits for the next pass). A request for a VM that is no longer a live
+        workgroup VM (replaced, deleted, a pool VM, made for one task) ends. Returns the IDs of the VMs replaced."""
+        env = self.env
+        replaced = []
+        for vm_id in await records.replace_requests(env.db):
+            if env.stopping():
+                break
+            row = await records.get(env.db, vm_id)
+            if row is None or row.state not in SWITCH_STATES or row.wg_id is None or row.dedicated_task_id:
+                await records.forget_replace(env.db, vm_id)
+                env.log("vm.replace_ended", {"vm_id": vm_id})
+                continue
+            if await self.golden_switch.replace(row):
+                await records.forget_replace(env.db, vm_id)
+                env.log("vm.replaced", {"vm_id": vm_id})
+                replaced.append(vm_id)
+        return replaced
+
+    async def rebuild_pass(self) -> list[str]:
+        """Make the fresh VM of every workgroup VM whose instance was found missing (`_lost`): from the pool or a
+        clone of the newest golden, recorded as the lost VM's successor (`runner.golden_switch`); without a golden or
+        a free slot (no other workgroup's VM is stopped for it) it waits for the next pass. Returns the new VM IDs."""
+        env = self.env
+        made = []
+        for old_id, old in list(self._rebuild.items()):
+            assert old.wg_id is not None
+            assert old.org_id is not None
+            golden = await records.ready_golden(env.db)
+            if golden is None:
+                break
+            async with self.lock(old.wg_id):
+                try:
+                    new = await self._new_vm(golden, old.org_id, old.wg_id, evict=False)
+                except RunnerError as exc:
+                    env.log("vm.rebuild_waiting", {"vm_id": old_id, "code": exc.code})
+                    continue
+                await records.record_switch(env.db, old_id, new.id, golden.version, env.now())
+            del self._rebuild[old_id]
+            env.log("vm.rebuilt", {"vm_id": old_id, "new_vm_id": new.id, "golden_version": golden.version})
+            made.append(new.id)
+        return made
 
     async def stop_vm(self, vm_id: str) -> VmRow | None:
         """Stop a running VM (idle stop, operator action); None when it is not running."""
@@ -510,6 +618,30 @@ class VmManager:
             self.env.log("vm.pool_no_golden", {})
             return 0
         return await self.pool.refill(golden)
+
+    async def dedicated_pass(self) -> list[str]:
+        """Delete every VM made for one task (ADR-111) on which no session lives any more - its task was closed, or
+        its sessions ended -, with the final checkpoints of a running one; returns their IDs."""
+        env = self.env
+        deleted = []
+        before = env.now() - timedelta(seconds=DEDICATED_GRACE_S)
+        for row in await records.dedicated_done(env.db, before):
+            assert row.wg_id is not None
+            async with self.lock(row.wg_id):
+                again = {item.id: item for item in await records.dedicated_done(env.db, before)}.get(row.id)
+                if again is None:
+                    continue  # a session of its task came back meanwhile
+                if again.state == "running":
+                    await self.retire.flush(again)
+                self._forget(again.id)
+                try:
+                    await env.delete(again)
+                except LimaError as exc:
+                    env.log("vm.dedicated_delete_failed", {"vm_id": again.id, "code": exc.code})
+                    continue
+                env.log("vm.dedicated_deleted", {"vm_id": again.id, "task_id": str(again.dedicated_task_id)})
+                deleted.append(again.id)
+        return deleted
 
     async def idle_pass(self) -> list[str]:
         """Stop running VMs that were idle for VM_IDLE_SECONDS (section 3.5); returns their IDs."""

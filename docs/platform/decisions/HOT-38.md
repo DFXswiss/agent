@@ -47,5 +47,17 @@ unused goldens are removed. Design: ADR-093 addendum HOT-38.
    bytes) and `runner.status.goldens` (count, bytes, unused, unused bytes, minimum, VMs below it); `doctor` gains
    `guest_stand` (warn `guest_unsupported`) and `golden_disk` (warn `unused`). Both read the store and the Lima home
    only (allocated blocks of the instance directories), no `limactl` call.
-8. **No guest change, no contract change.** The hold reasons and the `vm_state` fields stay as they are: an idle
-   session that cannot be paused is reported `session_active` as before.
+8. **No guest change, no contract change** for points 2 to 7 and 9 to 10 (the test workgroup of point 11 adds
+   optional fields, `contracts/changes/HOT-38.md`). The hold reasons and the `vm_state` fields stay as they are: an
+   idle session that cannot be paused is reported `session_active` as before.
+9. **Missing instance (observed 15:20).** The stop path put a VM whose instance was gone back to `running`, so the
+   health probe looped (`unhealthy_restart`, `vm_flushed checkpoints=0`, `unhealthy_stopped
+   code=lima_instance_missing`). Now `_stop` deletes the row on `LimaNotFound` and queues a rebuild; the rebuild runs
+   in the pool task and not in `_stop` itself, because `_stop` also runs under the pool's slot lock (an LRU stop to
+   free a slot) where making a VM would wait for itself. The rebuild queue lives in memory: after a daemon restart
+   the startup reconciliation deletes such rows anyway, and the next session start clones a VM.
+10. **`agent-runner vm replace`** reuses the switch of ADR-093 instead of a second procedure, so the same holds
+    apply (a working session, a child, an incomplete checkpoint). The command only stores the request: the daemon
+    owns the VMs and their locks; a CLI process never stops or clones a VM beside it.
+11. **Test workgroups** ("tests gehören doch in eine eigene VM"): decided and justified in ADR-111 - the mark goes
+    with the workgroup's placement through hub, device state, runner, CLI and web.

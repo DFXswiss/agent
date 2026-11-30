@@ -210,6 +210,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # resource choice (KOR-41, ADR-075, migration 0020)
     "org_device": [("org_id", U), ("device_id", U), ("assigned_seq", INT), ("unassigned_seq", INT)],
     "wg_placement": [("wg_id", U), ("device_id", U), ("vm_id", T), ("set_by", U), ("set_at", TS)],
+    # 0047 (HOT-38, ADR-111): a test workgroup runs every task in a VM of its own
+    "wg_vm_policy": [("wg_id", U), ("vm_per_task", BOOL), ("set_by", U), ("set_at", TS)],
     "platform_role": [("user_id", U), ("role", T), ("granted_seq", INT), ("revoked_seq", INT)],
     "platform_policy": [("name", T), ("on", BOOL), ("seq", INT)],  # 0023 (ADR-079)
     # support (KOR-56, ADR-096, migration 0038)

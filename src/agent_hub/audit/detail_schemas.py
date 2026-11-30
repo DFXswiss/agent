@@ -2181,6 +2181,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
+            "vm_per_task": [{"type": "boolean"}],
         },
         "required": ["device_id", "vm_id"],
     },

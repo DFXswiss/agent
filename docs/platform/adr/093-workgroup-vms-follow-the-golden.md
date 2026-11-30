@@ -316,6 +316,20 @@ kept its VM; a guest without the export route kept it until a member switched by
    never deleted.
 5. **Figures**: `status` (`runner.status.golden`, `runner.status.goldens`) and `doctor` (`guest_stand`,
    `golden_disk`): VMs per golden and guest stand, supported or not, the role of each golden, disk space.
+6. **A missing instance is rebuilt, not probed in a loop.** When `limactl stop` finds the instance of a workgroup VM
+   gone (moved aside by hand, deleted outside the runner), the VM is no longer put back to `running`: its row is
+   deleted at once (`vm.instance_missing`), and the pool task makes a fresh VM of the newest golden for the workgroup
+   (`rebuild_pass`: pool or clone, never by stopping another workgroup's VM; recorded as the successor in
+   `runner.golden_switch`; `vm.rebuilt`, or `vm.rebuild_waiting` until a golden and a slot are there). The sessions
+   keep their `vm_id` and continue from their checkpoints on the new VM at their next prompt. Before, the health
+   probe restarted it, flushed nothing, failed `lima_instance_missing`, put it back and started over (48 lines in a
+   few minutes after release 37). A VM made for one task (ADR-111) is only deleted.
+7. **Replacing a VM by hand on the device.** `agent-runner vm replace VM_ID` stores a request
+   (`runner.vm_replace_request`, migration 0043; the answer names how many sessions work and how many move); the pool
+   task carries it out with the steps of section 2 also for a VM on the newest golden (`GoldenSwitch.replace`): idle
+   sessions paused, final checkpoints at the stop, a fresh VM of the newest golden, then the old one deleted. The
+   request waits while a session works or another hold applies, and ends once the VM is gone. No `upgrade` status is
+   sent for a VM on the newest golden.
 
 ### Consequences
 - After the next release every VM whose sessions rest moves within one pass; one on a guest below the minimum moves

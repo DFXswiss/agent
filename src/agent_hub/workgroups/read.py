@@ -123,7 +123,14 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         "devices": devices,
         "members": members,
         "placement": placement(connection, wg_id),
+        "vm_per_task": vm_per_task(connection, wg_id),
     }
+
+
+def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
+    """The workgroup is a test workgroup: every task in a fresh VM of its own (ADR-111, `hub.wg_vm_policy`)."""
+    row = connection.execute("SELECT vm_per_task FROM hub.wg_vm_policy WHERE wg_id = %s", (wg_id,)).fetchone()
+    return row is not None and bool(row[0])
 
 
 def placement(connection: Connection, wg_id: UUID) -> dict[str, Any] | None:

@@ -104,7 +104,7 @@ describe('workgroup screen', () => {
     );
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
     await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
-    expect(stored).toEqual({ device_id: dev1.id, vm_id: 'vm-1a2b3c4d' });
+    expect(stored).toEqual({ device_id: dev1.id, vm_id: 'vm-1a2b3c4d', vm_per_task: false });
     act(() => release());
     await waitFor(() =>
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
@@ -131,6 +131,38 @@ describe('workgroup screen', () => {
       ),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).not.toHaveTextContent('vm-');
+  });
+
+  it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-111)', async () => {
+    const { w, one } = await wgWorld();
+    let perTask = false;
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null, vm_per_task: perTask }));
+    w.client.on(`PUT /v1/workgroups/${one}/placement`, (body) => {
+      perTask = (body as { vm_per_task: boolean }).vm_per_task;
+      return { placement: null, vm_per_task: perTask };
+    });
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    await waitFor(() => expect(within(row()).getByTestId('workgroups.item.placement')).toBeVisible());
+    expect(within(row()).queryByTestId('workgroups.item.vm_per_task')).toBeNull();
+    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    const box = await screen.findByTestId('workgroups.placement.vm_per_task');
+    expect(box).not.toBeChecked();
+    expect(screen.getByText('Test workgroup: a VM of its own per task')).toBeVisible();
+    fireEvent.click(box);
+    expect(box).toBeChecked();
+    fireEvent.click(screen.getByTestId('workgroups.placement.save'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
+    expect(perTask).toBe(true);
+    await waitFor(() =>
+      expect(within(row()).getByTestId('workgroups.item.vm_per_task')).toHaveTextContent(
+        'Test workgroup: a VM of its own per task',
+      ),
+    );
+    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    expect(await screen.findByTestId('workgroups.placement.vm_per_task')).toBeChecked();
   });
 
   it('says why an outdated VM waits and requests its switch by hand (ADR-093)', async () => {

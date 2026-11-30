@@ -358,7 +358,8 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto)
+    per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
+    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto, vm_per_task=per_task)
 
 
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -1028,7 +1029,8 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         writing(cmd_wg_placement),
         "the workgroup's default device and VM",
         example="agent-platform wg placement --wg <wg_id>",
-        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement",
+        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement test-workgroup"
+        " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
     sub.add_argument("--wg", required=True)
@@ -1036,6 +1038,11 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
     choice.add_argument("--device", help="the default device for new tasks")
     choice.add_argument("--auto", action="store_true", help="choose automatically (clears the default)")
     sub.add_argument("--vm", help="the default VM on that device (needs --device)")
+    sub.add_argument(
+        "--vm-per-task",
+        choices=["on", "off"],
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-111)",
+    )
     group = tree.group("device", "execution devices")
     sub = tree.add(
         group,

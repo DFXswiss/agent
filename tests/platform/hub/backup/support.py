@@ -524,6 +524,10 @@ class Estate:
                 (wg, device.id, writer.id, now),
             ),
             (
+                "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+                (wg, writer.id, now),
+            ),
+            (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",
                 (device.id, self.task),
             ),

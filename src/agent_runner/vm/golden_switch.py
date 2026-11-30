@@ -207,7 +207,12 @@ class GoldenSwitch:
             self.requested = await records.switch_requests(env.db)
             self._loaded = True
         golden = await records.ready_golden(env.db)
-        rows = [row for row in await records.live(env.db, *SWITCH_STATES) if row.wg_id is not None]
+        # a VM made for one task (ADR-111) is never switched: it goes with its task
+        rows = [
+            row
+            for row in await records.live(env.db, *SWITCH_STATES)
+            if row.wg_id is not None and row.dedicated_task_id is None
+        ]
         order = {vm_id: index for index, vm_id in enumerate(self.requested)}
         rows.sort(key=lambda row: (order.get(row.id, len(order)), row.id))
         switched: list[str] = []
@@ -224,6 +229,13 @@ class GoldenSwitch:
             await self._forget(vm_id)
         await records.prune_attempts(env.db, sorted(live))
         return switched
+
+    async def replace(self, row: VmRow) -> bool:
+        """Replace the VM because an operator asked for it (`VmManager.replace_pass`, HOT-38): the steps of a switch
+        (holds, pause, final checkpoints, a fresh VM of the newest golden) also for a VM on the newest golden. Such a
+        VM's status is never sent as an `upgrade` (`_report`): no newer version waits for it. False while it waits."""
+        golden = await records.ready_golden(self.env.db)
+        return golden is not None and await self._visit(row, golden)
 
     async def _visit(self, row: VmRow, golden: GoldenRef) -> bool:
         assert row.wg_id is not None
@@ -389,8 +401,11 @@ class GoldenSwitch:
         verdict: Verdict | None = None,
         *extra: Hold,
     ) -> None:
-        """Send the VM's `upgrade` status to the hub when it changed (`None`: current)."""
-        status = None if golden is None or state is None else await self._status(row, golden, state, verdict, extra)
+        """Send the VM's `upgrade` status to the hub when it changed (`None`: current, also for a VM on the newest
+        golden that an operator replaces)."""
+        status: dict[str, Any] | None = None
+        if golden is not None and state is not None and row.golden_version != golden.version:
+            status = await self._status(row, golden, state, verdict, extra)
         if not self.hub_reads_status or self._reported.get(row.id, None) == status:
             return  # nothing new (a VM never reported counts as current), or a hub that would refuse the field
         self._reported[row.id] = status

@@ -56,6 +56,18 @@ class Stopper:
         self.calls.append("cleanup")
         return []
 
+    async def dedicated_pass(self) -> list[str]:
+        self.calls.append("dedicated")
+        return []
+
+    async def replace_pass(self) -> list[str]:
+        self.calls.append("replace")
+        return []
+
+    async def rebuild_pass(self) -> list[str]:
+        self.calls.append("rebuild")
+        return []
+
     def turn(self, name: str) -> None:
         self.calls.append(name)
         if self.calls.count(name) >= self.rounds:
@@ -103,7 +115,8 @@ def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
 
     # the golden switch (ADR-093) and the clean-up of unused goldens (HOT-38) follow every refill
     assert asyncio.run(body()) == [
-        "reconcile", "refill", "switch", "cleanup", "wait:60", "refill", "switch", "cleanup", "wait:60",
+        "reconcile", "refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
     ]  # fmt: skip
 
 
@@ -347,4 +360,4 @@ def test_pool_task_reconciles_only_once(fake_clock: Any) -> None:
         await tasks.run_pool(ctx)
         return fake.calls
 
-    assert asyncio.run(body()) == ["refill", "switch", "cleanup", "wait:60"]
+    assert asyncio.run(body()) == ["refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60"]

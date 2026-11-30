@@ -80,6 +80,9 @@ describe('the devices of a workgroup', () => {
       },
       { device_id: 'd2', kind: 'org', online: false, capacity: null, assigned_via: 'workgroup', vms: [] },
     ]);
+    expect(found.vmPerTask).toBe(false); // an older hub names no test workgroup
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
+    expect((await loadWorkgroupDevices(t.context, t.wg)).vmPerTask).toBe(true);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
     expect((await loadWorkgroupDevices(t.context, t.wg)).placement).toBeNull();
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: 'x' }));
@@ -131,6 +134,9 @@ describe('the placement routes', () => {
     });
     expect(t.client.of(route)[0]!.body).toEqual({ device_id: 'd1', vm_id: null });
     expect(await setWorkgroupPlacement(t.context, t.wg, null)).toBeNull();
+    // ADR-111: the test workgroup's "a VM of its own per task" goes along only when given
+    expect(await setWorkgroupPlacement(t.context, t.wg, null, true)).toBeNull();
+    expect(t.client.of(route)[2]!.body).toEqual({ device_id: null, vm_id: null, vm_per_task: true });
     t.client.on(route, () => ({}));
     expect(await refusal(setWorkgroupPlacement(t.context, t.wg, null))).toBe('unavailable');
     t.client.on(route, () => null);

@@ -29,6 +29,15 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
    ([runner-installation.md §1](runner-installation.md#1-prerequisites)): the subscription login runs it there;
    doctor's `login_cli` line then reads `result=ok detail=version` instead of `result=warn detail=version_mismatch`.
 
+## Operational test
+
+The release's operational test runs as a task of the test account in a **test workgroup** (ADR-111): every task there
+gets a fresh VM of the current golden that no other session shares, and the VM is deleted after the task. Mark the
+test account's workgroup once - `agent-platform wg placement --wg <wg_id> --vm-per-task on`, or on the workgroup
+screen "Default device" → "Test workgroup: a VM of its own per task" - and check it with `agent-platform wg placement
+--wg <wg_id>` (`"vm_per_task": true`). Without the mark the test runs in the workgroup's long-lived VM and may meet an
+old guest.
+
 ## Rollout to running workgroups
 
 No action needed. The runner moves every workgroup VM of an older golden to the newest one as soon as none of its
@@ -39,6 +48,12 @@ deleted and refilled. Watch `agent-runner status` (`runner.status.golden`: VMs p
 vms_unsupported=0`), the device dashboard (pool refilled, VM probe green) and the alert `agent-runner-vm-probe-failed`.
 A VM that keeps its old golden says why on the workgroup screen (holds); `agent-platform wg vm-switch` moves one by
 hand.
+
+To rebuild one VM on the device on purpose (a broken guest, a VM set aside), run `agent-runner vm replace <vm_id>`:
+the daemon pauses its idle sessions, takes the final checkpoints, stops it and makes a fresh VM of the current golden
+within a minute - never while a session on it works (the answer says how many do). Do not move an instance away by
+hand: should it happen anyway, the runner deletes the VM's row at the next failed probe and rebuilds it
+(`vm.instance_missing`, `vm.rebuilt` in the log); the sessions continue from their checkpoints.
 
 ## Retire
 
