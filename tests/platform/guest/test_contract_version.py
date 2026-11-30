@@ -33,6 +33,7 @@ DIGESTS = {
     "0.11.0": "4c441078a513b6a03c27f90109827bd8734197e1422984b2f73f229f6e391857",  # KOR-29: a work VM still starting
     # FIX-02: known export, a38_review, stop_error
     "0.12.0": "748478fd2d3aa7a4c84d34f9fea1d18b16b4df7907cfadec06ebd7f2c8d4a8fe",
+    "0.13.0": "0818adbbdacf961e22baaafe7cb53834c46f20eed5d4b36c5b0a8ab1e678d83e",  # DBG-01: the tool dfx_debug
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 
