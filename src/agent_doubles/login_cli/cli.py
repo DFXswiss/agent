@@ -34,8 +34,8 @@ visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint`
 if prompted >". After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
 -s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
 shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
-exits 1 without storing. Otherwise it attempts ``security -i`` with a harmless placeholder command on stdin: exit 0
-stores nothing (the real program writes the keychain); a refused write or an exception from either probe writes
+exits 1 without storing. Otherwise it probes with ``security -i`` with empty input, so it never writes a keychain:
+exit 0 stores nothing (the real program writes the keychain); a refused write or an exception from either probe writes
 ``$CLAUDE_CONFIG_DIR/.credentials.json`` (``claudeAiOauth`` with ``accessToken``, ``refreshToken``, ``expiresAt`` in ms,
 ``scopes``, ``subscriptionType`` ``max``, ``rateLimitTier``) and ``oauthAccount.emailAddress`` into ``.claude.json``,
 shows "Login successful." and exits 0. Variant ``no-profile`` asks for the scopes without ``user:profile``. Without
@@ -89,7 +89,6 @@ VISIT = "If the browser didn't open, visit:"
 KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
 """Lookup results that allow the write attempt: found, not found."""
-KEYCHAIN_WRITE = b'add-generic-password -U -a double -s "Claude Code-credentials-double" -X 00\n'
 NO_PROFILE_SCOPE = "user:inference user:sessions:claude_code"
 
 
@@ -517,11 +516,11 @@ class Flow:
         return int(done.returncode)
 
     def keychain_write_refused(self) -> bool:
-        """Try a harmless placeholder write through ``PATH``; never hand a secret to ``security``."""
+        """Probe ``security -i`` through ``PATH`` with empty input, so it never writes a keychain."""
         try:
             done = self.run(
                 ["security", "-i"],
-                input=KEYCHAIN_WRITE,
+                input=b"",
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=BROWSER_TIMEOUT,

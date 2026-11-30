@@ -96,7 +96,7 @@ def test_the_full_login_shows_the_code_page_and_writes_the_store_when_the_keycha
     assert security[1]["env"] == {"PATH": "/private"}
     assert security[1]["stdin"] == subprocess.DEVNULL
     assert write[0] == ["security", "-i"]
-    assert write[1]["input"] == cli.KEYCHAIN_WRITE
+    assert write[1]["input"] == b""
     assert write[1]["env"] == {"PATH": "/private"}
     assert codes.access_token(codes.DEFAULT_SEED, 1) not in repr(calls)
     assert codes.refresh_token(codes.DEFAULT_SEED, 1) not in repr(calls)
