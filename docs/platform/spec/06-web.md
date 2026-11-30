@@ -329,7 +329,11 @@ The home of an organization shows where people are needed, across all workgroups
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
   `/subscriptions`: the same provider lines with "detailed" (opens all; the user's own choices come back when it is
-  switched off) and "least free first" (providers by what is left of their headline), and a table with provider,
+  switched off), "least free first" (providers by what is left of their headline) and "Fable" (off by default; ADR-091
+  §3a: off, no Fable information – the week of Fable is left out everywhere – and everything counted without Fable; on,
+  the week of Fable shown and binding, free, usable now, next release, the totals and the order counted as if only
+  Fable were used, by the hub's `fable_state` over the 5 hours, the week and the week of Fable; the card counts as the
+  page with it off), and a table with provider,
   account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note, use,
   listed (record or token file), plan, free (share left) and reset per window, measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the

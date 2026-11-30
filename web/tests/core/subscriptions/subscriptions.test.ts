@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
 import { buildPlatformEntries } from '../../../src/core/log/entries';
 import { appendPlatform } from '../../../src/core/log/platform';
+import type { OperatorSubscription } from '../../../src/core/credentials/orgQuotas';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
@@ -14,8 +15,11 @@ import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   ageParts,
   bindingFree,
+  fileFable,
+  forFable,
   freeLevel,
   FULLEST,
+  isFable,
   KIND,
   listedItems,
   loadSubscriptions,
@@ -176,10 +180,11 @@ describe('parsing', () => {
         primary: true,
         reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [] },
         usage: { state: 'usable', binding: null, release: null },
+        fableUsage: null,
         updatedAt: ms(AT),
       },
       // an older hub without `state`
-      { id: id(4), primary: false, reading: null, usage: null, updatedAt: null },
+      { id: id(4), primary: false, reading: null, usage: null, fableUsage: null, updatedAt: null },
     ]);
   });
 
@@ -309,6 +314,8 @@ describe('loadSubscriptions', () => {
       reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [expect.anything()] },
       // the answer names no state (an older hub)
       usage: null,
+      fableUsage: null,
+      fableWindows: null,
       changedAt: ms(AT),
     });
     expect(byKey[id(1)]).toMatchObject({
@@ -427,6 +434,9 @@ describe('loadSubscriptions', () => {
       state: 'usable',
       reading: { fetchedAt: ms(LATER), deviceId: null, unreadable: false, windows: expect.anything() },
       usage: { state: 'usable', binding: FULLEST, release: null },
+      // an answer without `fable` (an older hub): nothing for Fable
+      fableUsage: null,
+      fableWindows: [],
       changedAt: null,
     });
     // not readable and never read: no reading
@@ -583,6 +593,7 @@ const rowOf = (
   windows: QuotaWindow[] | null,
   fetchedAt = ms(AT),
   usage: Usage | null = null,
+  fableUsage: Usage | null = null,
 ): SubscriptionRow => ({
   key,
   provider,
@@ -597,6 +608,8 @@ const rowOf = (
   state: null,
   reading: windows === null ? null : { fetchedAt, deviceId: null, unreadable: false, windows },
   usage,
+  fableUsage,
+  fableWindows: null,
   changedAt: null,
 });
 const w = (name: string, used: number): QuotaWindow => ({ window: name, usedPercent: used, resetsAt: null });
@@ -859,5 +872,147 @@ describe('providers', () => {
     expect(ageParts(now - 5 * 60_000, now)).toEqual({ unit: 'min', value: 5 });
     expect(ageParts(now - 3 * 3600_000, now)).toEqual({ unit: 'h', value: 3 });
     expect(ageParts(now - 50 * 3600_000, now)).toEqual({ unit: 'd', value: 2 });
+  });
+});
+
+describe('the switch "Fable" (ADR-091 section 3a)', () => {
+  const FABLE = 'weekly:Fable';
+  const at = (name: string, used: number): QuotaWindow => ({ window: name, usedPercent: used, resetsAt: ms(LATER) });
+  const state = (kind: Usage['state'], binding: string, release: string | null = null): Usage => ({
+    state: kind,
+    binding,
+    release: release === null ? null : ms(release),
+  });
+  // A: the week of Fable used up; B: half of it left. Without Fable both are bound by their week.
+  const rows = [
+    rowOf(
+      'a',
+      'claude',
+      [at('five_hour', 20), at('seven_day', 40), at(FABLE, 100), at('weekly:opus', 5)],
+      NOW,
+      state('usable', 'seven_day'),
+      state('exhausted', FABLE, LATER),
+    ),
+    rowOf(
+      'b',
+      'claude',
+      [at('five_hour', 10), at('seven_day', 30), at(FABLE, 50)],
+      NOW,
+      state('usable', 'seven_day'),
+      state('usable', FABLE),
+    ),
+    rowOf('c', 'openai', [at('five_hour', 60)], NOW, state('usable', 'five_hour'), state('usable', 'five_hour')),
+  ];
+
+  it('knows a week of Fable by its model name', () => {
+    expect([FABLE, 'weekly:claude-fable-5-2', 'weekly:FABLE'].every(isFable)).toBe(true);
+    expect(['weekly:opus', 'seven_day', 'five_hour', 'Fable', FULLEST].some(isFable)).toBe(false);
+  });
+
+  it('reads the fable_state with a week of Fable as its binding window; the state never binds by it', () => {
+    expect(usage({ usable: false, binding: FABLE, release: LATER }, true)).toEqual(state('exhausted', FABLE, LATER));
+    expect(usage({ usable: true, binding: 'weekly:opus', release: null }, true)?.binding).toBeNull();
+    expect(usage({ usable: true, binding: FABLE, release: null })?.binding).toBeNull();
+    const found = listedItems({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('five_hour', 1), win(FABLE, 100)]),
+          state: { usable: true, binding: 'five_hour', release: null },
+          fable_state: { usable: false, binding: FABLE, release: LATER },
+        }),
+        item(2), // an older hub: no fable_state
+      ],
+    });
+    expect(found.map((listed) => listed.fableUsage)).toEqual([state('exhausted', FABLE, LATER), null]);
+  });
+
+  it('off: no Fable information, everything counted without Fable', () => {
+    const shown = forFable(rows, false);
+    expect(shown.flatMap((row) => row.reading?.windows ?? []).some((window) => isFable(window.window))).toBe(false);
+    // a week of another model stays
+    expect(shown[0]!.reading!.windows.map((window) => window.window)).toEqual([
+      'five_hour',
+      'seven_day',
+      'weekly:opus',
+    ]);
+    const [openai, claude] = providerGroups(shown, NOW, true);
+    // least free first: ChatGPT 40 % before Claude (60 % and 70 % left in the week: 65 %)
+    expect(openai!.provider).toBe('openai');
+    expect(claude!.headline!.freePercent).toBe(65);
+    expect(claude!.usable).toBe(2);
+    expect(claude!.nextRelease).toBeNull();
+    expect(claude!.windows.map((window) => window.window)).toEqual(['five_hour', 'seven_day', 'weekly:opus']);
+    expect(bindingFree(shown[0]!, NOW)).toEqual({ freePercent: 60, resetsAt: ms(LATER) });
+  });
+
+  it('on: everything as if only Fable were used', () => {
+    const shown = forFable(rows, true);
+    expect(shown[0]!.usage).toEqual(state('exhausted', FABLE, LATER));
+    const [claude, openai] = providerGroups(shown, NOW, true);
+    // A has nothing left for Fable (0 %), B half (50 %): Claude 25 % now comes before ChatGPT 40 %
+    expect(claude!.provider).toBe('claude');
+    expect(claude!.headline!.freePercent).toBe(25);
+    expect(claude!.headline!.resetsAt).toBe(ms(LATER));
+    expect(claude!.usable).toBe(1);
+    expect(claude!.nextRelease).toBe(ms(LATER));
+    expect(claude!.windows.find((window) => window.window === FABLE)).toMatchObject({ freePercent: 25, accounts: 2 });
+    expect(openai!.headline!.freePercent).toBe(40);
+    expect(bindingFree(shown[0]!, NOW)).toEqual({ freePercent: 0, resetsAt: ms(LATER) });
+    expect(bindingFree(shown[1]!, NOW)).toEqual({ freePercent: 50, resetsAt: ms(LATER) });
+    // without the hub's fable_state (an older hub) a subscription counts nowhere
+    expect(providerGroups(forFable([{ ...rows[1]!, fableUsage: null }], true), NOW)[0]!.headline).toBeNull();
+  });
+
+  it('counts a window used up as 0 % free in both modes, also above 100 %', () => {
+    const over = rowOf(
+      'x',
+      'claude',
+      [at('five_hour', 120), at('seven_day', 10), at(FABLE, 5)],
+      NOW,
+      state('exhausted', 'five_hour', LATER),
+      state('exhausted', 'five_hour', LATER),
+    );
+    for (const fable of [false, true]) {
+      const group = providerGroups(forFable([over], fable), NOW)[0]!;
+      expect(group.headline!.freePercent).toBe(0);
+      expect(group.usable).toBe(0);
+      expect(group.windows.find((window) => window.window === 'five_hour')!.freePercent).toBe(0);
+    }
+  });
+
+  it('shows a token file for Fable by the fullest of its 5 hours, week and week of Fable', () => {
+    const sub = (state: string, fable: OperatorSubscription['fable'], until: number | null = null) =>
+      fileFable({
+        label: 'max-01',
+        state,
+        readable: true,
+        usedPercent: 40,
+        resetsAt: null,
+        limitedAt: null,
+        until,
+        fetchedAt: NOW,
+        fable,
+      });
+    expect(sub('usable', { usedPercent: 70, resetsAt: ms(LATER), release: null })).toEqual({
+      fableUsage: { state: 'usable', binding: FULLEST, release: null },
+      fableWindows: [{ window: FULLEST, usedPercent: 70, resetsAt: ms(LATER) }],
+    });
+    // the week of Fable used up: exhausted for Fable until it resets
+    expect(sub('usable', { usedPercent: 100, resetsAt: ms(LATER), release: ms(LATER) }).fableUsage).toEqual({
+      state: 'exhausted',
+      binding: FULLEST,
+      release: ms(LATER),
+    });
+    // a limit binds every model: exhausted for Fable as well, until the later of both
+    expect(sub('exhausted', { usedPercent: 30, resetsAt: null, release: null }, ms(LATER)).fableUsage).toEqual({
+      state: 'exhausted',
+      binding: FULLEST,
+      release: ms(LATER),
+    });
+    expect(sub('blocked', { usedPercent: null, resetsAt: null, release: null })).toEqual({
+      fableUsage: { state: 'other', binding: null, release: null },
+      fableWindows: [],
+    });
+    expect(sub('usable', null)).toEqual({ fableUsage: null, fableWindows: [] });
   });
 });

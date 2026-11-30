@@ -1,16 +1,23 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68, after the page "Subscriptions" of the local
 // dashboard): the provider rows – "detailed" opens all of them, "least free first" puts the provider with the least
-// left in its headline (the mean of what its accounts have left in their binding windows) first – and below the table
+// left in its headline (the mean of what its accounts have left in their binding windows) first, "Fable" (off by
+// default) counts everything as if only Fable were used and shows the week of Fable, off it shows no Fable information
+// (`forFable`, ADR-091 section 3a) – and below the table
 // of every subscription: provider, account, name, status, note, use, listed, plan, free (the share left per window),
 // reset, device, checked, changed. Only the user reads it (the data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code); name, note, use, log out and remove are in the
 // settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
 // the user's subscriptions, and the user's own use of other people's.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { freePercent } from '../../../core/credentials/quotas';
-import { providerGroups, providerName, type SubscriptionRow } from '../../../core/subscriptions/subscriptions';
+import {
+  forFable,
+  providerGroups,
+  providerName,
+  type SubscriptionRow,
+} from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -177,9 +184,12 @@ export function SubscriptionsScreen() {
   const now = useNow(true, TICK_MS);
   const [detailed, setDetailed] = useState(false);
   const [sorted, setSorted] = useState(false);
+  // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
+  const [fable, setFable] = useState(false);
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   // KOR-73: several at once only with a device that logs them in side by side
   const parallel = useParallel();
+  const shown = useMemo(() => (rows === null ? null : forFable(rows, fable)), [rows, fable]);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="subscriptions.page">
@@ -201,7 +211,7 @@ export function SubscriptionsScreen() {
           {t('subscriptions.empty')}
         </p>
       )}
-      {rows !== null && rows.length > 0 && (
+      {shown !== null && shown.length > 0 && (
         <>
           <div className="flex flex-wrap gap-x-6">
             <label className="flex min-h-11 items-center gap-2">
@@ -224,9 +234,19 @@ export function SubscriptionsScreen() {
               />
               {t('subscriptions.sort')}
             </label>
+            <label className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={fable}
+                onChange={(event) => setFable(event.target.checked)}
+                className="h-4 w-4"
+                data-testid="subscriptions.fable"
+              />
+              {t('subscriptions.fable')}
+            </label>
           </div>
-          <ProviderList groups={providerGroups(rows, now, sorted)} now={now} detailed={detailed} />
-          <Table rows={rows} now={now} onChanged={reload} />
+          <ProviderList groups={providerGroups(shown, now, sorted)} now={now} detailed={detailed} />
+          <Table rows={shown} now={now} onChanged={reload} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}

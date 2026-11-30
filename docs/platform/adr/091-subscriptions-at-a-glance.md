@@ -71,6 +71,34 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      across the accounts – with nine subscriptions it read 99 % while about a fifth of the weekly quota was left. Then
      the figures were the used share and each account showed one bar, its week, so an account with 5 hours at 100 % and
      the week at 13 % looked green and free while it could not be used. Both did not meet E-30 and were corrected.
+
+3a. **The switch "Fable"** (2026-11-30: "hier soll es oben einen checkbox geben "Fable" und dann wird die Fable
+   restkontingent angezeigt und alles so berechnet als würde man nur fable nutzen wollen. wenn fable nicht aktiviert
+   ist, sieht man keine fable restguthaben informationen"). A third switch on the page next to "detailed" and "least
+   free first", off by default, kept like them while the page is open. The card of the home page has no switch and
+   shows what the page shows with it off.
+   - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
+     Fable") is left out of every account, every total and the table. Everything is counted as before: the hub's
+     `state` over the 5 hours and the week (§3) – free per account, binding, usable now, next release, the headline
+     and the order.
+   - **On:** everything as if only Fable were used. The hub names per record a second state, `fable_state` of `GET
+     /v1/me/subscriptions`, by the same rule over the 5 hours, the week **and** the week of Fable: the one with the
+     highest use binds (the week of Fable on a tie, then the week), a subscription is exhausted for Fable while any of
+     the three is at 100 % or more with a reset in the future (or by its latest observed limit), released when the last
+     of them resets. The page takes `fable_state` for binding, free per account, usable now, next release, the headline
+     and "least free first", and shows the week of Fable among the windows and totals. A token file brings `fable` from
+     `GET /v1/orgs/{org}/quotas` (the fullest of the three and the release of a used-up one); it is exhausted for Fable
+     also while its own state is exhausted (a limit binds every model). A reading without a week of Fable counts its
+     5 hours and week; an older hub without `fable_state` counts the subscription nowhere for Fable.
+   - **Why these three windows.** The provider's usage document (`windows_snapshot`, 05-runner §10.6) measures the
+     5 hours and the week for all models and, beside them, a separate week per model (`limits[].kind =
+     weekly_scoped`, shown as "Week Fable"). The provider documents that Fable use counts in the overall weekly limit
+     and in the 5-hour session limit, which cover all models, and that the week of Fable caps Fable alone at a share of
+     that week (support.claude.com, "Claude Fable 5.2 launch offers"; its example: 80 % of the week used, 50 % of it on
+     Fable – after a reset of the Fable limit 30 % remain). So a Fable request needs room in all three; the week of
+     another model never limits Fable. A week per model therefore binds only its model, as ADR-081 §2 has it: without
+     the switch it never binds; with it the week of Fable binds Fable.
+   - Rule 2026-11-27 holds in both modes: a window used up counts 0 % free.
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), collapsed and opened per provider, with a link to the page `/subscriptions` (both switches, the
    table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without

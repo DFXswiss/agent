@@ -615,6 +615,66 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.provider.details')).toBeInTheDocument();
   });
 
+  it('"Fable": off no Fable information, on everything as if only Fable were used (ADR-091 section 3a)', async () => {
+    const t = await world();
+    const reset = NOW + 27 * 3600_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        // the week of Fable used up: usable without Fable, exhausted for Fable
+        item(1, {
+          reading: measured([
+            win('five_hour', 20, reset),
+            win('seven_day', 40, reset),
+            win('weekly:Fable', 100, reset),
+          ]),
+          state: state(true, 'seven_day'),
+          fable_state: state(false, 'weekly:Fable', reset),
+        }),
+        item(2, {
+          reading: measured([win('five_hour', 10, reset), win('seven_day', 30, reset), win('weekly:Fable', 50, reset)]),
+          state: state(true, 'seven_day'),
+          fable_state: state(true, 'weekly:Fable'),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Alpha' });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Beta' });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    await screen.findByTestId('subscriptions.provider');
+    const fable = screen.getByTestId('subscriptions.fable');
+    expect(fable).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
+    const providers = () => screen.getByTestId('subscriptions.providers');
+    // off: no week of Fable anywhere; 60 % and 70 % left in the week
+    expect(providers()).not.toHaveTextContent('Fable');
+    expect(screen.getByTestId('subscriptions.table')).not.toHaveTextContent('Fable');
+    expect(screen.queryByTestId('subscriptions.window.weekly:Fable')).toBeNull();
+    expect(screen.getByTestId('subscriptions.provider.free')).toHaveTextContent('65% free');
+    expect(screen.getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 2 of 2');
+    expect(screen.queryByTestId('subscriptions.provider.release')).toBeNull();
+    expect(within(account(id(1))).getByTestId('subscriptions.account.binding').parentElement).toHaveTextContent('Week');
+    // on: the week of Fable shown and counted; Alpha has nothing left for Fable, Beta half
+    fireEvent.click(fable);
+    expect(fable).toBeChecked();
+    expect(screen.getByTestId('subscriptions.window.weekly:Fable')).toHaveTextContent('25% free');
+    expect(screen.getByTestId('subscriptions.provider.free')).toHaveTextContent('25% free');
+    expect(screen.getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 1 of 2');
+    expect(screen.getByTestId('subscriptions.provider.release')).toHaveTextContent('next release');
+    const alpha = account(id(1));
+    expect(alpha).toHaveAttribute('data-exhausted', 'yes');
+    const binding = within(alpha)
+      .getAllByTestId('subscriptions.account.window')
+      .find((line) => line.dataset.binding === 'yes')!;
+    expect(binding).toHaveAttribute('data-window', 'weekly:Fable');
+    expect(within(binding).getByTestId('subscriptions.account.free')).toHaveTextContent('0% free');
+    expect(screen.getByTestId('subscriptions.table')).toHaveTextContent('Week Fable: 0%');
+    // off again: everything as before
+    fireEvent.click(fable);
+    expect(providers()).not.toHaveTextContent('Fable');
+    expect(screen.getByTestId('subscriptions.table')).not.toHaveTextContent('Fable');
+    expect(screen.getByTestId('subscriptions.provider.free')).toHaveTextContent('65% free');
+  });
+
   it('shows the table with every column and the login hint of a subscription that is not logged in', async () => {
     const t = await fullWorld();
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');

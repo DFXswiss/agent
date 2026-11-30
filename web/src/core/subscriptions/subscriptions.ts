@@ -35,7 +35,7 @@ import { parseJson } from '../encoding/json';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
-import { parseOrgQuotas } from '../credentials/orgQuotas';
+import { type OperatorSubscription, parseOrgQuotas } from '../credentials/orgQuotas';
 import { freePercent, orderedWindows, WINDOW_RE } from '../credentials/quotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
@@ -110,6 +110,11 @@ export interface SubscriptionRow {
   readonly reading: Reading | null;
   /** The hub's state, null without one (no reading, an older hub). */
   readonly usage: Usage | null;
+  /** The hub's state for using Fable only, null without one (`forFable`). */
+  readonly fableUsage: Usage | null;
+  /** The windows for using Fable only when they differ from the reading's (a token file: the fullest of its 5 hours,
+   *  week and week of Fable), else null. */
+  readonly fableWindows: readonly QuotaWindow[] | null;
   /** Unix ms of the newest change of the record, null for an operator subscription. */
   readonly changedAt: number | null;
 }
@@ -140,10 +145,19 @@ export function reading(value: unknown): Reading | null {
   };
 }
 
-/** The hub's `state` of a listed record, or null when there is none or it is malformed. */
-export function usage(value: unknown): Usage | null {
+/** A week per model whose model names Fable (`weekly:Fable`, `weekly:claude-fable-5-2`, …; as `is_fable` of the hub). */
+export const isFable = (window: string): boolean =>
+  window.startsWith('weekly:') && window.slice('weekly:'.length).toLowerCase().includes('fable');
+
+/** The hub's `state` (with `fable` its `fable_state`) of a listed record, or null when there is none or it is
+ *  malformed. A binding window the rule cannot name is none. */
+export function usage(value: unknown, fable = false): Usage | null {
   if (!isRecord(value) || typeof value.usable !== 'boolean') return null;
-  const binding = value.binding === 'five_hour' || value.binding === 'seven_day' ? value.binding : null;
+  const named =
+    value.binding === 'five_hour' ||
+    value.binding === 'seven_day' ||
+    (fable && typeof value.binding === 'string' && isFable(value.binding));
+  const binding = named ? (value.binding as string) : null;
   return { state: value.usable ? 'usable' : 'exhausted', binding, release: time(value.release) };
 }
 
@@ -153,6 +167,8 @@ export interface Listed {
   readonly primary: boolean;
   readonly reading: Reading | null;
   readonly usage: Usage | null;
+  /** The hub's state for using Fable only (`fable_state`), null without one (no reading, an older hub). */
+  readonly fableUsage: Usage | null;
   readonly updatedAt: number | null;
 }
 
@@ -173,6 +189,7 @@ export function listedItems(body: unknown): Listed[] {
             primary: item.primary,
             reading: reading(item.reading),
             usage: usage(item.state),
+            fableUsage: usage(item.fable_state, true),
             updatedAt: time(item.updated_at),
           },
         ]
@@ -251,7 +268,32 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     state: null,
     reading: item.reading,
     usage: item.usage,
+    fableUsage: item.fableUsage,
+    fableWindows: null,
     changedAt: item.updatedAt,
+  };
+}
+
+/**
+ * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its 5 hours, week and week of Fable as
+ * its one window, and its state – exhausted when the file is (a limit binds every model) or one of those windows is
+ * used up (`fable.release`), released when the later of both ends; a state that counts as neither stays so. Nothing
+ * for Fable from an older hub.
+ */
+export function fileFable(sub: OperatorSubscription): Pick<SubscriptionRow, 'fableUsage' | 'fableWindows'> {
+  const fable = sub.fable;
+  if (fable === null) return { fableUsage: null, fableWindows: [] };
+  const counted = sub.state === 'usable' || sub.state === 'exhausted';
+  const exhausted = sub.state === 'exhausted' || fable.release !== null;
+  const releases = [sub.state === 'exhausted' ? sub.until : null, fable.release].filter((at) => at !== null);
+  return {
+    fableUsage: {
+      state: !counted ? 'other' : exhausted ? 'exhausted' : 'usable',
+      binding: fable.usedPercent === null ? null : FULLEST,
+      release: !counted || !exhausted || releases.length === 0 ? null : Math.max(...releases),
+    },
+    fableWindows:
+      fable.usedPercent === null ? [] : [{ window: FULLEST, usedPercent: fable.usedPercent, resetsAt: fable.resetsAt }],
   };
 }
 
@@ -304,6 +346,7 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
           binding: sub.usedPercent === null ? null : FULLEST,
           release: sub.state === 'exhausted' ? sub.until : null,
         },
+        ...fileFable(sub),
         changedAt: null,
       });
     }
@@ -354,7 +397,13 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
     const record = byName.get(file.key.slice('operator:'.length).toLowerCase());
     if (record === undefined) files.push(file);
     else if (record.reading === null)
-      rows[rows.indexOf(record)] = { ...record, reading: file.reading, usage: file.usage };
+      rows[rows.indexOf(record)] = {
+        ...record,
+        reading: file.reading,
+        usage: file.usage,
+        fableUsage: file.fableUsage,
+        fableWindows: file.fableWindows,
+      };
   }
   return [...rows, ...files];
 }
@@ -366,17 +415,42 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
 const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
 
 /**
+ * The rows as the switch "Fable" shows them (ADR-091 section 3a). Off: no Fable information – every week of Fable is
+ * left out of the readings and the hub's `state` counts (5 hours and week). On: as if only Fable were used – the
+ * readings with every window (a token file: its fullest for Fable) and the hub's `fable_state` (5 hours, week and week
+ * of Fable; the one with the highest use binds). Everything after (`providerGroups`, the accounts, the table) counts
+ * the rows it is given, so binding, free, usable now, next release, totals and the order follow the switch.
+ */
+export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {
+  return rows.map((row) => {
+    if (fable) {
+      const windows = row.fableWindows;
+      return {
+        ...row,
+        usage: row.fableUsage,
+        reading: row.reading === null || windows === null ? row.reading : { ...row.reading, windows },
+      };
+    }
+    return row.reading === null
+      ? row
+      : { ...row, reading: { ...row.reading, windows: row.reading.windows.filter((w) => !isFable(w.window)) } };
+  });
+}
+
+/**
  * What one subscription has left now (ADR-091 section 3): the share left (`freePercent`) of its binding window, the
  * one the hub names (`Usage.binding`; never chosen here – module comment). A subscription whose 5 hours are used up has
- * 0 % left, however much its week has. Null without a reading, for an unreadable one, without the hub's binding window
- * (no state, as from an older hub, or none named) and when its reading has no window of that name.
+ * 0 % left, however much its week has; with the switch "Fable" the week of Fable may bind as well (`forFable`). Null
+ * without a reading, for an unreadable one, without the hub's binding window (no state, as from an older hub, or none
+ * named) and when its reading has no window of that name.
  */
 export function bindingFree(
   row: SubscriptionRow,
   now: number,
 ): { readonly freePercent: number; readonly resetsAt: number | null } | null {
   const binding = row.usage?.binding ?? null;
-  if (row.reading === null || row.reading.unreadable || binding === null || !WHOLE.has(binding)) return null;
+  if (row.reading === null || row.reading.unreadable || binding === null) return null;
+  if (!WHOLE.has(binding) && !isFable(binding)) return null;
   const found = row.reading.windows.find((window) => window.window === binding);
   return found === undefined
     ? null

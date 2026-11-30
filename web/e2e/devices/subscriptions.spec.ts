@@ -84,6 +84,66 @@ test('who used how much: the person, the tokens and the estimated share per peri
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+test('"Fable": off no Fable information, on everything as if only Fable were used', async ({ page, baseURL }, info) => {
+  const user = await freshUser(page, baseURL!);
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto('/settings');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('claude.connect').click();
+  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.start').click();
+  await expect(page.getByTestId('claude.waiting')).toBeVisible();
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
+  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
+  await page.getByTestId('claude.code').fill('the-code#state');
+  await page.getByTestId('claude.code.send').click();
+  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
+  await answer(user.device, [
+    { body: { step: 'done' }, final: true, store: { kind: 'claude_subscription', email: null } },
+  ]);
+  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  // the week of Fable used up while the 5 hours and the week have room
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 20, resets_in_s: 3 * 3600 },
+    { window: 'seven_day', used_percent: 40, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 100, resets_in_s: 6 * 86400 },
+  ]);
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  const fable = page.getByTestId('subscriptions.fable');
+  const providers = page.getByTestId('subscriptions.providers');
+  const table = page.getByTestId('subscriptions.table');
+  await expect(fable).not.toBeChecked();
+  await page.getByTestId('subscriptions.detailed').check();
+  // off: no Fable information; the week binds with 60 % left, usable
+  await expect(page.getByTestId('subscriptions.provider.free')).toHaveText('60% free');
+  await expect(page.getByTestId('subscriptions.provider.usable')).toHaveText('usable now: 1 of 1');
+  await expect(page.getByTestId('subscriptions.provider.release')).toHaveCount(0);
+  await expect(page.getByTestId('subscriptions.window.weekly:Fable')).toHaveCount(0);
+  await expect(providers).not.toContainText('Fable');
+  await expect(table).not.toContainText('Fable');
+  const account = page.getByTestId('subscriptions.account');
+  await expect(account.getByTestId('subscriptions.account.window')).toHaveCount(2);
+  await expect(account).toHaveAttribute('data-exhausted', 'no');
+  // on: as if only Fable were used – nothing left, the week of Fable binds, not usable until it resets
+  await fable.check();
+  await expect(page.getByTestId('subscriptions.window.weekly:Fable')).toContainText('0% free');
+  await expect(page.getByTestId('subscriptions.provider.free')).toHaveText('0% free');
+  await expect(page.getByTestId('subscriptions.provider.usable')).toHaveText('usable now: 0 of 1');
+  await expect(page.getByTestId('subscriptions.provider.release')).toContainText('next release');
+  await expect(account).toHaveAttribute('data-exhausted', 'yes');
+  const binding = account.locator('[data-binding="yes"]');
+  await expect(binding).toHaveAttribute('data-window', 'weekly:Fable');
+  await expect(binding.getByTestId('subscriptions.account.free')).toHaveText('0% free');
+  await expect(table).toContainText('Week Fable: 0%');
+  await page.screenshot({ path: info.outputPath('page-fable.png'), fullPage: true });
+  expect(await layoutProblems(page)).toEqual([]);
+  // off again: the figures without Fable
+  await fable.uncheck();
+  await expect(page.getByTestId('subscriptions.provider.free')).toHaveText('60% free');
+  await expect(providers).not.toContainText('Fable');
+});
+
 test('the readings show per provider, opened, detailed, sorted and in the table', async ({ page, baseURL }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
