@@ -21,7 +21,8 @@
 //   the total windows, then every account with its own bar. "sort by used" orders the providers by that headline.
 // - `availabilityOf` says per account whether it is usable now: every active window counts (5 hours, week, week per
 //   model), a used-up one locks the account until it resets, the bar is the tightest active window, and an old
-//   reading that shows room is marked stale instead of free.
+//   reading that shows room is marked stale instead of free. An `exhausted` token file is locked until the end of its
+//   latest observed limit that the hub sends (`until`), with or without a reading.
 //
 // Percentages are the used share as measured; the bars are coloured by what is left (from 70 % used amber = 30 %
 // left, from 90 % red = 10 % left). Nothing missing is shown as 0 %. The page is the owner's own: nobody else reads it.
@@ -92,6 +93,9 @@ export interface SubscriptionRow {
   /** `usable`, `exhausted`, … of an operator subscription; null for a record. */
   readonly state: string | null;
   readonly reading: Reading | null;
+  /** Unix ms of the end of the latest observed limit of an operator subscription (the hub's `until`), null when the
+   *  hub names none and for a record. */
+  readonly release: number | null;
   /** Unix ms of the newest change of the record, null for an operator subscription. */
   readonly changedAt: number | null;
 }
@@ -225,6 +229,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     use: item.primary ? 'own' : (opened?.use ?? (opened === null ? null : { pool: false, orgs: [] })),
     state: null,
     reading: item.reading,
+    release: null,
     changedAt: item.updatedAt,
   };
 }
@@ -272,6 +277,7 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
                     ? []
                     : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
               },
+        release: sub.until,
         changedAt: null,
       });
     }
@@ -345,10 +351,14 @@ export const STALE_MS = 60 * 60 * 1000;
 /** What one subscription offers now (`availabilityOf`). `state` – `limited`: an active window is used up (or the
  *  operator subscription is `exhausted`); `stale`: nothing is used up, but the reading is older than `STALE_MS` or
  *  every window of it has reset since; `usable` otherwise. `window` – `limited`: the used-up window that releases last;
- *  else the active window with the highest used share; null when no window of the reading is still active. */
+ *  else the active window with the highest used share; null when no window of the reading is still active. `release`
+ *  (`limited` only) – Unix ms when the subscription frees up, null when unknown: the end of the latest observed limit
+ *  the hub sends for an `exhausted` operator subscription (the lock may come from a refused request, not from a
+ *  window), else the reset of the used-up window. */
 export type Availability =
   | { readonly state: 'usable'; readonly window: QuotaWindow }
-  | { readonly state: 'limited' | 'stale'; readonly window: QuotaWindow | null };
+  | { readonly state: 'stale'; readonly window: QuotaWindow | null }
+  | { readonly state: 'limited'; readonly window: QuotaWindow | null; readonly release: number | null };
 
 const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean => (a.resetsAt ?? Infinity) > (b.resetsAt ?? Infinity);
 
@@ -356,11 +366,14 @@ const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean => (a.resetsAt ?
  *  reset lies ahead or is unknown; a window that has reset since the reading no longer binds). The 5-hour window, the
  *  week and the week per model all count: whichever is used up locks the subscription, and the bar is the tightest of
  *  them – never the week alone. A used share only grows until its window resets, so a used-up window stays `limited`
- *  however old the reading is; a reading that shows room is `stale` once it is older than `STALE_MS`. Null without a
- *  reading or without any window in it. */
+ *  however old the reading is; a reading that shows room is `stale` once it is older than `STALE_MS`. An `exhausted`
+ *  operator subscription is `limited` until the release the hub sends, even without a reading or a window. Null
+ *  otherwise without a reading or without any window in it. */
 export function availabilityOf(row: SubscriptionRow, now: number): Availability | null {
+  const exhausted = row.state === 'exhausted';
   const read = row.reading;
-  if (read === null || (read.windows.length === 0 && row.state !== 'exhausted')) return null;
+  if (read === null) return exhausted ? { state: 'limited', window: null, release: row.release } : null;
+  if (read.windows.length === 0 && !exhausted) return null;
   let tightest: QuotaWindow | null = null;
   let locking: QuotaWindow | null = null;
   for (const window of read.windows) {
@@ -368,7 +381,8 @@ export function availabilityOf(row: SubscriptionRow, now: number): Availability 
     if (tightest === null || window.usedPercent > tightest.usedPercent) tightest = window;
     if (window.usedPercent >= LIMIT_PERCENT && (locking === null || releasesLater(window, locking))) locking = window;
   }
-  if (locking !== null || row.state === 'exhausted') return { state: 'limited', window: locking ?? tightest };
+  if (exhausted) return { state: 'limited', window: locking ?? tightest, release: row.release };
+  if (locking !== null) return { state: 'limited', window: locking, release: locking.resetsAt };
   if (tightest === null || now - read.fetchedAt > STALE_MS) return { state: 'stale', window: tightest };
   return { state: 'usable', window: tightest };
 }

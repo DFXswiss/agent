@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
+import { formatClock, type Locale, localTimeZone } from '../../src/core/i18n';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -97,16 +98,25 @@ async function operator(t: CredWorld, subscriptions: unknown[]) {
   }));
 }
 
-const operatorSub = (label: string, used: number | null, fetched: string | null, state = 'usable') => ({
+const operatorSub = (
+  label: string,
+  used: number | null,
+  fetched: string | null,
+  state = 'usable',
+  until: number | null = null,
+) => ({
   label,
   state,
   readable: true,
   used_percent: used,
   resets_at: used === null ? null : iso(NOW + 3 * 3600_000),
-  limited_at: null,
-  until: null,
+  limited_at: until === null ? null : FRESH,
+  until: until === null ? null : iso(until),
   fetched_at: fetched,
 });
+
+/** A release time as the page writes it (`useClock`). */
+const clock = (at: number, locale: Locale = 'en') => formatClock(at, { locale, timeZone: localTimeZone(), now: NOW });
 
 /** Every kind of row: own, further, not logged in, not readable, not measured, unverifiable, operator. */
 async function fullWorld(): Promise<CredWorld> {
@@ -276,7 +286,9 @@ describe('what an account offers now', () => {
   const DAY = 24 * HOUR;
 
   /** The reported case and its neighbours: used-up 5 hours with an empty week, room, stale, reset since, used-up week of
-   *  a model without a known release, and an exhausted token file. */
+   *  a model without a known release, and exhausted token files: without a quota value but with the hub's release, at
+   *  80 % locked by a refused request until a release later than the window's reset, and never read without a
+   *  release. */
   async function nowWorld(): Promise<CredWorld> {
     const t = await world();
     t.client.on(LIST, () => ({
@@ -302,7 +314,11 @@ describe('what an account offers now', () => {
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three' });
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four' });
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Five' });
-    await operator(t, [operatorSub('file', null, FRESH, 'exhausted')]);
+    await operator(t, [
+      operatorSub('file', null, FRESH, 'exhausted', NOW + 2 * HOUR),
+      operatorSub('file-b', 80, FRESH, 'exhausted', NOW + 5 * HOUR),
+      operatorSub('file-c', null, null, 'exhausted'),
+    ]);
     return t;
   }
 
@@ -310,14 +326,14 @@ describe('what an account offers now', () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
-    // the closed line says how many accounts have reached a limit: the 5 hours, the week of a model, the token file
-    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('3 at limit');
+    // the closed line says how many accounts have reached a limit: the 5 hours, the week of a model, the token files
+    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('5 at limit');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     const one = account(id(1));
     expect(within(one).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'limited');
     expect(within(one).getByTestId('subscriptions.account.now')).toHaveTextContent(
-      'limit reached (5h) · locked, free in 3 h 50 min',
+      `used up until ${clock(NOW + 3 * HOUR + 50 * 60_000)} · 5h`,
     );
     expect(within(one).getByTestId('subscriptions.account.reset')).toHaveTextContent('3 h 50 min');
     expect(within(one).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
@@ -348,31 +364,45 @@ describe('what an account offers now', () => {
     expect(within(four).queryByTestId('subscriptions.account.bar')).toBeNull();
   });
 
-  it('names a limit without a known release and an exhausted token file', async () => {
+  it('names a limit without a known release and exhausted token files with the release of the hub', async () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     toggle(await screen.findByTestId('subscriptions.provider'), true);
     await screen.findByTestId('subscriptions.provider.details');
-    const five = account(id(5));
-    expect(within(five).getByTestId('subscriptions.account.now')).toHaveTextContent(
-      'limit reached (Week opus) · release unknown',
-    );
-    expect(within(five).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
+    const nowOf = (key: string) => within(account(key)).getByTestId('subscriptions.account.now');
+    expect(nowOf(id(5)).textContent).toBe('used up · Week opus');
+    expect(within(account(id(5))).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
+    // no quota value, but the hub names the release
     const file = account('operator:file');
-    expect(within(file).getByTestId('subscriptions.account.now')).toHaveTextContent('limit reached · locked');
-    expect(within(file).getByTestId('subscriptions.account.none')).toHaveTextContent('release unknown');
+    expect(nowOf('operator:file')).toHaveAttribute('data-state', 'limited');
+    expect(nowOf('operator:file').textContent).toBe(`used up until ${clock(NOW + 2 * HOUR)}`);
+    expect(within(file).getByTestId('subscriptions.account.none')).toHaveTextContent('2 h 0 min');
+    // locked below 100 %: free at the hub's release, not at the reset of the window (3 h)
+    const fileB = account('operator:file-b');
+    expect(nowOf('operator:file-b').textContent).toBe(`used up until ${clock(NOW + 5 * HOUR)}`);
+    expect(within(fileB).getByTestId('subscriptions.account.reset')).toHaveTextContent('5 h 0 min');
+    expect(within(fileB).getByTestId('subscriptions.account.used')).toHaveTextContent('80%');
+    // locked before the first read and without a release: still locked, the release unknown
+    expect(nowOf('operator:file-c')).toHaveAttribute('data-state', 'limited');
+    expect(nowOf('operator:file-c').textContent).toBe('used up');
+    expect(within(account('operator:file-c')).getByTestId('subscriptions.account.none')).toHaveTextContent(
+      'release unknown',
+    );
   });
 
   it('says it in German', async () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/', 'de');
     const provider = await screen.findByTestId('subscriptions.provider');
-    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('3 am Limit');
+    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('5 am Limit');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     expect(within(account(id(1))).getByTestId('subscriptions.account.now')).toHaveTextContent(
-      'Limit erreicht (5 h) · gesperrt, frei in 3 h 50 min',
+      `erschöpft bis ${clock(NOW + 3 * HOUR + 50 * 60_000, 'de')} · 5 h`,
     );
+    const file = account('operator:file-c');
+    expect(within(file).getByTestId('subscriptions.account.now').textContent).toBe('erschöpft');
+    expect(within(file).getByTestId('subscriptions.account.none')).toHaveTextContent('Freigabe unbekannt');
     expect(within(account(id(2))).getByTestId('subscriptions.account.now')).toHaveTextContent(
       'nutzbar · engstes Fenster: 5 h',
     );

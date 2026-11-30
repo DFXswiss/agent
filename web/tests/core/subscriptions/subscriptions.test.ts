@@ -289,6 +289,7 @@ describe('loadSubscriptions', () => {
       use: 'own',
       state: null,
       reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [expect.anything()] },
+      release: null,
       changedAt: ms(AT),
     });
     expect(byKey[id(1)]).toMatchObject({
@@ -406,12 +407,18 @@ describe('loadSubscriptions', () => {
       use: { pool: true, orgs: [] },
       state: 'usable',
       reading: { fetchedAt: ms(LATER), deviceId: null, unreadable: false, windows: expect.anything() },
+      release: null,
       changedAt: null,
     });
-    // not readable and never read: no reading
-    t.client.on(`GET /v1/orgs/${second}/quotas`, () => quotas([]));
+    // not readable and never read: no reading; the end of the latest observed limit is carried as the release
+    t.client.on(`GET /v1/orgs/${second}/quotas`, () =>
+      quotas([{ ...sub('e', null, null), state: 'exhausted', limited_at: AT, until: LATER }]),
+    );
     const again = await loadSubscriptions(t.context);
     expect(again.find((row) => row.key === 'operator:b')).toMatchObject({ status: 'not_readable', reading: null });
+    const locked = again.find((row) => row.key === 'operator:e')!;
+    expect(locked).toMatchObject({ state: 'exhausted', reading: null, release: ms(LATER) });
+    expect(availabilityOf(locked, ms(AT))).toEqual({ state: 'limited', window: null, release: ms(LATER) });
   });
 });
 
@@ -552,6 +559,7 @@ const rowOf = (key: string, provider: string, windows: QuotaWindow[] | null, fet
   use: null,
   state: null,
   reading: windows === null ? null : { fetchedAt, deviceId: null, unreadable: false, windows },
+  release: null,
   changedAt: null,
 });
 const w = (name: string, used: number): QuotaWindow => ({ window: name, usedPercent: used, resetsAt: null });
@@ -580,7 +588,7 @@ describe('providers', () => {
     it('is locked until the 5-hour reset when the 5 hours are used up and the week is at 0 %', () => {
       const fiveHour = at('five_hour', 100, hours(3.8));
       const row = rowOf('a', 'claude', [fiveHour, at('seven_day', 0, hours(6 * 24 + 20))]);
-      expect(availabilityOf(row, now)).toEqual({ state: 'limited', window: fiveHour });
+      expect(availabilityOf(row, now)).toEqual({ state: 'limited', window: fiveHour, release: hours(3.8) });
     });
 
     it('shows the tightest active window, not the week', () => {
@@ -603,6 +611,7 @@ describe('providers', () => {
       expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 1, hours(1)), model]), now)).toEqual({
         state: 'limited',
         window: model,
+        release: hours(30),
       });
     });
 
@@ -633,15 +642,33 @@ describe('providers', () => {
       expect(availabilityOf(rowOf('a', 'claude', [fiveHour], old), now)).toEqual({ state: 'stale', window: fiveHour });
       expect(availabilityOf(rowOf('a', 'claude', [fiveHour], now - STALE_MS), now)?.state).toBe('usable');
       const used = at('five_hour', 100, hours(2));
-      expect(availabilityOf(rowOf('a', 'claude', [used], old), now)).toEqual({ state: 'limited', window: used });
+      expect(availabilityOf(rowOf('a', 'claude', [used], old), now)).toEqual({
+        state: 'limited',
+        window: used,
+        release: hours(2),
+      });
     });
 
-    it('locks an exhausted operator subscription, with or without a window', () => {
+    it('locks an exhausted operator subscription until the release the hub sends, with or without a reading', () => {
       const fullest = at(FULLEST, 80, hours(2));
-      const exhausted = (windows: QuotaWindow[]) => ({ ...rowOf('o', 'claude', windows), state: 'exhausted' });
-      expect(availabilityOf(exhausted([fullest]), now)).toEqual({ state: 'limited', window: fullest });
-      expect(availabilityOf(exhausted([]), now)).toEqual({ state: 'limited', window: null });
-      expect(availabilityOf({ ...exhausted([]), reading: null }, now)).toBeNull();
+      const exhausted = (windows: QuotaWindow[] | null, release: number | null = hours(5)): SubscriptionRow => ({
+        ...rowOf('o', 'claude', windows),
+        state: 'exhausted',
+        release,
+      });
+      // locked by a refused request below 100 %: the release is the hub's, not the reset of the window
+      expect(availabilityOf(exhausted([fullest]), now)).toEqual({
+        state: 'limited',
+        window: fullest,
+        release: hours(5),
+      });
+      const used = at(FULLEST, 100, hours(2));
+      expect(availabilityOf(exhausted([used]), now)).toEqual({ state: 'limited', window: used, release: hours(5) });
+      expect(availabilityOf(exhausted([]), now)).toEqual({ state: 'limited', window: null, release: hours(5) });
+      expect(availabilityOf(exhausted([], null), now)).toEqual({ state: 'limited', window: null, release: null });
+      // locked before the first read: still counted as locked
+      expect(availabilityOf(exhausted(null), now)).toEqual({ state: 'limited', window: null, release: hours(5) });
+      expect(availabilityOf({ ...rowOf('o', 'claude', null), state: 'usable' }, now)).toBeNull();
       expect(availabilityOf({ ...rowOf('o', 'claude', [fullest]), state: 'usable' }, now)?.state).toBe('usable');
     });
 

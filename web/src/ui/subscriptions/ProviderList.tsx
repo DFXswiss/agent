@@ -2,16 +2,17 @@
 // a line with the time to the reset, a bar and the used share of the week as the total of all its accounts ("all 9",
 // `totalWindows`: the mean of the accounts that measured it, the next reset of them – never the fullest account);
 // opened, the 5-hour window, the week and the week per model as such totals, then every account with what it offers
-// now (`availabilityOf`: usable, limit reached until the release of the locking window, or stale), its own bar of the
-// tightest active window and the age of its measurement, and the age of the provider's newest read. The closed line
-// counts the accounts whose limit is reached. Nothing missing is shown as 0 %. Used by the card of the home page and by
-// the full page.
+// now (`availabilityOf`: usable, used up until its release – in the words of the model texts –, or stale), its own
+// bar of the tightest active window and the age of its measurement, and the age of the provider's newest read. The
+// closed line counts the accounts whose limit is reached. Nothing missing is shown as 0 %. Used by the card of the home
+// page and by the full page.
 import { useState } from 'react';
 import {
   ageParts,
   type Availability,
   availabilityOf,
   FULLEST,
+  LIMIT_PERCENT,
   type ProviderGroup,
   type QuotaWindow,
   STALE_MS,
@@ -20,6 +21,8 @@ import {
   usedLevel,
 } from '../../core/subscriptions/subscriptions';
 import { useI18n } from '../i18n';
+import { useClock } from '../settings/sections/model-quotas/summary';
+import '../../core/i18n/lazy/model';
 import '../../core/i18n/lazy/subscriptions';
 
 /** Older than this, a measurement is marked old. */
@@ -104,20 +107,22 @@ const NOW_CLASS = {
   stale: 'font-semibold text-amber-800',
 } as const;
 
-/** The line under an account's name that says what it offers now. */
-function NowLine({ head, now }: { readonly head: Availability; readonly now: number }) {
-  const { t, until, windowName } = useTexts();
+/** The line under an account's name that says what it offers now. A used-up account says it in the words of the
+ *  model texts ("used up", "used up until 14:05"), followed by the used-up window when one locks it. */
+function NowLine({ head }: { readonly head: Availability }) {
+  const { t, windowName } = useTexts();
+  const clock = useClock();
   let text: string;
   if (head.state === 'usable') text = t('subscriptions.now.usable', { window: windowName(head.window.window) });
   else if (head.state === 'stale') text = t('subscriptions.now.stale');
-  else if (head.window === null) text = t('subscriptions.now.locked');
-  else if (head.window.resetsAt === null)
-    text = t('subscriptions.now.limited-open', { window: windowName(head.window.window) });
-  else
-    text = t('subscriptions.now.limited', {
-      window: windowName(head.window.window),
-      until: until(head.window.resetsAt, now),
-    });
+  else {
+    text =
+      head.release === null
+        ? t('model.switch.cause.exhausted')
+        : t('model.switch.cause.exhausted.until', { time: clock(head.release) });
+    if (head.window !== null && head.window.usedPercent >= LIMIT_PERCENT)
+      text += ` · ${windowName(head.window.window)}`;
+  }
   return (
     <span className={`block ${NOW_CLASS[head.state]}`} data-testid="subscriptions.account.now" data-state={head.state}>
       {text}
@@ -169,7 +174,7 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
             {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
           </span>
         )}
-        {head !== null && <NowLine head={head} now={now} />}
+        {head !== null && <NowLine head={head} />}
       </span>
       {head === null ? (
         <span className={NONE} data-testid="subscriptions.account.none">
@@ -179,12 +184,17 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
         </span>
       ) : shown === null ? (
         <span className={NONE} data-testid="subscriptions.account.none">
-          {t(head.state === 'limited' ? 'subscriptions.now.release-unknown' : 'subscriptions.now.reset')}
+          {head.state !== 'limited'
+            ? t('subscriptions.now.reset')
+            : head.release === null
+              ? t('subscriptions.now.release-unknown')
+              : until(head.release, now)}
         </span>
       ) : (
         <>
+          {/* a used-up account frees up at its release, which may differ from the reset of the window shown */}
           <span className={RESET} data-testid="subscriptions.account.reset">
-            {until(shown.resetsAt, now)}
+            {until(head.state === 'limited' ? head.release : shown.resetsAt, now)}
           </span>
           <Bar
             used={shown.usedPercent}
