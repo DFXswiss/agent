@@ -6,7 +6,8 @@ section 3, ADR-018).
 writes it like the infrastructure's textfile scripts: a temp file `.agent_runner.prom.XXXXXX` (not ending in `.prom`, so
 the collector never reads half a file) in the same directory, the complete body in one write, mode 0644, `rename`.
 
-Labels are IDs only (`vm`, `wg`, `session`, `state`, `direction`): no names, e-mails or other personal data. A VM
+Labels are IDs or fixed values only (`vm`, `wg`, `session`, `state`, `direction`, the placement counters' `reason` and
+`result`, HOT-32): no names, e-mails or other personal data. A VM
 without a workgroup (pool) has an empty `wg`. Series of a session exist while it has not ended and for 15 min after
 (`session.RETENTION_S`); a value that was not measured is left out rather than reported as 0.
 
@@ -23,6 +24,13 @@ The operator's subscriptions (KOR-23, ADR-052; only while `OPERATOR_SUBSCRIPTION
 deferred, ignored), `agent_runner_operator_subscription_sessions{file}` (the label is the file name without
 `.token`, chosen by the operator; never a token or an organization) and
 `agent_runner_operator_subscription_newest_change_age_seconds` (left out when no file was seen).
+
+The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot.workvm_slots`):
+`agent_runner_workvm_slots{state}` (`held`, `free`), `agent_runner_workvm_requests_waiting`,
+`agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
+`agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
+section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
+`ci`).
 """
 
 from __future__ import annotations
@@ -145,7 +153,7 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
     single("agent_runner_device_capacity_low", "1 when less than 10 % of the VM slots are free.", capacity.capacity_low)
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
-        metric.add((), device.counters[counter.name])
+        metric.add(counter.labels, device.counters[counter.key])
         out.append(metric)
     if spend is not None:
         metric = _gauge("agent_runner_device_model_spend_usd", "Model spend of the platform key in USD.")
@@ -153,6 +161,35 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
             metric.add((("window", window),), value)
         out.append(metric)
     return out
+
+
+def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
+    """The work VM slots (ADR-059 addendum 4), only on a device with work VMs."""
+    slots = snapshot.workvm_slots
+    if slots is None:
+        return []
+    held = _gauge("agent_runner_workvm_slots", "Work VM slots by state (held by a VM that is not stopped, free).")
+    held.add((("state", "held"),), slots.held)
+    held.add((("state", "free"),), slots.free)
+    waiting = _gauge("agent_runner_workvm_requests_waiting", "Requests waiting for a work VM slot.")
+    waiting.add((), slots.waiting)
+    stopped = _gauge("agent_runner_workvm_stopped", "Stopped work VMs (disk kept, no slot held).")
+    stopped.add((), slots.stopped)
+    memory = _gauge(
+        "agent_runner_workvm_memory_free_bytes",
+        "RAM a new work VM may use (above the reserve, less what every VM holds).",
+    )
+    memory.add((), slots.memory_free_mib * MIB)
+    cpu = _gauge("agent_runner_workvm_cpu_load_ratio", "Host CPU load per core that admits new work VMs.")
+    cpu.add((), round(slots.cpu_load, 3))
+    disk = _gauge("agent_runner_workvm_disk_used_bytes", "Disk allocated to work VMs and their pool.")
+    disk.add((), slots.disk_used_gib * 1024 * MIB)
+    active = _gauge("agent_runner_admission_active", "Active instances per kind in the device's admission.")
+    queued = _gauge("agent_runner_admission_waiting", "Requests waiting per kind in the device's admission.")
+    for kind, (count, waits) in sorted(slots.kinds.items()):
+        active.add((("kind", kind),), count)
+        queued.add((("kind", kind),), waits)
+    return [held, waiting, stopped, memory, cpu, disk, active, queued]
 
 
 def _vms(snapshot: Snapshot) -> list[Metric]:
@@ -230,7 +267,7 @@ def _operator(summary: Summary) -> list[Metric]:
 def metrics_of(
     snapshot: Snapshot, spend: Mapping[str, float] | None = None, operator: Summary | None = None
 ) -> list[Metric]:
-    """Every metric of 08-monitoring.md section 3 for `snapshot` (device, VMs, sessions in that order), then the
-    operator's subscriptions when they are configured."""
-    found = [*_device(snapshot, spend), *_vms(snapshot), *_sessions(snapshot)]
+    """Every metric of 08-monitoring.md section 3 for `snapshot` (device, work VM slots, VMs, sessions in that order),
+    then the operator's subscriptions when they are configured."""
+    found = [*_device(snapshot, spend), *_workvm_slots(snapshot), *_vms(snapshot), *_sessions(snapshot)]
     return found if operator is None else [*found, *_operator(operator)]

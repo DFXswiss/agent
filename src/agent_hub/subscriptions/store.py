@@ -16,9 +16,11 @@ and delete it. Further records are created without the mark and never get it.
   usable now, the window that binds it and the release of an exhausted one - the rule of the summary of `GET
   /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`, ADR-081 section 6), always over the windows the reading shows
   (for the primary record those of the newest measuring device, never a stale row of another device, plus its latest
-  limit); `null` without a reading. `duplicate` marks the primary record whose account is already a subscription of
-  one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other record.
-  `reading_of(...)`: that reading of one record (also of another owner's record, for the usage overview of ADR-103).
+  limit); `null` without a reading. `fable_state` is the same state for using Fable only (the 5 hours, the week and
+  the week of Fable count, `agent_hub.models.quotas`). `duplicate` marks the primary record whose account is already a
+  subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other
+  record. `reading_of(...)`: that reading of one record (also of another owner's record, for the usage overview of
+  ADR-103).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`).
 - `store_reading(connection, ...)`: the `quota` item of a further subscription (`agent_hub.usage.outbox`): kept when
@@ -154,10 +156,12 @@ def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str
         if identity.primary:
             reading = _primary_reading(connection, user)
             state = None if reading is None else own_usage(connection, user, reading["windows"], now)
+            fable = None if reading is None else own_usage(connection, user, reading["windows"], now, fable=True)
         else:
             reading = readings.get(identity.id)
             state = None if reading is None else subscription_usage(reading["windows"], now)
-        row = {**subscription_meta(identity), "reading": reading, "state": state}
+            fable = None if reading is None else subscription_usage(reading["windows"], now, fable=True)
+        row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
         found.append({**row, "duplicate": duplicate and identity.primary})
     return found
 

@@ -66,10 +66,3 @@ def run_checks(system: System) -> list[Check]:
 
 def failures(checks: list[Check]) -> list[str]:
     return [check.code for check in checks if not check.ok]
-
-
-def memory_reserve_mib(system: System) -> int:
-    """Host reserve of an own Mac: a quarter of its memory, at least 4 GiB, at most the platform default."""
-    memory = _sysctl(system, "hw.memsize")
-    total_mib = int(memory) // (1024 * 1024) if memory is not None and memory.isdigit() else 0
-    return max(4096, min(32768, total_mib // 4))
