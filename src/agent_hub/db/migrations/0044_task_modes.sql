@@ -1,4 +1,4 @@
--- 0042_task_modes: the working modes of a task (KOR-75, ADR-098 section 3; 02-data-model.md section 2.4).
+-- 0044_task_modes: the working modes of a task (KOR-75, ADR-098 section 3; 02-data-model.md section 2.4).
 --
 -- One row per task and mode that was ever switched on: `state` 'on' or 'off', the catalogue `version` it was chosen
 -- in, `chosen_by` (the person whose choice it is: a browser user, the user of an agent, or the verified author of the
