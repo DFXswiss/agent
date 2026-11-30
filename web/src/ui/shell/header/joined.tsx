@@ -15,7 +15,7 @@ export function JoinedNotice() {
   return (
     <div
       role="status"
-      className="order-last flex basis-full items-center gap-3 rounded bg-green-50 px-3 py-2 text-green-900"
+      className="order-last flex basis-full items-center gap-3 rounded-[var(--r-md)] bg-green-50 px-3 py-2 text-green-900"
       data-testid="shell.joined"
       data-org={notice.org}
     >
@@ -33,4 +33,4 @@ export function JoinedNotice() {
   );
 }
 
-export const headerItem = { id: 'joined', order: 5, Component: JoinedNotice };
+export const headerItem = { id: 'joined', order: 5, slot: 'footer', Component: JoinedNotice };

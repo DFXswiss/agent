@@ -3,4 +3,6 @@
 import type { NavEntry } from '../../nav';
 import { AttentionBadge } from './Badge';
 
-export const nav: NavEntry[] = [{ id: 'home', order: 10, to: '/o/:org', labelKey: 'home.nav', Badge: AttentionBadge }];
+export const nav: NavEntry[] = [
+  { id: 'home', order: 10, group: 'work', to: '/o/:org', labelKey: 'home.nav', Badge: AttentionBadge },
+];

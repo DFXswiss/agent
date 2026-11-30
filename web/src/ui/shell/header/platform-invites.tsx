@@ -8,10 +8,14 @@ export function PlatformInvitesLink() {
   const { t } = useI18n();
   if (useInviter() !== true) return null;
   return (
-    <Link className="flex min-h-11 items-center underline" to="/platform/invites" data-testid="shell.platform-invites">
+    <Link
+      className="dw-btn dw-btn-ghost min-h-11"
+      to="/platform/invites"
+      data-testid="shell.platform-invites"
+    >
       {t('platform-invites.link')}
     </Link>
   );
 }
 
-export const headerItem = { id: 'platform-invites', order: 80, Component: PlatformInvitesLink };
+export const headerItem = { id: 'platform-invites', order: 80, slot: 'footer', Component: PlatformInvitesLink };

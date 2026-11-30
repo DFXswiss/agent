@@ -35,7 +35,7 @@ export function CreditBadge() {
   return (
     <Link
       to="/settings#billing"
-      className={`min-h-11 px-2 py-2 ${billing.exhausted ? 'font-semibold text-red-700' : ''}`}
+      className={`dw-btn dw-btn-ghost min-h-11 ${billing.exhausted ? 'font-semibold text-[var(--red-600)]' : ''}`}
       data-testid="credit.badge"
       data-exhausted={billing.exhausted ? 'yes' : 'no'}
     >
@@ -46,4 +46,4 @@ export function CreditBadge() {
   );
 }
 
-export const headerItem = { id: 'credit', order: 15, Component: CreditBadge };
+export const headerItem = { id: 'credit', order: 15, slot: 'footer', Component: CreditBadge };

@@ -134,11 +134,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
-| `/o/:org/monitoring/unassigned` | monitoring entries not assigned to a listed device or VM (§9.1) | org:member |
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
@@ -843,14 +841,16 @@ composer (WEB-04), an analysis or the hosted orchestrator started an agent. The 
 (§5.2b).
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
-ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
-front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters per event); a refusal shows as a
-red `⎿` line (`task.terminal.local-session.failed`). There is no `ClaudeInput` and no chat composer (the chat shows
-`chat.local-session`), Esc is a key of the terminal. A line below the screen names `agent-platform local open <session>`;
-every other reader sees the screen read-only with the line `task.terminal.local-session.read-only`. After the session ended the
-tab is as for every task (a prompt starts a platform session).
+main session row says `local_session: true`, the session runs on its starter's own Mac and is text only on this page
+([E-46](../KONZEPT.md#e-46)): the tab shows no screen and no `ClaudeInput`, only a line – for the starter
+`task.terminal.local-session.reopen` (text log and input in the chat, `agent-platform local open <session>` reopens it
+locally), for every other reader `task.terminal.local-session.read-only`. The chat (§5.2) is the session's text log
+(`session.output`, `session.tool`; the starter's messages as `session.input` items shown like prompts). While the
+session has not ended, the chat composer of its starter sends text messages instead of prompts (`chat.composer`
+with `data-local`, placeholder `task.chat.local-session.placeholder`, no files): one `session.input` event per message
+(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters), which the runner writes into the
+session with Enter; Stop and End session as for every session. Every other reader sees `chat.local-session` instead of
+the composer. After the session ended the tabs are as for every task (a prompt starts a platform session).
 
 The page is indistinguishable from Claude Code started locally (acceptance of E-43):
 
@@ -1578,20 +1578,10 @@ stored credentials (§8.2) shows the record with its length.
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
-  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
-  with a memory alarm in a sample that is not stale, also while their device is closed.
-- Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
-  without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
-  monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
-  device", with the same rows, charts and live values (the same overview and `metrics` frames) and a link back. The
-  monitoring page reaches it through one quiet link with their number, "Not assigned (N)", absent while N = 0. View
-  type of the UI health report: `monitoring.unassigned`.
+  disk, network, runtime, charts).
 - Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
-  content. The ages ("Updated 5 s ago") count in their
+  session's work VM rows right after it, then the entries not linked to a listed device or VM) and shown as the windowed list `monitoring.tree`: 100 rows at first,
+  50 per move, at most 200 rendered; rows are memoized on their content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
   `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
@@ -1726,10 +1716,13 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring and Subscriptions ("Abos", the
-  page "My subscriptions" of ADR-091, its own entry in every navigation) under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
-  (orgs, workgroups) + content.
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a slim brand-and-bell top bar,
+  bottom navigation (Home, Tasks (the overview of §5.1a), Notifications, Monitoring, More), full-width screens and
+  drawers as full-screen sheets. Header controls other than the bell are reachable from More. From `md` to `lg`: a
+  slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
+  plus content, with the bell in the brand row; `Arbeit`, `Workgroups` and `Organisation` navigation groups; and a
+  footer for billing, joined and platform-invitation notices, credential toasts, the person, organization switcher
+  and connection state. Settings is the last organization navigation entry instead of a header link.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
@@ -1773,7 +1766,6 @@ Code view) and `operations` (operations tab and operation cards) are lazily adde
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
-`connect` are lazily added as well, which brings it to 223.5 KiB.
 `connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
 default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
@@ -1806,9 +1798,15 @@ The public landing page (§2.4a) has the `dfx` scale of its own: `navy #0a3055`,
 text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
-Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and
-navigation surfaces. The header shows the DFX logo and the word "Agent". The desktop navigation follows the DFX
-Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white shell and
+navigation surfaces. The shell shows the DFX logo and the word "Agent". The desktop navigation follows the DFX Work
+sidebar with medium neutral links and a static blue marker plus a `blue-50` surface for the active entry.
+
+`src/index.css` owns the DFX Work pod tokens as custom properties and the namespaced `dw-` component layer. Shared
+cards, page heads, tables, rings, meters, segments, KPI toggles, list cards, composers, avatars, counts, buttons and
+sidebar parts use these primitives; shared React components live in `src/ui/design/`. Global pod element selectors
+are not imported: Tailwind remains responsible for screen composition, and every pod primitive is scoped below a
+`dw-` class so existing controls keep their behavior and the `md`/`lg` shell contract above.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the

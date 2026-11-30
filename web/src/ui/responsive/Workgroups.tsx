@@ -16,17 +16,17 @@ export function SidebarWorkgroups({ org }: { readonly org: string }) {
   return (
     <section
       aria-labelledby="sidebar-workgroups"
-      className="flex flex-col gap-1"
+      className="flex flex-col"
       data-testid="shell.sidebar.workgroups"
     >
-      <h2 id="sidebar-workgroups" className="px-2 text-xs font-semibold uppercase text-gray-700">
+      <h2 id="sidebar-workgroups" className="dw-group">
         {t('shell.sidebar.workgroups')}
       </h2>
       <ul>
         {rows.map((row) => (
           <li key={row.id}>
             <Link
-              className="flex min-h-11 items-center rounded px-2 hover:bg-gray-50 aria-[current=page]:bg-blue-50 aria-[current=page]:font-semibold"
+              className="dw-nav-link"
               to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(row.id)}`}
               aria-current={row.id === current ? 'page' : undefined}
               data-testid="shell.sidebar.workgroup"

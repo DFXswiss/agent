@@ -16,10 +16,13 @@ interface Allowed {
 
 /** Lists with a fixed small bound. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  'src/ui/responsive/BottomNav.tsx': { count: 2, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/design/KpiToggle.tsx': { count: 1, reason: 'KPI toggles supplied as a fixed small set' },
+  'src/ui/design/Seg.tsx': { count: 1, reason: 'segment options supplied as a fixed small set' },
+  'src/ui/responsive/BottomNav.tsx': { count: 3, reason: 'navigation and header entries of the registries' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
-  'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/Header.tsx': { count: 2, reason: 'brand and footer header items of the registry (a handful)' },
+  'src/ui/shell/Sidebar.tsx': { count: 3, reason: 'navigation and header entries of the registries (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
     count: 1,

@@ -7,5 +7,5 @@ import type { NavEntry } from '../../nav';
 export const supportHidden = (state: StoreState): boolean => !isSupportPerson(state);
 
 export const nav: NavEntry[] = [
-  { id: 'support', order: 80, to: '/support', labelKey: 'supportnav.nav', hidden: supportHidden },
+  { id: 'support', order: 80, group: 'org', to: '/support', labelKey: 'supportnav.nav', hidden: supportHidden },
 ];

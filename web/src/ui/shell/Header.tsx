@@ -1,6 +1,5 @@
-// The app header: brand (link into the app, `/app`, while unlocked, else to the landing page `/`), the discovered header
-// items (`shell/header/<area>.tsx`, e.g. org switcher, notification bell) and the settings link while unlocked, else
-// the sign-in link. Mobile first: one row that wraps.
+// The responsive app header: brand and bell below `md`, all discovered controls from `md` to `lg`, and the sign-in
+// link while locked. From `lg` the unlocked shell uses the sidebar instead.
 import { Link } from 'react-router-dom';
 import logo from '../../assets/dfx-logo.svg';
 import { headerItems, type HeaderItem } from '../registries/header-items';
@@ -8,32 +7,41 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
 
-export function Header({ items = headerItems() }: { readonly items?: readonly HeaderItem[] }) {
+export function Header({
+  items = headerItems(),
+  footer = true,
+}: {
+  readonly items?: readonly HeaderItem[];
+  readonly footer?: boolean;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const phase = useStore((state) => state.session.phase, app.store);
+  const activeOrg = useStore((state) => state.session.activeOrg, app.store);
   const unlocked = phase === 'unlocked';
+  const brandItems = items.filter((item) => item.slot === 'brand');
+  const footerItems = items.filter((item) => item.slot === 'footer');
   return (
     <header
-      className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-white px-4 py-2"
+      className={`flex min-h-14 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 ${unlocked ? 'lg:hidden' : ''}`}
       data-testid="shell.header"
     >
       <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
         <img src={logo} alt={t('shell.logo.alt')} className="h-[22px] w-auto" />
-        <span className="font-bold tracking-tight">{t('shell.brand')}</span>
+        <span className="text-sm font-bold tracking-tight text-[var(--navy-900)]">{t('shell.brand')}</span>
       </Link>
-      {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
-      {unlocked ? (
+      {unlocked &&
+        footerItems
+          .filter((item) => footer || activeOrg === null || item.id === 'credentials')
+          .map(({ id, Component }) => (
+            <div key={id} className="contents">
+              <Component />
+            </div>
+          ))}
+      {unlocked && brandItems.map(({ id, Component }) => <Component key={id} />)}
+      {!unlocked && (
         <Link
-          className="flex min-h-11 items-center text-blue-800 hover:underline"
-          to="/settings"
-          data-testid="shell.settings"
-        >
-          {t('shell.settings')}
-        </Link>
-      ) : (
-        <Link
-          className="flex min-h-11 items-center text-blue-800 hover:underline"
+          className="flex min-h-11 items-center text-[var(--primary)] hover:underline"
           to="/login"
           data-testid="shell.signin"
         >

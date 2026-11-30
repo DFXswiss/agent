@@ -10,10 +10,9 @@
 // client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
-// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
-// landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
-import { useEffect } from 'react';
-import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+// state instead of the screen.
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
@@ -21,9 +20,6 @@ import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
-import { useI18n } from '../i18n';
-import { usePushStart } from '../push/start';
-import { BottomNav } from '../responsive/BottomNav';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
@@ -35,10 +31,38 @@ import { Nav } from './Nav';
 import { RemoteAgentBanner } from './RemoteAgentBanner';
 import { RenewalNotice } from './RenewalNotice';
 
+const BottomNav = lazy(() => import('../responsive/BottomNav').then((module) => ({ default: module.BottomNav })));
+const Sidebar = lazy(() => import('./Sidebar').then((module) => ({ default: module.Sidebar })));
+
+const MD = '(min-width: 768px)';
+const LG = '(min-width: 1024px)';
+
+function useShellViewport(): { readonly medium: boolean; readonly desktop: boolean } {
+  const read = () => {
+    if (typeof window.matchMedia !== 'function') return { medium: true, desktop: true };
+    return { medium: window.matchMedia(MD).matches, desktop: window.matchMedia(LG).matches };
+  };
+  const [viewport, setViewport] = useState(read);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const medium = window.matchMedia(MD);
+    const desktop = window.matchMedia(LG);
+    const change = () => setViewport({ medium: medium.matches, desktop: desktop.matches });
+    medium.addEventListener('change', change);
+    desktop.addEventListener('change', change);
+    return () => {
+      medium.removeEventListener('change', change);
+      desktop.removeEventListener('change', change);
+    };
+  }, []);
+  return viewport;
+}
+
 export function Layout() {
   const { app } = useAppEnv();
   const location = useLocation();
   const keyboard = useKeyboardInset();
+  const viewport = useShellViewport();
   const phase = useStore((state) => state.session.phase, app.store);
   const org = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
@@ -98,24 +122,35 @@ export function Layout() {
   const docked = unlocked && keyboard === 0;
   return (
     <div
-      className={`flex min-h-screen flex-col ${docked ? 'pb-14 md:pb-0' : ''}`}
+      className={`min-h-screen bg-[var(--bg)] text-[var(--text)] ${docked ? 'pb-14 md:pb-0' : ''}`}
       style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}
       data-testid="shell.layout"
       data-keyboard={keyboard}
     >
       <SkipLink />
-      <Header />
-      {unlocked && <ConnectionBanner />}
-      {unlocked && <RemoteAgentBanner />}
-      <RenewalNotice />
-      <div className="flex flex-1 flex-col lg:flex-row">
-        <Nav />
-        <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
-          {block === null ? <Outlet /> : <BlockedOrg block={block} />}
+      <div className="flex min-h-screen">
+        {unlocked && viewport.desktop && (
+          <Suspense fallback={null}>
+            <Sidebar />
+          </Suspense>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {(!unlocked || !viewport.desktop) && <Header footer={viewport.medium} />}
+          {unlocked && <ConnectionBanner />}
+          {unlocked && <RemoteAgentBanner />}
+          <RenewalNotice />
+          {unlocked && viewport.medium && !viewport.desktop && <Nav />}
+          <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+            {block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          </div>
+          <Footer />
         </div>
       </div>
-      <Footer />
-      {docked && <BottomNav />}
+      {docked && (
+        <Suspense fallback={null}>
+          <BottomNav />
+        </Suspense>
+      )}
     </div>
   );
 }

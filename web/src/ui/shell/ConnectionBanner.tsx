@@ -15,7 +15,7 @@ const STYLE = {
   offline: 'bg-red-50 text-red-900',
 } as const;
 
-export function ConnectionBanner({ now = Date.now }: { readonly now?: () => number }) {
+export function useConnectionStatus(now: () => number = Date.now) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const connection = useStore((state) => state.connection, app.store);
@@ -27,12 +27,25 @@ export function ConnectionBanner({ now = Date.now }: { readonly now?: () => numb
     const timer = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [counting]);
-  if (state.kind === 'none') return null;
   const text =
-    state.kind === 'reconnecting' ? t('shell.reconnecting', { seconds: state.seconds }) : t(`shell.${state.kind}`);
+    state.kind === 'none'
+      ? null
+      : state.kind === 'reconnecting'
+        ? t('shell.reconnecting', { seconds: state.seconds })
+        : t(`shell.${state.kind}`);
+  return { state, text } as const;
+}
+
+export function ConnectionBanner({ now = Date.now }: { readonly now?: () => number }) {
+  const { t } = useI18n();
+  const { state, text } = useConnectionStatus(now);
+  if (state.kind === 'none' || text === null) return null;
   return (
     <>
-      <p className={`px-4 py-1 text-sm ${STYLE[state.kind]}`} data-testid={`shell.connection.${state.kind}`}>
+      <p
+        className={`px-4 py-1 text-sm ${STYLE[state.kind]} ${state.kind === 'live' ? 'lg:hidden' : ''}`}
+        data-testid={`shell.connection.${state.kind}`}
+      >
         {text}
       </p>
       <LiveRegion text={t(`shell.${state.kind}.announce`)} testId="shell.connection.announce" />
