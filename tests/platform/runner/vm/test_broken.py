@@ -60,8 +60,8 @@ def test_two_timed_out_starts_move_the_session_to_a_new_vm(harness: Harness) -> 
     time_out_starts_of(harness, old.lima_name)
 
     async def body(manager: VmManager) -> Any:
-        # the resume of the paused session prefers its own VM; the hub allows no further VM of the workgroup
-        row = await manager.ensure_vm(ORG, WG_A, prefer=[old.id], new_allowed=False)
+        # the resume of the paused session prefers its own VM
+        row = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
         return row, await manager.broken()
 
     row, aside = harness.run(body)
@@ -94,7 +94,7 @@ def test_the_vm_set_aside_gets_no_session_any_more(harness: Harness) -> None:
         return [
             await manager.ensure_vm(ORG, WG_A, prefer=[old.id]),
             await manager.ensure_vm(ORG, WG_A),
-            await manager.ensure_vm(ORG, WG_A, prefer=[old.id, old.id], new_allowed=False),
+            await manager.ensure_vm(ORG, WG_A, prefer=[old.id, old.id]),
         ]
 
     rows = harness.run(later)
@@ -166,29 +166,28 @@ def test_without_slot_or_golden_the_replacement_waits(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A, new_allowed=False)
+            await manager.ensure_vm(ORG, WG_A)
         return caught.value.code, caught.value.name
 
     assert harness.run(body) == ("capacity_exhausted", "golden")
     assert [item["vm_id"] for item in harness.sql("SELECT vm_id FROM runner.vm_broken")] == [old.id]
 
 
-def test_the_hub_limit_holds_once_the_vm_set_aside_is_replaced(harness: Harness) -> None:
-    """The replacement may exceed the hub's workgroup limit once; a further VM still needs the hub's consent."""
+def test_the_replacement_is_a_placement_like_any_other(harness: Harness) -> None:
+    """HOT-32 (#286): every placement is logged and counted; the replacement of a VM set aside is a new VM."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0, sessions_per_vm=1)
+    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
 
     async def body(manager: VmManager) -> Any:
-        first = await manager.ensure_vm(ORG, WG_A, session_id=harness.session(old.id, WG_A, "requested"))
-        with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A, session_id=harness.session(old.id, WG_A, "requested"), new_allowed=False)
-        return first, caught.value.code, caught.value.name
+        row = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+        return row, dict(manager.env.placements)
 
-    first, code, name = harness.run(body)
-    assert first.id != old.id
-    assert (code, name) == ("capacity_exhausted", "vm_new_allowed")
+    row, placements = harness.run(body)
+    [placed] = [fields for name, fields in harness.logs if name == "vm.placement" and fields["vm_id"] == row.id]
+    assert placed["reason"] == "new_vm"
+    assert placements.get("new_vm") == 1
 
 
 def test_a_failed_health_restart_sets_the_vm_aside(harness: Harness) -> None:
