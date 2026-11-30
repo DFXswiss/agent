@@ -147,7 +147,7 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
   console.log(
     `A-30 probe: second task ${Math.round(probeAfterMs)} ms after the pool emptied, estimates ${probeEstimates}`,
   );
-  expect(probeEstimates[POOL],'estimate of a first task after the pool emptied').toBe(CLONE_ESTIMATE_MS);
+  expect(probeEstimates[POOL], 'estimate of a first task after the pool emptied').toBe(CLONE_ESTIMATE_MS);
   await evaluate(orchestrator, 'A-30 pool emptied', probeTasks, PARALLEL_CEILING_S);
 
   // Budget and slots for the burst.
