@@ -284,7 +284,7 @@ an outdated VM, and the column `context_session.checkpoint_state` – what the n
 ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh checkpoints and failed attempts,
 `golden_switch_request` – the switch requests it took over, both kept across restarts, and the columns
 `context_session.impossible_reason`/`impossible_turns` – a session that can never be checkpointed on its VM, ADR-093
-addendum HOT-24; ADR-110 §6 (migration 0042): the column `operation.dfx_admitted_at` – when the runner's pre-check
+addendum HOT-24; ADR-110 §6 (migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check
 admitted a `dfx.debug` query, the only queries the bounds count) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
