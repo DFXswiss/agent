@@ -1191,12 +1191,15 @@ class WorkVms:
     async def stop(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
-        `unless_busy` also while a job runs - checked under the VM's lock, so nothing started in between is ended."""
+        `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
+        of `give_way`) - checked under the VM's lock, so nothing started in between is ended."""
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
             if current is None or current.state != "running":
                 return False
-            if reason == "idle" and (self.calls[vm.id] or (unless_busy and await self._busy(current))):
+            if reason == "idle" and (
+                self.calls[vm.id] or (unless_busy and (not await self._unused(current) or await self._busy(current)))
+            ):
                 return False
             await records.update(self.deps.db, vm.id, state="stopping")
             if reason == "idle" and self.calls[vm.id]:

@@ -622,6 +622,36 @@ def test_an_idle_stop_backs_off_from_work_begun_after_the_look(world: World) -> 
     assert world.run(body) == [False, False, True, "stopped"]
 
 
+def test_a_call_that_ended_between_the_look_and_the_stop_keeps_the_vm(world: World) -> None:
+    """`give_way` looks at every VM first and stops them one by one. A working session whose VM is further down the
+    list makes a short call (it starts a background process) while an earlier VM is stopped; when the call has ended
+    nothing runs and no call is in progress, but the VM was used just now: the stop backs off (`_unused` under the
+    VM's lock)."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    for task_id in (TASK, TASK_B):
+        add_session(world, main_of(task_id), task_id, "working")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        for task_id in (TASK, TASK_B):
+            await vms.request(of(task_id), {})
+            world.now += timedelta(seconds=1)  # TASK's VM was used first: it is stopped first
+        world.helper.jobs.clear()
+        world.now += timedelta(seconds=world.settings.idle_seconds)  # both unused: both on the list
+        stop = vms.stop
+
+        async def stopping(vm: Any, *, reason: str, unless_busy: bool = False) -> bool:
+            if vm.task_id == TASK:  # while the first VM is stopped, TASK_B's session makes a short call
+                await vms.call(None, of(TASK_B), "workvm_exec", {"command": "nohup sleep 100 &", "sync": "none"})
+                world.helper.jobs.clear()  # the call and its job ended: a background process is left
+            return await stop(vm, reason=reason, unless_busy=unless_busy)
+
+        vms.stop = stopping  # type: ignore[method-assign]
+        released = await vms.give_way(2 * 8192)
+        return [released, (await vm_of(vms, TASK)).state, (await vm_of(vms, TASK_B)).state]
+
+    assert world.run(body) == [8192, "stopped", "running"]
+
+
 def test_a_call_that_began_while_the_idle_stop_changed_the_state_keeps_the_vm(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
