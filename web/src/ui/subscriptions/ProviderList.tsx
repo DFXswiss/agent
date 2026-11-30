@@ -338,7 +338,8 @@ function Provider({
           )}
           {group.nextRelease !== null && (
             <span
-              className={`shrink-0 text-sm ${group.usable === 0 ? 'font-semibold text-red-800' : 'text-gray-700'}`}
+              // the release with its date may be wider than a phone: it wraps, never scrolls the page
+              className={`min-w-0 text-sm [overflow-wrap:anywhere] ${group.usable === 0 ? 'font-semibold text-red-800' : 'text-gray-700'}`}
               data-testid="subscriptions.provider.release"
             >
               {release('subscriptions.next-release', group.nextRelease, now)}
