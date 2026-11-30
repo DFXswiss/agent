@@ -286,6 +286,8 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # of model access goes on by itself once `claude connect` stored the subscription
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
+agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf   # save an attached file
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, next_after

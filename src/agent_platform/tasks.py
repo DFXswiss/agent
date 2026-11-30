@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import tickets
+from agent_platform import attachments, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
@@ -302,13 +302,34 @@ def waiting_reason(row: dict[str, Any]) -> str | None:
     return reason if isinstance(reason, str) and reason in WAITING else "task_waiting"
 
 
-def task_prompt(account: Account, task: str, text: str) -> dict[str, Any]:
-    """A further prompt to the task's session."""
+def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
+    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`: sealed
+    and uploaded before the prompt names them)."""
     row = _task_row(account, task)
     wg = str(row["wg_id"])
-    event = _seal(account, (find_org(account, wg), wg, task), "prompt", {"attachments": [], "text": _prompt(text)})
+    org = find_org(account, wg)
+    prompt = _prompt(text)
+    refs = attachments.upload(account, org, wg, files) if files else []
+    event = _seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt})
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
-    return {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    return {**found, "attachments": [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]}
+
+
+def task_attachment(account: Account, task: str, object_id: str, output: str) -> dict[str, Any]:
+    """A file attached to one of the task's prompts (verified with the prompt), written to `output`."""
+    row = _task_row(account, _id(task))
+    wg = str(row["wg_id"])
+    org = find_org(account, wg)
+    prompts, _skipped = _opened(
+        account, (org, wg, task), scope_events(account, wg, {"kinds": "prompt", "task": task}), account.keys(org)
+    )
+    # a verified prompt body names its attachments with checked references (a locked event has no body)
+    refs = [ref for event in prompts for ref in event.get("body", {}).get("attachments", [])]
+    for ref in refs:
+        if ref.get("object") == _id(object_id):
+            return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
+    raise PlatformError("not_found")
 
 
 QUEUE_FIELDS = ("event_id", "author_id", "via_agent", "state", "scope_seq", "received_at", "session_id", "device_id")

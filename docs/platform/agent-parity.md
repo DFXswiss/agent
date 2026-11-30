@@ -154,6 +154,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
 | task-view | screens/task (chat) | `task show` | done |
 | task-prompt | screens/task (composer) | `task prompt` | done |
+| prompt-attachments | screens/task (files and images of a prompt: attach in the composer, open or save in the chat; ADR-109) | `task prompt --task --text --file`, `task attachment --task --object --output` | done |
 | task-queue | screens/task (chat: the instructions waiting with sender and state, ADR-083) | `task queue --task` | done |
 | task-prompt-withdraw | screens/task (queue: "Withdraw" of one's own waiting instruction and the marks of withdrawn prompts, ADR-083) | `task prompt --cancel --task`, `task queue --task` | done |
 | triggered-by | screens/task (operation cards, operation drawer and tab "Sessions": "Triggered by" and the name, ADR-083) | `task operations --task --operation`, `session show --session` | done |
@@ -339,6 +340,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/workgroups/{wg}` | task-create |
 | `GET /v1/workgroups/{wg}/device-candidates` | devices-assign, task-create |
 | `PUT /v1/workgroups/{wg}/placement` | wg-placement |
+| `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
+| `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
+| `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/vms/{vm}/switch` | wg-vm-switch |
 | `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard |
 | `GET /v1/workgroups/{wg}/pr-links` | pr-view |
