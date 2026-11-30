@@ -417,15 +417,29 @@ const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
 
 /**
  * The rows as the switch "Fable" shows them (ADR-091 section 3a). Off: no Fable information – every week of Fable is
- * left out of the readings and the hub's `state` counts (5 hours and week). On: as if only Fable were used – the
- * readings with every window (a token file: its fullest for Fable) and the hub's `fable_state` (5 hours, week and week
- * of Fable; the one with the highest use binds). Everything after (`providerGroups`, the accounts, the table) counts
- * the rows it is given, so binding, free, usable now, next release, totals and the order follow the switch.
+ * left out of the readings and the hub's `state` counts (5 hours and week). On: everything computed only on what is
+ * left for Fable (2026-11-30: "falls oben fable aktiviert ist, werden alle angeben ausschliesslich auf dem fable
+ * restkontingent berechnet") – the hub's `fable_state` says usable or not and when (a used-up 5 hours, week or week of
+ * Fable blocks Fable), and the readings keep the 5 hours and the week of Fable, the factors of the figure; the week of
+ * all models stays only while it is what blocks Fable (the hub names it as the binding window of an exhausted
+ * `fable_state`), so the details show why; a week of another model goes. A token file: its fullest for Fable.
+ * Everything after (`providerGroups`, the subscriptions, the table) counts the rows it is given, so free, usable now,
+ * next release, the totals and the order follow the switch.
  */
 export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {
   return rows.map((row) => {
     if (fable) {
-      const windows = row.fableWindows;
+      const blockedByWeek = row.fableUsage?.state === 'exhausted' && row.fableUsage.binding === 'seven_day';
+      const windows =
+        row.fableWindows ??
+        row.reading?.windows.filter(
+          (window) =>
+            window.window === 'five_hour' ||
+            window.window === FULLEST ||
+            isFable(window.window) ||
+            (blockedByWeek && window.window === 'seven_day'),
+        ) ??
+        null;
       return {
         ...row,
         usage: row.fableUsage,
@@ -466,26 +480,49 @@ export interface AccountFree {
   /** The hub's state: usable now. */
   readonly usable: boolean;
   /** Unix ms: not usable, when it is usable again (the hub's release: the reset of the used-up window); usable, the
-   *  next reset of its binding window (the tightest one); null when unknown. */
+   *  next reset of its counted window with the least left; null when unknown. */
   readonly at: number | null;
 }
 
 /** The windows whose shares left multiply into the figure of a subscription: the 5 hours and the week (a token file:
- *  its binding one); a week per model limits only its model (ADR-081 section 2) – the week of Fable counts while the
- *  switch "Fable" is on (off, `forFable` leaves it out of the readings: 5 hours × week × week of Fable, ADR-091 §3a). */
+ *  its binding one); a week per model limits only its model (ADR-081 section 2) – with the switch "Fable" the readings
+ *  `forFable` gives hold the 5 hours and the week of Fable instead of the week (ADR-091 §3a). */
 const counts = (window: string): boolean => WHOLE.has(window) || isFable(window);
 
-/** The product of the shares left of the counted windows in percent (each `freePercent`, one value per window), null
- *  when the reading has none of them. */
-export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
+/** The windows that count, once each, ordered (5 hours, week, …): the factors of the figure and the breakdown of the
+ *  third level of the page (ADR-091 section 3). */
+export function countedWindows(windows: readonly QuotaWindow[]): QuotaWindow[] {
   const seen = new Set<string>();
-  let product: number | null = null;
-  for (const window of windows) {
-    if (!counts(window.window) || seen.has(window.window)) continue;
-    seen.add(window.window);
-    product = (product ?? 1) * (freePercent(window.usedPercent, window.resetsAt, now) / 100);
+  return orderedWindows(
+    windows.filter((window) => counts(window.window) && !seen.has(window.window) && seen.add(window.window)),
+  );
+}
+
+/** The product of the shares left of the counted windows in percent (each `freePercent`), null when the reading has
+ *  none of them. */
+export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
+  const counted = countedWindows(windows);
+  if (counted.length === 0) return null;
+  return (
+    counted.reduce((product, window) => product * (freePercent(window.usedPercent, window.resetsAt, now) / 100), 1) *
+    100
+  );
+}
+
+/** Unix ms of the reset of the counted window with the least left (on a tie the later reset: the one that binds
+ *  longer), null when it names none. */
+export function tightestReset(windows: readonly QuotaWindow[], now: number): number | null {
+  let found: { readonly free: number; readonly resetsAt: number | null } | null = null;
+  for (const window of countedWindows(windows)) {
+    const free = freePercent(window.usedPercent, window.resetsAt, now);
+    if (
+      found === null ||
+      free < found.free ||
+      (free === found.free && (window.resetsAt ?? -1) > (found.resetsAt ?? -1))
+    )
+      found = { free, resetsAt: window.resetsAt };
   }
-  return product === null ? null : product * 100;
+  return found?.resetsAt ?? null;
 }
 
 /**
@@ -494,7 +531,7 @@ export function windowProduct(windows: readonly QuotaWindow[], now: number): num
  * product of the shares left of the counted windows (`windowProduct`: 5 hours 50 % × week 50 % = 25 %), so a used-up
  * window makes it 0 %. Exhausted by the hub's state – a used-up window, a limit – it has 0 % and is usable again at the
  * hub's release; a state that counts as neither (a blocked token file) is not usable, 0 %, with no time. Usable, its
- * time is the reset of its binding window (`bindingFree`). Null without a reading, for an unreadable one, without the
+ * time is the reset of its tightest counted window (`tightestReset`). Null without a reading, for an unreadable one, without the
  * hub's state and without a counted window (unless the hub names it exhausted).
  */
 export function accountFree(row: SubscriptionRow, now: number): AccountFree | null {
@@ -504,7 +541,7 @@ export function accountFree(row: SubscriptionRow, now: number): AccountFree | nu
   const product = windowProduct(row.reading.windows, now);
   if (product === null) return null;
   return state === 'usable'
-    ? { freePercent: product, usable: true, at: bindingFree(row, now)?.resetsAt ?? null }
+    ? { freePercent: product, usable: true, at: tightestReset(row.reading.windows, now) }
     : { freePercent: 0, usable: false, at: null };
 }
 

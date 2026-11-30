@@ -1,18 +1,18 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68, after the page "Subscriptions" of the local
-// dashboard): the provider rows – "detailed" opens all of them and adds the windows one by one, "least free first"
-// puts the provider with the least left in its headline (the mean of the one figure of its accounts) first, "Fable"
-// (off by default) counts everything as if only Fable were used and shows the week of Fable, off it shows no Fable
-// information (`forFable`, ADR-091 section 3a) – and below the table of every subscription: provider, account, name,
-// status, note, use, listed, plan, free (the one figure: share left and usable or not; under "detailed" also each
-// window, set back), reset (when usable again, or the next reset of the tightest window; under "detailed" each
-// window's), device, checked, changed. Only the user reads it (the data are the user's own, `loadSubscriptions`).
+// dashboard): the subscriptions in three levels (`ProviderList`: the total per provider, a click its subscriptions, a
+// click on one its windows; the clicks replace the former switch "detailed"), "Fable" at the top (off by default; on,
+// every figure on all three levels is computed only on what is left for Fable – 5 hours and week of Fable –, off no
+// Fable information anywhere: `forFable`, ADR-091 section 3a), "least free first" puts the provider with the least left
+// in its total (the mean of the one figure of its subscriptions) first – and below the table of every subscription:
+// provider, account, name, status, note, use, listed, plan, free (the one figure: share left and usable or not), reset
+// (when usable again, or the next reset of the tightest window), device, checked, changed. Only the user reads it (the
+// data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code); name, note, use, log out and remove are in the
 // settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
 // the user's subscriptions, and the user's own use of other people's.
 import { useMemo, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { freePercent } from '../../../core/credentials/quotas';
 import {
   accountFree,
   forFable,
@@ -64,21 +64,17 @@ function useText(row: SubscriptionRow): string {
 function Row({
   row,
   now,
-  detailed,
   onChanged,
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
-  readonly detailed: boolean;
   readonly onChanged: () => void;
 }) {
-  const { t, age, until, windowName, rowName } = useTexts();
+  const { t, age, rowName } = useTexts();
   const when = useWhen();
   const [login, setLogin] = useState(false);
-  // the windows one by one only under "detailed", set back below the one figure (rule of 2026-11-30)
-  const windows = detailed ? (row.reading?.windows ?? []) : [];
+  // the one figure; the windows one by one are the third level of the provider list (rule of 2026-11-30)
   const figure = accountFree(row, now);
-  const minor = 'block whitespace-nowrap text-xs text-gray-600';
   const cell = 'px-2 py-1';
   return (
     <tr className="border-t border-gray-200 align-top" data-testid="subscriptions.row" data-key={row.key}>
@@ -121,19 +117,9 @@ function Row({
             {t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')}
           </span>
         )}
-        {windows.map((window) => (
-          <span key={window.window} className={minor}>
-            {windowName(window.window)}: {percent(freePercent(window.usedPercent, window.resetsAt, now))}
-          </span>
-        ))}
       </td>
       <td className={cell} data-testid="subscriptions.row.reset">
         {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now) || '—'}</span>}
-        {windows.map((window) => (
-          <span key={window.window} className={minor}>
-            {windowName(window.window)}: {window.resetsAt === null ? '—' : until(window.resetsAt, now)}
-          </span>
-        ))}
       </td>
       <td className={cell}>
         {row.source === 'operator'
@@ -151,12 +137,10 @@ function Row({
 function Table({
   rows,
   now,
-  detailed,
   onChanged,
 }: {
   readonly rows: readonly SubscriptionRow[];
   readonly now: number;
-  readonly detailed: boolean;
   readonly onChanged: () => void;
 }) {
   const { t } = useTexts();
@@ -181,7 +165,7 @@ function Table({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <Row key={row.key} row={row} now={now} detailed={detailed} onChanged={onChanged} />
+            <Row key={row.key} row={row} now={now} onChanged={onChanged} />
           ))}
         </tbody>
       </table>
@@ -197,7 +181,6 @@ export function SubscriptionsScreen() {
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const { rows, error, reload } = useSubscriptions();
   const now = useNow(true, TICK_MS);
-  const [detailed, setDetailed] = useState(false);
   const [sorted, setSorted] = useState(false);
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fable, setFable] = useState(false);
@@ -232,12 +215,12 @@ export function SubscriptionsScreen() {
             <label className="flex min-h-11 items-center gap-2">
               <input
                 type="checkbox"
-                checked={detailed}
-                onChange={(event) => setDetailed(event.target.checked)}
+                checked={fable}
+                onChange={(event) => setFable(event.target.checked)}
                 className="h-4 w-4"
-                data-testid="subscriptions.detailed"
+                data-testid="subscriptions.fable"
               />
-              {t('subscriptions.detailed')}
+              {t('subscriptions.fable')}
             </label>
             <label className="flex min-h-11 items-center gap-2">
               <input
@@ -249,19 +232,9 @@ export function SubscriptionsScreen() {
               />
               {t('subscriptions.sort')}
             </label>
-            <label className="flex min-h-11 items-center gap-2">
-              <input
-                type="checkbox"
-                checked={fable}
-                onChange={(event) => setFable(event.target.checked)}
-                className="h-4 w-4"
-                data-testid="subscriptions.fable"
-              />
-              {t('subscriptions.fable')}
-            </label>
           </div>
-          <ProviderList groups={providerGroups(shown, now, sorted)} now={now} detailed={detailed} />
-          <Table rows={shown} now={now} detailed={detailed} onChanged={reload} />
+          <ProviderList groups={providerGroups(shown, now, sorted)} now={now} />
+          <Table rows={shown} now={now} onChanged={reload} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}

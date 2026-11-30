@@ -15,6 +15,8 @@ import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   accountFree,
   ageParts,
+  countedWindows,
+  tightestReset,
   bindingFree,
   fileFable,
   forFable,
@@ -777,12 +779,21 @@ describe('providers', () => {
       expect(accountFree(rowOf('n', 'claude', [w('seven_day', 10)]), NOW)).toBeNull();
       expect(accountFree({ ...free, reading: { ...free.reading!, unreadable: true } }, NOW)).toBeNull();
       expect(accountFree({ ...free, reading: { ...free.reading!, windows: [w('weekly:opus', 10)] } }, NOW)).toBeNull();
-      // usable without a binding window the reading shows: no time
+      // the time is the reset of the counted window with the least left – chosen here, whatever window the hub names
+      // (on a tie the later reset); without a known reset none
       expect(accountFree({ ...free, usage: { state: 'usable', binding: null, release: null } }, NOW)).toEqual({
         freePercent: 25,
         usable: true,
-        at: null,
+        at: later,
       });
+      expect(tightestReset([at('five_hour', 80, ten), at('seven_day', 10, later)], NOW)).toBe(ten);
+      expect(tightestReset([at('five_hour', 10, ten), at('seven_day', 80, later)], NOW)).toBe(later);
+      expect(tightestReset([w('five_hour', 10)], NOW)).toBeNull();
+      expect(tightestReset([w('weekly:opus', 10)], NOW)).toBeNull();
+      expect(countedWindows([w('weekly:opus', 1), w('seven_day', 2), w('five_hour', 3), w('five_hour', 4)])).toEqual([
+        w('five_hour', 3),
+        w('seven_day', 2),
+      ]);
       // the total and the order follow the one figure: 0 % and 25 % → 12.5 %, the next time the earliest
       const [first, second] = providerGroups([limited, free, { ...free, key: 'o', provider: 'openai' }], NOW, true);
       expect(first!.provider).toBe('claude');
@@ -1111,12 +1122,15 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
     const shown = forFable(rows, true);
     expect(shown[0]!.usage).toEqual(state('exhausted', FABLE, LATER));
     const [claude, openai] = providerGroups(shown, NOW, true);
-    // 5 hours × week × week of Fable: A 0 % (its week of Fable used up), B 90 × 70 × 50 = 31.5 %: Claude 15.75 % now
-    // comes before ChatGPT 40 %
+    // 5 hours × week of Fable (the week of all models is no factor): A 0 % (its week of Fable used up), B 90 × 50 = 45 %:
+    // Claude 22.5 % now comes before ChatGPT 40 %
     expect(claude!.provider).toBe('claude');
-    expect(claude!.headline!.freePercent).toBeCloseTo(15.75, 10);
+    expect(claude!.headline!.freePercent).toBeCloseTo(22.5, 10);
     expect(accountFree(shown[0]!, NOW)).toEqual({ freePercent: 0, usable: false, at: ms(LATER) });
-    expect(accountFree(shown[1]!, NOW)!.freePercent).toBeCloseTo(31.5, 10);
+    expect(accountFree(shown[1]!, NOW)!.freePercent).toBeCloseTo(45, 10);
+    // the readings keep the 5 hours and the week of Fable; the week of all models and of another model go
+    expect(shown[0]!.reading!.windows.map((window) => window.window)).toEqual(['five_hour', FABLE]);
+    expect(countedWindows(shown[1]!.reading!.windows).map((window) => window.window)).toEqual(['five_hour', FABLE]);
     expect(claude!.headline!.resetsAt).toBe(ms(LATER));
     expect(claude!.usable).toBe(1);
     expect(claude!.nextRelease).toBe(ms(LATER));
@@ -1128,6 +1142,34 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
     expect(providerGroups(forFable([{ ...rows[1]!, fableUsage: null }], true), NOW)[0]!.headline).toBeNull();
     // a binding window the rule never names does not count
     expect(bindingFree({ ...rows[0]!, usage: state('usable', 'weekly:opus') }, NOW)).toBeNull();
+  });
+
+  it('on: the week of all models blocks Fable when it is used up, otherwise it is no factor', () => {
+    const windows = [at('five_hour', 10), at('seven_day', 100), at(FABLE, 20)];
+    // used up: the hub's fable_state names the week – 0 %, not usable until it resets, and the week stays in the details
+    const blocked = rowOf(
+      'g',
+      'claude',
+      windows,
+      NOW,
+      state('exhausted', 'seven_day', LATER),
+      state('exhausted', 'seven_day', LATER),
+    );
+    const [shownBlocked] = forFable([blocked], true);
+    expect(accountFree(shownBlocked!, NOW)).toEqual({ freePercent: 0, usable: false, at: ms(LATER) });
+    expect(shownBlocked!.reading!.windows.map((window) => window.window)).toEqual(['five_hour', 'seven_day', FABLE]);
+    // nearly used up but usable: only 5 hours × week of Fable count (90 × 80 = 72), the week goes from the details
+    const nearly = rowOf(
+      'h',
+      'claude',
+      [at('five_hour', 10), at('seven_day', 95), at(FABLE, 20)],
+      NOW,
+      state('usable', 'seven_day'),
+      state('usable', 'seven_day'),
+    );
+    const [shownNearly] = forFable([nearly], true);
+    expect(accountFree(shownNearly!, NOW)!.freePercent).toBeCloseTo(72, 10);
+    expect(shownNearly!.reading!.windows.map((window) => window.window)).toEqual(['five_hour', FABLE]);
   });
 
   it('keeps a row without a reading and takes the windows of a token file for Fable', () => {
