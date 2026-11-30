@@ -222,7 +222,9 @@ reconcile.
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
 decrypted only for the duration of use (gateway provisioning, GitHub call, quota poll). Deleted credentials
 (`404`) are purged from cache and from all guest gateways (`PUT …/credential` with access removed → session
-gets `model_access_unavailable` on the next request and is stopped with that reason).
+gets `model_access_unavailable` on the next request and is stopped with that reason), unless the session is a running
+main session that another access allowed now takes over: then it is moved there (§10.7 running sessions, ADR-081 §4
+point 9).
 
 ## 3. VM management (ADR-009)
 
@@ -1023,7 +1025,9 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - **Exhaustion** (subscriptions only; access key `own:<owner_id>` or `operator:<file name>`). Trigger: a gateway
   `usage` record with status `429`. Readable quota: the runner reads the usage endpoint with the same token at once
   (at most once per access per 60 s); exhausted when `five_hour` or `seven_day` reports `used_percent >= 100` with
-  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count). Not readable, or
+  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count). A read the endpoint
+  does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
+  `model_fallback` every 60 s until it is answered or 300 s passed since the first unanswered read. Not readable, or
   below 100 %: 3 `429` records within 300 s without a success in between mark it until `now + 900 s`; a single `429`
   marks nothing. The quota polls (§10.6, §10.8) mark and release with the same rule. Stored in
   `runner.access_limit` (access key, `until`, `readable`, `limited_at`; the `401`/`403` block of an operator file with
@@ -1052,7 +1056,11 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   `model_fallback.api >= 1`). The pause ends by itself at `until`, at an earlier release, or when the setting or the
   consent allows a `dfx` access; the session then receives one fixed continuation sentence ("The platform switched
   this session's model access from <from> to <to> because <from> is used up until <time>. Continue the interrupted
-  work." or "The model quota is available again. Continue the interrupted work."). A subagent session is moved in
+  work." or "The model quota is available again. Continue the interrupted work."). A running main session whose own
+  record (subscription or API key) is deleted is withdrawn (§2.6) but, when another access is allowed now (without an
+  own credential the owner is no longer `own`), moved the same way instead of failing (a `switch` pause without
+  `until`; "The platform switched this session's model access from <from> to <to> because <from> was removed. Continue
+  the interrupted work."; audit cause `unusable`; ADR-081 §4 point 9). A subagent session is moved in
   place but never paused (`model_quota_exhausted`). A running session is never moved back; a credit pause comes
   first. Every switch writes the outbox audit `session.model_switched` `{from_access, to_access, from_model, to_model,
   cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator

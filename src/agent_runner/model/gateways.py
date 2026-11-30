@@ -18,9 +18,16 @@ A session's gateway holds the credential it was provisioned with at the start (`
   from the cache - the listener registered with `credentials.cache.subscribe` acts at once, the renewal finds a purge
   it missed or one that hit a session whose start was running) the gateway gets a provisioning without secret and
   without allowed models (`provision.withdrawn_credential`: every further request is refused), the session fails
-  with `model_access_unavailable` (with its `session.status` event) and its guest session is stopped.
+  with `model_access_unavailable` (with its `session.status` event) and its guest session is stopped. **Removed own
+  access** (ADR-081 section 4 point 9): a running main session (`working`, `idle`) on the owner's own subscription or
+  API key whose record was deleted is withdrawn the same way but does not fail when another access is allowed now
+  (`model.access.decide`; without an own credential the owner no longer belongs to `own`, so the operator's pool and
+  `platform` need no crossing rule): it gets a `switch` pause without `until` (`model.pauses`), its prompts are held,
+  and the reconcile step `model_fallback` pauses it and resumes it on that access with the removal sentence. Without
+  such an access, for a subagent and for a session that is still starting it fails as before.
 - Renewal and withdrawal of one session run under one lock (`Provisions.lock`) and a withdrawn session is never
-  renewed again, so a renewal that decrypted the old record before the purge cannot put it back afterwards.
+  renewed again, so a renewal that decrypted the old record before the purge cannot put it back afterwards (until a
+  resume resolved its access anew, `model.access.resolve`).
 - **Lost credential** (`credential_missing`, AUD-01 A-04): the gateway's credential lives in the memory of the guest's
   API process, so a restart of `agent-guest-api` loses it and the gateway answers `503` with the journal record
   `guest.error credential_missing`. The journal handler (`sessions/journal.py`) calls `credential_missing`: the
@@ -60,9 +67,10 @@ from typing import Any
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, operator, provision, revocation
+from agent_runner.model import access, operator, pauses, provision, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
+from agent_runner.prompts.resume import desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
@@ -75,6 +83,9 @@ from agent_runner.vm import records as vm_records
 LIVE = frozenset({"sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "resuming"})
 # a resume provisions the session itself (with a possibly different kind): it is withdrawn, never renewed
 RENEWED = LIVE - {"resuming"}
+MOVABLE = frozenset({"working", "idle"})
+"""States in which a session whose own record was deleted is moved instead of failed (`model.fallback` pauses only
+these)."""
 KEEP = "keep"
 ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
 
@@ -194,11 +205,43 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_anthropic(env.context)
     await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream))
     provisions(env.context).stamps.pop(session.id, None)
+    if await _moved(env, session):
+        _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} moved=true")
+        return
     async with env.transaction() as conn:
         moved = await fail(conn, env.outbox, session.id, access.UNAVAILABLE, at=env.at())
     _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause}")
     if moved is not None:
         await stop_guest(env, session.id)
+
+
+async def _moved(env: SessionEnv, session: LocalSession) -> bool:
+    """A running main session on the owner's removed own access gets a `switch` pause instead of failing when another
+    access is allowed now (module docstring: removed own access); True when it got one."""
+    if session.depth > 0 or session.model_access not in ("subscription", "api_key"):
+        return False
+    if await operator.bound(env.context, session.id) is not None:
+        return False  # the operator's pool: its access was revoked, not the owner's record deleted
+    outcome = await access.decide(env, desired_of(env, session))
+    if not isinstance(outcome, access.Resolved):
+        return False
+    async with env.transaction() as conn:
+        current = await records.get(conn, session.id)
+        if current is None or current.state not in MOVABLE:
+            return False
+        await pauses.record(
+            conn,
+            session.id,
+            kind=pauses.SWITCH,
+            interrupted=current.state == "working",
+            at=env.wall(),
+            until=None,
+            choice=False,
+            from_access=str(session.model_access),
+            from_model=current.model_id,
+        )
+    pauses.pend(env.context, session.id)
+    return True
 
 
 async def refresh(env: SessionEnv, session: LocalSession) -> None:
