@@ -647,6 +647,11 @@
    "MAX_MESSAGE": "size",
    "MAX_ROWS": "answer"
   },
+  "src/agent_runner/dfxdebug/limits.py": {
+   "MAX_PER_MINUTE": "rate",
+   "MAX_RUNNING": "rate",
+   "WINDOW_SECONDS": "time"
+  },
   "src/agent_runner/dfxkeys/issuer.py": {
    "DEFAULT_MAX_PER_ORG": "setting",
    "MAX_LOGGED": "page",
