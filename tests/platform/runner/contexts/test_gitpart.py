@@ -1,5 +1,6 @@
-"""U-RUN-contexts (git): a checkpoint keeps only what git does not hold - the reduction, the `.gitignore` rules, the
-encrypted blob copies and the expansion on restore (HOT-37, ADR-111 section 1)."""
+"""U-RUN-contexts (git): a checkpoint keeps only what git does not hold - the reduction, the rebuildable directories,
+the encrypted blob copies and the expansion on restore, which never loses work for a missing blob (HOT-37, ADR-111
+section 1)."""
 
 from __future__ import annotations
 
@@ -8,11 +9,12 @@ import json
 import os
 import tarfile
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
-from agent_runner.contexts import archive, gitpart
-from agent_runner.contexts.gitpart import Blobs, ignored, parse_ignore
+from agent_runner.contexts import archive, gitpart, restore
+from agent_runner.contexts.gitpart import Blobs
 from agent_runner.contexts.gittree import Base, decode, encode
 from agent_runner.github import gitobj, tarsafe
 
@@ -25,16 +27,15 @@ COMMITTED = {
     "README.md": b"# readme\n",
     "src/app.py": b"print('app')\n",
     "src/lib/util.py": b"def util():\n    return 1\n",
-    ".gitignore": b"node_modules/\n*.log\n/build\n!keep.log\n",
+    ".gitignore": b"node_modules/\n*.log\n/build\n.env\n",
     "docs/big.bin": os.urandom(3 * gitpart.PIECE + 17),
 }
 
 
 def base(files: dict[str, bytes] | None = None) -> Base:
     found = COMMITTED if files is None else files
-    return Base(
-        REPO, "example-org/example-repo", COMMIT, "main", {path: gitobj.blob_sha(data) for path, data in found.items()}
-    )
+    shas = {path: gitobj.blob_sha(data) for path, data in found.items()}
+    return Base(REPO, "example-org/example-repo", COMMIT, "main", shas)
 
 
 def blobs(tmp_path: Path, limit: int = 1 << 30) -> Blobs:
@@ -47,12 +48,33 @@ def write(tmp_path: Path, name: str, work: dict[str, bytes]) -> Path:
     return path
 
 
+def rewrite(tmp_path: Path, name: str, data: bytes, change: Any) -> Path:
+    """The archive `data` with `change(member)` applied to every member (it may return extra members to add after)."""
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(data)) as original,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
+    ):
+        for member in original.getmembers():
+            extra = change(member) or []
+            written.addfile(member, original.extractfile(member) if member.isfile() else None)
+            for info, content in extra:
+                written.addfile(info, None if content is None else io.BytesIO(content))
+    path = tmp_path / name
+    path.write_bytes(out.getvalue())
+    return path
+
+
 def members(path: Path) -> dict[str, bytes | None]:
     found: dict[str, bytes | None] = {}
     with path.open("rb") as source:
         for entry in tarsafe.entries(source, limits=LIMITS, links="symlinks"):
             found[entry.path] = None if entry.reader is None else gitpart._read(entry.reader, entry.size)
     return found
+
+
+def files_of(path: Path) -> dict[str, bytes]:
+    return {name: data for name, data in members(path).items() if data is not None and name.startswith("work/")}
 
 
 def workspace(*dropped: str) -> dict[str, bytes]:
@@ -81,6 +103,7 @@ def test_a_clean_pushed_workspace_leaves_only_transcript_and_reference(tmp_path:
                 "branch": "main",
                 "files": dict(sorted(base().files.items())),
                 "deleted": [],
+                "dropped": [],
             }
         ],
     }
@@ -98,97 +121,234 @@ def test_a_clean_pushed_workspace_leaves_only_transcript_and_reference(tmp_path:
         assert data[:16] not in store.path(sha).read_bytes()
 
 
-def test_only_changes_new_files_and_deletions_are_kept(tmp_path: Path) -> None:
+def test_changes_new_and_ignored_files_stay_only_rebuildable_directories_go(tmp_path: Path) -> None:
+    """Review HOT-37 no. 1: what a `.gitignore` ignores is not in git and stays; only the fixed rebuildable
+    directories git tracks nothing below are left out, and `git.json` names them."""
     changed = b"print('changed')\n"
     work = workspace("README.md")
     work[f"{REPO}/src/app.py"] = changed
     work[f"{REPO}/new/file.txt"] = b"new\n"
-    work[f"{REPO}/node_modules/pkg/index.js"] = b"module\n"
+    work[f"{REPO}/.env"] = b"TOKEN=local\n"
     work[f"{REPO}/debug.log"] = b"log\n"
-    work[f"{REPO}/keep.log"] = b"kept\n"
     work[f"{REPO}/build/out.o"] = b"\0\1"
+    work[f"{REPO}/node_modules/pkg/index.js"] = b"module\n"
+    work[f"{REPO}/web/node_modules/x.js"] = b"x\n"
+    work[f"{REPO}/src/__pycache__/app.pyc"] = b"\0pyc"
     work["notes.txt"] = b"outside the repository\n"
+    work["node_modules/outside.js"] = b"outside the repository\n"
     source = write(tmp_path, "full.tar", work)
     target = tmp_path / "reduced.tar"
     measured = gitpart.reduce(source, target, [base()], blobs(tmp_path), LIMITS)
-    files = {path: data for path, data in members(target).items() if data is not None and path.startswith("work/")}
-    assert files == {
+    kept = files_of(target)
+    assert kept == {
         f"work/{REPO}/src/app.py": changed,
         f"work/{REPO}/new/file.txt": b"new\n",
-        f"work/{REPO}/keep.log": b"kept\n",
+        f"work/{REPO}/.env": b"TOKEN=local\n",
+        f"work/{REPO}/debug.log": b"log\n",
+        f"work/{REPO}/build/out.o": b"\0\1",
         "work/notes.txt": b"outside the repository\n",
+        "work/node_modules/outside.js": b"outside the repository\n",
     }
-    reference = json.loads(members(target)["git.json"] or b"")
-    assert reference["repos"][0]["deleted"] == ["README.md"]
-    assert (measured.ignored_files, measured.git_files) == (3, 3)
-    assert measured.stored_bytes == sum(map(len, files.values()))
+    [repo] = json.loads(members(target)["git.json"] or b"")["repos"]
+    assert repo["deleted"] == ["README.md"]
+    assert repo["dropped"] == ["node_modules", "src/__pycache__", "web/node_modules"]
+    assert (measured.rebuildable_files, measured.git_files) == (3, 3)
+    assert measured.rebuildable_bytes == len(b"module\n") + len(b"x\n") + len(b"\0pyc")
+    assert measured.stored_bytes == sum(map(len, kept.values()))
+    assert "rebuildable_files=3" in measured.line()
+
+
+def test_a_rebuildable_directory_with_tracked_files_and_its_links_and_entries(tmp_path: Path) -> None:
+    """A `node_modules` git tracks a file in stays whole; the directory entry and a link below an untracked
+    rebuildable directory go with it."""
+    files = {"vendor/node_modules/kept.js": b"tracked\n", "README.md": b"r\n"}
+    work = {f"{REPO}/{path}": data for path, data in files.items()}
+    work[f"{REPO}/vendor/node_modules/new.js"] = b"new\n"
+    work[f"{REPO}/.venv/lib/site.py"] = b"site\n"
+
+    def change(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+        if member.name != f"work/{REPO}/.venv/lib/site.py":
+            return []
+        folder = tarfile.TarInfo(f"work/{REPO}/.venv/bin")
+        folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+        link = tarfile.TarInfo(f"work/{REPO}/.venv/bin/python")
+        link.type, link.linkname = tarfile.SYMTYPE, "../lib/site.py"
+        other = tarfile.TarInfo(f"work/{REPO}/latest")
+        other.type, other.linkname = tarfile.SYMTYPE, "README.md"
+        return [(folder, None), (link, None), (other, None)]
+
+    source = rewrite(tmp_path, "full.tar", context_archive(work=work), change)
+    target = tmp_path / "reduced.tar"
+    measured = gitpart.reduce(source, target, [base(files)], blobs(tmp_path), LIMITS)
+    found = members(target)
+    assert found[f"work/{REPO}/vendor/node_modules/new.js"] == b"new\n"
+    assert not any(".venv" in path for path in found)
+    assert f"work/{REPO}/latest" in found  # a link outside them stays
+    [repo] = json.loads(found["git.json"] or b"")["repos"]
+    assert repo["dropped"] == [".venv"]
+    assert measured.rebuildable_files == 2  # the file and the link
 
 
 def test_an_executable_file_and_a_workspace_without_known_commit_are_kept(tmp_path: Path) -> None:
-    source = tmp_path / "full.tar"
-    out = io.BytesIO()
-    data = context_archive(work=workspace())
-    with (
-        tarfile.open(fileobj=io.BytesIO(data)) as original,
-        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
-    ):
-        for member in original.getmembers():
-            if member.name.endswith("src/app.py"):
-                member.mode = 0o755
-            written.addfile(member, original.extractfile(member) if member.isfile() else None)
-    source.write_bytes(out.getvalue())
+    def change(member: tarfile.TarInfo) -> None:
+        if member.name.endswith("src/app.py"):
+            member.mode = 0o755
+
+    source = rewrite(tmp_path, "full.tar", context_archive(work=workspace()), change)
     target = tmp_path / "reduced.tar"
     gitpart.reduce(source, target, [base()], blobs(tmp_path), LIMITS)
     assert members(target)[f"work/{REPO}/src/app.py"] == COMMITTED["src/app.py"]
     # another directory than the known one stays whole
     other = Base("repos/other/repo", "other/repo", COMMIT, None, base().files)
-    measured = gitpart.reduce(
-        write(tmp_path, "w.tar", workspace()), tmp_path / "r2.tar", [other], blobs(tmp_path), LIMITS
-    )
+    reduced = tmp_path / "r2.tar"
+    measured = gitpart.reduce(write(tmp_path, "w.tar", workspace()), reduced, [other], blobs(tmp_path), LIMITS)
     assert (measured.git_files, measured.repos) == (0, 0)
-    assert "git.json" not in members(tmp_path / "r2.tar")
+    assert "git.json" not in members(reduced)
+
+
+def reduced_with_change(tmp_path: Path, store: Blobs) -> tuple[Path, dict[str, bytes]]:
+    work = workspace("README.md")
+    work[f"{REPO}/src/app.py"] = b"changed\n"
+    work[f"{REPO}/node_modules/pkg/index.js"] = b"module\n"
+    reduced = tmp_path / "reduced.tar"
+    gitpart.reduce(write(tmp_path, "full.tar", work), reduced, [base()], store, LIMITS)
+    return reduced, work
 
 
 def test_the_reduced_archive_passes_inspect_and_expands_to_the_workspace(tmp_path: Path) -> None:
-    work = workspace("README.md")
-    work[f"{REPO}/src/app.py"] = b"changed\n"
-    source = write(tmp_path, "full.tar", work)
-    reduced, full = tmp_path / "reduced.tar", tmp_path / "expanded.tar"
     store = blobs(tmp_path)
-    gitpart.reduce(source, reduced, [base()], store, LIMITS)
+    reduced, work = reduced_with_change(tmp_path, store)
     with reduced.open("rb") as handle:
-        checked = archive.inspect(handle, LIMITS)
-    assert checked.git is True
-    with source.open("rb") as handle:
+        assert archive.inspect(handle, LIMITS).git is True
+    with (tmp_path / "full.tar").open("rb") as handle:
         assert archive.inspect(handle, LIMITS).git is False
+    full = tmp_path / "expanded.tar"
     expanded = gitpart.expand(reduced, full, store, LIMITS)
     assert expanded is not None
     assert expanded.pending == []
+    assert expanded.dropped == [f"{REPO}/node_modules"]
     assert [item.commit for item in expanded.bases] == [COMMIT]
     assert expanded.git_files == 3
-    restored = {path: data for path, data in members(full).items() if data is not None and path.startswith("work/")}
-    assert restored == {f"work/{path}": data for path, data in work.items()}
+    del work[f"{REPO}/node_modules/pkg/index.js"]
+    assert files_of(full) == {f"work/{path}": data for path, data in work.items()}
     assert "git.json" not in members(full)
     with full.open("rb") as handle:
         assert archive.inspect(handle, LIMITS).git is False
     # an archive without git.json is complete as it is
-    assert gitpart.expand(source, tmp_path / "none.tar", store, LIMITS) is None
+    assert gitpart.expand(tmp_path / "full.tar", tmp_path / "none.tar", store, LIMITS) is None
 
 
-def test_without_the_committed_files_on_the_device_the_changes_wait_aside(tmp_path: Path) -> None:
-    work = workspace("README.md")
-    work[f"{REPO}/src/app.py"] = b"changed\n"
+def test_a_directory_entry_after_its_files_is_written_once(tmp_path: Path) -> None:
+    store = blobs(tmp_path)
+    work = workspace()
+    work[f"{REPO}/src/new.py"] = b"new\n"
+
+    def change(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+        if member.name != f"work/{REPO}/src/new.py":
+            return []
+        folder = tarfile.TarInfo(f"work/{REPO}/src")
+        folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+        return [(folder, None)]
+
     reduced, full = tmp_path / "reduced.tar", tmp_path / "expanded.tar"
-    gitpart.reduce(write(tmp_path, "full.tar", work), reduced, [base()], blobs(tmp_path), LIMITS)
-    elsewhere = Blobs(tmp_path / "other", gitpart.blob_key(b"k" * 32), 1 << 30)  # another device
-    expanded = gitpart.expand(reduced, full, elsewhere, LIMITS)
+    gitpart.reduce(rewrite(tmp_path, "full.tar", context_archive(work=work), change), reduced, [base()], store, LIMITS)
+    assert gitpart.expand(reduced, full, store, LIMITS) is not None
+    with tarfile.open(full) as written:
+        names = written.getnames()
+    assert names.count(f"work/{REPO}/src") == 1
+    assert files_of(full)[f"work/{REPO}/src/new.py"] == b"new\n"
+
+
+def assert_waits(expanded: gitpart.Expanded | None, full: Path) -> None:
     assert expanded is not None
     assert expanded.bases == []
     assert expanded.pending == [gitpart.Pending(REPO, "example-org/example-repo", COMMIT, "main")]
-    restored = {path: data for path, data in members(full).items() if data is not None}
+    restored = files_of(full)
     assert restored[f"work/{gitpart.PENDING}/{REPO}/src/app.py"] == b"changed\n"
     assert restored[f"work/{gitpart.PENDING}/{REPO}.deleted"] == b"README.md\n"
     assert not any(path.startswith(f"work/{REPO}/") for path in restored)
+    assert expanded.dropped == [f"{REPO}/node_modules"]
+
+
+def test_without_the_committed_files_on_the_device_the_changes_wait_aside(tmp_path: Path) -> None:
+    reduced, _work = reduced_with_change(tmp_path, blobs(tmp_path))
+    elsewhere = Blobs(tmp_path / "other", gitpart.blob_key(b"k" * 32), 1 << 30)  # another device
+    full = tmp_path / "expanded.tar"
+    assert_waits(gitpart.expand(reduced, full, elsewhere, LIMITS), full)
+
+
+@pytest.mark.parametrize("damage", ["evicted", "truncated", "trailing", "tampered"])
+def test_one_evicted_or_damaged_blob_leaves_its_repository_pending(tmp_path: Path, damage: str) -> None:
+    """Review HOT-37 no. 2: a missing or broken copy never fails the restore - its repository waits aside."""
+    store = blobs(tmp_path)
+    reduced, _work = reduced_with_change(tmp_path, store)
+    path = store.path(gitobj.blob_sha(COMMITTED["docs/big.bin"]))
+    data = path.read_bytes()
+    if damage == "evicted":
+        path.unlink()
+    elif damage == "truncated":
+        path.write_bytes(data[:-5])
+    elif damage == "trailing":
+        path.write_bytes(data + b"\0")
+    else:
+        path.write_bytes(data[:20] + bytes([data[20] ^ 1]) + data[21:])
+    full = tmp_path / "expanded.tar"
+    assert_waits(gitpart.expand(reduced, full, store, LIMITS), full)
+
+
+class _Trusting(Blobs):
+    """A store whose check passes: the blob breaks between the check and the copy."""
+
+    def verify(self, sha: str) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("damage", ["deleted", "damaged"])
+def test_a_blob_that_breaks_after_its_check_still_leaves_only_its_repository_pending(
+    tmp_path: Path, damage: str
+) -> None:
+    store = blobs(tmp_path)
+    reduced, _work = reduced_with_change(tmp_path, store)
+    path = store.path(gitobj.blob_sha(COMMITTED["src/lib/util.py"]))
+    if damage == "deleted":
+        path.unlink()
+    else:
+        path.write_bytes(b"\0" * len(path.read_bytes()))
+    trusting = _Trusting(store.root, gitpart.blob_key(b"k" * 32), 1 << 30)
+    full = tmp_path / "expanded.tar"
+    assert_waits(gitpart.expand(reduced, full, trusting, LIMITS), full)
+
+
+def test_a_blob_whose_content_is_another_blob_is_not_used(tmp_path: Path) -> None:
+    """The digest of the whole content is checked: a copy that opens but is another blob counts as missing."""
+    store = blobs(tmp_path)
+    first, second = b"one\n", b"two\n"
+    store.put(gitobj.blob_sha(first), io.BytesIO(first), 4)
+    store.put(gitobj.blob_sha(second), io.BytesIO(second), 4)
+    # the sealed pieces of `second` under the name of `first` do not open (the AAD names the SHA) ...
+    store.path(gitobj.blob_sha(first)).write_bytes(store.path(gitobj.blob_sha(second)).read_bytes())
+    assert not store.verify(gitobj.blob_sha(first))
+    assert store.verify(gitobj.blob_sha(second))
+
+
+def test_a_short_a_long_and_a_foreign_blob_are_refused(tmp_path: Path, monkeypatch: Any) -> None:
+    """`Blobs.pieces`: a copy shorter than its size, one with trailing data and one whose opened content is not the
+    blob of its SHA are all `BlobMissing`."""
+    store = blobs(tmp_path)
+    data = b"content\n"
+    sha = gitobj.blob_sha(data)
+    store.put(sha, io.BytesIO(data), len(data))
+    with pytest.raises(gitpart.BlobMissing):
+        list(store.pieces(sha, len(data) + 10))  # short read
+    path = store.path(sha)
+    path.write_bytes(path.read_bytes() + b"\0")
+    with pytest.raises(gitpart.BlobMissing):
+        list(store.pieces(sha, len(data)))  # trailing data
+    path.write_bytes(path.read_bytes()[:-1])
+    assert b"".join(store.pieces(sha, len(data))) == data
+    monkeypatch.setattr(store, "_aead", type("Aead", (), {"decrypt": lambda self, *args: b"CONTENT\n"})())
+    with pytest.raises(gitpart.BlobMissing):
+        list(store.pieces(sha, len(data)))  # another content than the SHA names
 
 
 def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path) -> None:
@@ -205,6 +365,7 @@ def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path) -> None:
         list(Blobs(store.root, gitpart.blob_key(b"z" * 32), 1).pieces(sha, len(data)))
     with pytest.raises(gitpart.BlobMissing):
         list(store.pieces(gitobj.blob_sha(b"absent"), 6))
+    assert not store.verify(gitobj.blob_sha(b"absent"))
     empty = gitobj.blob_sha(b"")
     store.put(empty, io.BytesIO(b""), 0)
     assert (store.size(empty), b"".join(store.pieces(empty, 0))) == (0, b"")
@@ -212,62 +373,56 @@ def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="blob sha"):
         store.path("not-a-sha")
     os.utime(store.path(sha), (1, 1))
-    assert store.evict() == 1  # the least recently used one goes first
+    # review HOT-37 no. 2: nothing is evicted while a restore reads the store
+    with store.in_use():
+        assert store.evict() == 0
+    assert store.has(sha)
+    os.utime(store.path(sha), (1, 1))
+    assert store.evict() == 1  # the least recently used one goes first (the lock file is no blob)
     assert not store.has(sha)
     assert store.has(empty)
+    assert (store.root / gitpart.LOCK).is_file()
     assert Blobs(tmp_path / "nothing", b"k" * 32, 0).evict() == 0
+    empty_store = Blobs(tmp_path / "empty", b"k" * 32, 0)
+    empty_store.root.mkdir()
+    assert empty_store.evict() == 0  # nothing stored: nothing to remove
+
+
+def test_a_checked_blob_counts_as_used(tmp_path: Path) -> None:
+    store = blobs(tmp_path, limit=0)
+    data = b"used\n"
+    sha = gitobj.blob_sha(data)
+    store.put(sha, io.BytesIO(data), len(data))
+    os.utime(store.path(sha), (1, 1))
+    assert store.verify(sha)
+    assert store.path(sha).stat().st_mtime > 1
 
 
 def stat_mode(path: Path) -> int:
     return path.stat().st_mode & 0o777
 
 
-@pytest.mark.parametrize(
-    ("patterns", "path", "expected"),
-    [
-        ("*.log\n", "a/b/debug.log", True),
-        ("*.log\n!keep.log\n", "keep.log", False),
-        ("/build\n", "build/x.o", True),
-        ("/build\n", "src/build/x.o", False),
-        ("build/\n", "src/build/x.o", True),
-        ("build/\n", "build", False),
-        ("docs/**/*.md\n", "docs/a/b/c.md", True),
-        ("**/tmp\n", "a/tmp/x", True),
-        ("a/**\n", "a/b/c", True),
-        ("# comment\n\n  \n", "x", False),
-        ("node_modules/\n!node_modules/keep.js\n", "node_modules/keep.js", True),
-        ("f[ab].txt\n", "fa.txt", True),
-        ("f[!ab].txt\n", "fa.txt", False),
-        ("\\#hash\n", "#hash", True),
-        ("trailing\\ \n", "trailing ", True),
-        ("[unclosed\n", "[unclosed", True),
-        ("?.c\n", "x.c", True),
-        ("/\n", "x", False),
-    ],
-)
-def test_gitignore_rules(patterns: str, path: str, expected: bool) -> None:
-    assert ignored(parse_ignore(patterns, ""), path) is expected
+def with_second_member(info: tarfile.TarInfo, content: bytes | None) -> bytes:
+    data = context_archive(work={"notes.txt": b"x"})
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(data)) as original,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
+    ):
+        for index, member in enumerate(original.getmembers()):
+            if index == 1:
+                written.addfile(info, None if content is None else io.BytesIO(content))
+            written.addfile(member, original.extractfile(member) if member.isfile() else None)
+    return out.getvalue()
 
 
-def test_nested_gitignore_files_decide_below_their_directory(tmp_path: Path) -> None:
-    rules = gitpart._ordered({".gitignore": "*.tmp\n", "sub/.gitignore": "!keep.tmp\nlocal\n"})
-    assert ignored(rules, "a.tmp")
-    assert not ignored(rules, "sub/keep.tmp")
-    assert ignored(rules, "sub/local")
-    assert not ignored(rules, "local")
+def git_json(content: bytes) -> bytes:
+    info = tarfile.TarInfo("git.json")
+    info.size = len(content)
+    return with_second_member(info, content)
 
 
-def test_a_tracked_file_in_an_ignored_directory_stays(tmp_path: Path) -> None:
-    files = {"build/keep.txt": b"tracked\n", ".gitignore": b"build/\n"}
-    work = {f"{REPO}/{path}": data for path, data in files.items()}
-    work[f"{REPO}/build/keep.txt"] = b"changed but tracked\n"
-    work[f"{REPO}/build/out.o"] = b"\0"
-    reduced = tmp_path / "reduced.tar"
-    measured = gitpart.reduce(write(tmp_path, "full.tar", work), reduced, [base(files)], blobs(tmp_path), LIMITS)
-    found = members(reduced)
-    assert found[f"work/{REPO}/build/keep.txt"] == b"changed but tracked\n"
-    assert f"work/{REPO}/build/out.o" not in found
-    assert measured.ignored_files == 1
+REPO_JSON = b'{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null, '
 
 
 @pytest.mark.parametrize(
@@ -277,35 +432,74 @@ def test_a_tracked_file_in_an_ignored_directory_stays(tmp_path: Path) -> None:
         b'{"v": 2, "repos": []}',
         b'{"v": 1, "repos": [1]}',
         b'{"v": 1, "repos": [{"dir": "../x", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
-        b' "files": {}, "deleted": []}]}',
-        b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "x", "branch": null, "files": {}, "deleted": []}]}',
+        b' "files": {}, "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "x", "branch": null, "files": {}, "deleted": [],'
+        b' "dropped": []}]}',
         b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": 1,'
-        b' "files": {}, "deleted": []}]}',
-        b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
-        b' "files": {".git/x": "' + b"b" * 40 + b'"}, "deleted": []}]}',
-        b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
-        b' "files": {"x": "nosha"}, "deleted": []}]}',
-        b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
-        b' "files": {}, "deleted": ["gone"]}]}',
-        b'{"v": 1, "repos": [{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
-        b' "files": [], "deleted": []}]}',
+        b' "files": {}, "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {".git/x": "' + b"b" * 40 + b'"}, "deleted": [],'
+        b' "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {"x": "nosha"}, "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {}, "deleted": ["gone"], "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": [], "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {}, "deleted": [], "dropped": ["../up"]}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {}, "deleted": [], "dropped": {}}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {}, "deleted": []}]}',
+        b'{"v": 1, "repos": [{"dir": "restore-pending/x", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
+        b' "files": {}, "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [{"dir": 1, "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
+        b' "files": {}, "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {"x": 1}, "deleted": [], "dropped": []}]}',
+        b'{"v": 1, "repos": [' + REPO_JSON + b'"files": {"CLAUDE.md": "' + b"b" * 40 + b'"}, "deleted": [],'
+        b' "dropped": []}]}',
     ],
 )
-def test_a_broken_git_reference_is_refused(tmp_path: Path, broken: bytes) -> None:
-    data = context_archive(work={"notes.txt": b"x"})
-    out = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(data)) as original,
-        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
-    ):
-        for index, member in enumerate(original.getmembers()):
-            if index == 1:
-                info = tarfile.TarInfo("git.json")
-                info.size = len(broken)
-                written.addfile(info, io.BytesIO(broken))
-            written.addfile(member, original.extractfile(member) if member.isfile() else None)
+def test_a_broken_git_reference_is_refused(broken: bytes) -> None:
     with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
-        archive.inspect(io.BytesIO(out.getvalue()), LIMITS)
+        archive.inspect(io.BytesIO(git_json(broken)), LIMITS)
+
+
+def test_a_git_reference_that_is_no_file_or_too_large_is_refused(monkeypatch: Any) -> None:
+    folder = tarfile.TarInfo("git.json")
+    folder.type = tarfile.DIRTYPE
+    with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
+        archive.inspect(io.BytesIO(with_second_member(folder, None)), LIMITS)
+    valid = json.dumps({"v": 1, "repos": []}).encode()
+    assert archive.inspect(io.BytesIO(git_json(valid)), LIMITS).git is True
+    monkeypatch.setattr(archive, "GIT_JSON_MAX", len(valid) - 1)
+    with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
+        archive.inspect(io.BytesIO(git_json(valid)), LIMITS)
+
+
+def test_read_git_of_archives_without_a_reference() -> None:
+    lone = io.BytesIO()
+    with tarfile.open(fileobj=lone, mode="w", format=tarfile.PAX_FORMAT) as written:
+        info = tarfile.TarInfo("context.json")
+        written.addfile(info, io.BytesIO(b""))
+    lone.seek(0)
+    assert gitpart.read_git(lone, LIMITS) is None  # one member only
+    assert gitpart.read_git(io.BytesIO(context_archive(work={"a": b"b"})), LIMITS) is None
+
+
+def restored(*pending: gitpart.Pending, dropped: tuple[str, ...] = ()) -> restore.Restored:
+    return restore.Restored(
+        object_id="o", context=cast(Any, None), manifest={}, pending=tuple(pending), dropped=dropped
+    )
+
+
+def test_the_restore_note_names_what_to_check_out_and_what_to_build_again() -> None:
+    assert restore.pending_text(restored()) == ""
+    without_branch = restore.pending_text(restored(gitpart.Pending("d", "o/r", COMMIT, None)))
+    assert f"d: github.checkout of o/r at {COMMIT}, then move your changes from {gitpart.PENDING}/d" in without_branch
+    assert "(branch" not in without_branch
+    with_branch = restore.pending_text(restored(gitpart.Pending("d", "o/r", COMMIT, "main")))
+    assert f"at {COMMIT} (branch main)" in with_branch
+    dropped = restore.pending_text(restored(dropped=(f"{REPO}/node_modules", f"{REPO}/.venv")))
+    assert dropped == (
+        " These dependency and cache directories were not kept and must be installed or built again: "
+        f"{REPO}/node_modules, {REPO}/.venv."
+    )
+    assert restored(dropped=("x",)).pending == ()
 
 
 def test_the_stored_tree_round_trips() -> None:

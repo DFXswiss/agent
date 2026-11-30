@@ -22,10 +22,10 @@ RETENTION_BATCH = 500
 
 def context_retention(context: Any) -> Pruned:
     """One pass of `storage.context_retention` (module docstring)."""
-    cutoff = context.clock() - timedelta(days=context.config.context_closed_days)
+    rule = contexts.closed(context.clock() - timedelta(days=context.config.context_closed_days))
     with context.pool.connection() as connection:
-        found = contexts.closed(connection, cutoff, RETENTION_BATCH)
-    total = contexts.delete(context.pool, found)
+        found = contexts.find(connection, rule, RETENTION_BATCH)
+    total = contexts.delete(context.pool, rule, found)
     if total.events:
         LOG.info("storage.context_retention objects=%d bytes=%d", total.events, total.bytes)
     return total

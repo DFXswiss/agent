@@ -6,30 +6,37 @@ path) `reduce` writes the archive again without
 
 - every regular file whose content is that commit's blob of its path (and that is not executable: a checkout imports
   files without the executable bit, so a changed mode is a change), and
-- every file git does not track that the directory's `.gitignore` files ignore (dependencies, build output: they are
-  restored by installing and building again),
+- every untracked directory of the fixed list `REBUILDABLE` (dependencies and caches that installing or running the
+  tools builds again: `node_modules`, `.venv`, `__pycache__`, ...) with everything below it - only when git tracks no
+  file below it.
 
-and adds `git.json` as its second member: `{"v": 1, "repos": [{"dir", "repo", "commit", "branch", "files", "deleted"}]}`
-- the reference (repository, branch, commit), the commit's `{path: blob}` and the paths of the commit the workspace no
-longer has. What stays in the archive is exactly what git does not hold: the changed and the new files (the committed
-but unpushed files too - GitHub holds those commits, but no branch names them, so the archive carries their content
-like a bundle of them would), with the transcript.
+Everything else stays, also what a `.gitignore` ignores (`.env`, notes, build output a session made on purpose): git
+does not hold it. `git.json` is the archive's second member: `{"v": 1, "repos": [{"dir", "repo", "commit", "branch",
+"files", "deleted", "dropped"}]}` - the reference (repository, branch, commit), the commit's `{path: blob}`, the paths
+of the commit the workspace no longer has and the rebuildable directories left out. What stays in the archive is
+exactly what git does not hold: the changed and the new files (the committed but unpushed files too - GitHub holds
+those commits, but no branch names them, so the archive carries their content like a bundle of them would), with the
+transcript.
 
 `expand` is the inverse on the restoring device: the archive's files, and for every repository the commit's files
 that the archive does not hold and the workspace had not deleted. Their content comes from `Blobs`: the files a
 checkpoint left out are kept on the device, encrypted with a key of the runner's storage key (the plaintext rule of
-ADR-072 section 3: no plaintext at rest), content-addressed by blob SHA and bounded like the checkpoint cache. A
-repository whose files the device does not hold (a restore on another device) is not guessed: its changes are put
-below `restore-pending/<dir>/` (and its deleted paths into `restore-pending/<dir>.deleted`), and the restore names
-the commit to check out (`Expanded.pending`).
+ADR-072 section 3: no plaintext at rest), content-addressed by blob SHA and bounded like the checkpoint cache. Every
+blob a repository needs is read and checked before the copy, under the store's shared lock (`Blobs.in_use`; `evict`
+removes nothing while it is held). A repository with a blob the device does not hold or cannot read (a restore on
+another device, an evicted or damaged copy) is not guessed: its changes are put below `restore-pending/<dir>/` (and
+its deleted paths into `restore-pending/<dir>.deleted`), and the restore names the commit to check out
+(`Expanded.pending`). A missing blob never fails the whole restore. The rebuildable directories left out are named
+(`Expanded.dropped`).
 
-Both functions are synchronous and read the archive twice (first the decisions, then the copy); the caller runs them in
-a worker thread. `Reduction` carries the measurement of a checkpoint: what the workspace held and what was stored.
+Both functions are synchronous and read the archive more than once; the caller runs them in a worker thread.
+`Reduction` carries the measurement of a checkpoint: what the workspace held and what was stored.
 """
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -54,8 +61,11 @@ GIT_JSON_MAX = 32 * 1024 * 1024
 CONTEXT_JSON = "context.json"
 WORK = "work"
 PENDING = "restore-pending"
-IGNORE_FILE = ".gitignore"
-IGNORE_MAX = 1024 * 1024
+REBUILDABLE = frozenset(
+    {"node_modules", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"}
+)
+"""Directory names whose content installing or running the tools builds again (left out unless git tracks below)."""
+LOCK = ".lock"
 PIECE = 1024 * 1024
 NONCE = 12
 TAG = 16
@@ -77,7 +87,8 @@ class Blobs:
 
     `<root>/<sha[:2]>/<sha>`: the content in pieces of `PIECE` bytes, each `nonce ‖ AES-256-GCM(piece)` with the AAD
     `sha ‖ size ‖ index`; written to a temporary name and renamed (0600 in 0700 directories). Reading checks the blob
-    SHA of the whole content. `evict` removes the least recently used blobs while the store is over `limit`."""
+    SHA of the whole content. `evict` removes the least recently used blobs while the store is over `limit`, and
+    nothing while a reader holds `in_use`."""
 
     def __init__(self, root: Path, key: bytes, limit: int) -> None:
         self.root = root
@@ -88,6 +99,17 @@ class Blobs:
         if not _SHA_RE.fullmatch(sha):
             raise ValueError("blob sha")
         return self.root / sha[:2] / sha
+
+    def _lock(self) -> IO[bytes]:
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return (self.root / LOCK).open("a+b")
+
+    @contextlib.contextmanager
+    def in_use(self) -> Iterator[None]:
+        """The shared lock of the store: `evict` removes nothing while it is held."""
+        with self._lock() as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            yield
 
     def has(self, sha: str) -> bool:
         """Whether the blob is stored; a stored one counts as used now (`evict`)."""
@@ -163,14 +185,35 @@ class Blobs:
         pieces = max(1, -(-max(0, sealed - NONCE - TAG) // (PIECE + NONCE + TAG)))
         return sealed - pieces * (NONCE + TAG)
 
+    def verify(self, sha: str) -> bool:
+        """Whether the blob is stored and reads back as its SHA; a readable one counts as used now (`evict`)."""
+        size = self.size(sha)
+        if size is None:
+            return False
+        try:
+            for _piece in self.pieces(sha, size):
+                pass
+        except BlobMissing:
+            return False
+        return self.has(sha)
+
     def evict(self) -> int:
-        """Remove the least recently used blobs while the store is larger than `limit`; how many were removed."""
-        found: list[tuple[float, int, Path]] = []
+        """Remove the least recently used blobs while the store is larger than `limit`; how many were removed.
+        Nothing is removed while a reader holds `in_use`."""
         if not self.root.is_dir():
             return 0
+        with self._lock() as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0
+            return self._evict()
+
+    def _evict(self) -> int:
+        found: list[tuple[float, int, Path]] = []
         for folder in self.root.iterdir():
             if not folder.is_dir():
-                continue
+                continue  # the lock file
             for path in folder.iterdir():
                 with contextlib.suppress(OSError):
                     status = path.stat()
@@ -194,116 +237,6 @@ def _read(reader: IO[bytes], size: int) -> bytes:
     return b"".join(parts)
 
 
-# --- .gitignore -------------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Rule:
-    """One pattern of a `.gitignore` in the directory `base` (relative to the repository, `""` for its root)."""
-
-    base: str
-    regex: re.Pattern[str]
-    negate: bool
-    dir_only: bool
-
-
-def _glob(pattern: str) -> str:
-    out, index = [], 0
-    while index < len(pattern):
-        char = pattern[index]
-        if pattern.startswith("**/", index):
-            out.append("(?:.*/)?")
-            index += 3
-            continue
-        if pattern.startswith("/**", index) and index + 3 == len(pattern):
-            out.append("/.*")
-            index += 3
-            continue
-        if pattern.startswith("**", index):
-            out.append(".*")
-            index += 2
-            continue
-        if char == "*":
-            out.append("[^/]*")
-        elif char == "?":
-            out.append("[^/]")
-        elif char == "[":
-            end = pattern.find("]", index + 2)
-            if end < 0:
-                out.append(re.escape(char))
-            else:
-                body = pattern[index + 1 : end].replace("\\", "\\\\")
-                out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
-                index = end
-        elif char == "\\" and index + 1 < len(pattern):
-            index += 1
-            out.append(re.escape(pattern[index]))
-        else:
-            out.append(re.escape(char))
-        index += 1
-    return "".join(out)
-
-
-def parse_ignore(text: str, base: str) -> list[Rule]:
-    """The rules of one `.gitignore` (gitignore(5): comments, `!`, a trailing `/` for directories, a leading or inner
-    `/` anchors the pattern at the file's directory, `*`, `?`, `[...]` and `**`)."""
-    rules: list[Rule] = []
-    for raw in text.splitlines():
-        line = raw.rstrip("\r")
-        if not line.endswith("\\ "):
-            line = line.rstrip(" ")
-        if not line or line.startswith("#"):
-            continue
-        negate = line.startswith("!")
-        if negate or line.startswith("\\"):
-            line = line[1:]
-        dir_only = line.endswith("/")
-        line = line.rstrip("/")
-        if not line:
-            continue
-        anchored = "/" in line
-        body = _glob(line.lstrip("/"))
-        regex = re.compile(f"^{body}$" if anchored else f"^(?:.*/)?{body}$")
-        rules.append(Rule(base, regex, negate, dir_only))
-    return rules
-
-
-def _match(rules: Sequence[Rule], path: str, is_dir: bool) -> bool | None:
-    """True/False when a rule decides (the last one that matches), None when none matches."""
-    decided: bool | None = None
-    for rule in rules:
-        if rule.base:
-            if not path.startswith(rule.base + "/"):
-                continue
-            relative = path[len(rule.base) + 1 :]
-        else:
-            relative = path
-        if rule.dir_only and not is_dir:
-            continue
-        if rule.regex.match(relative):
-            decided = not rule.negate
-    return decided
-
-
-def ignored(rules: Sequence[Rule], path: str, *, is_dir: bool = False) -> bool:
-    """Whether git ignores the untracked `path`: a parent directory or the entry itself is ignored (a file below an
-    ignored directory cannot be taken back by a later `!`)."""
-    parts = path.split("/")
-    for depth in range(1, len(parts)):
-        if _match(rules, "/".join(parts[:depth]), True):
-            return True
-    return bool(_match(rules, path, is_dir))
-
-
-def _ordered(found: Mapping[str, str]) -> list[Rule]:
-    """The rules of every `.gitignore` of a repository, the outer files first (inner ones decide last)."""
-    rules: list[Rule] = []
-    for path in sorted(found, key=lambda item: (item.count("/"), item)):
-        base = path.rpartition("/")[0]
-        rules += parse_ignore(found[path], base)
-    return rules
-
-
 # --- reduce -----------------------------------------------------------------------------------------------------------
 
 
@@ -317,15 +250,15 @@ class Reduction:
     stored_bytes: int = 0
     git_files: int = 0
     git_bytes: int = 0
-    ignored_files: int = 0
-    ignored_bytes: int = 0
+    rebuildable_files: int = 0
+    rebuildable_bytes: int = 0
     repos: int = 0
 
     def line(self) -> str:
         return (
             f"workspace_bytes={self.workspace_bytes} stored_bytes={self.stored_bytes} git_files={self.git_files}"
-            f" git_bytes={self.git_bytes} ignored_files={self.ignored_files} ignored_bytes={self.ignored_bytes}"
-            f" repos={self.repos}"
+            f" git_bytes={self.git_bytes} rebuildable_files={self.rebuildable_files}"
+            f" rebuildable_bytes={self.rebuildable_bytes} repos={self.repos}"
         )
 
 
@@ -334,7 +267,7 @@ class _Plan:
     git: dict[str, str] = field(default_factory=dict)
     """Archive path -> blob of the files git holds."""
     drop: set[str] = field(default_factory=set)
-    """Archive paths of ignored untracked files and directories."""
+    """Archive paths in rebuildable directories (`REBUILDABLE`)."""
     repos: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -357,18 +290,6 @@ class _Scan:
     seen: set[str] = field(default_factory=set)
     untracked: list[tuple[str, str, bool, int]] = field(default_factory=list)
     """`(archive path, path in the repository, is a directory, size)` of the entries git does not track."""
-    ignores: dict[str, str] = field(default_factory=dict)
-    """`.gitignore` path -> its text."""
-
-
-def _blob(entry: tarsafe.Entry, rel: str, scan: _Scan) -> str:
-    """The blob SHA of a file entry (a `.gitignore` is kept for the rules as well)."""
-    assert entry.reader is not None
-    if rel.rpartition("/")[2] == IGNORE_FILE and entry.size <= IGNORE_MAX:
-        data = _read(entry.reader, entry.size)
-        scan.ignores[rel] = data.decode("utf-8", "replace")
-        return gitobj.blob_sha(data)
-    return gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
 
 
 def _scan(
@@ -388,28 +309,42 @@ def _scan(
     scan.present = True
     if entry.kind == "dir":
         scan.untracked.append((entry.path, rel, True, 0))
-    elif entry.kind == "file":
+        return
+    if entry.kind == "file":
         scan.seen.add(rel)
-        blob = _blob(entry, rel, scan)
+        blob = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
         if base.files.get(rel) == blob and not entry.mode & 0o111:
             plan.git[entry.path] = blob
             counts.git_files += 1
             counts.git_bytes += entry.size
-        elif rel not in base.files:
-            scan.untracked.append((entry.path, rel, False, entry.size))
+            return
+    if rel not in base.files:
+        scan.untracked.append((entry.path, rel, False, entry.size))
+
+
+def _rebuildable(rel: str, is_dir: bool, tracked_dirs: set[str]) -> str | None:
+    """The outermost directory of `REBUILDABLE` that holds `rel` (or is it) and below which git tracks nothing."""
+    parts = rel.split("/")
+    for depth in range(1, len(parts) + (1 if is_dir else 0)):
+        folder = "/".join(parts[:depth])
+        if parts[depth - 1] in REBUILDABLE and folder not in tracked_dirs:
+            return folder
+    return None
 
 
 def _decide(base: Base, scan: _Scan, plan: _Plan, counts: Reduction) -> dict[str, Any]:
-    """Drop the ignored untracked entries of one repository; its `git.json` entry."""
-    rules = _ordered(scan.ignores)
+    """Leave out the rebuildable directories of one repository; its `git.json` entry."""
     tracked_dirs = {"/".join(path.split("/")[:depth]) for path in base.files for depth in range(1, path.count("/") + 1)}
+    dropped: set[str] = set()
     for path, rel, is_dir, size in scan.untracked:
-        if is_dir and rel in tracked_dirs:
-            continue  # a directory with tracked files stays, whatever ignores it
-        if ignored(rules, rel, is_dir=is_dir):
-            plan.drop.add(path)
-            counts.ignored_files += 0 if is_dir else 1
-            counts.ignored_bytes += size
+        folder = _rebuildable(rel, is_dir, tracked_dirs)
+        if folder is None:
+            continue
+        dropped.add(folder)
+        plan.drop.add(path)
+        if not is_dir:
+            counts.rebuildable_files += 1
+            counts.rebuildable_bytes += size
     return {
         "dir": base.dir,
         "repo": base.repo,
@@ -417,6 +352,7 @@ def _decide(base: Base, scan: _Scan, plan: _Plan, counts: Reduction) -> dict[str
         "branch": base.branch,
         "files": dict(sorted(base.files.items())),
         "deleted": sorted(set(base.files) - scan.seen),
+        "dropped": sorted(dropped),
     }
 
 
@@ -458,6 +394,7 @@ def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limi
     with source.open("rb") as first:
         plan = _plan(first, by_dir, limits, counts)
     with (
+        blobs.in_use(),
         source.open("rb") as second,
         target.open("wb") as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
@@ -511,11 +448,17 @@ class Pending:
 
 @dataclass
 class Expanded:
-    """What `expand` restored: the bases now complete in the workspace, the repositories left pending."""
+    """What `expand` restored: the bases now complete in the workspace, the repositories left pending and the
+    rebuildable directories the checkpoint left out (workspace paths)."""
 
     bases: list[Base] = field(default_factory=list)
     pending: list[Pending] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
     git_files: int = 0
+
+
+def _paths(found: Any) -> bool:
+    return isinstance(found, list) and all(isinstance(path, str) and tarsafe.safe_path(path) == path for path in found)
 
 
 def parse_git(raw: bytes) -> list[dict[str, Any]]:
@@ -528,7 +471,7 @@ def parse_git(raw: bytes) -> list[dict[str, Any]]:
         or not isinstance(data["repos"], list)
     ):
         raise ValueError("git.json")
-    keys = {"dir", "repo", "commit", "branch", "files", "deleted"}
+    keys = {"dir", "repo", "commit", "branch", "files", "deleted", "dropped"}
     for repo in data["repos"]:
         if not isinstance(repo, dict) or set(repo) != keys:
             raise ValueError("git.json")
@@ -543,28 +486,26 @@ def parse_git(raw: bytes) -> list[dict[str, Any]]:
             raise ValueError("git.json")
         if repo["branch"] is not None and not isinstance(repo["branch"], str):
             raise ValueError("git.json")
-        if not isinstance(files, dict) or not isinstance(deleted, list):
+        if not isinstance(files, dict) or not _paths(deleted) or not _paths(repo["dropped"]):
             raise ValueError("git.json")
         for path, sha in files.items():
             if tarsafe.safe_path(path) != path or tarsafe.protected(path) or not isinstance(sha, str):
                 raise ValueError("git.json")
             if not _SHA_RE.fullmatch(sha):
                 raise ValueError("git.json")
-        if not all(isinstance(path, str) and path in files for path in deleted):
+        if not all(path in files for path in deleted):
             raise ValueError("git.json")
     return list(data["repos"])
 
 
 def read_git(source: BinaryIO, limits: tarsafe.Limits) -> list[dict[str, Any]] | None:
     """The repositories of the archive's `git.json` (its second member), None for an archive without one."""
-    for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
-        if index == 1:
-            if entry.path != GIT_JSON or entry.reader is None or entry.size > GIT_JSON_MAX:
-                return None
-            return parse_git(_read(entry.reader, entry.size))
-        if index > 1:
-            break
-    return None
+    entries = tarsafe.entries(source, limits=limits, links="symlinks")
+    next(entries, None)
+    entry = next(entries, None)
+    if entry is None or entry.path != GIT_JSON or entry.reader is None or entry.size > GIT_JSON_MAX:
+        return None
+    return parse_git(_read(entry.reader, entry.size))
 
 
 class _Writer:
@@ -594,52 +535,72 @@ class _Writer:
 
 
 def _pieces_reader(pieces: Iterator[bytes]) -> Any:
+    """A reader of exactly the blob's bytes for `tarfile` (which reads exactly the member's size; `Blobs.pieces`
+    yields exactly that many or raises `BlobMissing`)."""
+
     class _Reader:
         buffer = b""
 
-        def read(self, size: int = -1) -> bytes:
-            while size < 0 or len(self.buffer) < size:
-                piece = next(pieces, None)
-                if piece is None:
-                    break
-                self.buffer += piece
-            data, self.buffer = (self.buffer, b"") if size < 0 else (self.buffer[:size], self.buffer[size:])
+        def read(self, size: int) -> bytes:
+            while len(self.buffer) < size:
+                self.buffer += next(pieces)
+            data, self.buffer = self.buffer[:size], self.buffer[size:]
             return data
 
     return _Reader()
 
 
+class _Unreadable(Exception):
+    """A blob of the repository `directory` broke after its check."""
+
+    def __init__(self, directory: str) -> None:
+        super().__init__(directory)
+        self.directory = directory
+
+
 def expand(source: Path, target: Path, blobs: Blobs, limits: tarsafe.Limits) -> Expanded | None:
     """Write the full archive of a reduced one to `target` (module docstring); None for an archive without `git.json`
-    (it is complete as it is)."""
+    (it is complete as it is). A repository with a blob that is missing or does not read back is left pending."""
     with source.open("rb") as first:
         repos = read_git(first, limits)
     if repos is None:
         return None
-    result = Expanded()
-    complete: dict[str, dict[str, Any]] = {}
     held = _held(source, limits, [repo["dir"] for repo in repos])
-    for repo in repos:
-        # only the files the archive left out come from the blobs: not deleted and not held (changed) in it
-        skip = set(repo["deleted"]) | held[repo["dir"]]
-        sizes = [blobs.size(sha) for path, sha in repo["files"].items() if path not in skip]
-        if all(size is not None for size in sizes):
-            complete[repo["dir"]] = repo
-        else:
-            result.pending.append(Pending(repo["dir"], repo["repo"], repo["commit"], repo["branch"]))
-    pending = {item.dir for item in result.pending}
+    with blobs.in_use():
+        waiting: set[str] = set()
+        for repo in repos:
+            # only the files the archive left out come from the blobs: not deleted and not held (changed) in it
+            skip = set(repo["deleted"]) | held[repo["dir"]]
+            if not all(blobs.verify(sha) for path, sha in repo["files"].items() if path not in skip):
+                waiting.add(repo["dir"])
+        while True:
+            try:
+                return _expand(source, target, repos, blobs, limits=limits, waiting=waiting)
+            except _Unreadable as broken:  # damaged after its check: that repository waits as well
+                waiting.add(broken.directory)
+
+
+def _expand(
+    source: Path, target: Path, repos: list[dict[str, Any]], blobs: Blobs, *, limits: tarsafe.Limits, waiting: set[str]
+) -> Expanded:
+    pending = [Pending(repo["dir"], repo["repo"], repo["commit"], repo["branch"]) for repo in repos]
+    result = Expanded(
+        pending=[item for item in pending if item.dir in waiting],
+        dropped=[f"{repo['dir']}/{path}" for repo in repos for path in repo["dropped"]],
+    )
+    complete = {repo["dir"]: repo for repo in repos if repo["dir"] not in waiting}
     with (
         source.open("rb") as second,
         target.open("wb") as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
     ):
         writer = _Writer(written)
-        present = _copy(second, writer, limits, pending=pending, complete=set(complete))
+        present = _copy(second, writer, limits, pending=waiting, complete=set(complete))
         for directory, repo in complete.items():
             result.git_files += _committed(writer, blobs, repo, present[directory])
             result.bases.append(Base(directory, repo["repo"], repo["commit"], repo["branch"], dict(repo["files"])))
         for repo in repos:
-            if repo["dir"] in pending and repo["deleted"]:
+            if repo["dir"] in waiting and repo["deleted"]:
                 data = "".join(f"{path}\n" for path in repo["deleted"]).encode()
                 info = tarfile.TarInfo(f"{WORK}/{PENDING}/{repo['dir']}.deleted")
                 info.size, info.mode, info.mtime = len(data), 0o644, 0
@@ -685,15 +646,19 @@ def _copy(
 
 
 def _committed(writer: _Writer, blobs: Blobs, repo: Mapping[str, Any], present: set[str]) -> int:
-    """Add the committed files of a repository the archive left out; how many."""
+    """Add the committed files of a repository the archive left out; how many (`_Unreadable` for a broken blob)."""
     deleted, added = set(repo["deleted"]), 0
     for rel, sha in sorted(repo["files"].items()):
         if rel in deleted or rel in present:
             continue
         size = blobs.size(sha)
-        assert size is not None  # checked before: every blob of a complete repository is stored
         info = tarfile.TarInfo(f"{WORK}/{repo['dir']}/{rel}")
-        info.size, info.mode, info.mtime = size, 0o644, 0
-        writer.add(info, _pieces_reader(blobs.pieces(sha, size)))
+        info.size, info.mode, info.mtime = size or 0, 0o644, 0
+        try:
+            if size is None:
+                raise BlobMissing(sha)
+            writer.add(info, _pieces_reader(blobs.pieces(sha, size)))
+        except BlobMissing:
+            raise _Unreadable(repo["dir"]) from None
         added += 1
     return added

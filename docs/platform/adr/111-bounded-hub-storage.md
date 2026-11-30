@@ -23,24 +23,29 @@ the database.**
   commit, a commit its tree (not yet a base), and the push of that commit makes it the base, with its branch.
 - **What a checkpoint holds.** Before sealing, the runner rewrites the guest's archive
   (`agent_runner.contexts.gitpart.reduce`): every file whose content is the blob of the base commit is left out, and so
-  is every untracked file the repository's `.gitignore` files ignore (dependencies, build output: installed and built
-  again). In their place the archive carries `git.json`: repository, branch, commit, the commit's `{path: blob}` and
-  the paths the workspace deleted. What stays is the transcript and exactly what git does not hold: the changed files
-  of tracked paths (whole files, not diffs, so a restore never depends on applying a patch), the new untracked files
-  and the files of commits that are not pushed yet (GitHub holds those objects, but no branch names them; the archive
-  carries their content like a bundle of exactly those commits). A clean, pushed workspace gives a checkpoint of the
-  transcript and the reference only. The log line `checkpoint_taken` names per checkpoint the workspace bytes before
-  and the stored bytes after (`workspace_bytes`, `stored_bytes`, `git_files`, `git_bytes`, `ignored_files`,
-  `ignored_bytes`).
+  is every untracked directory of a fixed list of rebuildable ones (`node_modules`, `.venv`, `__pycache__`,
+  `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`) below which git tracks nothing. What a `.gitignore`
+  ignores otherwise stays (`.env`, notes, build output a session made on purpose): git does not hold it. In place of
+  what was left out the archive carries `git.json`: repository, branch, commit, the commit's `{path: blob}`, the paths
+  the workspace deleted and the rebuildable directories left out. What stays is the transcript and exactly what git
+  does not hold: the changed files of tracked paths (whole files, not diffs, so a restore never depends on applying a
+  patch), the new untracked files and the files of commits that are not pushed yet (GitHub holds those objects, but no
+  branch names them; the archive carries their content like a bundle of exactly those commits). A clean, pushed
+  workspace gives a checkpoint of the transcript and the reference only. The log line `checkpoint_taken` names per
+  checkpoint the workspace bytes before and the stored bytes after (`workspace_bytes`, `stored_bytes`, `git_files`,
+  `git_bytes`, `rebuildable_files`, `rebuildable_bytes`).
 - **Restore.** The runner expands the archive before it stages it (`gitpart.expand`): the committed files come from
   copies the device kept when it left them out of a checkpoint - encrypted with a key of the runner's storage key,
   content-addressed by blob, bounded like the checkpoint cache (`<home>/contexts/blobs`); then the archive's changes
   and deletions apply. The guest receives a complete workspace as before; the restored session takes the bases over,
-  so its own checkpoints leave the repositories out again. **On another device** (device failure, ADR-087) whose copy
-  of the commit is missing, the runner does not fetch from GitHub on its own: a GitHub token is opened only for an
-  operation of the session (ADR-070). The restore then puts the archive's changes below `restore-pending/<dir>/`
-  (deleted paths in `restore-pending/<dir>.deleted`), reports the workspace `partial` and tells the session in its note
-  which commit and branch to check out with `github.checkout` before it moves its changes back.
+  so its own checkpoints leave the repositories out again. Every copy a repository needs is read and checked before the
+  copy starts, under a shared lock of the store that the cache eviction respects. **When a copy is missing or damaged**
+  (another device after a failure, ADR-087; an evicted or broken copy) the runner does not fetch from GitHub on its
+  own: a GitHub token is opened only for an operation of the session (ADR-070). The restore then puts that
+  repository's changes below `restore-pending/<dir>/` (deleted paths in `restore-pending/<dir>.deleted`), reports the
+  workspace `partial` and tells the session in its note which commit and branch to check out with `github.checkout`
+  before it moves its changes back. A missing copy never fails the restore: the transcript and the changes always come
+  back. The note also names the rebuildable directories left out, to install or build again.
 - **Incremental checkpoints.** With the reference a checkpoint is incremental against git: its size is the size of the
   session's own work, not of the repository. Deltas between two checkpoints are not adopted: each checkpoint is sealed
   under a key of its own (ADR-072 §3), the hub cannot share chunks without learning which parts of two workspaces are
@@ -51,7 +56,8 @@ the database.**
   own.
 - **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
   `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one
-  object per transaction). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
+  object per transaction; the delete repeats the condition in the same statement, so a task reopened meanwhile keeps
+  them). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
   days; four weeks cover a review cycle and a release with margin, and with the reference the checkpoints of that
   window are small. **Reopening**: a prompt to a closed task within the window continues the original conversation as
   before (ADR-072 §1); after it the new main session takes the documented path `context_missing` - it reads the task's

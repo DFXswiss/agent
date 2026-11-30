@@ -24,7 +24,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, TextIO
-from uuid import UUID
 
 import psycopg
 from psycopg_pool import ConnectionPool
@@ -66,27 +65,19 @@ class Run:
         print(json.dumps(record, separators=(",", ":")), file=self.out, flush=True)
 
 
-Find = Callable[[psycopg.Connection[Any]], list[UUID]]
-
-
 def _contexts(run: Run) -> Pruned:
     total = Pruned()
-    cutoff = run.now - timedelta(days=run.settings.closed_days)
-
-    def superseded(connection: psycopg.Connection[Any]) -> list[UUID]:
-        return contexts.superseded(connection, run.settings.keep, run.settings.batch)
-
-    def closed(connection: psycopg.Connection[Any]) -> list[UUID]:
-        return contexts.closed(connection, cutoff, run.settings.batch)
-
-    finders: tuple[Find, ...] = (superseded, closed)
-    for find in finders:
-        while True:
+    rules = (
+        contexts.superseded(run.settings.keep),
+        contexts.closed(run.now - timedelta(days=run.settings.closed_days)),
+    )
+    for rule in rules:
+        while True:  # an object the delete skips no longer meets the rule, so `find` does not name it again
             with run.pool.connection() as connection:
-                found = find(connection)
+                found = contexts.find(connection, rule, run.settings.batch)
             if not found:
                 break
-            total += contexts.delete(run.pool, found)
+            total += contexts.delete(run.pool, rule, found)
             run.pause()
     return total
 

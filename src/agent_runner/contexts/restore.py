@@ -43,9 +43,10 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
    (`gitpart.expand`): the committed files of each named repository come from the device's encrypted copies; a
-   repository the device holds no copy of is left `pending` - the archive's changes go to `restore-pending/<dir>/`,
-   the note names the commit to check out, and the workspace counts as `partial`. The restored session gets the
-   complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out again.
+   repository with a copy the device does not hold or cannot read is left `pending` - the archive's changes go to
+   `restore-pending/<dir>/`, the note names the commit to check out, and the workspace counts as `partial`; it never
+   fails the restore. The note also names the rebuildable directories the checkpoint left out. The restored session
+   gets the complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out again.
 6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
    not in the create, review no. 9), then the request gets `restore {claude_session_id, object_id, note}`: `note` is the
    one sentence about what changed (`restored_line`: same VM, another VM of this device, the new version of a VM
@@ -85,7 +86,6 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import SALT_BYTES
-from agent_runner.github import tarsafe
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESTART_LINE, listed, restarted
@@ -142,6 +142,8 @@ class Restored:
     manifest: Mapping[str, Any]
     pending: tuple[gitpart.Pending, ...] = ()
     """Repositories whose committed files this device does not hold (`gitpart.expand`)."""
+    dropped: tuple[str, ...] = ()
+    """Rebuildable directories the checkpoint left out (`gitpart.REBUILDABLE`), workspace paths."""
 
     @property
     def workspace_state(self) -> str:
@@ -149,19 +151,26 @@ class Restored:
 
 
 def pending_text(restored: Restored) -> str:
-    """What the session must fetch from git itself (empty when nothing)."""
-    if not restored.pending:
-        return ""
-    named = "; ".join(
-        f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
-        + (f" (branch {item.branch})" if item.branch else "")
-        + f", then move your changes from {gitpart.PENDING}/{item.dir} over it"
-        for item in restored.pending
-    )
-    return (
-        " The committed files of these repositories are not on this device and were not restored, only your changes"
-        f" to them (paths you had deleted are listed in {gitpart.PENDING}/<dir>.deleted): {named}."
-    )
+    """What the session must fetch from git or build again itself (empty when nothing)."""
+    text = ""
+    if restored.pending:
+        named = "; ".join(
+            f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
+            + (f" (branch {item.branch})" if item.branch else "")
+            + f", then move your changes from {gitpart.PENDING}/{item.dir} over it"
+            for item in restored.pending
+        )
+        text += (
+            " The committed files of these repositories are not on this device and were not restored, only your"
+            f" changes to them (paths you had deleted are listed in {gitpart.PENDING}/<dir>.deleted): {named}."
+        )
+    if restored.dropped:
+        text += (
+            " These dependency and cache directories were not kept and must be installed or built again: "
+            + ", ".join(restored.dropped)
+            + "."
+        )
+    return text
 
 
 @dataclass(frozen=True)
@@ -488,11 +497,9 @@ class Restorer:
                 raise RestoreFailed("version_incompatible")
             staged = tar
             if context.git:  # the files git holds come back from the device's copies (HOT-37)
+                # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
                 staged = scratch / "expanded.tar"
-                try:
-                    expanded = await asyncio.to_thread(gitpart.expand, tar, staged, env.blobs, self._limits())
-                except (gitpart.BlobMissing, tarsafe.UnsafeArchive, ValueError):
-                    raise RestoreFailed("context_invalid") from None
+                expanded = await asyncio.to_thread(gitpart.expand, tar, staged, env.blobs, self._limits())
             await self._stage(session, staged)
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
@@ -517,8 +524,15 @@ class Restorer:
             raise
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        pending = () if expanded is None else tuple(expanded.pending)
-        return Restored(object_id=object_id, context=context, manifest=manifest, pending=pending)
+        if expanded is None:
+            return Restored(object_id=object_id, context=context, manifest=manifest)
+        return Restored(
+            object_id=object_id,
+            context=context,
+            manifest=manifest,
+            pending=tuple(expanded.pending),
+            dropped=tuple(expanded.dropped),
+        )
 
     def _limits(self) -> Any:
         return archive.limits_for(self.env.transcript_bytes, self.env.workspace_bytes)

@@ -109,7 +109,10 @@ def test_a_commit_counts_once_it_is_pushed(rig: Rig) -> None:
         work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
         work[f"{REPO_DIR}/src/module_0.py"] = changed
         ck.guest.archives[sid] = archive(work=work)
-        entries = [{"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(changed)}]
+        entries = [
+            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(changed)},
+            {"path": "vendor/sub", "mode": "160000", "type": "commit", "sha": "c" * 40},  # a submodule: no file
+        ]
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, base())
             assert await gittree.record_commit(
@@ -126,6 +129,7 @@ def test_a_commit_counts_once_it_is_pushed(rig: Rig) -> None:
             assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
             [current] = await gittree.bases(conn, sid)
         assert (current.commit, current.branch) == (SECOND, "feature")
+        assert "vendor/sub" not in current.files
         # pushed: GitHub's branch holds it, the checkpoint does not
         ck.guest.archives[sid] = archive(work={**work, "other.txt": b"later\n"})  # a later export (not identical)
         second = uploaded(ck, await checkpoint(ck, sid))
@@ -182,5 +186,36 @@ def test_on_another_device_the_changes_wait_and_the_note_names_the_commit(rig: R
         assert staged[f"work/{gitpart.PENDING}/{REPO_DIR}/new.txt"] == b"uncommitted\n"
         async with ck.pk.env.pool.connection() as conn:
             assert await gittree.bases(conn, session_id(2)) == []
+
+    run(rig, body)
+
+
+def test_a_damaged_copy_on_this_device_keeps_the_restore_and_its_changes(rig: Rig) -> None:
+    """Review HOT-37 no. 1 and 2: one damaged blob leaves its repository pending - the transcript and the changes
+    are restored, never the emergency path; an ignored file stays, a rebuildable directory is named in the note."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
+        work[f"{REPO_DIR}/new.txt"] = b"uncommitted\n"
+        work[f"{REPO_DIR}/.env"] = b"ignored but kept\n"
+        work[f"{REPO_DIR}/node_modules/pkg/index.js"] = b"rebuildable\n"
+        ck.guest.archives[sid] = archive(work=work)
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+        object_id = await checkpoint(ck, sid)
+        await forget_cache(ck)
+        damaged = ck.contexts.blobs.path(gitobj.blob_sha(COMMITTED["README.md"]))
+        damaged.write_bytes(b"\0" * len(damaged.read_bytes()))
+        name_context(ck, 2, object_id)
+        request = await start(ck)
+        note = request["restore"]["note"]
+        assert f"github.checkout of example-org/example-repo at {FIRST} (branch main)" in note
+        assert f"must be installed or built again: {REPO_DIR}/node_modules." in note
+        staged = dict(_members(ck.guest.staged[session_id(2)]))
+        assert staged[f"work/{gitpart.PENDING}/{REPO_DIR}/new.txt"] == b"uncommitted\n"
+        assert staged[f"work/{gitpart.PENDING}/{REPO_DIR}/.env"] == b"ignored but kept\n"
+        assert not any("node_modules" in path for path in staged)
 
     run(rig, body)

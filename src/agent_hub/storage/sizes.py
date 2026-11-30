@@ -1,8 +1,8 @@
-"""The measured size of the hub database (HOT-37, ADR-111 sections 5 and 6).
+"""The measured size of the hub database for the report of `agent-hub storage-cleanup` (HOT-37, ADR-111 section 1).
 
-`measure` reads the catalog only (cheap enough for every pass of the textfile job): the size of the database and of
-every hub table with its indexes and TOAST. `event_kinds` counts the stored events per kind and their sealed bytes; it
-reads the whole event table and is meant for the cleanup's report, not for a job.
+`measure` reads the catalog only: the size of the database and of every hub table with its indexes and TOAST.
+`event_kinds` counts the stored events per kind and their sealed bytes; it reads the whole event table, so the
+cleanup runs it only with `--kinds`.
 """
 
 from __future__ import annotations
@@ -21,9 +21,6 @@ class Sizes:
 
     database: int
     tables: tuple[tuple[str, int], ...]
-
-    def table(self, name: str) -> int:
-        return dict(self.tables).get(name, 0)
 
 
 def measure(connection: Connection) -> Sizes:

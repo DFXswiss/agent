@@ -19,9 +19,10 @@ coalesced:
    step here (review no. 8) - and its `context.json` must name this session and task; an archive whose transcript
    and workspace are unchanged (`Context.content_sha256`, review no. 11) ends here (`identical`);
 4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
-   runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the ignored untracked
-   files and names the commit in `git.json`; the left-out content is kept encrypted on the device (`env.blobs`) for a
-   restore here. The log line `checkpoint_taken` carries the measurement (`workspace_bytes`, `stored_bytes`, ...);
+   runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
+   rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
+   kept encrypted on the device (`env.blobs`) for a restore here. The log line `checkpoint_taken` carries the
+   measurement (`workspace_bytes`, `stored_bytes`, ...);
 5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.

@@ -574,8 +574,7 @@
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_runner/contexts/gitpart.py": {
-   "GIT_JSON_MAX": "size",
-   "IGNORE_MAX": "size"
+   "GIT_JSON_MAX": "size"
   },
   "src/agent_runner/credentials/acting.py": {
    "MAX_ACCOUNT_ID": "integer"
