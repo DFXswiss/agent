@@ -1,6 +1,7 @@
 """U-DBL-login (KOR-71): the full login of the login-CLI double (``auth login``) and the refresh grant of the
 auth-page double - the link of the code page on the screen, the keychain asked through ``PATH`` (the file is written
-only when it is refused), the store of the real program, and the rotation of refresh tokens."""
+only after a refused write or a probe exception; failed lookups stop login), the store of the real program,
+and the rotation of refresh tokens."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import io
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -46,16 +48,17 @@ def _argv(login: Login, *extra: str) -> list[str]:
 
 
 def _run(
-    argv: list[str], stdin: bytes | None, keychain: int | None, **environ: str
+    argv: list[str], stdin: bytes | None, keychain: Mapping[str, int | None], **environ: str
 ) -> tuple[int, list[str], list[Any]]:
     """Run the double in process; exit code, screen rows, the calls of `run` (browser and `security`)."""
     calls: list[Any] = []
 
     def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-        calls.append((argv, kwargs.get("env")))
-        if argv[0] == "security" and keychain is None:
+        calls.append((argv, kwargs))
+        result = keychain[argv[1]] if argv[0] == "security" else 0
+        if result is None:
             raise OSError("no security")
-        return subprocess.CompletedProcess(argv, keychain or 0)
+        return subprocess.CompletedProcess(argv, result)
 
     read_fd, write_fd = os.pipe()
     out = _Out(write_fd, stdin)
@@ -77,16 +80,26 @@ def test_the_full_login_shows_the_code_page_and_writes_the_store_when_the_keycha
     url = authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE, email=USER)
     pasted = login.code_for(url)
     code, lines, calls = _run(
-        _argv(login, "--email", USER), (pasted + "\r").encode(), 1, CLAUDE_CONFIG_DIR=str(tmp_path)
+        _argv(login, "--email", USER),
+        (pasted + "\r").encode(),
+        {"find-generic-password": 44, "-i": 1},
+        CLAUDE_CONFIG_DIR=str(tmp_path),
     )
     assert code == 0, lines
     assert "Opening browser to sign in…" in lines
     assert lines[lines.index(VISIT) + 1] == url
     assert lines[lines.index(VISIT) + 2] == f"{PROMPT} >"
     assert lines[-1] == "Login successful."
-    browser, security = calls
+    browser, security, write = calls
     assert parse_qs(urlsplit(browser[0][1]).query)["redirect_uri"] == ["http://localhost:45454/callback"]
-    assert security == (["security", *cli.KEYCHAIN_PROBE], {"PATH": "/private"})
+    assert security[0] == ["security", *cli.KEYCHAIN_PROBE]
+    assert security[1]["env"] == {"PATH": "/private"}
+    assert security[1]["stdin"] == subprocess.DEVNULL
+    assert write[0] == ["security", "-i"]
+    assert write[1]["input"] == cli.KEYCHAIN_WRITE
+    assert write[1]["env"] == {"PATH": "/private"}
+    assert codes.access_token(codes.DEFAULT_SEED, 1) not in repr(calls)
+    assert codes.refresh_token(codes.DEFAULT_SEED, 1) not in repr(calls)
     stored = json.loads((tmp_path / ".credentials.json").read_text())["claudeAiOauth"]
     assert stored["accessToken"] == codes.access_token(codes.DEFAULT_SEED, 1)
     assert stored["refreshToken"] == codes.refresh_token(codes.DEFAULT_SEED, 1)
@@ -99,32 +112,57 @@ def test_the_full_login_shows_the_code_page_and_writes_the_store_when_the_keycha
 @pytest.mark.parametrize("keychain", [0, 44])
 def test_a_usable_keychain_gets_the_login_instead_of_the_file(login: Login, tmp_path: Path, keychain: int) -> None:
     pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))
-    code, lines, _ = _run(_argv(login), (pasted + "\n").encode(), keychain, CLAUDE_CONFIG_DIR=str(tmp_path))
+    code, lines, _ = _run(
+        _argv(login),
+        (pasted + "\n").encode(),
+        {"find-generic-password": keychain, "-i": 0},
+        CLAUDE_CONFIG_DIR=str(tmp_path),
+    )
     assert (code, lines[-1]) == (0, "Login successful.")
     assert not (tmp_path / ".credentials.json").exists()
 
 
-def test_a_missing_security_counts_as_refused_and_no_profile_asks_fewer_scopes(login: Login, tmp_path: Path) -> None:
+@pytest.mark.parametrize("keychain", [{"find-generic-password": None}, {"find-generic-password": 44, "-i": None}])
+def test_a_missing_security_counts_as_refused_and_no_profile_asks_fewer_scopes(
+    login: Login, tmp_path: Path, keychain: dict[str, int | None]
+) -> None:
     pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=cli.NO_PROFILE_SCOPE))
     argv = _argv(login, "--variant", "no-profile")
-    code, _, _ = _run(argv, (pasted + "\n").encode(), None, CLAUDE_CONFIG_DIR=str(tmp_path))
+    code, lines, _ = _run(argv, (pasted + "\n").encode(), keychain, CLAUDE_CONFIG_DIR=str(tmp_path))
     assert code == 0
+    assert lines[-1] == "Login successful."
     stored = json.loads((tmp_path / ".credentials.json").read_text())["claudeAiOauth"]
     assert stored["scopes"] == cli.NO_PROFILE_SCOPE.split()
 
 
 def test_without_a_configuration_directory_nothing_is_stored(login: Login) -> None:
     pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))
-    for keychain in (1, 0):
+    for keychain in ({"find-generic-password": 44, "-i": 1}, {"find-generic-password": 0, "-i": 0}):
         assert _run(_argv(login), (pasted + "\n").encode(), keychain)[0] == 0
         pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))
 
 
-@pytest.mark.parametrize(("stdin", "message"), [(b"wrong\n", "Invalid code"), (None, "timed out waiting")])
+@pytest.mark.parametrize(
+    ("stdin", "message"),
+    [(b"wrong\n", "Invalid code"), (None, "timed out waiting"), (b"", "")],
+)
 def test_a_failed_full_login_shows_the_error(login: Login, stdin: bytes | None, message: str) -> None:
-    code, lines, _ = _run(_argv(login, "--code-timeout", "0.2"), stdin, 1)
+    code, lines, _ = _run(_argv(login, "--code-timeout", "0.2"), stdin, {})
     assert code == 1
-    assert lines[-1].startswith(f"OAuth error: {message}")
+    assert lines[-1].startswith(f"OAuth error: {message}".rstrip())
+
+
+def test_a_failed_lookup_stops_login_without_a_store(login: Login, tmp_path: Path) -> None:
+    pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))
+    code, lines, calls = _run(
+        _argv(login), (pasted + "\n").encode(), {"find-generic-password": 1}, CLAUDE_CONFIG_DIR=str(tmp_path)
+    )
+    assert code == 1
+    assert lines[-1] == (
+        "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again."
+    )
+    assert len(calls) == 2
+    assert not (tmp_path / ".credentials.json").exists()
 
 
 def test_only_the_two_commands_are_known() -> None:
