@@ -1,13 +1,13 @@
 """Taking over the screen of a sandbox by VNC when a process needs a human (ADR-106; rule E-39 of the client: "ich
 will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc").
 
-`agent-platform vnc (--login REQUEST | --session ID | --task ID) [--wait S]`:
+`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S]`:
 
 1. Only the user's own identity opens a screen (`invalid_argument` `human_only` for an agent without it): a check for
    humans is answered by the person, never by a model. The device and the hub check it again.
 2. The target: `--login` the `claude.login` request whose check for humans waits (its device), `--session` the
    session whose platform browser is open (the session's device), `--task` the newest open platform browser of the
-   task's sessions.
+   task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-112 section 4).
 3. The tool sends `vnc.open {kind, id}` (sealed to the device, slot = the target) and waits up to `--wait` seconds for
    `{step: "vnc", key, password}`; a failure is `device_request_failed` with its code (`no_screen`, `forbidden`, ...).
 4. It listens on `127.0.0.1` only (a free port) and opens the viewer itself, no link to click: on macOS the built-in
@@ -178,12 +178,15 @@ def _open_browser_session(account: Account, task: str) -> str:
 
 def target_of(account: Account, args: Any) -> tuple[str, str, str]:
     """`(kind, id, device)` of the options (module docstring point 2)."""
-    given = [name for name in ("login", "session", "task") if getattr(args, name) is not None]
+    given = [name for name in ("login", "session", "task", "mac") if getattr(args, name, None) is not None]
     if len(given) != 1:
         raise PlatformError("invalid_argument", reason="vnc_target")
     if args.login is not None:
         prepared = resume(account, args.login, ("claude.login",))
         return "login", str(prepared["id"]), str(prepared["device"])
+    if getattr(args, "mac", None) is not None:
+        session = uuid_argument(args.mac)
+        return "mac", session, _session_device(account, session)
     session = uuid_argument(args.session) if args.session is not None else _open_browser_session(account, args.task)
     return "session", session, _session_device(account, session)
 
@@ -215,4 +218,5 @@ def register(tree: Tree) -> None:
     sub.add_argument("--login", help="the claude.login request whose check for humans waits")
     sub.add_argument("--session", help="the session whose platform browser is open")
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
+    sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-112)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")

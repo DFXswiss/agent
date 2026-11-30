@@ -195,6 +195,8 @@ def _vnc(body: dict[str, Any]) -> bool:
             and 1 <= seconds <= VNC_IDLE_MAX
         )
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in VNC_REASONS
+
+
 def _mac_restore(body: dict[str, Any]) -> bool:
     """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
     problem = body.get("problem")

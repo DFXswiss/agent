@@ -1,9 +1,10 @@
 """The dedicated Macs in the device's capacity (ADR-112 section 9; `<area>/capacity.py`).
 
-A box holds none of the controller's RAM or VM slots (`USAGE` is empty, `RECLAIM` gives nothing back); it is a resource of its own: `REPORT` adds the
-counters `macs_total` (the stock without retired boxes), `macs_free`, `macs_assigned` and `macs_erasing` (erasing or
-waiting for the operator's set-up) to the heartbeat's `capacity`, which the hub keeps for the device overview. A
-device without a stock reports nothing (older hubs and devices stay unchanged).
+A box holds none of the controller's RAM or VM slots (`USAGE` is empty, `RECLAIM` gives nothing back); it is a
+resource of its own: `REPORT` adds the counters `macs_total` (the stock without retired boxes), `macs_free`,
+`macs_assigned` and `macs_erasing` (erasing or waiting for the operator's set-up) to the heartbeat's `capacity`, which
+the hub keeps for the device overview. A device without a stock reports nothing (older hubs and devices stay
+unchanged).
 """
 
 from __future__ import annotations

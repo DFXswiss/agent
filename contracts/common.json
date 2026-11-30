@@ -572,8 +572,8 @@
         "credential.check",
         "mailbox.check",
         "github.pull_status",
-        "mac.restore",
-        "vnc.open"
+        "vnc.open",
+        "mac.restore"
       ]
     },
     "request_state": {

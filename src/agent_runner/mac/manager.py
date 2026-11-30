@@ -126,6 +126,8 @@ class Deps:
     """Stores the output of a final job (`mac, shell, identity, job_id, output_bytes`) as a log; returns its ref."""
     offer_screen: Callable[[Box, str], Awaitable[None]] = field(default_factory=lambda: _no_offer)
     """Offers the screen of a box that waits for a click in Setup Assistant (ADR-112 section 6a); default: none."""
+    screen_for: Callable[[Box], Any] | None = None
+    """The box's own screen (`screen.MacScreen`) for the owner's `vnc.open` of kind `mac` (ADR-112 section 4)."""
 
 
 def new_mac_id() -> str:
@@ -675,7 +677,7 @@ class Macs:
         """The result of one tool call with `target: "mac"` (raises `CallFailed` for a tool error)."""
         if tool == "workvm_status":
             return await self.status(session)
-        mac = await self._mac_of(session)
+        mac = await self.mac_of(session)
         if mac is None:
             raise CallFailed("not_found", NO_MAC)
         if mac.state != "assigned":
@@ -702,7 +704,7 @@ class Macs:
         except (MacError, OSError):
             raise CallFailed("unavailable", UNREADY) from None
 
-    async def _mac_of(self, session: LocalSession) -> Mac | None:
+    async def mac_of(self, session: LocalSession) -> Mac | None:
         """A subagent works only on its own session Mac; a main session on its own, else the task's."""
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None or session.parent_id is not None:
@@ -710,7 +712,7 @@ class Macs:
         return await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
 
     async def status(self, session: LocalSession) -> dict[str, Any]:
-        mac = await self._mac_of(session)
+        mac = await self.mac_of(session)
         if mac is None:
             return {"mac": None, "jobs": []}
         box = await records.box(self.deps.db, mac.box_id)

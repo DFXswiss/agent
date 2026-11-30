@@ -138,6 +138,10 @@ class MacWorld:
     scripts: dict[str, tuple[bytes, str, int | None]] = field(default_factory=dict)
     workspace: dict[str, bytes] = field(default_factory=dict)
     exports: list[str] = field(default_factory=list)
+    known: list[int | None] = field(default_factory=list)
+    transferred: list[int] = field(default_factory=list)
+    old_guest: Exception | None = None
+    also_omit: list[str] = field(default_factory=list)
     imports: list[tuple[str, bytes, bool]] = field(default_factory=list)
     export_error: Exception | None = None
     import_error: Exception | None = None

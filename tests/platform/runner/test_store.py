@@ -409,6 +409,7 @@ TABLES = {
         "memory_gib",
         "disk_gib",
         "erase_method",
+        "ecid",
         "state",
         "state_since",
         "host_key",
@@ -437,7 +438,18 @@ TABLES = {
         "release_reason",
     ],
     "mac_mirror": ["mac_id", "session_id", "root", "manifest", "updated_at"],
-    "mac_erase": ["id", "box_id", "mac_id", "method", "started_at", "ended_at", "outcome"],
+    "mac_erase": [
+        "id",
+        "box_id",
+        "mac_id",
+        "method",
+        "started_at",
+        "ended_at",
+        "outcome",
+        "mdm_command",
+        "mdm_sent_at",
+        "package_command",
+    ],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

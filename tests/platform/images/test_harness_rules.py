@@ -63,11 +63,11 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
         {"mailbox"},
         {"from", "subject", "since", "until", "folder", "limit", "body", "id", "wait_seconds"},
     ),
+    # ADR-110 (DBG-01)
+    "dfx.debug": ({"table", "select", "limit"}, {"where", "groupBy", "orderBy", "offset"}),
     # ADR-112
     "mac.request": ({"purpose"}, {"duration_minutes", "scope"}),
     "mac.release": (set(), {"scope"}),
-    # ADR-110 (DBG-01)
-    "dfx.debug": ({"table", "select", "limit"}, {"where", "groupBy", "orderBy", "offset"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",

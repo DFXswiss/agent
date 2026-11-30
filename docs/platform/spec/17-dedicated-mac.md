@@ -53,6 +53,12 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
   scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
+- **Screen for the owner** (ADR-106, ADR-112 §4): `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac
+  <session>`, the session's device) – the Mac that session works on (`Macs.mac_of`), only while `assigned` and only
+  when the requester is the task's owner (else `no_screen`; an agent's request `forbidden` as for every `vnc.open`).
+  `agent_runner.mac.screen.mac_offer`: `MacScreen` starts Screen Sharing with the one-time password
+  (`agent-mac screen-start`), joins `127.0.0.1:5900` of the box over SSH (`nc`), stops it at the end; the connection
+  ends (`ended`) when the Mac is released.
 
 ## 4. The box
 - **Bootstrap package** (installed by the MDM after every enrollment, or by the operator after a restore): the

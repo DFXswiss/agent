@@ -25,8 +25,8 @@ Built and reused (nothing of it is built twice):
 | runtime to the second, attribution | ADR-062, 12-billing.md §4 | `<area>/billing_vms.py:VMS` with `vm_kind` `mac`, price-list size `mac` |
 | device capacity in the heartbeat, device overview | ADR-075 §2 | optional counters `macs_total`, `macs_free`, `macs_assigned`, `macs_erasing` |
 | rights profiles | ADR-094 | both types class `run`; the tools stay bound to the type they stand for |
-| remote screen for the owner | ADR-106 (draft PR "VNC") | the Mac's own Screen Sharing as a `Screen` of that block, kind `mac`, only for the task owner |
-| one admission per device by free resources | draft PR "work VMs give way" (05-runner.md §3.8 there) | a Mac is admitted as its own kind `mac`: its resource is a free box, not RAM; no fixed number |
+| remote screen for the owner | ADR-106 (`vnc.open`, `agent-platform vnc`) | the Mac's own Screen Sharing as a `Screen` of that block, target `{kind: "mac", id: <session>}`, only for the task owner |
+| one admission per device by free resources, no fixed caps | 05-runner.md §3.8, `<area>/capacity.py` (`USAGE`, `RECLAIM`) | a box holds no RAM of the controller (`USAGE` empty, `RECLAIM` 0); its resource is the stock, counted by `REPORT`; no fixed number |
 
 ## Decision
 
@@ -74,11 +74,12 @@ Built and reused (nothing of it is built twice):
   through `workvm_exec`).
 
 ### 4. Remote screen for the owner (ADR-106)
-The box's own Screen Sharing (RFB on the box's loopback, the allocation's account) is offered as a screen of kind
-`mac` under the `mac_id`, **only to the task owner's own identity** – never an agent, never another member. The
-tunnel, its end-to-end encryption and the audit `vnc.connect`/`vnc.close` are those of ADR-106; the runner reaches
-`127.0.0.1:5900` of the box over its SSH connection. The adapter is `agent_runner.mac.screen.MacScreen`; its
-registration as an offer follows when ADR-106 is merged (the draft is not on `develop`).
+The box's own Screen Sharing (RFB on the box's loopback, the allocation's account) is a screen of the VNC block:
+`vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac <session>`) opens the dedicated Mac that session
+works on, while it is assigned, **only for the task owner's own identity** – never an agent, never another member; the
+connection ends when the Mac is released. The tunnel, its end-to-end encryption and the one-time password are those of
+ADR-106; the runner switches Screen Sharing on with that password (`agent-mac screen-start`) and reaches
+`127.0.0.1:5900` of the box over its SSH connection (`agent_runner.mac.screen`).
 
 ### 5. Release
 - Reasons: `released` (`mac.release`), `idle` (no call and no running job for `MAC_IDLE_SECONDS`, default 3600),
@@ -211,9 +212,9 @@ anchor `com.apple/001.agent.mac`, fail-closed like the work VM anchor). Wi-Fi is
 runbook.
 
 ### 9. Capacity
-A box is a resource of its own kind in the device admission (kind `mac`, "fewest active first" between kinds of the
-draft PR on the admission): a box allocated to a task is out of the shared pool for the time of the allocation and of
-its erase; it holds no RAM of the controller, so work VMs and workgroup VMs are not affected. The heartbeat reports
+A box is a resource of its own: a box allocated to a task is out of the shared pool for the time of the allocation and
+of its erase; it holds no RAM of the controller, so the device admission (05-runner.md §3.8) of work VMs and workgroup
+VMs is not affected (`USAGE` empty, `RECLAIM` gives nothing back), and there is no fixed number of Macs. The heartbeat reports
 `macs_total`, `macs_free`, `macs_assigned`, `macs_erasing`; the hub keeps them with the device's capacity and the
 device overview shows them. A box is never shared and never runs work VMs of others while it is out of the pool.
 

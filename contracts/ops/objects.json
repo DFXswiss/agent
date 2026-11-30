@@ -1608,13 +1608,13 @@
           "$ref": "#/$defs/result_mail_find"
         },
         {
+          "$ref": "#/$defs/result_dfx_debug"
+        },
+        {
           "$ref": "#/$defs/result_mac_request"
         },
         {
           "$ref": "#/$defs/result_mac_release"
-        },
-        {
-          "$ref": "#/$defs/result_dfx_debug"
         }
       ],
       "description": "result of any operation type"

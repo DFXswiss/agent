@@ -49,7 +49,7 @@ def run(flow: Flow, macs: Any, monkeypatch: pytest.MonkeyPatch) -> Flow:
 
 
 def test_the_handler_is_registered() -> None:
-    assert requests.HANDLERS == {"mac.restore": requests.restore}
+    assert {"mac.restore": requests.restore} == requests.HANDLERS
 
 
 def test_an_operator_restores_a_box(monkeypatch: pytest.MonkeyPatch) -> None:

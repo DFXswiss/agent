@@ -808,6 +808,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-110 section 4 (contracts/changes/DBG-01.md)
+    "dfx.debug": (
+        "table select where groupBy orderBy limit offset",
+        "table keys rows rows_total truncated",
+        "",
+        None,
+    ),
     # ADR-112 (17-dedicated-mac.md sections 2 and 5)
     "mac.request": (
         "purpose duration_minutes scope",
@@ -816,13 +823,6 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "mac.release": ("scope", "released mac_id", "", None),
-    # ADR-110 section 4 (contracts/changes/DBG-01.md)
-    "dfx.debug": (
-        "table select where groupBy orderBy limit offset",
-        "table keys rows rows_total truncated",
-        "",
-        None,
-    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

@@ -174,10 +174,10 @@ def test_devices_lists_the_mdm_with_the_boxes(cli: Callable[..., tuple[int, str,
     lines = out.splitlines()
     assert code == 0
     assert lines[0] == (
-        "runner.mac.device serial=C02ABCDEF box=mini-01 enrolled=true ade=true last_seen=2026-11-26T18:00:00Z"
+        "runner.mac.device serial=C02ABCDEF box=mini-01 enrolled=yes ade=yes last_seen=2026-11-26T18:00:00Z"
         " setup_pane=-"
     )
-    assert lines[1].startswith("runner.mac.device serial=C02ZZZZZZ box=- enrolled=false ade=false last_seen=-")
+    assert lines[1].startswith("runner.mac.device serial=C02ZZZZZZ box=- enrolled=no ade=no last_seen=-")
     assert lines[-1] == "runner.mac.devices count=2"
 
 

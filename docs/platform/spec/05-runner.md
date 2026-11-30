@@ -1503,9 +1503,10 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
 
-Root `{kind: "login"|"session", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
+Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
-check, or the open platform browser of a session whose task owner the requester is) is `failed no_screen`. Otherwise:
+check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
+a session, 17-dedicated-mac.md §3) is `failed no_screen`. Otherwise:
 `workvm-vnc start` with a one-time password (`failed upstream_error` when it does not start), response
 `{step:"vnc", key, password, idle_seconds}`, the device's end of the tunnel (`GET /v1/device/vnc/{request}`, signed
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`

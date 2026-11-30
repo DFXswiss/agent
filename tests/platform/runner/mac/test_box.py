@@ -25,6 +25,7 @@ from agent_runner.mac.box import (
 )
 from agent_runner.mac.records import Box
 from agent_runner.mac.screen import MacScreen
+from agent_runner.vnc.screen import ScreenError
 from agent_runner.workvm.jobs import ShellResult
 
 KEY = "ssh-ed25519 " + "A" * 68
@@ -249,7 +250,7 @@ def test_mac_screen_starts_connects_and_stops() -> None:
         local = await screen.connect()
         assert await local.reader.read(3) == b"RFB"
         await screen.stop()
-        with pytest.raises(MacError):
+        with pytest.raises(ScreenError):
             await screen.start("Abcd1234")
         with pytest.raises(ValueError, match="password form"):
             await screen.start("short")

@@ -349,8 +349,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
-                        "mac.restore",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -369,8 +369,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
-                        "mac.restore",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -389,8 +389,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
-                        "mac.restore",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -409,8 +409,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
-                        "mac.restore",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -429,8 +429,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
-                        "mac.restore",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],

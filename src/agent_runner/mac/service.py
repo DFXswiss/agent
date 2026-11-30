@@ -16,12 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.billing import state as billing_state
-from agent_runner.mac.box import BoxShell, SshControl, run_command
+from agent_runner.mac.box import BoxShell, SshControl, run_command, spawn_process
 from agent_runner.mac.erase import Eraser
 from agent_runner.mac.manager import Deps, Macs, Settings
 from agent_runner.mac.mdm import CommandMdm, MdmEraser, StoreState
 from agent_runner.mac.records import Box, Mac
 from agent_runner.mac.restore import DfuRestore, spawn_quiet
+from agent_runner.mac.screen import MacScreen
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm.jobs import Shell
@@ -100,6 +101,10 @@ def macs_for(context: Any) -> Macs | None:
     def shell_for(box: Box) -> BoxShell:
         return control.shell(box)
 
+    def screen_for(box: Box) -> MacScreen:
+        shell = control.shell(box)
+        return MacScreen(shell, shell.argv, spawn_process)
+
     async def emit(identity: Identity, kind: str, body: Mapping[str, Any]) -> None:
         local = LocalSession(
             id=identity.session_id,
@@ -143,5 +148,6 @@ def macs_for(context: Any) -> Macs | None:
             service.env.device_kind == "platform" and billing_state.exhausted(service.env.desired, org_id)
         ),
         capture=Capturer(context),
+        screen_for=screen_for,
     )
     return install(context, Macs(deps))

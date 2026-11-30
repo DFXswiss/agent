@@ -224,7 +224,14 @@ def test_the_enrollment_profile_and_the_device_list() -> None:
             "last_seen": "2026-11-26T17:59:00Z",
             "setup_pane": "-",
         },
-        {"serial": "C02ZZZZZZ99", "box": "-", "enrolled": False, "ade": False, "last_seen": "-", "setup_pane": "Welcome"},
+        {
+            "serial": "C02ZZZZZZ99",
+            "box": "-",
+            "enrolled": False,
+            "ade": False,
+            "last_seen": "-",
+            "setup_pane": "Welcome",
+        },
     ]
 
 
@@ -280,7 +287,11 @@ def test_the_mdm_erase_runs_through_without_a_click() -> None:
 
     seen = asyncio.run(body())
     assert [status.state for status in seen] == ["running", "running", "running", "running", "done"]
-    assert [status.detail for status in seen[:3]] == ["EraseDevice sent", "EraseDevice queued", "installing the agent package"]
+    assert [status.detail for status in seen[:3]] == [
+        "EraseDevice sent",
+        "EraseDevice queued",
+        "installing the agent package",
+    ]
     assert mdm.cleared == [SERIAL]  # Activation Lock cleared before the erase
     assert [command.kind for command in mdm.commands.values()] == ["erase", "install"]
     assert state.saves == 2

@@ -129,8 +129,8 @@ def test_mac_restore_asks_the_device(tool: Tool, hub: HubFake, account: User) ->
     assert code == 0, shown
     assert (shown["box"], shown["step"], shown["state"]) == ("mini-01", "done", "erasing")
     assert opened(hub, shown["request_id"]) == {"box": "mini-01"}
-    refused = tool.run("mac", "restore", "--box", "mini-01", "--wait", "5")[1]
-    assert (refused["step"], refused["code"]) == ("failed", "forbidden")
+    code, refused = tool.run("mac", "restore", "--box", "mini-01", "--wait", "5")
+    assert (code, refused["error"], refused["failure"]) == (1, "device_request_failed", "forbidden")
 
 
 def test_the_restore_answer_follows_its_contract() -> None:

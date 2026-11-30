@@ -23,7 +23,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import NO_CREDIT, CallFailed
 
-from ..workvm.kit import CHILD, ORG, SESSION, TASK, TASK_B, Job, pack_tar, session
+from ..workvm.kit import CHILD, ORG, OWNER, SESSION, TASK, TASK_B, Job, pack_tar, session
 from .kit import KEY_A, MacWorld
 
 PURPOSE = {"purpose": "Build the iOS app with Xcode"}
@@ -348,6 +348,44 @@ def test_a_screen_that_cannot_be_offered_is_logged(world: MacWorld) -> None:
     assert "runner.mac screen_offer_failed box=mini-01 error=RuntimeError" in world.logs
 
 
+# -- the owner's screen (ADR-112 section 4, `vnc.open` of kind `mac`) --------------------------------------------
+
+
+def test_only_the_task_owner_gets_the_screen_of_an_assigned_mac(world: MacWorld) -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_runner.mac.screen import mac_offer  # noqa: PLC0415
+    from agent_runner.mac.service import install  # noqa: PLC0415
+
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+    context = SimpleNamespace()
+
+    async def body(macs: Macs) -> None:
+        owner = SimpleNamespace(context=context, user=OWNER)
+        assert await mac_offer(owner, SESSION, 0.01) is None  # no Macs in this daemon yet
+        install(context, macs)
+        assert await mac_offer(owner, SESSION, 0.01) is None  # no Mac yet
+        await ask(macs)
+        assert await mac_offer(owner, SESSION, 0.01) is None  # no screen in this wiring
+        macs.deps.screen_for = lambda box: ("screen", box.name)
+        found = await mac_offer(owner, SESSION, 0.01)
+        assert found is not None
+        offer, watch = found
+        assert (offer.kind, offer.target, offer.owner, offer.screen) == ("mac", SESSION, OWNER, ("screen", "mini-01"))
+        assert await mac_offer(SimpleNamespace(context=context, user=ORG), SESSION, 0.01) is None  # not the owner
+        assert await mac_offer(owner, CHILD, 0.01) is None  # a session this device does not know
+        watcher = asyncio.ensure_future(watch())
+        await asyncio.sleep(0.03)
+        assert not offer.ended.is_set()
+        await macs.release(session(), {})
+        await asyncio.wait_for(watcher, 2)
+        assert offer.ended.is_set()
+        assert await mac_offer(owner, SESSION, 0.01) is None  # released
+
+    world.run(body)
+
+
 # -- the emergency path: DFU restore from the controller (ADR-112 section 6b) ------------------------------------
 
 ECID = "0x1A2B3C4D5E6F"
@@ -404,7 +442,11 @@ def test_restore_by_the_operator_or_the_device_request(world: MacWorld) -> None:
         assert (await macs.restore("mini-01")).state == "erasing"
         await macs.erase("mini-02")
         assert (await macs.restore("mini-02")).state == "erasing"  # takes over the running MDM erase
-        for name, code in (("nope", "mac_box_unknown"), ("mini-03", "mac_box_busy"), ("mini-04", "mac_restore_unavailable")):
+        for name, code in (
+            ("nope", "mac_box_unknown"),
+            ("mini-03", "mac_box_busy"),
+            ("mini-04", "mac_restore_unavailable"),
+        ):
             with pytest.raises(RunnerError) as caught:
                 await macs.restore(name)
             assert caught.value.code == code
