@@ -490,11 +490,16 @@ def run_export_with_file_size_limit(out: Path, url: str, limit: int) -> subproce
         resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard))
 
     # Nothing but FILE is written under the limit: no bytecode, and no coverage data of a
-    # measured subprocess, whose failed write would add output of its own.
+    # measured subprocess, whose failed write at exit would add output of its own to stderr.
+    # The limit holds for the whole process, so its coverage data file cannot be written anywhere.
+    # A subprocess starts its measurement in `coverage.process_startup`, which the .pth file of
+    # `patch = ["subprocess"]` (coverage 7.10) calls, only when COVERAGE_PROCESS_CONFIG (set by that
+    # patch) or COVERAGE_PROCESS_START is set; pytest-cov uses COV_CORE_*. Without them it is not
+    # measured, and it runs only agent_core, which is outside `source` and never measured anyway.
     env = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("AGENT_CORE_RECORD", "COV_CORE_", "COVERAGE_PROCESS_START"))
+        if not name.startswith(("AGENT_CORE_RECORD", "COV_CORE_", "COVERAGE_PROCESS_"))
     }
     env.update({WRITER_VARIABLE: url, "PYTHONDONTWRITEBYTECODE": "1"})
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")]))
