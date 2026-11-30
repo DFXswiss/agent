@@ -1287,7 +1287,9 @@ The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` 
 navigation label and tab title are in the first load, as the area `pullnav`. The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
-225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB.
+225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
+(#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
+`connect` are lazily added as well, which brings it to 223.5 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

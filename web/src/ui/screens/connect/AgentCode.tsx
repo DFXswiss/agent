@@ -5,6 +5,7 @@
 import { useId, useState } from 'react';
 import { AGENT_CODE_LENGTH, tryParseCode } from '../../../core/crypto/agent';
 import { useI18n } from '../../i18n';
+import '../../../core/i18n/lazy/connect';
 
 /** The typed agent code and whether it equals `expected` (null: no code is asked, always true). */
 export function useAgentCode(expected: string | null) {

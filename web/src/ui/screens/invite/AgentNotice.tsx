@@ -9,6 +9,7 @@ import type { PairingLink } from '../../../core/agents/link';
 import { useI18n } from '../../i18n';
 import { AgentCodeField, RemoteWarning, type useAgentCode } from '../connect/AgentCode';
 import { RequesterMessage } from '../connect/RequesterMessage';
+import '../../../core/i18n/lazy/connect';
 
 export interface AgentNoticeProps {
   readonly pairing: PairingLink;
