@@ -1361,9 +1361,12 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   skipped) up to the next empty row or the input field "Paste code here if prompted", joined, and only once that input
   field is on the screen below the link; checked like every authorize URL (else `login_cli_failed`). The automation of
   §11.3 opens the same link.
-- **No keychain.** `PATH` begins with a private directory of the login holding `security`, a script that always
-  exits 1; the program reaches the keychain only through it and keeps the login in its plaintext store inside the
-  temporary directory.
+- **No keychain.** `PATH` begins with a private directory of the login holding `security`, a script that answers
+  lookups and deletes with 44 (not found), refuses everything else with 1 and writes nothing.
+  The program reaches the keychain only through it; the keychain is never written.
+  Measured with 2.1.330 on 2026-11-30 past the code input: a failed lookup stops the program
+  ("Couldn't save your login …", exit 1); not found (44) for lookup and delete plus a refused write keeps the
+  login in its plaintext store inside the temporary directory.
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;
@@ -1524,6 +1527,34 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   after it; it is never logged.
 - Many `mail.find` run at once, each in its own thread and connection (bounded by the runner's worker threads); no
   VM, slot or queue.
+
+### 12.3 `dfx.debug`: the DFX debug endpoint (DBG-01, ADR-110)
+
+`dfx.debug` (`agent_runner.dfxdebug`), read only:
+- **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
+  (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), only when the person whose
+  instruction started the turn is the task owner (`rights_denied` otherwise, also without an acting user), the record
+  verifies and opens (`not_found`: no record or one that does not verify or open names
+  `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
+  it), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write` access there
+  now (`rights_denied` naming the release) and the released body is usable (`rights_denied` naming
+  `set-dfx-debug`: store it again); `hub_unreachable` when the record cannot be read.
+- **Checks** (`dfxdebug.dto`, formal step 1): the DTO's form and the bounds of the WHERE tree (depth ≤ 5, ≤ 200
+  nodes, ≤ 50 leaves, ≤ 5 children, `IN`/`NOT IN` ≤ 100 values, `IS NULL`/`IS NOT NULL` without a value, strings
+  ≤ 1024 characters), iteratively. Tables and columns are the endpoint's allowlist.
+- **Query** (`dfxdebug.client`): `POST {api_url}/auth/signIn {address, signature}` → `accessToken`, then
+  `POST {api_url}/support/debug` with the DTO and the bearer token; 30 s per request, no redirects; the token exists
+  only in the call's frame. There is no other request (no `poll`).
+- **Answer** `{table, keys, rows, rows_total, truncated}` at most 200 KiB (the last rows are left out first).
+- **Failures**: `400` → `params_invalid` with the endpoint's message; `403 PII_READ_LIMIT` → `limit_exceeded` with the
+  endpoint's message and when its daily count of persons starts again; `403 Endpoint disabled` (process
+  `SupportDebug`) → `upstream_error`, never retried; other `401`/`403` → `upstream_error` (Debug role); a refused
+  sign-in → `upstream_error` (renew the signature); `429`/`5xx` → `upstream_error`, retryable; no answer →
+  `timeout`, retryable. Messages pass as printable ASCII with address and signature replaced by `[hidden]`.
+- **Audit**: the outbox item `audit` `dfx.read` (target `credential`/the sign-in record) with `{operation_id,
+  owner_id, table, filter, rows, result}` after every attempt that reached the API; `filter` names the WHERE tree's
+  columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
+  the answer is truncated), 0 after a failure.
 
 ## 13. Subagents (ADR-088, ADR-038)
 
