@@ -1027,7 +1027,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   (at most once per access per 60 s); exhausted when `five_hour` or `seven_day` reports `used_percent >= 100` with
   `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count). A read the endpoint
   does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
-  `model_fallback` every 60 s until it is answered or 300 s passed since the first unanswered read. Not readable, or
+  `model_fallback` until it is answered or 900 s passed since the first unanswered read; every read keeps the wait the
+  endpoint demands (after its own `429` `max(Retry-After, 300 s)` as in §10.6, else 60 s). Not readable, or
   below 100 %: 3 `429` records within 300 s without a success in between mark it until `now + 900 s`; a single `429`
   marks nothing. The quota polls (§10.6, §10.8) mark and release with the same rule. Stored in
   `runner.access_limit` (access key, `until`, `readable`, `limited_at`; the `401`/`403` block of an operator file with

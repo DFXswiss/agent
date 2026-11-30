@@ -229,6 +229,9 @@ async def _moved(env: SessionEnv, session: LocalSession) -> bool:
         current = await records.get(conn, session.id)
         if current is None or current.state not in MOVABLE:
             return False
+        before = await pauses.get(conn, session.id)
+        if before is not None and before.kind == pauses.WAIT:
+            await pauses.report(conn, env, session.id, None, False)  # the wait became a move: it ended
         await pauses.record(
             conn,
             session.id,

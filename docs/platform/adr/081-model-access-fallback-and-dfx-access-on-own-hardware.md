@@ -52,10 +52,12 @@ attention reasons).
     `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself) reports
     `used_percent >= 100` with `resets_at` in the future; it is exhausted **until the latest `resets_at` of those full
     windows** (the provider's own release time). A read the endpoint does not answer (another status – its own `429`
-    too –, a malformed document, a transport error) is repeated by the step `model_fallback` every `CHECK_S` until it
-    is answered or `STREAK_S` passed since the first unanswered read (added 2026-11-30: Claude Code ends its turn after
-    one refused request, so the next `429` – and with it the next read – could otherwise only come with the next
-    prompt; the session kept getting the provider's limit error although its subscription was used up).
+    too –, a malformed document, a transport error) is repeated by the step `model_fallback` until it is answered or
+    `PROBE_S` passed since the first unanswered read; every read of the access keeps the wait the endpoint demands –
+    after its own `429` `max(Retry-After, 300 s)`, the rule of the quota polls (05 §10.6), else `CHECK_S` (added
+    2026-11-30: Claude Code ends its turn after one refused request, so the next `429` – and with it the next read –
+    could otherwise only come with the next prompt; the session kept getting the provider's limit error although its
+    subscription was used up).
   - *streak* – otherwise (the quota is not readable, KOR-40, or it reads below 100 % because the figures lag): the
     access is exhausted after `STREAK` = 3 `429` records of it within `STREAK_S` = 300 s without a successful record
     in between, until `now + PROBE_S` (900 s); when the time is up the access is tried again (the next start or resume

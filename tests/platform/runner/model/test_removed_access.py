@@ -5,11 +5,12 @@ own subscription although the operator's pool had room.
   withdrawn as before, but a running main session moves to the access the owner's preference allows now (the owner no
   longer belongs to `own`, so the pool needs no crossing rule) instead of failing `model_access_unavailable`: paused,
   resumed on the pool, the removal sentence, the audit cause `unusable`. Without another access, for a subagent and
-  for a session that is still starting it fails as before.
+  for a session that is still starting it fails as before; a wait it had is reported as ended.
 - **Unanswered quota read**: the usage endpoint does not answer the read after a `429` (its own `429`); Claude Code
   ends its turn after that one refused request, so no streak forms. The read is repeated by the step
-  `model_fallback` every `CHECK_S` until it is answered or `STREAK_S` passed; an answer with a full window marks the
-  access and the same run moves the session.
+  `model_fallback` until it is answered or `PROBE_S` passed, never before the wait the endpoint demands
+  (`max(Retry-After, 300 s)` after its own `429`, else `CHECK_S`); an answer with a full window marks the access and
+  the same run moves the session.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store; the usage endpoint is
 the local double."""
@@ -23,6 +24,7 @@ from typing import Any
 from agent_runner.credentials import cache
 from agent_runner.model import exhaustion, fallback, gateways, limits, operator, pauses
 from agent_runner.model.access import provisions
+from agent_runner.quota.reader import RATE_LIMIT_MIN_S
 
 from ..quota.double import Answer
 from .fallback_kit import AT, HOUR, FKit, entry, state, usage_document
@@ -138,6 +140,36 @@ def test_only_a_running_main_session_on_the_owners_own_access_is_moved(store_dsn
     run(store_dsn, tmp_path, body, desired_state=state(entry(1, model_access_pref=SUB)))
 
 
+def test_a_wait_that_becomes_a_move_is_reported_as_ended(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found, model_access_pref=SUB)
+        # a wait whose guest could not be suspended yet: the session still runs
+        async with found.env.pool.connection() as conn, conn.transaction():
+            until = AT + HOUR
+            await pauses.record(
+                conn,
+                sid,
+                kind=pauses.WAIT,
+                interrupted=True,
+                at=senv.wall(),
+                until=until,
+                choice=True,
+                from_access="subscription",
+                from_model=None,
+            )
+            await pauses.report(conn, senv, sid, until, True)
+        await remove_own(found)
+        await renew(found, sid)
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.until) == ("switch", None)
+        waits = [(item["wait_until"], item["dfx_choice"]) for item in await found.kit.of_kind("session_wait")]
+        assert waits[-1] == (None, False)
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, model_access_pref=SUB)))
+
+
 def test_the_removal_sentence() -> None:
     assert fallback.sentence("subscription", "operator", None) == REMOVED
     assert fallback.sentence("api_key", "platform", None).endswith(
@@ -148,23 +180,31 @@ def test_the_removal_sentence() -> None:
 # -- unanswered quota read ------------------------------------------------------------------------------------------
 
 
-def test_an_unanswered_read_is_repeated_and_the_session_moves(store_dsn: str, tmp_path: Path) -> None:
+def test_an_unanswered_read_is_repeated_after_the_endpoints_wait_and_the_session_moves(
+    store_dsn: str, tmp_path: Path
+) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found, model_access_pref=SUB)
         watch = exhaustion.watch_for(found.context)
-        found.quotas.documents[TOKEN] = LIMITED  # the usage endpoint answers its own 429
+        found.quotas.documents[TOKEN] = LIMITED  # the usage endpoint answers its own 429 (no Retry-After)
         found.emit(429)
         await found.consume()
+        first = found.wall.now
         assert await found.limit(OWN) is None
-        assert watch.unanswered == {OWN: found.wall.now}
+        assert watch.unanswered == {OWN: (first, first + RATE_LIMIT_MIN_S)}
         reads = len(found.quotas.requests)
 
-        await fallback.run_once(found.deliverer)  # within CHECK_S: no read
+        # within the endpoint's wait nothing reads again: not the step, not a further 429 of the session
+        for _ in range(int(RATE_LIMIT_MIN_S // limits.CHECK_S) - 1):
+            found.wall.now += limits.CHECK_S
+            await fallback.run_once(found.deliverer)
+        found.emit(429)
+        await found.consume()
         assert len(found.quotas.requests) == reads
         assert controls(found, sid) == []
 
         found.quotas.documents[TOKEN] = usage_document(five=100.0, five_resets=AT + HOUR)
-        found.wall.now += limits.CHECK_S
+        found.wall.now = first + RATE_LIMIT_MIN_S
         await fallback.run_once(found.deliverer)  # read again, marked, moved by the same run
         assert len(found.quotas.requests) == reads + 1
         assert (await found.limit(OWN) or ())[:3] == ("exhausted", AT + HOUR, True)
@@ -185,12 +225,18 @@ def test_repeated_reads_end_with_an_answer_a_success_or_their_time(store_dsn: st
         await running(found, model_access_pref=SUB)
         found.quotas.documents[TOKEN] = LIMITED
 
-        # an answer below 100 % ends them (the streak rule stays)
+        # a Retry-After above the minimum is kept; an answer below 100 % ends the repeats (the streak rule stays)
+        found.quotas.documents[TOKEN] = Answer(429, LIMITED.body, {"Retry-After": "600"})
         await exhaustion.confirm(senv, OWN)
-        assert OWN in watch.unanswered
+        assert watch.unanswered == {OWN: (found.wall.now, found.wall.now + 600)}
         found.quotas.documents[TOKEN] = usage_document(five=40.0)
-        found.wall.now += limits.CHECK_S
+        reads = len(found.quotas.requests)
+        found.wall.now += RATE_LIMIT_MIN_S
         await exhaustion.recheck(senv)
+        assert len(found.quotas.requests) == reads  # 600 s not yet over
+        found.wall.now += RATE_LIMIT_MIN_S
+        await exhaustion.recheck(senv)
+        assert len(found.quotas.requests) == reads + 1
         assert watch.unanswered == {}
         assert await found.limit(OWN) is None
 
@@ -203,18 +249,20 @@ def test_repeated_reads_end_with_an_answer_a_success_or_their_time(store_dsn: st
         await found.consume()
         assert watch.unanswered == {}
 
-        # without an answer they end after STREAK_S, once per CHECK_S until then
+        # another failure (here 500) is read again every CHECK_S, and the repeats end after PROBE_S
+        found.quotas.documents[TOKEN] = Answer(500, b"{}")
         found.wall.now += limits.CHECK_S
         await exhaustion.confirm(senv, OWN)
         first = len(found.quotas.requests)
-        for _ in range(int(limits.STREAK_S // limits.CHECK_S) - 1):
+        repeats = int(limits.PROBE_S // limits.CHECK_S) - 1
+        for _ in range(repeats):
             found.wall.now += limits.CHECK_S
             await exhaustion.recheck(senv)
-        assert len(found.quotas.requests) == first + int(limits.STREAK_S // limits.CHECK_S) - 1
+        assert len(found.quotas.requests) == first + repeats
         found.wall.now += limits.CHECK_S
         await exhaustion.recheck(senv)
         assert watch.unanswered == {}
-        assert len(found.quotas.requests) == first + int(limits.STREAK_S // limits.CHECK_S) - 1
+        assert len(found.quotas.requests) == first + repeats
 
         # an access without a token to read with is not repeated (the streak rule applies)
         await exhaustion.confirm(senv, limits.own_key("01a1ee56-0000-7000-8000-000000000999"))

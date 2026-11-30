@@ -32,7 +32,6 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -43,9 +42,25 @@ from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
-from agent_runner.quota.reader import ClientFactory, Reading, default_client
+from agent_runner.quota.reader import (
+    MAX_RETRY_AFTER_S,
+    RATE_LIMIT_MIN_S,
+    ClientFactory,
+    Reading,
+    backoff,
+    default_client,
+    retry_after,
+)
 
-__all__ = ["POLL_S", "ClientFactory", "SubscriptionPoller", "default_client", "retry_after"]
+__all__ = [
+    "MAX_RETRY_AFTER_S",
+    "POLL_S",
+    "RATE_LIMIT_MIN_S",
+    "ClientFactory",
+    "SubscriptionPoller",
+    "default_client",
+    "retry_after",
+]
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
@@ -54,26 +69,9 @@ from agent_runner.sync.runtime import runtime
 
 KIND = "claude_subscription"
 POLL_S = 900.0
-RATE_LIMIT_MIN_S = 300.0
 UNAVAILABLE_S = 24 * 3600.0
 OAUTH_BETA = "oauth-2025-04-20"
-MAX_RETRY_AFTER_S = 24 * 3600.0
-_DELTA_RE = re.compile(r"^[0-9]{1,9}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-
-
-def retry_after(value: str | None, now: float) -> float:
-    """Seconds of a `Retry-After` header (delta seconds or HTTP date), 0 when absent or unreadable."""
-    if value is None:
-        return 0.0
-    text = value.strip()
-    if _DELTA_RE.fullmatch(text):
-        return min(float(text), MAX_RETRY_AFTER_S)
-    try:
-        when = parsedate_to_datetime(text)
-    except (TypeError, ValueError):
-        return 0.0
-    return min(max(when.timestamp() - now, 0.0), MAX_RETRY_AFTER_S)
 
 
 @dataclass
@@ -196,7 +194,7 @@ class SubscriptionPoller:
             await self.enqueue({"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)})
             return
         if status == 429:
-            state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
+            state.next_at = now + backoff(response, now)
             self.line(f"rate_limited owner={owner}")
             return
         if status != 200:
