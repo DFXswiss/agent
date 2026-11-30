@@ -9,8 +9,8 @@ the rig's hub, and the sessions' reads (`get_operation` through the read lane, e
 Before HOT-40 every outbox writer waited for the outbox lock with a pooled connection, so under this load almost every
 connection of the eight waited there (measured: 6.8 of 8 on average) and the rest of the daemon waited for a
 connection - with the pool timeout of this test (3 s) that is `PoolTimeout`. The test fails on any `PoolTimeout`, on a
-read that waits longer than `READ_MAX_S`, and on more connections waiting for the outbox lock than the writers' turns
-(`OUTBOX_WRITERS`).
+read that waits longer than `READ_MAX_S`, and on a transaction that holds the outbox lock longer than `HOLD_MAX_S`
+(the server's `pg_locks`, sampled).
 """
 
 from __future__ import annotations
@@ -36,7 +36,8 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations.pipeline import Pipeline
 from agent_runner.prompts import session_state as prompt_state
 from agent_runner.sessions.consume import VmJournal
-from agent_runner.store.pool import OUTBOX_WRITERS, open_store, reader, stats, store_size
+from agent_runner.store.pool import open_store, reader, stats, store_size
+from agent_runner.sync.outbox import LOCK_ID
 
 from ..contexts.kit import ContextGuest, HubContexts, archive
 from ..operations.kit import OpGuest, OpsHub
@@ -54,6 +55,8 @@ TASKS = 21
 """Daemon tasks of a platform device (the default size is one per task plus the sessions' share)."""
 POOL_TIMEOUT_S = 3.0
 READ_MAX_S = 1.0
+HOLD_MAX_S = 1.0
+"""The longest a transaction may hold the outbox lock (it writes its items right before its commit)."""
 AT = "2026-11-21T12:00:02.000Z"
 
 
@@ -89,18 +92,20 @@ def page_of(rng: random.Random, sids: list[str], seq: int, ops: list[str]) -> li
     return page
 
 
-async def lock_waits(dsn: str, stop: asyncio.Event, found: list[int]) -> None:
-    """Connections waiting for an advisory lock (the outbox lock), sampled every 50 ms."""
+async def lock_holds(dsn: str, stop: asyncio.Event, found: dict[tuple[int, Any], list[float]]) -> None:
+    """How long each transaction holds the outbox lock: `(pid, transaction start)` -> first and last time it was seen
+    holding it, sampled every 20 ms."""
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as watch:
         while not stop.is_set():
             cur = await watch.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-                " AND wait_event_type = 'Lock' AND wait_event = 'advisory'"
+                "SELECT a.pid, a.xact_start FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+                " WHERE l.locktype = 'advisory' AND l.granted AND l.objid = %s",
+                (LOCK_ID,),
             )
-            row = await cur.fetchone()
-            assert row is not None
-            found.append(int(row[0]))
-            await asyncio.sleep(0.05)
+            now = time.monotonic()
+            for pid, start in await cur.fetchall():
+                found.setdefault((pid, start), [now, now])[1] = now
+            await asyncio.sleep(0.02)
 
 
 @dataclass
@@ -208,8 +213,8 @@ async def prepared(env: Env, dsn: str) -> tuple[Load, HubContexts]:
 def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> None:
     async def body(env: Env) -> None:
         load, hub = await prepared(env, rig.dsn)
-        waits: list[int] = []
-        watcher = asyncio.ensure_future(lock_waits(rig.dsn, load.stop, waits))
+        holds: dict[tuple[int, Any], list[float]] = {}
+        watcher = asyncio.ensure_future(lock_holds(rig.dsn, load.stop, holds))
         pusher = asyncio.ensure_future(load.guarded("push", load.push()))
         work = [load.guarded("journal", load.journal(i)) for i in range(JOURNALS)]
         work += [load.guarded("checkpoint", load.checkpoints()), load.guarded("operations", load.operations())]
@@ -221,7 +226,8 @@ def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> 
             await asyncio.gather(watcher, pusher)
         assert load.errors == Counter()
         assert max(load.reads) < READ_MAX_S, sorted(load.reads)[-5:]
-        assert max(waits) <= OUTBOX_WRITERS, Counter(waits)
+        longest = max(last - first for first, last in holds.values())
+        assert longest < HOLD_MAX_S, sorted(last - first for first, last in holds.values())[-5:]
         assert {found["manifest"]["session"] for found in hub.committed.values()} == set(load.sids)
         assert all(found.timeouts == 0 for found in stats(load.pool))
 

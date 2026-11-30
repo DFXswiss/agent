@@ -22,7 +22,7 @@ from agent_runner.model.selection import Catalog, Strategy
 from agent_runner.orgs.db import session
 from agent_runner.sessions.extensions import FirstPrompt, RequestAmender, no_first_prompt
 from agent_runner.sessions.records import Outbox, time_text
-from agent_runner.store.pool import writer
+from agent_runner.sync.outbox import deferred
 from agent_runner.vm.records import VmRow
 
 
@@ -100,9 +100,9 @@ class SessionEnv:
     async def transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
         """One real transaction (committed at the end of the block), then the outbox push is woken.
 
-        Its writes usually include outbox items, so it waits for its turn among the outbox writers before it takes a
-        connection (`store.pool.writer`, HOT-40)."""
-        async with writer(self.db), session(self.db) as conn, conn.transaction():
+        Its outbox items are collected and written right before the commit (`sync.outbox.deferred`, HOT-40): the
+        transaction never holds the outbox lock while it does its other work."""
+        async with session(self.db) as conn, conn.transaction(), deferred(conn, self.storage_key):
             yield conn
         self.notify()
 

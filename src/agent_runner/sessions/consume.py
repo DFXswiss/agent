@@ -8,14 +8,14 @@ each part in **one** store transaction: every record goes to the handler of its 
 sequence number of the part; only after the commit of the page's last part is the guest acknowledged. So everything a
 record produced (transitions, events, audit items, usage) is stored locally before it goes to the network, a crash
 before a commit re-reads from the cursor of the last committed part, and a crash after it re-reads nothing (exactly
-once). Records of a kind without a handler only move the cursor. The parts keep the outbox lock, which every
-transaction with outbox items holds until its commit, short (HOT-40).
+once). Records of a kind without a handler only move the cursor. The outbox items of a part are written at the end
+of its transaction (`sync.outbox.deferred`, HOT-40): the part never holds the outbox lock while its handlers run.
 
 A handler that refuses a record (`JournalRecordInvalid`, a `ValueError`/`CryptoError` of the outbox checks) rolls
-back its savepoint; the record is skipped with a fact line. Any other error (store) rolls the part back and ends the
-run (the caller restarts it from the stored cursor). A guest whose journal head fell below the cursor (its
-journal was replaced) is read again from the start (`runner.journal rewound`); its records are new records of the new
-journal.
+back its savepoint and the outbox items it collected; the record is skipped with a fact line. Any other error (store)
+rolls the part back and ends the run (the caller restarts it from the stored cursor). A guest whose journal head fell
+below the cursor (its journal was replaced) is read again from the start (`runner.journal rewound`); its records are
+new records of the new journal.
 
 The guest is not trusted by the host (00-overview.md section 3, B4): a record names a session only by a canonical
 UUID of a session that runs on this VM, and a page must be strictly ascending in `seq` within the store's range, else
@@ -41,6 +41,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.records import LocalSession
+from agent_runner.sync import outbox
 from agent_runner.vm.records import VmRow
 
 MAX_SEQ = 2**63 - 1
@@ -112,11 +113,13 @@ class VmJournal:
                 handler = self.handlers.get(record.kind)
                 if handler is None:
                     continue
+                kept = outbox.mark(conn)
                 try:
                     async with conn.transaction():
                         await handler(self, conn, record)
                     self.handled += 1
                 except (ValueError, CryptoError) as exc:
+                    outbox.forget(conn, kept)  # the record's outbox items go with its savepoint
                     self.skipped += 1
                     self.env.log(
                         f"runner.journal record_skipped vm_id={self.vm.id} kind={record.kind} seq={record.seq}"

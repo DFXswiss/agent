@@ -10,7 +10,7 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   before the first `run`/`enroll`; fail `store_unavailable`.
 - `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
   ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
-  `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.OUTBOX_WRITERS` or more of them wait for the
+  `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.LOCK_WAITS_WARN` or more of them wait for the
   outbox lock; value `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
 - `golden`: ok with a `ready` golden image; fail `no_golden`.
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
@@ -224,8 +224,8 @@ def check_store(facts: StoreFacts) -> Check:
 
 
 def check_store_connections(facts: StoreFacts) -> Check:
-    """The daemon's store connections (HOT-40): its pools are full (`saturated`) or more connections than the
-    outbox writers' turns wait for the outbox lock (`outbox_lock_waits`); value `busy=<n>/<size>,lock_waits=<n>`."""
+    """The daemon's store connections (HOT-40): its pools are full (`saturated`) or `store.pool.LOCK_WAITS_WARN` or
+    more connections wait for the outbox lock (`outbox_lock_waits`); value `busy=<n>/<size>,lock_waits=<n>`."""
     if not facts.reachable:
         return Check("store_connections", WARN, "unknown")
     sizes = facts.state.get(store_pool.SIZE_KEY, "").split()
@@ -234,7 +234,7 @@ def check_store_connections(facts: StoreFacts) -> Check:
     value = f"busy={busy}/{size if size is not None else '-'},lock_waits={waits}"
     if size is not None and busy >= size:
         return Check("store_connections", WARN, "saturated", value)
-    if waits >= store_pool.OUTBOX_WRITERS:
+    if waits >= store_pool.LOCK_WAITS_WARN:
         return Check("store_connections", WARN, "outbox_lock_waits", value)
     return Check("store_connections", OK, "free", value)
 

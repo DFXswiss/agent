@@ -11,11 +11,9 @@
 - **Read lane.** `READ_CONNECTIONS` of the size form a pool of their own (`reader(pool)`), for the reads that answer
   a session (`get_operation`, the other platform reads, the metrics). Writers never take them, so a read never waits
   behind a queue of writers.
-- **Outbox writers.** Every outbox writer holds the outbox lock (`sync.outbox.LOCK_ID`) until its commit, so writers
-  run one after the other. A writer that waited for that lock inside its transaction held a connection while it
-  waited: under load almost every connection of the pool waited there and the rest of the daemon got none
-  (`PoolTimeout`). `writer(pool)` lets at most `OUTBOX_WRITERS` writers hold a connection; the others wait in the daemon
-  without one. It is re-entrant within a task (a nested writer block passes).
+- **Outbox lock.** Every outbox writer holds the outbox lock (`sync.outbox.LOCK_ID`) until its commit. A transaction
+  of the session area writes its outbox items at its end (`sync.outbox.deferred`), so it holds the lock only for those
+  statements and its commit; connections waiting for the lock are a warning of `runner doctor` from `LOCK_WAITS_WARN`.
 
 `stats(pool)` names the connections in use, idle and waiting per pool (metrics `agent_runner_store_connections`,
 `runner doctor` check `store_connections`); connections carry the pool's name as `application_name`.
@@ -23,10 +21,6 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,15 +36,14 @@ OPEN_TIMEOUT_S = 10.0
 SESSION_CONNECTIONS = 32
 """Connections of the default size for the sessions' work, beside one per daemon task."""
 READ_CONNECTIONS = 4
-OUTBOX_WRITERS = 4
+LOCK_WAITS_WARN = 4
+"""Connections waiting for the outbox lock from which `runner doctor` warns."""
 OUTSIDE_RESERVE = 6
 MIN_WRITE_CONNECTIONS = 4
 NAME = "agent-runner"
 READ_NAME = "agent-runner-read"
 SIZE_KEY = "store_connections"
 """`runner.sync_state` key with the daemon's pool sizes (`<write> <read>`), read by `runner doctor`."""
-
-_WRITING: ContextVar[bool] = ContextVar("store_writer", default=False)
 
 
 @dataclass(frozen=True)
@@ -150,24 +143,6 @@ def reader(pool: Any) -> Any:
     """The read lane of the daemon's pool; the pool itself when it has none (tests, one-off commands)."""
     reads = getattr(pool, "reads", None)
     return pool if reads is None else reads
-
-
-@asynccontextmanager
-async def writer(pool: Any) -> AsyncIterator[None]:
-    """A turn among the outbox writers of `pool` (module docstring); taken before the connection."""
-    if _WRITING.get():
-        yield
-        return
-    gate = getattr(pool, "writers", None)
-    if gate is None:
-        gate = asyncio.Semaphore(OUTBOX_WRITERS)
-        pool.writers = gate
-    async with gate:
-        token = _WRITING.set(True)
-        try:
-            yield
-        finally:
-            _WRITING.reset(token)
 
 
 def _one(pool: Any) -> PoolStats:

@@ -1,5 +1,5 @@
-"""U-RUN-store-pool (HOT-40): the size of the daemon's pools, the read lane, the outbox writers' turns, the pool
-statistics with their metrics and the `store_connections` check of `runner doctor`."""
+"""U-RUN-store-pool (HOT-40): the size of the daemon's pools, the read lane, the pool statistics with their metrics and
+the `store_connections` check of `runner doctor`."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.metrics import textfile
 from agent_runner.store import pool as store_pool
 from agent_runner.store.pool import (
+    LOCK_WAITS_WARN,
     NAME,
-    OUTBOX_WRITERS,
     READ_CONNECTIONS,
     READ_NAME,
     SESSION_CONNECTIONS,
@@ -30,7 +30,6 @@ from agent_runner.store.pool import (
     server_room,
     stats,
     store_size,
-    writer,
 )
 
 from ..metrics.test_sinks import snapshot
@@ -146,31 +145,6 @@ def test_the_pool_counts_waiting_requests_and_timeouts(store_dsn: str) -> None:
     assert (found.in_use, found.idle, found.timeouts, found.size) == (1, 0, 1, 1)
 
 
-def test_at_most_the_writers_turns_hold_a_connection_and_a_nested_writer_passes() -> None:
-    async def scenario() -> int:
-        pool = SimpleNamespace()
-        inside = 0
-        most = 0
-        release = asyncio.Event()
-
-        async def one() -> None:
-            nonlocal inside, most
-            async with writer(pool), writer(pool):  # re-entrant: a full gate never blocks its own holder
-                inside += 1
-                most = max(most, inside)
-                await release.wait()
-                inside -= 1
-
-        tasks = [asyncio.ensure_future(one()) for _ in range(OUTBOX_WRITERS + 3)]
-        await asyncio.sleep(0.01)
-        assert inside == OUTBOX_WRITERS
-        release.set()
-        await asyncio.gather(*tasks)
-        return most
-
-    assert asyncio.run(scenario()) == OUTBOX_WRITERS
-
-
 def test_the_textfile_names_the_store_connections() -> None:
     found = (PoolStats(NAME, 49, 7, 2, 3, 1), PoolStats(READ_NAME, 4, 1, 3, 0, 0))
     text = textfile.render(textfile.metrics_of(snapshot(store=found)))
@@ -195,8 +169,8 @@ def test_doctor_shows_the_bottleneck_of_the_store_connections() -> None:
     assert check(facts(connections={NAME: (8, 1)})) == checks.Check(
         "store_connections", checks.WARN, "saturated", "busy=8/8,lock_waits=1"
     )
-    assert check(facts(connections={NAME: (6, OUTBOX_WRITERS)})) == checks.Check(
-        "store_connections", checks.WARN, "outbox_lock_waits", f"busy=6/8,lock_waits={OUTBOX_WRITERS}"
+    assert check(facts(connections={NAME: (6, LOCK_WAITS_WARN)})) == checks.Check(
+        "store_connections", checks.WARN, "outbox_lock_waits", f"busy=6/8,lock_waits={LOCK_WAITS_WARN}"
     )
     assert check(facts(state={}, connections={NAME: (9, 0)})) == checks.Check(
         "store_connections", checks.OK, "free", "busy=9/-,lock_waits=0"
