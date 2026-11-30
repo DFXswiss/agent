@@ -3429,7 +3429,7 @@
       "response": "ws/vnc/record.json",
       "read_resource": null,
       "streaming": true,
-      "owner": "ADR-103"
+      "owner": "ADR-106"
     },
     {
       "method": "GET",
@@ -3448,7 +3448,7 @@
       "response": "ws/vnc/record.json",
       "read_resource": null,
       "streaming": true,
-      "owner": "ADR-103"
+      "owner": "ADR-106"
     }
   ]
 }
