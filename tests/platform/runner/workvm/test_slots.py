@@ -121,9 +121,10 @@ def test_an_idle_vm_gives_its_slot_to_a_waiting_request_after_the_idle_time(worl
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
         first = await vms.request(of(TASK), {})
-        hold_polls(vms)
+        polls = hold_polls(vms)
         waiting = asyncio.ensure_future(vms.request(of(TASK_B), {}))
-        await until(lambda: len(vms.queue) == 1, "the second request waits")
+        # it waits once it looked and pauses: only then the clock may move past its deadline
+        await until(lambda: len(vms.queue) == 1 and len(polls) == 1, "the second request waits")
         assert waits(world) == 1
         assert await vms.idle_pass() == []  # not idle long enough
         world.now += timedelta(seconds=world.settings.idle_seconds)
@@ -637,7 +638,11 @@ def test_the_slot_metrics_are_rendered_only_with_work_vms() -> None:
     assert 'agent_runner_admission_active{kind="work"} 2' in with_slots
     assert 'agent_runner_admission_waiting{kind="session"} 0' in with_slots
     without = textfile.render(textfile.metrics_of(dataclasses.replace(sample.snapshot(1.0), workvm_slots=None)))
-    assert "agent_runner_workvm_" not in without
+    slot_metrics = ("agent_runner_workvm_slots", "agent_runner_workvm_requests_waiting", "agent_runner_workvm_stopped",
+                    "agent_runner_workvm_memory_free_bytes", "agent_runner_workvm_cpu_load_ratio",
+                    "agent_runner_workvm_disk_used_bytes", "agent_runner_admission_")  # fmt: skip
+    # the slot metrics go; the start counters (13-work-vm.md section 7) are device counters and stay
+    assert not [name for name in slot_metrics if name in without]
 
 
 def test_a_failing_mirror_row_does_not_hold_the_queue(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

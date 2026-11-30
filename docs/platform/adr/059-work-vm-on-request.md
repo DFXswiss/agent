@@ -102,7 +102,7 @@ resources, not by a fixed number (points 7-9):
    silently: a VM that cannot start again is deleted with reason `failed` and the call gets a new one; the session's
    workspace and checkpoints (ADR-072, HOT-24) are untouched by all of this.
 3. **Slots only for VMs that are not stopped.** The database rule becomes "one VM per slot that is not stopped"
-   (migration `0038_workvm_slots`). A stopped VM starts again only in its own slot (its disk lives in that slot
+   (migration `0042_workvm_slots`). A stopped VM starts again only in its own slot (its disk lives in that slot
    account's Lima home and the slot's pinned SSH port is the only one the host filter opens for it); a new VM prefers
    the free slot with the fewest stopped VMs, so that slot is mostly free when it is needed.
 4. **Queue.** Waiting requests take a slot that becomes free at once (the release wakes them, the 2 s poll stays as a
