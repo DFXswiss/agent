@@ -204,15 +204,20 @@ def due(found: Watch, key: str, now: float) -> bool:
 
 async def recheck(env: Any) -> None:
     """Repeat the reads the usage endpoint did not answer (module docstring): each access whose next read is due is
-    checked again (`confirm`) until `limits.PROBE_S` passed since its first unanswered read."""
+    checked again (`confirm`) until `limits.PROBE_S` passed since its first unanswered read. A check that fails is
+    logged and leaves the other accesses and the caller's run alone (like a check in a task of its own, `schedule`);
+    an entry a record ended while an earlier check ran is skipped."""
     context = env.context
     found = watch_for(context)
     now = (await limits.load(context)).wall()
     for key, since in list(found.unanswered.items()):
         if now - since >= limits.PROBE_S:
-            del found.unanswered[key]
-        elif due(found, key, now):
-            await confirm(env, key)
+            found.unanswered.pop(key, None)
+        elif key in found.unanswered and due(found, key, now):
+            try:
+                await confirm(env, key)
+            except Exception as exc:
+                _line(context, f"exhaustion_check_failed error={type(exc).__name__}")
 
 
 async def mark_dfx_key(context: Any, key: str) -> None:

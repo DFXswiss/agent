@@ -22,6 +22,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_runner.credentials import cache
 from agent_runner.model import exhaustion, fallback, gateways, limits, operator, pauses
 from agent_runner.model.access import provisions
@@ -310,6 +312,31 @@ def test_other_failures_are_read_again_every_check_until_the_repeats_end(store_d
         # an access without a token to read with is not repeated (the streak rule applies)
         await exhaustion.confirm(reads.senv, limits.own_key("01a1ee56-0000-7000-8000-000000000999"))
         assert reads.watch.unanswered == {}
+
+    check(store_dsn, tmp_path, test)
+
+
+def test_a_failing_check_or_an_ended_entry_leaves_the_other_repeats_alone(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`recheck` with the check it calls replaced: the first one fails, the second one ends the third entry (as a
+    successful request of that access would while the read runs); the run goes on and skips the ended entry."""
+    first, second, third = (limits.operator_key(name) for name in ("a", "b", "c"))
+    checked: list[str] = []
+
+    async def test(found: FKit, reads: Reads) -> None:
+        async def confirm(_env: object, key: str) -> None:
+            checked.append(key)
+            if key == first:
+                raise RuntimeError("store")
+            reads.watch.unanswered.pop(third, None)
+
+        monkeypatch.setattr(exhaustion, "confirm", confirm)
+        since = found.wall.now - limits.CHECK_S
+        reads.watch.unanswered.update({first: since, second: since, third: since})
+        await exhaustion.recheck(reads.senv)
+        assert checked == [first, second]
+        assert "runner.model exhaustion_check_failed error=RuntimeError" in found.log()
 
     check(store_dsn, tmp_path, test)
 
