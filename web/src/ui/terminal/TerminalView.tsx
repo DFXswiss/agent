@@ -40,6 +40,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { cellColorAt, cellSize, clearScreen, fitFont, fitToSpace, openScreen, type Screen, visibleRows } from './xterm';
+import '../../core/i18n/lazy/terminal';
 
 /** Below this width (px) the screen is on a phone: the rows fill the height, the columns scroll sideways. */
 export const PHONE_WIDTH = 768;

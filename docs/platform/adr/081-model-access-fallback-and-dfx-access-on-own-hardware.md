@@ -77,9 +77,10 @@ pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:
   `START_SHARE` = 10 points for each session bound to it since that reading and `LIVE_SHARE` = 2 points for each
   other session bound to it (a binding the daemon read from its store counts as older than every reading):
   - *why*: a file's quota is read only from time to time (the poll of §6, a check after a `429`; observed: about
-    hourly), while starts come in bursts. Ordering by the reading alone gave every start until the next reading the same file: on 30.11. eleven
-    starts within minutes all went to the file with 98 % free, its five-hour window was full after about 90 minutes
-    and the sessions got `429`; after the next reading the same happened to the next file (15 % → 54 % in one hour).
+    hourly), while starts come in bursts. Ordering by the reading alone gave every start until the next reading the
+    same file: on 30.11. eleven starts within minutes all went to the file with 98 % free, its five-hour window was
+    full after about 90 minutes and the sessions got `429`; after the next reading the same happened to the next file
+    (15 % → 54 % in one hour).
     A binding the figure does not contain yet now counts at once, so a burst fills the files like water levels:
     eleven starts on files with 98, 76, 60, 51 and 48 % free (no session bound yet) are bound 5, 3, 2, 1 and 0
     times instead of 11, 0, 0, 0 and 0;

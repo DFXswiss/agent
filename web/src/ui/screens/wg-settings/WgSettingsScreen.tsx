@@ -34,6 +34,7 @@ import { GithubDefault } from './GithubDefault';
 import { MergeFields } from './MergeFields';
 import { ProfilesSection } from './ProfilesSection';
 import { SupportSection } from './SupportSection';
+import '../../../core/i18n/lazy/wg-settings';
 
 interface Draft {
   readonly input: SettingsInput;
