@@ -13,9 +13,10 @@ import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
 import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   ageParts,
+  availabilityOf,
   FULLEST,
-  headlineOf,
   KIND,
+  LIMIT_PERCENT,
   listedItems,
   loadSubscriptions,
   OPERATOR_ROLE,
@@ -25,6 +26,7 @@ import {
   providerName,
   type QuotaWindow,
   reading,
+  STALE_MS,
   type SubscriptionRow,
   totalWindows,
   untilParts,
@@ -561,13 +563,92 @@ describe('providers', () => {
     expect(providerName('mistral')).toBe('mistral');
   });
 
-  it('takes the week as the headline, else the fullest window', () => {
-    expect(headlineOf(rowOf('a', 'claude', null))).toBeNull();
-    expect(headlineOf(rowOf('a', 'claude', []))).toBeNull();
-    expect(headlineOf(rowOf('a', 'claude', [w('five_hour', 90), w('seven_day', 10)]))?.window).toBe('seven_day');
-    expect(headlineOf(rowOf('a', 'claude', [w('five_hour', 20), w('weekly:x', 60), w('weekly:y', 5)]))?.window).toBe(
-      'weekly:x',
-    );
+  describe('what an account offers now', () => {
+    const now = ms(AT);
+    const at = (name: string, used: number, resetsAt: number | null): QuotaWindow => ({
+      window: name,
+      usedPercent: used,
+      resetsAt,
+    });
+    const hours = (n: number) => now + n * 3600_000;
+
+    it('is nothing without a reading or without a window', () => {
+      expect(availabilityOf(rowOf('a', 'claude', null), now)).toBeNull();
+      expect(availabilityOf(rowOf('a', 'claude', []), now)).toBeNull();
+    });
+
+    it('is locked until the 5-hour reset when the 5 hours are used up and the week is at 0 %', () => {
+      const fiveHour = at('five_hour', 100, hours(3.8));
+      const row = rowOf('a', 'claude', [fiveHour, at('seven_day', 0, hours(6 * 24 + 20))]);
+      expect(availabilityOf(row, now)).toEqual({ state: 'limited', window: fiveHour });
+    });
+
+    it('shows the tightest active window, not the week', () => {
+      const fiveHour = at('five_hour', 3, hours(4));
+      expect(availabilityOf(rowOf('a', 'claude', [fiveHour, at('seven_day', 0, hours(100))]), now)).toEqual({
+        state: 'usable',
+        window: fiveHour,
+      });
+      const model = at('weekly:x', 60, null);
+      expect(
+        availabilityOf(rowOf('a', 'claude', [at('five_hour', 20, hours(1)), model, at('weekly:y', 5, null)]), now),
+      ).toEqual({ state: 'usable', window: model });
+      // a tie keeps the first window in order (5 hours before the week)
+      const first = at('five_hour', 40, hours(1));
+      expect(availabilityOf(rowOf('a', 'claude', [first, at('seven_day', 40, hours(50))]), now)?.window).toBe(first);
+    });
+
+    it('counts a used-up week per model as a limit', () => {
+      const model = at('weekly:x', 100, hours(30));
+      expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 1, hours(1)), model]), now)).toEqual({
+        state: 'limited',
+        window: model,
+      });
+    });
+
+    it('names the used-up window that releases last, an unknown release last of all', () => {
+      const week = at('seven_day', 100, hours(48));
+      expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 100, hours(1)), week]), now)?.window).toBe(week);
+      expect(availabilityOf(rowOf('a', 'claude', [week, at('five_hour', 120, hours(1))]), now)?.window).toBe(week);
+      const open = at('weekly:x', 100, null);
+      expect(availabilityOf(rowOf('a', 'claude', [week, open]), now)?.window).toBe(open);
+      expect(availabilityOf(rowOf('a', 'claude', [open, week]), now)?.window).toBe(open);
+    });
+
+    it('leaves out a window that has reset since the reading', () => {
+      const week = at('seven_day', 20, hours(30));
+      expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 100, now), week]), now)).toEqual({
+        state: 'usable',
+        window: week,
+      });
+      expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 100, hours(-1))]), now)).toEqual({
+        state: 'stale',
+        window: null,
+      });
+    });
+
+    it('marks an old reading with room as stale, never as free; a used-up window stays locked', () => {
+      const fiveHour = at('five_hour', 0, hours(4));
+      const old = now - STALE_MS - 1;
+      expect(availabilityOf(rowOf('a', 'claude', [fiveHour], old), now)).toEqual({ state: 'stale', window: fiveHour });
+      expect(availabilityOf(rowOf('a', 'claude', [fiveHour], now - STALE_MS), now)?.state).toBe('usable');
+      const used = at('five_hour', 100, hours(2));
+      expect(availabilityOf(rowOf('a', 'claude', [used], old), now)).toEqual({ state: 'limited', window: used });
+    });
+
+    it('locks an exhausted operator subscription, with or without a window', () => {
+      const fullest = at(FULLEST, 80, hours(2));
+      const exhausted = (windows: QuotaWindow[]) => ({ ...rowOf('o', 'claude', windows), state: 'exhausted' });
+      expect(availabilityOf(exhausted([fullest]), now)).toEqual({ state: 'limited', window: fullest });
+      expect(availabilityOf(exhausted([]), now)).toEqual({ state: 'limited', window: null });
+      expect(availabilityOf({ ...exhausted([]), reading: null }, now)).toBeNull();
+      expect(availabilityOf({ ...rowOf('o', 'claude', [fullest]), state: 'usable' }, now)?.state).toBe('usable');
+    });
+
+    it('locks from 100 % used on', () => {
+      expect(LIMIT_PERCENT).toBe(100);
+      expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 99.9, hours(1))]), now)?.state).toBe('usable');
+    });
   });
 
   it('totals a window over several accounts: the mean, every account weighted equally', () => {

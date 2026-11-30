@@ -271,6 +271,118 @@ describe('the review of KOR-68', () => {
   });
 });
 
+describe('what an account offers now', () => {
+  const HOUR = 3600_000;
+  const DAY = 24 * HOUR;
+
+  /** The reported case and its neighbours: used-up 5 hours with an empty week, room, stale, reset since, used-up week of
+   *  a model without a known release, and an exhausted token file. */
+  async function nowWorld(): Promise<CredWorld> {
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([
+            win('five_hour', 100, NOW + 3 * HOUR + 50 * 60_000),
+            win('seven_day', 0, NOW + 6 * DAY + 20 * HOUR),
+          ]),
+        }),
+        item(2, { reading: measured([win('five_hour', 3, NOW + 4 * HOUR), win('seven_day', 0, NOW + 6 * DAY)]) }),
+        item(3, {
+          reading: measured([win('five_hour', 0, NOW - HOUR), win('seven_day', 0, NOW + 6 * DAY)], {
+            fetched_at: iso(NOW - 22 * HOUR),
+          }),
+        }),
+        item(4, { reading: measured([win('five_hour', 40, NOW - 1000)]) }),
+        item(5, { reading: measured([win('five_hour', 10, NOW + HOUR), win('weekly:opus', 100, null)]) }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two' });
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three' });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four' });
+    await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Five' });
+    await operator(t, [operatorSub('file', null, FRESH, 'exhausted')]);
+    return t;
+  }
+
+  it('locks an account with used-up 5 hours and an empty week until the 5-hour reset', async () => {
+    const t = await nowWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    // the closed line says how many accounts have reached a limit: the 5 hours, the week of a model, the token file
+    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('3 at limit');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    const one = account(id(1));
+    expect(within(one).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'limited');
+    expect(within(one).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'limit reached (5h) · locked, free in 3 h 50 min',
+    );
+    expect(within(one).getByTestId('subscriptions.account.reset')).toHaveTextContent('3 h 50 min');
+    expect(within(one).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
+    expect(within(one).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'low');
+    expect(within(one).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-stale', 'no');
+    expect(one).not.toHaveTextContent('6 d 20 h');
+  });
+
+  it('shows the tightest window of a usable account, marks a stale one and one whose windows reset since', async () => {
+    const t = await nowWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    toggle(await screen.findByTestId('subscriptions.provider'), true);
+    await screen.findByTestId('subscriptions.provider.details');
+    const two = account(id(2));
+    expect(within(two).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'usable');
+    expect(within(two).getByTestId('subscriptions.account.now')).toHaveTextContent('usable · tightest window: 5h');
+    expect(within(two).getByTestId('subscriptions.account.reset')).toHaveTextContent('4 h 0 min');
+    expect(within(two).getByTestId('subscriptions.account.used')).toHaveTextContent('3%');
+    // 22 hours old: not shown as free, the bar is grey
+    const three = account(id(3));
+    expect(within(three).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'stale');
+    expect(within(three).getByTestId('subscriptions.account.now')).toHaveTextContent('stale · current state unknown');
+    expect(within(three).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-stale', 'yes');
+    expect(within(three).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');
+    const four = account(id(4));
+    expect(within(four).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'stale');
+    expect(within(four).getByTestId('subscriptions.account.none')).toHaveTextContent('reset since the measurement');
+    expect(within(four).queryByTestId('subscriptions.account.bar')).toBeNull();
+  });
+
+  it('names a limit without a known release and an exhausted token file', async () => {
+    const t = await nowWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    toggle(await screen.findByTestId('subscriptions.provider'), true);
+    await screen.findByTestId('subscriptions.provider.details');
+    const five = account(id(5));
+    expect(within(five).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'limit reached (Week opus) · release unknown',
+    );
+    expect(within(five).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
+    const file = account('operator:file');
+    expect(within(file).getByTestId('subscriptions.account.now')).toHaveTextContent('limit reached · locked');
+    expect(within(file).getByTestId('subscriptions.account.none')).toHaveTextContent('release unknown');
+  });
+
+  it('says it in German', async () => {
+    const t = await nowWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/', 'de');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('3 am Limit');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    expect(within(account(id(1))).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'Limit erreicht (5 h) · gesperrt, frei in 3 h 50 min',
+    );
+    expect(within(account(id(2))).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'nutzbar · engstes Fenster: 5 h',
+    );
+    expect(within(account(id(3))).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'veraltet · aktueller Stand unbekannt',
+    );
+    expect(screen.getByTestId('subscriptions.provider')).not.toHaveTextContent('subscriptions.');
+  });
+});
+
 describe('the refresh', () => {
   it('reads again every minute and stops when the card is gone', async () => {
     vi.useRealTimers();
@@ -387,8 +499,10 @@ describe('the page', () => {
     const own = account(id(2));
     expect(own).toHaveAttribute('data-status', 'logged_in');
     expect(own).toHaveTextContent('own sessions claude@example.com');
-    expect(within(own).getByTestId('subscriptions.account.used')).toHaveTextContent('50%');
-    expect(within(own).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'ok');
+    // the tightest active window (the week of opus at 75 %), not the week (50 %)
+    expect(within(own).getByTestId('subscriptions.account.used')).toHaveTextContent('75%');
+    expect(within(own).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'warn');
+    expect(within(own).getByTestId('subscriptions.account.now')).toHaveTextContent('usable · tightest window: Week opus');
     expect(within(own).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'no');
     expect(within(own).getByTestId('subscriptions.account.age')).toHaveTextContent('measured 5 min ago');
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');

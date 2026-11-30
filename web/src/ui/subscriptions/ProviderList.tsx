@@ -1,16 +1,20 @@
 // The provider rows of "My subscriptions" (KOR-68, after the page "Subscriptions" of the local dashboard): per provider
 // a line with the time to the reset, a bar and the used share of the week as the total of all its accounts ("all 9",
 // `totalWindows`: the mean of the accounts that measured it, the next reset of them – never the fullest account);
-// opened, the 5-hour window, the week and the week per model as such totals, then every account with its own bar and
-// the age of its measurement, and the age of the provider's newest read. Nothing missing is shown as 0 %. Used by the
-// card of the home page and by the full page.
+// opened, the 5-hour window, the week and the week per model as such totals, then every account with what it offers
+// now (`availabilityOf`: usable, limit reached until the release of the locking window, or stale), its own bar of the
+// tightest active window and the age of its measurement, and the age of the provider's newest read. The closed line
+// counts the accounts whose limit is reached. Nothing missing is shown as 0 %. Used by the card of the home page and by
+// the full page.
 import { useState } from 'react';
 import {
   ageParts,
+  type Availability,
+  availabilityOf,
   FULLEST,
-  headlineOf,
   type ProviderGroup,
   type QuotaWindow,
+  STALE_MS,
   type SubscriptionRow,
   untilParts,
   usedLevel,
@@ -19,7 +23,7 @@ import { useI18n } from '../i18n';
 import '../../core/i18n/lazy/subscriptions';
 
 /** Older than this, a measurement is marked old. */
-export const OLD_MS = 60 * 60 * 1000;
+export const OLD_MS = STALE_MS;
 /** How often the shown ages and times to a reset move on. */
 export const TICK_MS = 30_000;
 
@@ -65,10 +69,13 @@ export function Bar({
   used,
   label,
   testId,
+  stale = false,
 }: {
   readonly used: number;
   readonly label: string;
   readonly testId: string;
+  /** A reading too old to tell what is free now: the bar is grey, never green. */
+  readonly stale?: boolean;
 }) {
   const level = usedLevel(used);
   return (
@@ -81,8 +88,39 @@ export function Bar({
       className="order-last col-span-3 block h-2.5 w-full overflow-hidden rounded bg-gray-200 sm:order-none sm:col-span-1"
       data-testid={testId}
       data-level={level}
+      data-stale={stale ? 'yes' : 'no'}
     >
-      <span className={`block h-full ${LEVEL_CLASS[level]}`} style={{ width: `${Math.min(used, 100)}%` }} />
+      <span
+        className={`block h-full ${stale ? 'bg-gray-400' : LEVEL_CLASS[level]}`}
+        style={{ width: `${Math.min(used, 100)}%` }}
+      />
+    </span>
+  );
+}
+
+const NOW_CLASS = {
+  usable: 'text-gray-600',
+  limited: 'font-semibold text-red-800',
+  stale: 'font-semibold text-amber-800',
+} as const;
+
+/** The line under an account's name that says what it offers now. */
+function NowLine({ head, now }: { readonly head: Availability; readonly now: number }) {
+  const { t, until, windowName } = useTexts();
+  let text: string;
+  if (head.state === 'usable') text = t('subscriptions.now.usable', { window: windowName(head.window.window) });
+  else if (head.state === 'stale') text = t('subscriptions.now.stale');
+  else if (head.window === null) text = t('subscriptions.now.locked');
+  else if (head.window.resetsAt === null)
+    text = t('subscriptions.now.limited-open', { window: windowName(head.window.window) });
+  else
+    text = t('subscriptions.now.limited', {
+      window: windowName(head.window.window),
+      until: until(head.window.resetsAt, now),
+    });
+  return (
+    <span className={`block ${NOW_CLASS[head.state]}`} data-testid="subscriptions.account.now" data-state={head.state}>
+      {text}
     </span>
   );
 }
@@ -111,7 +149,8 @@ function Line({
 
 function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: number }) {
   const { t, age, until, rowName } = useTexts();
-  const head = headlineOf(row);
+  const head = availabilityOf(row, now);
+  const shown = head?.window ?? null;
   const read = row.reading?.fetchedAt ?? null;
   const name = rowName(row);
   const old = read !== null && now - read > OLD_MS;
@@ -130,6 +169,7 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
             {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
           </span>
         )}
+        {head !== null && <NowLine head={head} now={now} />}
       </span>
       {head === null ? (
         <span className={NONE} data-testid="subscriptions.account.none">
@@ -137,12 +177,23 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
             ? t('subscriptions.not-measured')
             : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}
         </span>
+      ) : shown === null ? (
+        <span className={NONE} data-testid="subscriptions.account.none">
+          {t(head.state === 'limited' ? 'subscriptions.now.release-unknown' : 'subscriptions.now.reset')}
+        </span>
       ) : (
         <>
-          <span className={RESET}>{until(head.resetsAt, now)}</span>
-          <Bar used={head.usedPercent} label={name} testId="subscriptions.account.bar" />
+          <span className={RESET} data-testid="subscriptions.account.reset">
+            {until(shown.resetsAt, now)}
+          </span>
+          <Bar
+            used={shown.usedPercent}
+            label={name}
+            testId="subscriptions.account.bar"
+            stale={head.state === 'stale'}
+          />
           <span className={USED} data-testid="subscriptions.account.used">
-            {percent(head.usedPercent)}
+            {percent(shown.usedPercent)}
           </span>
         </>
       )}
@@ -163,6 +214,8 @@ function Provider({
   const [open, setOpen] = useState(false);
   const shown = detailed || open;
   const measured = group.rows.some((row) => row.reading !== null);
+  // the total is a mean: a used-up account would hide in it, so the line says how many have reached a limit
+  const limited = group.rows.filter((row) => availabilityOf(row, now)?.state === 'limited').length;
   // the line stands for every account of the provider, never for one of them (an account may carry its name)
   const total =
     group.rows.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: group.rows.length });
@@ -189,6 +242,11 @@ function Provider({
           <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.total">
             {total}
           </span>
+          {limited > 0 && (
+            <span className="shrink-0 text-xs font-semibold text-red-800" data-testid="subscriptions.provider.limited">
+              {t('subscriptions.limited', { n: limited })}
+            </span>
+          )}
           {group.headlineAt !== null && now - group.headlineAt > OLD_MS && (
             <span className="shrink-0 text-xs font-semibold text-red-800" data-testid="subscriptions.provider.old">
               {t('subscriptions.old', { age: age(group.headlineAt, now) })}
