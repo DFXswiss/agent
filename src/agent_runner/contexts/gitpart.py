@@ -40,7 +40,7 @@ import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any, BinaryIO
+from typing import IO, Any, BinaryIO, cast
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -368,7 +368,7 @@ def _blob(entry: tarsafe.Entry, rel: str, scan: _Scan) -> str:
         data = _read(entry.reader, entry.size)
         scan.ignores[rel] = data.decode("utf-8", "replace")
         return gitobj.blob_sha(data)
-    return gitobj.blob_sha_stream(entry.reader, entry.size)
+    return gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
 
 
 def _scan(
