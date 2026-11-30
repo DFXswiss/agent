@@ -19,6 +19,7 @@ import { useI18n } from '../../i18n';
 import type { TerminalLayout } from '../../terminal/TerminalView';
 import { FONT_FAMILY } from '../../terminal/xterm';
 import type { Composer } from '../chat/ChatComposer';
+import '../../../core/i18n/lazy/terminal';
 
 /** Metrics of the docked box before a screen was measured. */
 const DOCKED = { cols: 160, cellWidth: 8.4, cellHeight: 17, fontSize: 14 };

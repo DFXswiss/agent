@@ -27,6 +27,7 @@ import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
 import type { StoreState } from '../store/store';
 import { operationParts, type ParamsBody, type Part, type ResultBody } from './parts';
+import '../i18n/lazy/operations';
 
 export type { ParamsBody, Part, ResultBody } from './parts';
 

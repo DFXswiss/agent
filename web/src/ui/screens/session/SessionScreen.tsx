@@ -27,6 +27,7 @@ import { WorkvmRuntime } from './WorkvmRuntime';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
 import { activeTab, Tabs } from '../task/Tabs';
+import '../../../core/i18n/lazy/terminal';
 
 const TerminalView = lazy(() => import('../../terminal/TerminalView'));
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
