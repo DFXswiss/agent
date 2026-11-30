@@ -1,6 +1,7 @@
 // The app header: brand (link to `/`), the discovered header items (`shell/header/<area>.tsx`, e.g. org switcher,
 // notification bell) and the settings link while unlocked, else the sign-in link. Mobile first: one row that wraps.
 import { Link } from 'react-router-dom';
+import logo from '../../assets/dfx-logo.svg';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -12,17 +13,29 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
   const phase = useStore((state) => state.session.phase, app.store);
   const unlocked = phase === 'unlocked';
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b border-gray-200 px-4 py-2" data-testid="shell.header">
-      <Link className="mr-auto flex min-h-11 items-center font-semibold" to="/" data-testid="shell.brand">
-        {t('shell.brand')}
+    <header
+      className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-white px-4 py-2"
+      data-testid="shell.header"
+    >
+      <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
+        <img src={logo} alt={t('shell.logo.alt')} className="h-[22px] w-auto" />
+        <span className="font-bold tracking-tight">{t('shell.brand')}</span>
       </Link>
       {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
       {unlocked ? (
-        <Link className="flex min-h-11 items-center underline" to="/settings" data-testid="shell.settings">
+        <Link
+          className="flex min-h-11 items-center text-blue-800 hover:underline"
+          to="/settings"
+          data-testid="shell.settings"
+        >
           {t('shell.settings')}
         </Link>
       ) : (
-        <Link className="flex min-h-11 items-center underline" to="/login" data-testid="shell.signin">
+        <Link
+          className="flex min-h-11 items-center text-blue-800 hover:underline"
+          to="/login"
+          data-testid="shell.signin"
+        >
           {t('shell.signin')}
         </Link>
       )}

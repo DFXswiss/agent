@@ -29,7 +29,7 @@ plaintext of confidential content to the hub.
 | Language | TypeScript (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) | |
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
-| Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | |
+| Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
 | Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
@@ -1255,6 +1255,29 @@ navigation label and tab title are in the first load, as the area `pullnav`.
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
 toasts, countdown (announced every 5 s and on step change) and connection banner, contrast WCAG AA, `prefers-reduced-motion`
 respected (countdown ring without animation).
+
+### 12.3a Visual design (DFX Work)
+
+The Tailwind `gray` scale maps to the DFX neutrals: `50 #f6f8fc`, `100 #eef3fa`, `200 #dde5f0`, `300 #c5d0de`,
+`400 #8d98aa`, `500 #5f6b7a`, `600 #566174`, `700 #3b4658`, `800 #1d2a3d`, `900 #0b1426`, and `950 #051426`.
+The `blue` scale is `50 #e6f0ff`, `100 #d4e5ff`, `200 #b3d1ff`, `300 #5fa8ff`, `400 #3d8bfa`,
+`500 #1e6ef7`, `600 #1e6ef7`, `700 #1e6ef7`, `800 #0b57cf`, `900 #0a4080`, and `950 #081e3a`.
+Existing `bg-blue-700` primary buttons therefore use `#1e6ef7`, which has 4.55:1 contrast with white.
+Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the terminal, and command blocks stay
+dark.
+Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
+The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
+Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
+
+Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
+Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and
+navigation surfaces. The header shows the DFX logo and the word "Agent". The desktop navigation follows the DFX
+Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+
+At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
+replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
+VM or session start indicator prohibited by principle 5. The local dashboard in `src/agent_cli/static/` uses the same
+DFX Work design.
 
 ### 12.4 Lists and time
 
