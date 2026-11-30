@@ -16,7 +16,9 @@ file of the operator's pool, `dfxkey:<device_id>` for the DFX key of an org devi
     or `limits.PROBE_S` passed since the first unanswered read: Claude Code ends its turn after one refused request,
     so the next `429` - and with it the next read - may only come with the next prompt. Every read of an access, also
     the one after a further `429`, keeps the wait the endpoint demands (`reader.ask`: after its own `429`
-    `max(Retry-After, 300 s)`, the rule of the quota polls; else `limits.CHECK_S`);
+    `max(Retry-After, 300 s)`, the rule of the quota polls; else `limits.CHECK_S`): that time (`not_before`) ends
+    only when it passed or a read was answered - a successful request, the end of the repeats or a streak mark leave
+    it in place;
   * *streak* - otherwise (not readable, or below 100 % because the figures lag) `limits.STREAK` records within
     `limits.STREAK_S` without a successful one in between mark it until `now + limits.PROBE_S`. A single `429` marks
     nothing (Claude Code retries it); an access that is marked already is not marked again by a streak;
@@ -51,13 +53,14 @@ KIND = "claude_subscription"
 
 @dataclass
 class Watch:
-    """Per daemon: the streak of each access, the time of its last check, its reads the endpoint did not answer
-    (`unanswered`: the time of the first one and the earliest time of the next read; repeated by `recheck`) and the
-    running checks."""
+    """Per daemon: the streak of each access, the time of its last check, the time of its first read the endpoint did
+    not answer (`unanswered`, repeated by `recheck`), the earliest time of its next read (`not_before`) and the running
+    checks."""
 
     streaks: dict[str, list[float]] = field(default_factory=dict)
     checked_at: dict[str, float] = field(default_factory=dict)
-    unanswered: dict[str, tuple[float, float]] = field(default_factory=dict)
+    unanswered: dict[str, float] = field(default_factory=dict)
+    not_before: dict[str, float] = field(default_factory=dict)
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 
@@ -169,11 +172,12 @@ async def confirm(env: Any, key: str) -> None:
             reading, wait = (None, None) if token is None else await reader.ask(context, token, now)
             if reading is not None:
                 found.unanswered.pop(key, None)
+                found.not_before.pop(key, None)
                 note_quota(context, key, reading)
                 marked = await limits.apply(context, key, reading)
             elif token is not None:
-                since = found.unanswered.get(key, (now, now))[0]
-                found.unanswered[key] = (since, now + max(limits.CHECK_S, wait or 0.0))
+                found.unanswered.setdefault(key, now)
+                found.not_before[key] = now + max(limits.CHECK_S, wait or 0.0)
         streak = [at for at in found.streaks.get(key, []) if now - at < limits.STREAK_S]
         if marked is None and len(streak) >= limits.STREAK and known.active(key, now) is None:
             marked = Limit(key=key, kind=limits.EXHAUSTED, until=now + limits.PROBE_S, readable=False, limited_at=now)
@@ -194,7 +198,7 @@ async def confirm(env: Any, key: str) -> None:
 def due(found: Watch, key: str, now: float) -> bool:
     """The usage endpoint may be read for `key` now: at most once per `limits.CHECK_S`, and not before the wait it
     demanded after an unanswered read (module docstring)."""
-    waited = now >= found.unanswered.get(key, (now, now))[1]
+    waited = now >= found.not_before.get(key, now)
     return waited and now - found.checked_at.get(key, float("-inf")) >= limits.CHECK_S
 
 
@@ -204,7 +208,7 @@ async def recheck(env: Any) -> None:
     context = env.context
     found = watch_for(context)
     now = (await limits.load(context)).wall()
-    for key, (since, _next) in list(found.unanswered.items()):
+    for key, since in list(found.unanswered.items()):
         if now - since >= limits.PROBE_S:
             del found.unanswered[key]
         elif due(found, key, now):

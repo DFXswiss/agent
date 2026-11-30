@@ -17,6 +17,7 @@ the local double."""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -191,7 +192,7 @@ def test_an_unanswered_read_is_repeated_after_the_endpoints_wait_and_the_session
         await found.consume()
         first = found.wall.now
         assert await found.limit(OWN) is None
-        assert watch.unanswered == {OWN: (first, first + RATE_LIMIT_MIN_S)}
+        assert (watch.unanswered, watch.not_before) == ({OWN: first}, {OWN: first + RATE_LIMIT_MIN_S})
         reads = len(found.quotas.requests)
 
         # within the endpoint's wait nothing reads again: not the step, not a further 429 of the session
@@ -208,7 +209,7 @@ def test_an_unanswered_read_is_repeated_after_the_endpoints_wait_and_the_session
         await fallback.run_once(found.deliverer)  # read again, marked, moved by the same run
         assert len(found.quotas.requests) == reads + 1
         assert (await found.limit(OWN) or ())[:3] == ("exhausted", AT + HOUR, True)
-        assert watch.unanswered == {}
+        assert (watch.unanswered, watch.not_before) == ({}, {})
         assert controls(found, sid) == ["interrupt", "suspend"]
         assert found.pool.bindings == {sid: "a"}
         assert found.guest.texts()[-1].startswith(
@@ -218,54 +219,109 @@ def test_an_unanswered_read_is_repeated_after_the_endpoints_wait_and_the_session
     run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True, model_access_pref=SUB)))
 
 
-def test_repeated_reads_end_with_an_answer_a_success_or_their_time(store_dsn: str, tmp_path: Path) -> None:
-    async def body(found: FKit) -> None:
-        senv = found.kit.session_env
-        watch = exhaustion.watch_for(found.context)
-        await running(found, model_access_pref=SUB)
-        found.quotas.documents[TOKEN] = LIMITED
+class Reads:
+    """The usage endpoint as the check of `OWN` sees it: the number of reads, and one wait checked from both sides."""
 
+    def __init__(self, found: FKit) -> None:
+        self.found = found
+        self.senv = found.kit.session_env
+        self.watch = exhaustion.watch_for(found.context)
+
+    def count(self) -> int:
+        return len(self.found.quotas.requests)
+
+    def state(self) -> tuple[dict[str, float], dict[str, float]]:
+        return self.watch.unanswered, self.watch.not_before
+
+    async def waits_until(self, until: float) -> None:
+        """No read before `until` (also not by a further check), then one read the endpoint answers below 100 %."""
+        found = self.found
+        count = self.count()
+        found.wall.now = until - 1
+        await exhaustion.confirm(self.senv, OWN)
+        assert self.count() == count
+        found.quotas.documents[TOKEN] = usage_document(five=40.0)
+        found.wall.now = until
+        await exhaustion.confirm(self.senv, OWN)
+        assert self.count() == count + 1
+        assert self.state() == ({}, {})
+
+
+def check(store_dsn: str, tmp_path: Path, test: Callable[[FKit, Reads], Awaitable[None]]) -> None:
+    async def body(found: FKit) -> None:
+        await running(found, model_access_pref=SUB)
+        await test(found, Reads(found))
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True, model_access_pref=SUB)))
+
+
+def test_the_endpoints_wait_outlives_a_success_and_the_end_of_the_repeats(store_dsn: str, tmp_path: Path) -> None:
+    async def test(found: FKit, reads: Reads) -> None:
         # a Retry-After above the minimum is kept; an answer below 100 % ends the repeats (the streak rule stays)
         found.quotas.documents[TOKEN] = Answer(429, LIMITED.body, {"Retry-After": "600"})
-        await exhaustion.confirm(senv, OWN)
-        assert watch.unanswered == {OWN: (found.wall.now, found.wall.now + 600)}
-        found.quotas.documents[TOKEN] = usage_document(five=40.0)
-        reads = len(found.quotas.requests)
-        found.wall.now += RATE_LIMIT_MIN_S
-        await exhaustion.recheck(senv)
-        assert len(found.quotas.requests) == reads  # 600 s not yet over
-        found.wall.now += RATE_LIMIT_MIN_S
-        await exhaustion.recheck(senv)
-        assert len(found.quotas.requests) == reads + 1
-        assert watch.unanswered == {}
+        start = found.wall.now
+        await exhaustion.confirm(reads.senv, OWN)
+        assert reads.state() == ({OWN: start}, {OWN: start + 600})
+        found.wall.now = start + RATE_LIMIT_MIN_S
+        count = reads.count()
+        await exhaustion.recheck(reads.senv)
+        assert reads.count() == count  # 600 s not yet over
+        await reads.waits_until(start + 600)
         assert await found.limit(OWN) is None
 
-        # a successful request ends them
+        # a successful request ends the repeats but not the endpoint's wait
         found.quotas.documents[TOKEN] = LIMITED
         found.wall.now += limits.CHECK_S
-        await exhaustion.confirm(senv, OWN)
-        assert OWN in watch.unanswered
+        start = found.wall.now
+        await exhaustion.confirm(reads.senv, OWN)
         found.emit(200)
         await found.consume()
-        assert watch.unanswered == {}
+        assert reads.state() == ({}, {OWN: start + RATE_LIMIT_MIN_S})
+        await reads.waits_until(start + RATE_LIMIT_MIN_S)
 
-        # another failure (here 500) is read again every CHECK_S, and the repeats end after PROBE_S
-        found.quotas.documents[TOKEN] = Answer(500, b"{}")
+        # a Retry-After longer than the repeats outlives them
+        found.quotas.documents[TOKEN] = Answer(429, LIMITED.body, {"Retry-After": "1200"})
         found.wall.now += limits.CHECK_S
-        await exhaustion.confirm(senv, OWN)
-        first = len(found.quotas.requests)
+        start = found.wall.now
+        await exhaustion.confirm(reads.senv, OWN)
+        found.wall.now = start + limits.PROBE_S
+        await exhaustion.recheck(reads.senv)
+        assert reads.state() == ({}, {OWN: start + 1200})
+        await reads.waits_until(start + 1200)
+
+    check(store_dsn, tmp_path, test)
+
+
+def test_other_failures_are_read_again_every_check_until_the_repeats_end(store_dsn: str, tmp_path: Path) -> None:
+    async def test(found: FKit, reads: Reads) -> None:
+        found.quotas.documents[TOKEN] = Answer(500, b"{}")
+        await exhaustion.confirm(reads.senv, OWN)
+        first = reads.count()
         repeats = int(limits.PROBE_S // limits.CHECK_S) - 1
         for _ in range(repeats):
             found.wall.now += limits.CHECK_S
-            await exhaustion.recheck(senv)
-        assert len(found.quotas.requests) == first + repeats
+            await exhaustion.recheck(reads.senv)
+        assert reads.count() == first + repeats
         found.wall.now += limits.CHECK_S
-        await exhaustion.recheck(senv)
-        assert watch.unanswered == {}
-        assert len(found.quotas.requests) == first + repeats
+        await exhaustion.recheck(reads.senv)
+        assert reads.watch.unanswered == {}
+        assert reads.count() == first + repeats
 
         # an access without a token to read with is not repeated (the streak rule applies)
-        await exhaustion.confirm(senv, limits.own_key("01a1ee56-0000-7000-8000-000000000999"))
-        assert watch.unanswered == {}
+        await exhaustion.confirm(reads.senv, limits.own_key("01a1ee56-0000-7000-8000-000000000999"))
+        assert reads.watch.unanswered == {}
 
-    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True, model_access_pref=SUB)))
+    check(store_dsn, tmp_path, test)
+
+
+def test_a_streak_mark_ends_the_repeats_and_keeps_the_endpoints_wait(store_dsn: str, tmp_path: Path) -> None:
+    async def test(found: FKit, reads: Reads) -> None:
+        found.quotas.documents[TOKEN] = LIMITED
+        start = found.wall.now
+        for _ in range(limits.STREAK):
+            found.emit(429)
+            await found.consume()
+        assert (await found.limit(OWN) or ())[:3] == ("exhausted", start + limits.PROBE_S, False)
+        assert reads.state() == ({}, {OWN: start + RATE_LIMIT_MIN_S})
+
+    check(store_dsn, tmp_path, test)
