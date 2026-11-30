@@ -13,20 +13,21 @@
 //   A token file named like an own record (ignoring case) is that subscription: only the record's row is listed, with
 //   the file's reading when the record has none.
 //   The hub gives only their binding window.
-// - Whether a subscription is usable now, the window that binds it and the release of an exhausted one are never
-//   computed here: they are the hub's, by the rule of ADR-081 section 6 (`agent_hub.models.quotas`) – `state` of each
-//   record in `GET /v1/me/subscriptions`, the state and release (`until`) of a token file (`usage`, ADR-091 section 3).
+// - Whether a subscription is usable now and the release of an exhausted one are never computed here: they are the
+//   hub's, by the rule of ADR-081 section 6 (`agent_hub.models.quotas`) – `state` (with the switch "Fable"
+//   `fable_state`) of each record in `GET /v1/me/subscriptions`, the state and release (`until`, `fable.release`) of a
+//   token file (`usage`, ADR-091 sections 3 and 3a).
+// - Every subscription has ONE figure (`accountFree`, ADR-091 section 3): the product of the shares left of its counted
+//   windows (5 hours × week; with "Fable" 5 hours × week of Fable, `forFable`), 0 % while the hub counts it as not
+//   usable, and when it is usable again (the hub's release) or its tightest counted window resets (`tightestReset`).
 // - `providerGroups` groups the rows by provider (`PROVIDERS`; an unknown provider ID shows itself, so a further
-//   provider needs no change here) and shows the total of all its accounts, never the fullest account (`totalWindows`,
-//   ADR-091 section 3): each window (5 hours, week, week per model, fullest) counts the accounts that measured it – the
-//   share left is their mean, every account weighted equally (an account without that window does not count), the
-//   reset the next one of them. Every subscription has ONE figure (`accountFree`): the product of the shares left of
-//   its counted windows (5 hours × week), 0 % while the hub counts it as not usable, and when it is usable again or its
-//   binding window resets. The headline is the mean of those figures (unreadable ones are left out and counted apart,
-//   one without a figure and one only to look at – `viewOnly`, "measure only" – are left out), with "usable
-//   now: X of N" and the next release over the hub's states of its rows (counted here, as the summary of ADR-081
-//   section 6 counts them: only the browser knows which rows are listed – names are sealed, a token file named like a
-//   record is that record); the details are the total windows, then every account with all its windows.
+//   provider needs no change here); its total – the first level of the page – is the mean of those figures over the
+//   usable and the not usable subscriptions, never the product of window totals (unreadable ones are left out and
+//   counted apart, one without a figure and one only to look at – `viewOnly`, "measure only" – are left out), with
+//   "usable now: X of N" and the next release over the hub's states of its rows (counted here, as the summary of
+//   ADR-081 section 6 counts them: only the browser knows which rows are listed – names are sealed, a token file named
+//   like a record is that record). The second level is every subscription with its figure, the third its counted
+//   windows (`countedWindows`).
 //
 // The readings carry the used share; the view shows what is left (`freePercent` of `credentials/quotas.ts`, shared
 // with the settings sections: 100 % less the used share, at least 0 %, a window whose reset has passed free again)
@@ -276,10 +277,10 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
 }
 
 /**
- * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its 5 hours, week and week of Fable as
- * its one window, and its state – exhausted when the file is (a limit binds every model) or one of those windows is
- * used up (`fable.release`), released when the later of both ends; a state that counts as neither stays so. Nothing
- * for Fable from an older hub.
+ * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its factors – 5 hours and week of Fable,
+ * never the week of all models – as its one window, and its state – exhausted when the file is (a limit binds every
+ * model) or one of its 5 hours, week or week of Fable is used up (`fable.release`: a used-up week blocks Fable),
+ * released when the later of both ends; a state that counts as neither stays so. Nothing for Fable from an older hub.
  */
 export function fileFable(sub: OperatorSubscription): Pick<SubscriptionRow, 'fableUsage' | 'fableWindows'> {
   const fable = sub.fable;
@@ -421,15 +422,18 @@ const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
  * left for Fable (2026-11-30: "falls oben fable aktiviert ist, werden alle angeben ausschliesslich auf dem fable
  * restkontingent berechnet") – the hub's `fable_state` says usable or not and when (a used-up 5 hours, week or week of
  * Fable blocks Fable), and the readings keep the 5 hours and the week of Fable, the factors of the figure; the week of
- * all models stays only while it is what blocks Fable (the hub names it as the binding window of an exhausted
- * `fable_state`), so the details show why; a week of another model goes. A token file: its fullest for Fable.
+ * all models stays only while it blocks Fable – the hub names it as the binding window of an exhausted `fable_state`,
+ * or it is used up itself (also when the 5 hours are fuller and the release is the week's) –, so the third level shows
+ * why; a week of another model goes. A token file: the hub's fullest of its 5 hours and week of Fable.
  * Everything after (`providerGroups`, the subscriptions, the table) counts the rows it is given, so free, usable now,
  * next release, the totals and the order follow the switch.
  */
 export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {
   return rows.map((row) => {
     if (fable) {
-      const blockedByWeek = row.fableUsage?.state === 'exhausted' && row.fableUsage.binding === 'seven_day';
+      const exhausted = row.fableUsage?.state === 'exhausted';
+      const blocks = (window: QuotaWindow) =>
+        exhausted && (row.fableUsage?.binding === 'seven_day' || window.usedPercent >= 100);
       const windows =
         row.fableWindows ??
         row.reading?.windows.filter(
@@ -437,7 +441,7 @@ export function forFable(rows: readonly SubscriptionRow[], fable: boolean): Subs
             window.window === 'five_hour' ||
             window.window === FULLEST ||
             isFable(window.window) ||
-            (blockedByWeek && window.window === 'seven_day'),
+            (window.window === 'seven_day' && blocks(window)),
         ) ??
         null;
       return {
@@ -450,26 +454,6 @@ export function forFable(rows: readonly SubscriptionRow[], fable: boolean): Subs
       ? row
       : { ...row, reading: { ...row.reading, windows: row.reading.windows.filter((w) => !isFable(w.window)) } };
   });
-}
-
-/**
- * What one subscription has left now (ADR-091 section 3): the share left (`freePercent`) of its binding window, the
- * one the hub names (`Usage.binding`; never chosen here – module comment). A subscription whose 5 hours are used up has
- * 0 % left, however much its week has; with the switch "Fable" the week of Fable may bind as well (`forFable`). Null
- * without a reading, for an unreadable one, without the hub's binding window (no state, as from an older hub, or none
- * named) and when its reading has no window of that name.
- */
-export function bindingFree(
-  row: SubscriptionRow,
-  now: number,
-): { readonly freePercent: number; readonly resetsAt: number | null } | null {
-  const binding = row.usage?.binding ?? null;
-  if (row.reading === null || row.reading.unreadable || binding === null) return null;
-  if (!WHOLE.has(binding) && !isFable(binding)) return null;
-  const found = row.reading.windows.find((window) => window.window === binding);
-  return found === undefined
-    ? null
-    : { freePercent: freePercent(found.usedPercent, found.resetsAt, now), resetsAt: found.resetsAt };
 }
 
 /** The one figure of a subscription (ADR-091 section 3, rule of 2026-11-30): what is left, usable or not, and when. */
@@ -536,7 +520,11 @@ export function tightestReset(windows: readonly QuotaWindow[], now: number): num
  */
 export function accountFree(row: SubscriptionRow, now: number): AccountFree | null {
   const state = row.usage?.state ?? null;
-  if (state === 'exhausted') return { freePercent: 0, usable: false, at: row.usage!.release };
+  if (state === 'exhausted') {
+    // a release already passed (a token file blocked without a known reset gives the time of the answer) is unknown
+    const release = row.usage!.release;
+    return { freePercent: 0, usable: false, at: release !== null && release > now ? release : null };
+  }
   if (state === null || row.reading === null || row.reading.unreadable) return null;
   const product = windowProduct(row.reading.windows, now);
   if (product === null) return null;
@@ -557,8 +545,6 @@ export interface Headline {
   readonly freePercent: number;
   /** How many subscriptions it counts (at least 1). */
   readonly accounts: number;
-  /** Unix ms of the next time among them (a release or a reset of a binding window), null when none is known. */
-  readonly resetsAt: number | null;
   /** Unix ms of the oldest reading it counts. */
   readonly measuredAt: number;
 }
@@ -569,87 +555,31 @@ function headlineOf(rows: readonly SubscriptionRow[], now: number): Headline | n
     // to look at is shown but not counted
     if (row.reading === null || row.reading.unreadable || viewOnly(row)) return [];
     const found = accountFree(row, now);
-    return found === null
-      ? []
-      : [{ freePercent: found.freePercent, resetsAt: found.at, fetchedAt: row.reading.fetchedAt }];
+    return found === null ? [] : [{ freePercent: found.freePercent, fetchedAt: row.reading.fetchedAt }];
   });
   if (counted.length === 0) return null;
-  const resets = counted.flatMap((item) => (item.resetsAt === null ? [] : [item.resetsAt]));
   return {
     freePercent: counted.reduce((sum, item) => sum + item.freePercent, 0) / counted.length,
     accounts: counted.length,
-    resetsAt: resets.length === 0 ? null : Math.min(...resets),
     measuredAt: Math.min(...counted.map((item) => item.fetchedAt)),
   };
-}
-
-/** One window as the total of the accounts that measured it. */
-export interface TotalWindow extends QuotaWindow {
-  /** The mean share left of the accounts that measured it (each account's share left is at least 0 %). */
-  readonly freePercent: number;
-  /** How many accounts measured this window (at least 1). */
-  readonly accounts: number;
-  /** Unix ms of the oldest reading among them. */
-  readonly measuredAt: number;
-}
-
-/** Each window as the total of the accounts that measured it (module comment), ordered: the used share and the share
- *  left (`freePercent` at `now`) are their means, every account weighted equally – an account without the window does
- *  not count –, the reset the next one of them (null when none of them knows it). Nothing measured gives no window. */
-export function totalWindows(rows: readonly SubscriptionRow[], now: number): TotalWindow[] {
-  const sums = new Map<
-    string,
-    { used: number; free: number; accounts: number; resetsAt: number | null; measuredAt: number }
-  >();
-  for (const row of rows) {
-    if (row.reading === null) continue;
-    const seen = new Set<string>();
-    for (const window of row.reading.windows) {
-      // one value per account and window: a repeated window of the same reading does not weigh twice
-      if (seen.has(window.window)) continue;
-      seen.add(window.window);
-      const known = sums.get(window.window);
-      const resets = [known?.resetsAt ?? null, window.resetsAt].filter((at) => at !== null);
-      sums.set(window.window, {
-        used: (known?.used ?? 0) + window.usedPercent,
-        free: (known?.free ?? 0) + freePercent(window.usedPercent, window.resetsAt, now),
-        accounts: (known?.accounts ?? 0) + 1,
-        resetsAt: resets.length === 0 ? null : Math.min(...resets),
-        measuredAt: Math.min(known?.measuredAt ?? Infinity, row.reading.fetchedAt),
-      });
-    }
-  }
-  return orderedWindows(
-    [...sums.entries()].map(([window, sum]) => ({
-      window,
-      usedPercent: sum.used / sum.accounts,
-      freePercent: sum.free / sum.accounts,
-      resetsAt: sum.resetsAt,
-      accounts: sum.accounts,
-      measuredAt: sum.measuredAt,
-    })),
-  );
 }
 
 export interface ProviderGroup {
   readonly provider: string;
   readonly name: string;
-  /** The mean of what its subscriptions have left in their binding windows (`bindingFree`); null when none counts. */
+  /** The mean of the one figure of its subscriptions (`accountFree`); null when none counts. */
   readonly headline: Headline | null;
   /** How many of its subscriptions are not readable (they are left out of the headline). */
   readonly unreadable: number;
   /** Unix ms of the oldest reading the headline counts, null without a headline. */
   readonly headlineAt: number | null;
-  /** Each window as the total of the accounts that measured it, ordered. */
-  readonly windows: readonly TotalWindow[];
   readonly rows: readonly SubscriptionRow[];
   /** How many of its accounts the hub counts as usable now (`Usage`, ADR-081 section 6). */
   readonly usable: number;
   /** Unix ms of the next release: the earliest future release among its exhausted accounts (as the summary of ADR-081
    *  section 6 names it); null when none waits for a known one. */
   readonly nextRelease: number | null;
-  /** Unix ms of the newest read of any account, null when none was read. */
-  readonly newest: number | null;
 }
 
 /** The rows grouped by provider with their totals; providers by ID, or with `sortByUsed` by the share left of the
@@ -658,9 +588,7 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
   const groups = new Map<string, SubscriptionRow[]>();
   for (const row of rows) groups.set(row.provider, [...(groups.get(row.provider) ?? []), row]);
   const made = [...groups.entries()].map(([provider, members]): ProviderGroup => {
-    const windows = totalWindows(members, now);
     const headline = headlineOf(members, now);
-    const reads = members.flatMap((row) => (row.reading === null ? [] : [row.reading.fetchedAt]));
     const releases = members.flatMap((row) =>
       row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
         ? [row.usage.release]
@@ -672,11 +600,9 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
       headline,
       headlineAt: headline?.measuredAt ?? null,
       unreadable: members.filter((row) => row.reading?.unreadable === true).length,
-      windows,
       rows: members,
       usable: members.filter((row) => row.usage?.state === 'usable').length,
       nextRelease: releases.length === 0 ? null : Math.min(...releases),
-      newest: reads.length === 0 ? null : Math.max(...reads),
     };
   });
   const byId = (a: ProviderGroup, b: ProviderGroup) =>
