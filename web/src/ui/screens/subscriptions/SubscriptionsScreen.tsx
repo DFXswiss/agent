@@ -1,8 +1,9 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68, after the page "Subscriptions" of the local
-// dashboard): the provider rows – "detailed" opens all of them, "least free first" puts the provider with the least
-// left in its headline (the mean of what its accounts have left in their binding windows) first – and below the table
-// of every subscription: provider, account, name, status, note, use, listed, plan, free (the share left per window),
-// reset, device, checked, changed. Only the user reads it (the data are the user's own, `loadSubscriptions`).
+// dashboard): the provider rows – "detailed" opens all of them and adds the windows one by one, "least free first"
+// puts the provider with the least left in its headline (the mean of the one figure of its accounts) first – and below
+// the table of every subscription: provider, account, name, status, note, use, listed, plan, free (the one figure:
+// share left and usable or not; under "detailed" also each window, set back), reset (when usable again, or the next
+// reset of the tightest window; under "detailed" each window's), device, checked, changed. Only the user reads it (the data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code); name, note, use, log out and remove are in the
 // settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
@@ -10,7 +11,12 @@
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { freePercent } from '../../../core/credentials/quotas';
-import { providerGroups, providerName, type SubscriptionRow } from '../../../core/subscriptions/subscriptions';
+import {
+  accountFree,
+  providerGroups,
+  providerName,
+  type SubscriptionRow,
+} from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -20,7 +26,7 @@ import { AddSubscription } from '../../subscriptions/AddSubscription';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
-import { ProviderList, percent, TICK_MS, useTexts } from '../../subscriptions/ProviderList';
+import { ProviderList, percent, TICK_MS, useTexts, useWhen } from '../../subscriptions/ProviderList';
 import { UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
@@ -55,15 +61,21 @@ function useText(row: SubscriptionRow): string {
 function Row({
   row,
   now,
+  detailed,
   onChanged,
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
+  readonly detailed: boolean;
   readonly onChanged: () => void;
 }) {
   const { t, age, until, windowName, rowName } = useTexts();
+  const when = useWhen();
   const [login, setLogin] = useState(false);
-  const windows = row.reading?.windows ?? [];
+  // the windows one by one only under "detailed", set back below the one figure (rule of 2026-11-30)
+  const windows = detailed ? (row.reading?.windows ?? []) : [];
+  const figure = accountFree(row, now);
+  const minor = 'block whitespace-nowrap text-xs text-gray-600';
   const cell = 'px-2 py-1';
   return (
     <tr className="border-t border-gray-200 align-top" data-testid="subscriptions.row" data-key={row.key}>
@@ -98,22 +110,27 @@ function Row({
       <td className={cell}>{t(`subscriptions.source.${row.source}`)}</td>
       <td className={cell}>{row.state ?? '—'}</td>
       <td className={cell} data-testid="subscriptions.row.free">
-        {windows.length === 0
-          ? '—'
-          : windows.map((window) => (
-              <span key={window.window} className="block whitespace-nowrap">
-                {windowName(window.window)}: {percent(freePercent(window.usedPercent, window.resetsAt, now))}
-              </span>
-            ))}
+        {figure === null ? (
+          '—'
+        ) : (
+          <span className="block font-semibold whitespace-nowrap" data-testid="subscriptions.row.figure">
+            {percent(figure.freePercent)} ·{' '}
+            {t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')}
+          </span>
+        )}
+        {windows.map((window) => (
+          <span key={window.window} className={minor}>
+            {windowName(window.window)}: {percent(freePercent(window.usedPercent, window.resetsAt, now))}
+          </span>
+        ))}
       </td>
-      <td className={cell}>
-        {windows.length === 0
-          ? '—'
-          : windows.map((window) => (
-              <span key={window.window} className="block whitespace-nowrap">
-                {windowName(window.window)}: {window.resetsAt === null ? '—' : until(window.resetsAt, now)}
-              </span>
-            ))}
+      <td className={cell} data-testid="subscriptions.row.reset">
+        {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now) || '—'}</span>}
+        {windows.map((window) => (
+          <span key={window.window} className={minor}>
+            {windowName(window.window)}: {window.resetsAt === null ? '—' : until(window.resetsAt, now)}
+          </span>
+        ))}
       </td>
       <td className={cell}>
         {row.source === 'operator'
@@ -131,10 +148,12 @@ function Row({
 function Table({
   rows,
   now,
+  detailed,
   onChanged,
 }: {
   readonly rows: readonly SubscriptionRow[];
   readonly now: number;
+  readonly detailed: boolean;
   readonly onChanged: () => void;
 }) {
   const { t } = useTexts();
@@ -159,7 +178,7 @@ function Table({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <Row key={row.key} row={row} now={now} onChanged={onChanged} />
+            <Row key={row.key} row={row} now={now} detailed={detailed} onChanged={onChanged} />
           ))}
         </tbody>
       </table>
@@ -226,7 +245,7 @@ export function SubscriptionsScreen() {
             </label>
           </div>
           <ProviderList groups={providerGroups(rows, now, sorted)} now={now} detailed={detailed} />
-          <Table rows={rows} now={now} onChanged={reload} />
+          <Table rows={rows} now={now} detailed={detailed} onChanged={reload} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}

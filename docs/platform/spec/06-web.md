@@ -312,10 +312,13 @@ The home of an organization shows where people are needed, across all workgroups
   in its binding window – the smaller rest of its 5-hour window and its week (a week per model does not count,
   ADR-081 §2), so a subscription whose 5 hours or week are used up counts 0 % however much the other has; unreadable
   subscriptions are left out and named with their number ("1 not readable"); next to it "usable now: X of N" and,
-  when an account waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"); opened, the
-  5-hour window, the week and the week per model as totals, every account with the source and age of its reading and
-  ALL its windows (5 hours, week, week per model; a token file its binding one), each with share left, bar and time to
-  its reset, and the age of the provider's newest read. A total counts the accounts that have a reading of that window:
+  when an account waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"); opened, every
+  account with the source and age of its reading and ONE figure (ADR-091 §3, 2026-11-30): "usable" or "not usable",
+  when it is usable again (not usable: the hub's release) or its tightest window resets (usable), as time of day and
+  "in x h y min", one bar and one share left – that of its binding window, 0 % while it is not usable, whichever window
+  ran out –, and the age of the provider's newest read. Only "detailed" adds, set back in smaller grey type, the 5-hour
+  window, the week and the week per model as totals and every window of every account (a token file its binding one),
+  each with share left, bar and time to its reset; the card never shows them. A total counts the accounts that have a reading of that window:
   what is left is the mean of their shares left, every account weighted equally (an account without the window does
   not count), the time the one to the next reset among them. Whether an account is usable, the window that binds it
   ("binding") and the release of an exhausted one ("not usable now until 14:05 (in 1 h 30 min)") are the hub's, by
@@ -328,10 +331,10 @@ The home of an organization shows where people are needed, across all workgroups
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same provider lines with "detailed" (opens all; the user's own choices come back when it is
+  `/subscriptions`: the same provider lines with "detailed" (opens all and adds the windows one by one; the user's own choices come back when it is
   switched off) and "least free first" (providers by what is left of their headline), and a table with provider,
   account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note, use,
-  listed (record or token file), plan, free (share left) and reset per window, measuring device, checked (time of the
+  listed (record or token file), plan, free (the one figure: share left, usable or not) and reset (its time), under "detailed" also per window, set back, measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page

@@ -26,6 +26,9 @@ import { mount } from './chat-world';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
+/** A time as the page writes it (time of day, with the date when it is not today). */
+const clockAt = (at: number, locale: 'en' | 'de' = 'en') =>
+  formatClock(at, { locale, timeZone: localTimeZone(), now: NOW });
 const FRESH = iso(NOW - 5 * 60_000);
 const OLD = iso(NOW - 2 * 3600_000);
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
@@ -239,15 +242,17 @@ describe('the card of the home page', () => {
     expect(screen.queryByTestId('subscriptions.provider.details')).toBeNull();
     toggle(provider, true);
     const details = await screen.findByTestId('subscriptions.provider.details');
-    // (80 + 100) / 2 left: Gamma's 5 hours have reset since its reading
-    expect(within(details).getByTestId('subscriptions.window.five_hour')).toHaveTextContent('5hdue90% free');
-    expect(within(details).getByTestId('subscriptions.window.five_hour.bar')).toHaveAttribute('data-level', 'ok');
-    expect(within(details).getByTestId('subscriptions.window.seven_day')).toHaveTextContent('Week<1 min48.3% free');
-    expect(within(details).getByTestId('subscriptions.window.weekly:opus')).toHaveTextContent('Week opus25% free');
-    expect(within(details).getByTestId('subscriptions.window.weekly:opus.bar')).toHaveAttribute('data-level', 'warn');
-    expect(within(details).getByTestId('subscriptions.window.fullest')).toHaveTextContent(
-      'fullest window3 h 0 min60% free',
+    // the card is never detailed: no window one by one, neither as totals nor per account (rule of 2026-11-30)
+    expect(within(details).queryByTestId('subscriptions.window.five_hour')).toBeNull();
+    expect(within(details).queryAllByTestId('subscriptions.account.window')).toHaveLength(0);
+    // every account: one figure – usable or not, when, a bar and what is left
+    const own = within(account(id(2)));
+    expect(own.getByTestId('subscriptions.account.state')).toHaveTextContent('usable');
+    expect(own.getByTestId('subscriptions.account.when')).toHaveTextContent(
+      `resets ${clockAt(NOW + 27 * 3600_000)} (in 1 d 3 h)`,
     );
+    expect(own.getByTestId('subscriptions.account.free')).toHaveTextContent('50% free');
+    expect(own.getByTestId('subscriptions.account.bar')).toHaveAttribute('aria-label', 'own sessions');
     expect(within(details).getByTestId('subscriptions.provider.recorded')).toHaveTextContent('measured 5 min ago');
     toggle(provider, false);
     await waitFor(() => expect(screen.queryByTestId('subscriptions.provider.details')).toBeNull());
@@ -349,7 +354,21 @@ describe('what is left of each subscription and the window that binds it', () =>
     return t;
   }
 
-  it('shows every window as free, marks the binding one and an account that is not usable now', async () => {
+  /** The one figure of an account (rule of 2026-11-30): usable or not, when, what is left and its bar. */
+  const figure = (key: string) => {
+    const found = within(account(key));
+    const bar = found.getByTestId('subscriptions.account.bar');
+    return [
+      account(key).dataset.usable,
+      found.getByTestId('subscriptions.account.state').textContent,
+      found.getByTestId('subscriptions.account.when').textContent,
+      found.getByTestId('subscriptions.account.free').textContent,
+      bar.getAttribute('aria-valuenow'),
+      bar.dataset.level,
+    ];
+  };
+
+  it('shows one figure per account: usable or not, when, and 0 % whichever window ran out', async () => {
     const t = await threeWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
@@ -359,63 +378,115 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
       `next release ${clock(FIVE_DONE, 'en')} (in 1 h 30 min)`,
     );
-    // the provider line is the mean of what each has left in the binding window the hub names, not the mean of the
-    // week: Nora 0 (5 hours used up), Otto 0 (week), Pia 80 – (0 + 0 + 80) / 3
+    // the mean of the one figure of each: Nora 0 (5 hours used up), Otto 0 (week), Pia 80 – (0 + 0 + 80) / 3
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('26.7% free');
     expect(within(provider).queryByTestId('subscriptions.provider.unreadable')).toBeNull();
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
-    const windows = (key: string) =>
-      within(account(key))
-        .getAllByTestId('subscriptions.account.window')
-        .map((line) => [
-          line.dataset.window,
-          line.dataset.binding,
-          within(line).getByTestId('subscriptions.account.free').textContent,
-          within(line).getByTestId('subscriptions.account.reset').textContent,
-          within(line).getByTestId('subscriptions.account.bar').dataset.level,
-        ]);
-    const nora = account(id(1));
-    expect(nora).toHaveAttribute('data-exhausted', 'yes');
-    expect(within(nora).getByTestId('subscriptions.account.blocked')).toHaveTextContent(
-      `not usable now until ${clock(FIVE_DONE, 'en')} (in 1 h 30 min)`,
-    );
-    expect(windows(id(1))).toEqual([
-      ['five_hour', 'yes', '0% free', '1 h 30 min', 'low'],
-      ['seven_day', 'no', '87% free', '4 d 0 h', 'ok'],
-      ['weekly:opus', 'no', '60% free', '', 'ok'],
+    // the 5 hours used up, the week nearly free: 0 %, not usable, usable again when the 5 hours reset
+    expect(figure(id(1))).toEqual([
+      'no',
+      'not usable',
+      `usable again ${clock(FIVE_DONE, 'en')} (in 1 h 30 min)`,
+      '0% free',
+      '0',
+      'low',
     ]);
-    expect(within(nora).getAllByTestId('subscriptions.account.bar')[0]).toHaveAttribute('aria-valuenow', '0');
-    expect(within(nora).getAllByTestId('subscriptions.account.bar')[0]).toHaveAttribute('aria-valuetext', '0% free');
-    expect(within(nora).getAllByTestId('subscriptions.account.bar')[0]).toHaveAttribute('aria-label', 'Nora – 5h');
-    // source and time of the measurement stay
-    expect(within(nora).getByTestId('subscriptions.account.age')).toHaveTextContent(
+    // the week used up, the 5 hours nearly free: the same
+    expect(figure(id(2))).toEqual([
+      'no',
+      'not usable',
+      `usable again ${clock(WEEK_DONE, 'en')} (in 2 d 0 h)`,
+      '0% free',
+      '0',
+      'low',
+    ]);
+    // usable: what its tightest window has left and when that window resets
+    expect(figure(id(3))).toEqual([
+      'yes',
+      'usable',
+      `resets ${clock(NOW + 3 * 86400_000, 'en')} (in 3 d 0 h)`,
+      '80% free',
+      '80',
+      'ok',
+    ]);
+    // the windows one by one only under "detailed": not here
+    expect(screen.queryAllByTestId('subscriptions.account.window')).toHaveLength(0);
+    expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveTextContent(
       'measured 5 min ago · platform device',
     );
-    const otto = account(id(2));
-    expect(within(otto).getByTestId('subscriptions.account.blocked')).toHaveTextContent(
-      `not usable now until ${clock(WEEK_DONE, 'en')} (in 2 d 0 h)`,
-    );
-    expect(windows(id(2))).toEqual([
-      ['five_hour', 'no', '70% free', '1 h 0 min', 'ok'],
-      ['seven_day', 'yes', '0% free', '2 d 0 h', 'low'],
-    ]);
-    expect(account(id(3))).toHaveAttribute('data-exhausted', 'no');
-    expect(within(account(id(3))).queryByTestId('subscriptions.account.blocked')).toBeNull();
-    expect(windows(id(3))).toEqual([
-      ['five_hour', 'no', '90% free', '30 min', 'ok'],
-      ['seven_day', 'yes', '80% free', '3 d 0 h', 'ok'],
-    ]);
-    // exhausted without a known release (an observed limit without one): not usable now, without a time
+    // exhausted without a known release (an observed limit without one): not usable, 0 %, no time
     cleanup();
     t.client.on(LIST, () => ({
       subscriptions: [item(1, { reading: measured([win('seven_day', 60, null)]), state: state(false, 'seven_day') })],
     }));
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     toggle(await screen.findByTestId('subscriptions.provider'), true);
-    expect(await screen.findByTestId('subscriptions.account.blocked')).toHaveTextContent(/^not usable now$/);
+    await screen.findByTestId('subscriptions.account.main');
+    expect(figure(id(1))).toEqual(['no', 'not usable', 'not known when usable again', '0% free', '0', 'low']);
     expect(screen.queryByTestId('subscriptions.provider.release')).toBeNull();
     expect(screen.getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 0 of 1');
+    expect(screen.getByTestId('subscriptions.provider.free')).toHaveTextContent('0% free');
+  });
+
+  it('the example of 2026-11-30: 5 hours 100 % free, week 0 % free – 0 %, not usable, usable again at 22:00', async () => {
+    const ten = (() => {
+      const at = new Date(NOW);
+      at.setHours(22, 0, 0, 0);
+      return at.getTime() <= NOW ? at.getTime() + 86_400_000 : at.getTime();
+    })();
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([
+            win('five_hour', 0, NOW + 3600_000),
+            win('seven_day', 100, ten),
+            win('weekly:opus', 25, NOW + 4 * 86400_000),
+          ]),
+          state: state(false, 'seven_day', ten),
+        }),
+        // the other way round: the 5 hours used up, the week free
+        item(2, {
+          reading: measured([win('five_hour', 100, ten), win('seven_day', 0, NOW + 4 * 86400_000)]),
+          state: state(false, 'five_hour', ten),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Tessa' });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Uwe' });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('0% frei');
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('jetzt nutzbar: 0 von 2');
+    expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
+      `nächste Freigabe ${clockAt(ten, 'de')}`,
+    );
+    expect(clockAt(ten, 'de')).toContain('22:00');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    for (const key of [id(1), id(2)]) {
+      const [usable, state_, when, free, now_, level] = figure(key);
+      expect([usable, state_, free, now_, level]).toEqual(['no', 'nicht nutzbar', '0% frei', '0', 'low']);
+      expect(when).toMatch(new RegExp(`^wieder nutzbar ${clockAt(ten, 'de')} \\(in .+\\)$`));
+    }
+    // no green full bar anywhere, no window one by one in the normal view
+    expect(screen.getAllByTestId('subscriptions.account.bar').every((bar) => bar.dataset.level === 'low')).toBe(true);
+    expect(screen.queryAllByTestId('subscriptions.account.window')).toHaveLength(0);
+    expect(screen.getByTestId('subscriptions.table')).not.toHaveTextContent('5 h:');
+    expect(cells(1)[8]).toHaveTextContent(/^0% · nicht nutzbar$/);
+    expect(cells(1)[9]).toHaveTextContent(`wieder nutzbar ${clockAt(ten, 'de')}`);
+    // "ausführlich": the windows, set back below the one figure
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
+    const windows = within(account(id(1))).getAllByTestId('subscriptions.account.window');
+    expect(windows.map((line) => [line.dataset.window, line.dataset.binding])).toEqual([
+      ['five_hour', 'no'],
+      ['seven_day', 'yes'],
+      ['weekly:opus', 'no'],
+    ]);
+    expect(windows[0]).toHaveClass('text-xs');
+    expect(within(windows[0]!).getByTestId('subscriptions.account.window.free')).toHaveTextContent('100% frei');
+    expect(cells(1)[8]).toHaveTextContent('0% · nicht nutzbar5 h: 100%Woche: 0%Woche opus: 75%');
   });
 
   it('says it in German', async () => {
@@ -429,15 +500,19 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('26.7% frei');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
-    const nora = account(id(1));
-    expect(within(nora).getByTestId('subscriptions.account.blocked')).toHaveTextContent(
-      `gerade nicht nutzbar bis ${clock(FIVE_DONE, 'de')} (in 1 h 30 min)`,
-    );
-    expect(within(nora).getByTestId('subscriptions.account.binding')).toHaveTextContent('bindet');
-    expect(within(nora).getAllByTestId('subscriptions.account.window')[0]).toHaveTextContent(
-      '5 hbindet1 h 30 min0% frei',
-    );
-    expect(within(nora).getAllByTestId('subscriptions.account.window')[1]).toHaveTextContent('Woche4 T 0 h87% frei');
+    expect(figure(id(1))).toEqual([
+      'no',
+      'nicht nutzbar',
+      `wieder nutzbar ${clock(FIVE_DONE, 'de')} (in 1 h 30 min)`,
+      '0% frei',
+      '0',
+      'low',
+    ]);
+    expect(figure(id(3)).slice(1, 4)).toEqual([
+      'nutzbar',
+      `Reset ${clock(NOW + 3 * 86400_000, 'de')} (in 3 T 0 h)`,
+      '80% frei',
+    ]);
   });
 });
 
@@ -568,11 +643,12 @@ describe('the page', () => {
       ['weekly:opus', 'no', 'Week opus25% free'],
     ]);
     expect(within(own).getAllByTestId('subscriptions.account.binding')).toHaveLength(1);
-    expect(within(own).queryByTestId('subscriptions.account.blocked')).toBeNull();
+    expect(own).toHaveAttribute('data-usable', 'yes');
     expect(own).toHaveAttribute('data-exhausted', 'no');
+    expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('50% free');
     expect(
       within(own)
-        .getAllByTestId('subscriptions.account.bar')
+        .getAllByTestId('subscriptions.account.window.bar')
         .map((bar) => [bar.getAttribute('aria-label'), bar.dataset.level]),
     ).toEqual([
       ['own sessions – 5h', 'ok'],
@@ -584,7 +660,10 @@ describe('the page', () => {
       ['five_hour', 'no', '5hdue100% free'],
       ['seven_day', 'yes', 'Weekbinding5 min90% free'],
     ]);
-    expect(within(account(id(5))).getAllByTestId('subscriptions.account.bar')[0]).toHaveAttribute('data-level', 'ok');
+    expect(within(account(id(5))).getAllByTestId('subscriptions.account.window.bar')[0]).toHaveAttribute(
+      'data-level',
+      'ok',
+    );
     // Team: 5 % left of the week, red but usable
     expect(lines(id(1))).toEqual([['seven_day', 'yes', 'Weekbinding<1 min5% free']]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'low');
@@ -648,9 +727,9 @@ describe('the page', () => {
       'own sessions',
       'listed',
       '—',
-      // what is left per window
-      '5h: 80%Week: 50%Week opus: 25%',
-      '5h: 2 h 5 minWeek: 1 d 3 hWeek opus: —',
+      // the one figure: what is left and usable or not; when its tightest window resets
+      '50% · usable',
+      `resets ${clockAt(NOW + 27 * 3600_000)} (in 1 d 3 h)`,
       'platform device',
       '5 min ago',
       '5 min ago',
@@ -664,8 +743,8 @@ describe('the page', () => {
       'pool, 1 org(s)',
       'listed',
       '—',
-      'Week: 5%',
-      'Week: <1 min',
+      '5% · usable',
+      `resets ${clockAt(NOW + 30_000)} (in <1 min)`,
       'platform device',
       '2 h ago',
       '5 min ago',
@@ -684,7 +763,7 @@ describe('the page', () => {
     ]);
     expect(text(4)[1]).toBe('—');
     expect(text(5)[5]).toBe('1 org(s)');
-    expect(text(5)[9]).toBe('5h: dueWeek: 5 min');
+    expect(text(5)[9]).toBe(`resets ${clockAt(NOW + 5 * 60_000)} (in 5 min)`);
     expect(text(7)).toEqual([
       'Claude',
       '—',
@@ -707,13 +786,20 @@ describe('the page', () => {
       'pool',
       'token file',
       'usable',
-      'fullest window: 60%',
-      'fullest window: 3 h 0 min',
+      '60% · usable',
+      `resets ${clockAt(NOW + 3 * 3600_000)} (in 3 h 0 min)`,
       'token file',
       '5 min ago',
       '—',
     ]);
     expect(text('operator:team-b')[7]).toBe('later');
+    // "detailed": each window too, set back below the one figure
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
+    expect(text(2)[8]).toBe('50% · usable5h: 80%Week: 50%Week opus: 25%');
+    expect(text(2)[9]).toBe(
+      `resets ${clockAt(NOW + 27 * 3600_000)} (in 1 d 3 h)5h: 2 h 5 minWeek: 1 d 3 hWeek opus: —`,
+    );
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
     // "Log in now" only for a subscription without token, with the agent tool's command
     expect(within(table).getAllByTestId('subscriptions.row.login')).toHaveLength(1);
     const spare = cells(3);

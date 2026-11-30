@@ -1,17 +1,19 @@
 // The provider rows of "My subscriptions" (rule E-30, KOR-68, ADR-091 section 3, after the page "Subscriptions" of the
 // local dashboard). Everything shows what is LEFT ("free"), coloured by it. Per provider a line with the time to the
 // reset, a bar and the share left of all its accounts together ("all 9", `providerGroups`: the mean of what each
-// account has left in the binding window the hub names, the next reset of those windows – never the fullest account;
-// unreadable ones counted apart), how many accounts are usable now and the next release; opened, the 5-hour window,
-// the week and the week per model as totals (`totalWindows`: the mean of the accounts that measured it), then every
-// account with the source and age of its measurement and ALL its windows, each with share left, bar and time to the
-// reset (`freePercent`, as the settings sections) – the window that binds it now marked and an exhausted account
-// marked "not usable now until …", both by the hub's state (`Usage`, ADR-081 section 6) –, and the age of the
-// provider's newest read. Nothing missing is shown as 0 %. Used by the card of the
-// home page and by the full page.
+// account's one figure, `accountFree` – never the fullest account; unreadable ones counted apart), how many accounts are
+// usable now and the next release; opened, every account with the source and age of its measurement and ONE line: usable
+// or not, when it is usable again (not usable) or its tightest window resets (usable) as time of day and time to it, a
+// bar and the share left – 0 % while it cannot be used, whichever window ran out (rule of 2026-11-30: "kann ich es
+// nutzen" und "wann wird es resettet"). Only "detailed" adds, set back in smaller grey type, the 5-hour window, the week
+// and the week per model as totals (`totalWindows`) and every window of every account (the binding one marked), and the
+// age of the provider's newest read. Nothing missing is shown as 0 %. Used by the card of the home page (never
+// detailed) and by the full page.
 import { useState } from 'react';
 import { freePercent } from '../../core/credentials/quotas';
 import {
+  accountFree,
+  type AccountFree,
   ageParts,
   freeLevel,
   FULLEST,
@@ -43,6 +45,8 @@ const WINDOW_INDENT = 'pl-9';
 const NONE = 'col-span-2 text-sm text-gray-700 sm:col-span-3';
 const RESET = 'text-sm whitespace-nowrap text-gray-600';
 const FREE = 'text-right text-sm whitespace-nowrap tabular-nums';
+/** The windows under "detailed": set back below the one figure. */
+const MINOR = 'text-xs text-gray-600';
 
 /** Texts of the area with the time to a reset, the age of a read and the name of a window. */
 export function useTexts() {
@@ -80,10 +84,13 @@ export function Bar({
   free,
   label,
   testId,
+  minor = false,
 }: {
   readonly free: number;
   readonly label: string;
   readonly testId: string;
+  /** A detail below the main figure: thinner. */
+  readonly minor?: boolean;
 }) {
   const { freeText } = useTexts();
   const level = freeLevel(free);
@@ -96,7 +103,7 @@ export function Bar({
       aria-valuenow={Math.round(shown)}
       aria-valuetext={freeText(free)}
       aria-label={label}
-      className="order-last col-span-3 block h-2.5 w-full overflow-hidden rounded bg-gray-200 sm:order-none sm:col-span-1"
+      className={`order-last col-span-3 block ${minor ? 'h-1.5 opacity-60' : 'h-2.5'} w-full overflow-hidden rounded bg-gray-200 sm:order-none sm:col-span-1`}
       data-testid={testId}
       data-level={level}
     >
@@ -121,16 +128,16 @@ function Line({
 }) {
   const { until, freeText } = useTexts();
   return (
-    <div className={`${GRID} py-0.5`} data-testid={testId}>
-      <span className={`${INDENT} truncate text-sm`}>{name}</span>
-      <span className={RESET}>{until(resetsAt, now)}</span>
-      <Bar free={free} label={name} testId={`${testId}.bar`} />
-      <span className={FREE}>{freeText(free)}</span>
+    <div className={`${GRID} py-0.5 ${MINOR}`} data-testid={testId}>
+      <span className={`${INDENT} truncate`}>{name}</span>
+      <span className="whitespace-nowrap">{until(resetsAt, now)}</span>
+      <Bar free={free} label={name} testId={`${testId}.bar`} minor />
+      <span className="text-right whitespace-nowrap tabular-nums">{freeText(free)}</span>
     </div>
   );
 }
 
-/** One window of an account; the binding one marked (and red-tinted when nothing is left in it). */
+/** One window of an account under "detailed", set back below the account's figure; the binding one marked. */
 function AccountWindow({
   account,
   window,
@@ -145,41 +152,59 @@ function AccountWindow({
   const { t, until, windowName, freeText } = useTexts();
   const free = freePercent(window.usedPercent, window.resetsAt, now);
   const name = windowName(window.window);
-  const tint = binding ? (free === 0 ? 'bg-red-50' : 'bg-gray-50') : '';
   return (
     <div
-      className={`${GRID} rounded py-0.5 ${tint}`}
+      className={`${GRID} py-0.5 ${MINOR}`}
       data-testid="subscriptions.account.window"
       data-window={window.window}
       data-binding={binding ? 'yes' : 'no'}
     >
-      <span className={`${WINDOW_INDENT} flex min-w-0 items-center gap-2 text-sm`}>
-        <span className={`truncate ${binding ? 'font-semibold' : ''}`}>{name}</span>
+      <span className={`${WINDOW_INDENT} flex min-w-0 items-center gap-2`}>
+        <span className="truncate">{name}</span>
         {binding && (
-          <span
-            className="shrink-0 rounded bg-gray-200 px-1 text-xs text-gray-800"
-            data-testid="subscriptions.account.binding"
-          >
+          <span className="shrink-0 rounded bg-gray-100 px-1" data-testid="subscriptions.account.binding">
             {t('subscriptions.binding')}
           </span>
         )}
       </span>
-      <span className={RESET} data-testid="subscriptions.account.reset">
+      <span className="whitespace-nowrap" data-testid="subscriptions.account.reset">
         {until(window.resetsAt, now)}
       </span>
-      <Bar free={free} label={`${account} – ${name}`} testId="subscriptions.account.bar" />
-      <span className={`${FREE} ${binding ? 'font-semibold' : ''}`} data-testid="subscriptions.account.free">
+      <Bar free={free} label={`${account} – ${name}`} testId="subscriptions.account.window.bar" minor />
+      <span className="text-right whitespace-nowrap tabular-nums" data-testid="subscriptions.account.window.free">
         {freeText(free)}
       </span>
     </div>
   );
 }
 
-function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: number }) {
-  const { t, age, release, rowName } = useTexts();
+/** "usable" or "not usable" and when (module comment): the text of the one figure of an account. */
+export function useWhen() {
+  const { t, release } = useTexts();
+  return (figure: AccountFree, now: number): string =>
+    figure.usable
+      ? figure.at === null
+        ? ''
+        : release('subscriptions.resets', figure.at, now)
+      : figure.at === null
+        ? t('subscriptions.again.open')
+        : release('subscriptions.again', figure.at, now);
+}
+
+function Account({
+  row,
+  now,
+  detailed,
+}: {
+  readonly row: SubscriptionRow;
+  readonly now: number;
+  readonly detailed: boolean;
+}) {
+  const { t, age, rowName, freeText } = useTexts();
+  const when = useWhen();
   // the hub's state (ADR-081 section 6): the window that binds the account now, and whether it is used up
   const binding = row.usage?.binding ?? null;
-  const exhausted = row.usage?.state === 'exhausted' ? row.usage : null;
+  const figure = accountFree(row, now);
   const windows = row.reading?.windows ?? [];
   const read = row.reading?.fetchedAt ?? null;
   const name = rowName(row);
@@ -190,11 +215,12 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
       data-testid="subscriptions.account"
       data-key={row.key}
       data-status={row.status}
-      data-exhausted={exhausted === null ? 'no' : 'yes'}
+      data-usable={figure === null ? 'unknown' : figure.usable ? 'yes' : 'no'}
+      data-exhausted={row.usage?.state === 'exhausted' ? 'yes' : 'no'}
     >
       <div className={`${GRID}`}>
         <span
-          className={`${INDENT} min-w-0 text-sm [overflow-wrap:anywhere] ${windows.length === 0 ? '' : 'col-span-full'}`}
+          className={`${INDENT} min-w-0 text-sm [overflow-wrap:anywhere] ${figure === null ? '' : 'col-span-full'}`}
         >
           <span className="font-medium">{name}</span>
           {row.email !== null && <span className="text-gray-600"> {row.email}</span>}
@@ -208,31 +234,53 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
               {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
             </span>
           )}
-          {exhausted !== null && (
-            <span className="block font-semibold text-red-800" data-testid="subscriptions.account.blocked">
-              {exhausted.release === null
-                ? t('subscriptions.blocked.open')
-                : release('subscriptions.blocked', exhausted.release, now)}
-            </span>
-          )}
         </span>
-        {windows.length === 0 && (
+        {figure === null && (
           <span className={NONE} data-testid="subscriptions.account.none">
-            {row.status === 'logged_in' || row.status === 'measured'
-              ? t('subscriptions.not-measured')
-              : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}
+            {windows.length > 0
+              ? t('subscriptions.no-data')
+              : row.status === 'logged_in' || row.status === 'measured'
+                ? t('subscriptions.not-measured')
+                : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}
           </span>
         )}
       </div>
-      {windows.map((window) => (
-        <AccountWindow
-          key={window.window}
-          account={name}
-          window={window}
-          binding={window.window === binding}
-          now={now}
-        />
-      ))}
+      {figure !== null && (
+        <div
+          className={`${GRID} rounded py-0.5 ${figure.usable ? '' : 'bg-red-50'}`}
+          data-testid="subscriptions.account.main"
+        >
+          <span className={`${INDENT} flex min-w-0 flex-col text-sm`}>
+            <span
+              className={`font-semibold ${figure.usable ? 'text-green-800' : 'text-red-800'}`}
+              data-testid="subscriptions.account.state"
+            >
+              {t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')}
+            </span>
+            <span
+              className={figure.usable ? 'text-gray-700' : 'font-semibold text-red-800'}
+              data-testid="subscriptions.account.when"
+            >
+              {when(figure, now)}
+            </span>
+          </span>
+          <span aria-hidden="true" />
+          <Bar free={figure.freePercent} label={name} testId="subscriptions.account.bar" />
+          <span className={`${FREE} font-semibold`} data-testid="subscriptions.account.free">
+            {freeText(figure.freePercent)}
+          </span>
+        </div>
+      )}
+      {detailed &&
+        windows.map((window) => (
+          <AccountWindow
+            key={window.window}
+            account={name}
+            window={window}
+            binding={window.window === binding}
+            now={now}
+          />
+        ))}
     </li>
   );
 }
@@ -277,7 +325,7 @@ function Provider({
             {total}
           </span>
           <span
-            className={`shrink-0 text-xs ${group.usable === 0 ? 'font-semibold text-red-800' : 'text-gray-600'}`}
+            className={`shrink-0 text-sm font-semibold ${group.usable === 0 ? 'text-red-800' : 'text-green-800'}`}
             data-testid="subscriptions.provider.usable"
             data-usable={group.usable}
           >
@@ -289,7 +337,10 @@ function Provider({
             </span>
           )}
           {group.nextRelease !== null && (
-            <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.release">
+            <span
+              className={`shrink-0 text-sm ${group.usable === 0 ? 'font-semibold text-red-800' : 'text-gray-700'}`}
+              data-testid="subscriptions.provider.release"
+            >
               {release('subscriptions.next-release', group.nextRelease, now)}
             </span>
           )}
@@ -321,20 +372,22 @@ function Provider({
       </summary>
       {shown && (
         <div className="flex flex-col pb-3" data-testid="subscriptions.provider.details">
-          {group.windows.map((window) => (
-            <Line
-              key={window.window}
-              name={windowName(window.window)}
-              free={window.freePercent}
-              resetsAt={window.resetsAt}
-              now={now}
-              testId={`subscriptions.window.${window.window}`}
-            />
-          ))}
+          {/* the windows as totals only under "detailed", set back (rule of 2026-11-30) */}
+          {detailed &&
+            group.windows.map((window) => (
+              <Line
+                key={window.window}
+                name={windowName(window.window)}
+                free={window.freePercent}
+                resetsAt={window.resetsAt}
+                now={now}
+                testId={`subscriptions.window.${window.window}`}
+              />
+            ))}
           <h3 className={`${INDENT} pt-3 pb-1 text-sm font-semibold`}>{t('subscriptions.accounts')}</h3>
           <ul className="flex flex-col divide-y divide-gray-100">
             {group.rows.map((row) => (
-              <Account key={row.key} row={row} now={now} />
+              <Account key={row.key} row={row} now={now} detailed={detailed} />
             ))}
           </ul>
           {group.newest !== null && (
