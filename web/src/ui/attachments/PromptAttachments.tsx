@@ -12,6 +12,7 @@ import { useI18n } from '../i18n';
 import { saveBlob } from '../logs/LogView';
 import { useAppEnv } from '../shell/context';
 import { sizeText } from '../composer/Attachments';
+import '../../core/i18n/lazy/attach';
 
 /** The `data:` URL of the bytes of a picture (base64 in pieces). */
 export function dataUrl(type: string, bytes: Uint8Array): string {

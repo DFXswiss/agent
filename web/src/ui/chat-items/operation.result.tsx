@@ -10,6 +10,7 @@ import { useAppEnv } from '../shell/context';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { operationLink, useTypeLabel } from './operation/Card';
 import { hasOperation, Malformed, useOperationItem } from './operation.params';
+import '../../core/i18n/lazy/operations';
 
 function Result({ item }: ChatItemProps) {
   const timeline = item as TimelineItem;

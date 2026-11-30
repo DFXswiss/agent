@@ -286,13 +286,11 @@ describe('task overview', () => {
     await waitFor(() => expect(titles()).toHaveLength(3));
     const select = screen.getByTestId('tasks.filter.situation');
     expect(select).toHaveValue('');
-    expect(within(select).getAllByRole('option').map((node) => node.textContent)).toEqual([
-      'Alle Tasks',
-      'Wartet auf mich',
-      'Steckt fest',
-      'Läuft',
-      'Heute fertig',
-    ]);
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((node) => node.textContent),
+    ).toEqual(['Alle Tasks', 'Wartet auf mich', 'Steckt fest', 'Läuft', 'Heute fertig']);
     expect(t.client.calls.some((call) => call.target.includes('/attention'))).toBe(false);
   });
 

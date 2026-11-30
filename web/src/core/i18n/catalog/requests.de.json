@@ -14,5 +14,6 @@
   "failure.sso_required": "Eine Organisation verlangt die SSO-Freigabe des Tokens.",
   "failure.flow_unavailable": "Die Anmeldung über GitHub ist auf diesem Ausführungsgerät nicht eingerichtet.",
   "failure.github_not_connected": "Es ist kein GitHub-Konto verbunden, das du verwenden darfst.",
-  "failure.forbidden": "Das Gerät bedient diese Arbeitsgruppe nicht, oder du kannst sie nicht lesen."
+  "failure.forbidden": "Das Gerät bedient diese Arbeitsgruppe nicht, oder du kannst sie nicht lesen.",
+  "failure.no_screen": "Keine Sandbox mit Bildschirm wartet hier auf eine Person."
 }
