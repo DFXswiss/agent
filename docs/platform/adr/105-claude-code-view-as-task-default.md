@@ -1,6 +1,8 @@
 # ADR-105: A task looks like Claude Code started locally
 
-Status: Accepted (2026-11-27; revised the same evening for the client's acceptance criterion)
+Status: Accepted (2026-11-27; revised the same evening for the client's acceptance criterion); section 3 ("Nothing
+reaches the terminal as a keystroke") superseded for local sessions by [ADR-110](110-local-agent-desktop-launcher.md)
+(2026-11-30)
 
 Decision for [E-43](../KONZEPT.md#e-43). Changes the default view of [§6 Punkt 6](../KONZEPT.md#k-6-b6); keeps
 [§6 Punkt 7](../KONZEPT.md#k-6-b7) (the terminal view is read-only) and [ADR-016](016-stored-read-only-terminal.md)
