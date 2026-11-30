@@ -250,6 +250,11 @@ class GuestClient:
     async def ping(self, session_id: str, ping: Mapping[str, Any]) -> None:
         await self._json("pings", "POST", f"/v1/sessions/{_segment(session_id, 'pings')}/pings", json=dict(ping))
 
+    async def put_profile(self, session_id: str, profile: Mapping[str, Any] | None) -> None:
+        """The session's current rights profile (guest 0.14.0, ADR-112 section 3; null: none)."""
+        path = f"/v1/sessions/{_segment(session_id, 'profile')}/profile"
+        await self._json("profile", "PUT", path, json={"profile": None if profile is None else dict(profile)})
+
     async def import_files(
         self,
         session_id: str,

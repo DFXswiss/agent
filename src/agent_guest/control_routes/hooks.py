@@ -8,6 +8,10 @@ made here:
   process could not see a symlink there) and journals ``session.hook {event: "PreToolUse", tool, decision, rule,
   reason?, path?}``. ``tool_input`` carries only the keys the policy reads (``file_path``, ``path``, ``pattern``,
   ``glob``). The runner turns a deny into the audit item ``hook.denied {tool, rule}`` (never the path).
+  Rule 0 (ADR-112 section 3): a tool the rights profile of the session's current start or of its last
+  ``PUT /v1/sessions/{id}/profile`` withholds (``profiles.disallowed_tools``: the work VM and browser tools a profile
+  does not allow, and in the orchestrator mode every tool but the platform's reads and ``request_operation``) is
+  denied with ``tool_withheld`` before any other rule, journaled as rule 2; ``AskUserQuestion`` then requests nothing.
   Rule 1a (KOR-39, ADR-076 section 3): for ``AskUserQuestion`` the API process adds ``question`` (built by
   ``policy.question_text``, 1-4000 characters). For a main session (depth 0 by the session's stored identity,
   ``session_depth``) the operation ``human.question {question}`` is requested for the session through the same
@@ -47,7 +51,9 @@ from agent_guest.policy import (
     WEB_SEARCH_ACCESS,
     WEB_SEARCH_TOOL,
     WRITE_TOOLS,
+    Decision,
     Policy,
+    deny_reason,
     harness_path,
     lexical,
 )
@@ -159,11 +165,15 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         raise StateError("request_invalid")
     question = _question(args, tool_name)
     session = _session(context, args["session_id"])
-    ask = question is not None and session_depth(context, session.id) == 0
-    web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
-    decision = Policy(session.workspace, harness_path(session.id)).evaluate(
-        tool_name, tool_input, ask=ask, web_search=web_search
-    )
+    if tool_name in profiles.disallowed_tools(session_profile(context, session.id)):
+        # rule 0 (ADR-112 section 3): what the profile withholds, before any other rule; journaled as rule 2
+        ask, decision = False, Decision("deny", 2, deny_reason("tool_withheld"))
+    else:
+        ask = question is not None and session_depth(context, session.id) == 0
+        web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
+        decision = Policy(session.workspace, harness_path(session.id)).evaluate(
+            tool_name, tool_input, ask=ask, web_search=web_search
+        )
     if ask:
         assert question is not None
         _ask(context, session.id, question)

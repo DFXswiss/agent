@@ -31,7 +31,9 @@ registration runs in one transaction:
    - H2b the rights profile (ADR-094 section 3; else `denied` with `rights_denied`): the type is allowed by the
      session's effective profile (`agent_hub.profiles.store.effective`: the task's and every snapshot along the chain
      of parents; none = every type); for `subagent.request` a `child_profile` resolves in the task's workgroup and is
-     within the requesting session's effective profile;
+     within what the requesting session may delegate (`agent_hub.profiles.store.delegable`: its effective profile
+     without orchestrator snapshots, ADR-112 section 2), and the child profile `orchestrator` needs a device that
+     announced `agent.orchestrator` (ADR-112 section 4);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person: `human.question` / `human.approval` of a subagent (depth > 0) is `denied`
@@ -71,6 +73,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, Strict, Uuid7
 from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.device.features import AGENT_ORCHESTRATOR, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
@@ -334,7 +337,7 @@ def _identity_allowed(connection: Connection, request: RegistrationRequest, task
     return chosen == (None, None) and not identities.has_default(connection, task.org_id, task.wg_id)
 
 
-def _profile_allowed(connection: Connection, request: RegistrationRequest, task: TaskRow) -> bool:
+def _profile_allowed(connection: Connection, request: RegistrationRequest, task: TaskRow, parent: Parent) -> bool:
     """H2b (module docstring)."""
     profile = profiles.effective(connection, request.session_id)
     if not profile_model.allows(profile, request.type):
@@ -342,7 +345,12 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     if request.type != SUBAGENT_REQUEST or request.child_profile is None:
         return True
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
-    return child is not None and profile_model.within(child, profile)
+    if child is None or not profile_model.within(child, profiles.delegable(connection, request.session_id)):
+        return False
+    # an orchestrator child only on a runner that locks its tools (ADR-112 section 4)
+    return child.name != profile_model.ORCHESTRATOR or not outdated_devices(
+        connection, [str(parent.device_id)], AGENT_ORCHESTRATOR
+    )
 
 
 def _person(connection: Connection, task: TaskRow, triggered_by: UUID | None) -> UUID | None:
@@ -370,7 +378,7 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
+    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task, parent)):
         return "denied", "rights_denied"
     if request.type not in OPERATION_TYPES:
         return "rejected", "unknown_type"

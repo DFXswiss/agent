@@ -5,18 +5,24 @@ Without a profile nothing changes (A1, E-11)."""
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.operations import register
-from agent_runner.profiles import model, state
+from agent_runner.profiles import check, model, state
 
 from ..operations.kit import ok, run, setup
 from ..reconcile.rig import Env, Rig
 from ..sessions.kit import WG, session_id
-from .test_state import NARROW, READ_ONLY
+from .test_state import NARROW, ORCHESTRATOR, READ_ONLY
+
+RULES = Path(__file__).resolve().parents[4] / "images" / "harness" / "RULES.md"
 
 SUBAGENT = {"purpose": "Review", "prompt": "Review PR 7."}
 TITLE = {"title": "Fix"}
@@ -110,6 +116,62 @@ def test_a_child_accepted_without_a_named_profile_keeps_nothing(rig: Rig) -> Non
             cursor = await conn.execute("SELECT count(*) FROM runner.session_profile")
             assert await cursor.fetchone() == (0,)
             assert await state.effective(conn, CHILD, sid) == model.parse(READ_ONLY)
+
+    run(rig, body)
+
+
+def _examples() -> dict[str, dict[str, Any]]:
+    """The parameter example of every operation type in the harness rules (valid by `test_harness_rules`)."""
+    text = RULES.read_text(encoding="utf-8")
+    found = [json.loads(item) for item in re.findall(r"`(\{\"type\": .*?\})`$", text, re.MULTILINE)]
+    return {item["type"]: item["params"] for item in found}
+
+
+def test_the_orchestrator_mode_rejects_every_type_but_delegation(rig: Rig) -> None:
+    """E-48, ADR-112 section 3: every operation type outside `delegate` - files and code, issues, pull requests,
+    reviews, commands, test runs, VMs, questions - is rejected `rights_denied` before any other check."""
+    examples = _examples()
+    forbidden = sorted(set(examples) - set(ORCHESTRATOR["operations"]))
+    assert len(forbidden) == len(examples) - 3
+
+    async def body(env: Env) -> None:
+        kit_ = await setup(env, executors={"subagent.request": ok})
+        sid = await kit_.session()
+        await _section(env, {sid: ORCHESTRATOR})
+        for op_type in forbidden:
+            kit_.hub.decisions.append(REJECTED)
+            op = await kit_.run(sid, op_type, examples[op_type])
+            assert op.state == "rejected", op_type
+            sent = kit_.hub.requests[-1]
+            assert (sent["type"], sent["local_check"], sent["error_code"]) == (op_type, "rejected", "rights_denied")
+        messages = [answer["error"]["message"] for answer in kit_.answers()]
+        assert len(messages) == len(forbidden)
+        assert all("profile orchestrator, which does not allow" in message for message in messages)
+        kit_.hub.decisions.append({"state": "accepted", "child_session_id": CHILD})
+        assert (await kit_.run(sid, "subagent.request", examples["subagent.request"])).state == "succeeded"
+
+    run(rig, body)
+
+
+def test_an_orchestrator_gives_its_children_what_it_may_delegate(rig: Rig) -> None:
+    """ADR-112 section 2: a role wider than the orchestrator profile is within what it may delegate."""
+
+    async def body(env: Env) -> None:
+        kit_ = await setup(env, executors={"subagent.request": ok})
+        sid = await kit_.session()
+        development = {**READ_ONLY, "name": "development", "operations": ["github.commit", "github.push"]}
+        await _section(env, {sid: ORCHESTRATOR}, {"development": development})
+        kit_.hub.decisions.append({"state": "accepted", "child_session_id": CHILD, "child_profile": development})
+        op = await kit_.run(sid, "subagent.request", {**SUBAGENT, "profile": "development"})
+        assert op.state == "succeeded", op.answer
+        assert kit_.hub.requests[-1]["child_profile"] == "development"
+        async with env.pool.connection() as conn:
+            assert await state.effective(conn, CHILD, sid) == model.parse(development)
+            session = SimpleNamespace(id=sid, parent_id=None, depth=0)
+            refusal = await check.tool(conn, session, "workvm_exec")
+            assert refusal is not None
+            assert "profile orchestrator, which does not allow workvm_exec" in refusal
+            assert await check.tool(conn, session, "get_task") is None
 
     run(rig, body)
 

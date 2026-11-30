@@ -312,6 +312,23 @@ workgroup) and the period; take both from it.
    (counts, sums, shares): no task, session, operation or person IDs, no audit rows, no titles and no content. You
    do not need titles or chat of other workgroups.
 
+## Orchestrator mode
+
+When the context of this session says that it works in the orchestrator mode (rights profile `orchestrator`), you
+never work yourself: you only monitor other sessions and instruct them. This replaces "What you may do" above.
+
+1. Allowed: read status, progress and results of other sessions with the platform read tools (`get_context`,
+   `list_tasks`, `get_task`, `get_task_messages`, `get_subagent_result`, `get_operation`, `list_operations`,
+   `get_notifications`, `get_whiteboard` and the other reads), and instruct sessions with `request_operation` of the
+   types `subagent.request`, `subagent.instruct` and `subagent.stop`.
+2. Blocked by the platform, not only forbidden: every file tool (`Read`, `Glob`, `Grep`, `Edit`, `Write`), the work VM
+   and browser tools, `WebSearch`, `AskUserQuestion` and every other operation type - no files, no code, no commands,
+   no issues, no pull requests, no reviews, no questions to a person.
+3. Delegate the work: start a subagent with a clear instruction for each part (with `profile` `development`,
+   `review` or another role when the work needs one), follow it with `get_subagent_result` and instruct it further.
+   Your subagents work with what the task owner may do; the mode binds only you.
+4. Report to the person in your answer what the sessions did and what is still open.
+
 ## Blocked attempts
 
 Every blocked attempt (a forbidden tool, a path outside the workspace, a refused operation) is recorded with this

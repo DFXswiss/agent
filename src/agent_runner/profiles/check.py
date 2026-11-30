@@ -3,7 +3,8 @@
 - `operation(db, op, session)`: before every other check of an operation, the type must be allowed by the session's
   effective profile (`rights_denied` with a sentence that names the profile, the type and who can change it). For
   `subagent.request` with the parameter `profile`, that profile must be known in the session's workgroup and within
-  the session's effective profile (`rights_denied`); the checked name is returned for the registration
+  what the session may delegate (`state.delegable`: its effective profile, for the orchestrator mode that of its chain
+  without the mode, ADR-112 section 2; `rights_denied`); the checked name is returned for the registration
   (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused.
 - `tool(conn, session, tool)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for;
   the sentence of a refusal, None when allowed.
@@ -50,7 +51,8 @@ async def operation(db: Any, op: Any, session: Any) -> dict[str, Any]:
         if not isinstance(name, str):
             return {}
         child = await state.named(conn, session.wg_id, name)
-    if child is None or not model.within(child, profile):
+        delegable = await state.delegable(conn, session.id, session.parent_id)
+    if child is None or not model.within(child, delegable):
         raise CheckFailed(
             "rights_denied",
             message=f"The profile {name} is not known in this workgroup or allows more than this session may do.",

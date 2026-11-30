@@ -2,11 +2,13 @@
 // profile's name; writers of the workgroup choose a profile of the workgroup or none, saved with
 // `PUT /v1/tasks/{task}/agent-profile` (it applies at once to the task's sessions and their subagents; `409
 // peer_outdated` when a device of the organization runs an older runner). The profile of an analysis task is never
-// widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task.
+// widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task. The
+// profile `orchestrator` is the orchestrator mode (ADR-112): a line says what it blocks.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import {
+  isOrchestrator,
   listProfiles,
   profileLabel,
   profileOf,
@@ -57,6 +59,11 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
           </button>
         )}
       </p>
+      {isOrchestrator(current) && (
+        <p className="text-gray-700" data-testid="task.profile.orchestrator">
+          {t('profiles.task.orchestrator')}
+        </p>
+      )}
       {analysis && (
         <p className="flex flex-wrap items-center gap-2 text-gray-700" data-testid="task.profile.analysis">
           <span>{t('analysis.profile.locked')}</span>

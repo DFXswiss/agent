@@ -11,6 +11,10 @@ classes, so a new type falls into the roles by its class without a list being ed
 A profile is resolved into a `Profile` **when it is assigned** and stored as a snapshot (`as_json`): a later change of a
 definition never widens or narrows a running assignment. `within(child, parent)` is the one rule "a child never has
 more than its parent".
+
+The built-in `orchestrator` (ADR-112) is the orchestrator mode: a session that only monitors and instructs other
+sessions. Its snapshot binds only the session it is assigned to (`binds_children`): its children get what their parent
+may delegate - the rights of its chain without the orchestrator snapshot.
 """
 
 from __future__ import annotations
@@ -77,12 +81,17 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
         "review": frozenset({READ, REVIEW, RUN, DELEGATE, ASK}),
         "merge": frozenset({READ, MERGE, DELEGATE, ASK}),
         "analysis": frozenset({READ, DELEGATE, ASK}),
+        "orchestrator": frozenset({DELEGATE}),
     }
 )
 """The built-in roles by the classes they allow (ADR-094 section 2; `analysis`: the process analysis, ADR-097 section
-2 - the classes of `read_only`, and the session start names the analysis brief of the harness)."""
+2 - the classes of `read_only`, and the session start names the analysis brief of the harness; `orchestrator`: the
+orchestrator mode, ADR-112 - only `delegate`, and the guest withholds every tool but the platform's read tools and
+`request_operation`)."""
 
 ANALYSIS = "analysis"
+ORCHESTRATOR = "orchestrator"
+"""The orchestrator mode (ADR-112): the profile binds only the session it is assigned to, never its children."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
@@ -133,8 +142,15 @@ def allows(profile: Profile | None, op_type: str) -> bool:
     return profile is None or profile.allows(op_type)
 
 
+def binds_children(snapshot: Profile) -> bool:
+    """False for an orchestrator snapshot (ADR-112 section 2): it restricts the session it is assigned to (and a task's
+    orchestrator snapshot the task's main sessions), never a child, which works with what its parent may delegate."""
+    return snapshot.name != ORCHESTRATOR
+
+
 def within(child: Profile, parent: Profile | None) -> bool:
-    """True when `child` allows nothing its parent does not (ADR-094 section 1)."""
+    """True when `child` allows nothing its parent does not (ADR-094 section 1); `parent` is what the parent may
+    delegate (`store.delegable`, ADR-112 section 2)."""
     if parent is None:
         return True
     return child.operations <= parent.operations and REACHES.index(child.reads) <= REACHES.index(parent.reads)

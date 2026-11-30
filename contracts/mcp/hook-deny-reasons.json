@@ -21,6 +21,12 @@
       "when": "as tool_forbidden, for a tool name that does not match name_pattern (never echoed)"
     },
     {
+      "id": "tool_withheld",
+      "rule": 2,
+      "text": "The rights profile of this session does not allow this tool (mcp__platform__get_context names the profile). In the orchestrator mode a session only monitors and instructs other sessions. Do not look for another way.",
+      "when": "rule 0 (ADR-112 section 3): a tool the session's rights profile withholds - the work VM and browser tools without their type, and in the orchestrator mode every tool but the platform's read tools and request_operation; decided before every other rule"
+    },
+    {
       "id": "pattern_outside_workspace",
       "rule": 3,
       "text": "Glob and Grep patterns must stay inside the workspace: no leading / or ~, no .. segment and no NUL character.",

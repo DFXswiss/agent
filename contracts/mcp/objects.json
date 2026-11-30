@@ -1566,7 +1566,8 @@
             "Write and Edit are allowed only inside the session workspace.",
             "This path is protected in agent.dfx.swiss sessions and cannot be written.",
             "Read, Glob and Grep are allowed only inside the session workspace and the session harness file.",
-            "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as your next prompt."
+            "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as your next prompt.",
+            "The rights profile of this session does not allow this tool (mcp__platform__get_context names the profile). In the orchestrator mode a session only monitors and instructs other sessions. Do not look for another way."
           ]
         },
         {

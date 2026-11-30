@@ -78,6 +78,12 @@ ANALYSIS_BRIEF = (
     'This session is the process analysis of its task. Follow the section "Process analysis" of the rules: read with'
     " the platform tools, answer with the report of six sections and change nothing."
 )
+ORCHESTRATOR_PROFILE = "orchestrator"
+"""The built-in rights profile of the orchestrator mode (ADR-112)."""
+ORCHESTRATOR_BRIEF = (
+    'This session works in the orchestrator mode. Follow the section "Orchestrator mode" of the rules: monitor and'
+    " instruct other sessions only, never work yourself; every other tool and operation is blocked."
+)
 
 TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     (
@@ -240,6 +246,8 @@ def render(rules: Rules, facts: SessionFacts, context_markdown: str) -> str:
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
     if facts.profile_name == ANALYSIS_PROFILE and facts.depth == 0:
         lines += ["", "## Process analysis", "", ANALYSIS_BRIEF]
+    if facts.profile_name == ORCHESTRATOR_PROFILE:
+        lines += ["", "## Orchestrator mode", "", ORCHESTRATOR_BRIEF]
     if facts.restarted:
         example = _example("get_task_messages", {"task_id": facts.task_id})
         lines += [

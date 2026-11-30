@@ -26,6 +26,11 @@ and the platform role `operator` (the hub refuses to append them while an active
 browser tools, the reach of reads) from the section `agent_profiles` of the device state. The hub refuses to assign a
 profile to a task while an active device assigned to a workgroup of the org has not announced it
 (`agent_hub.profiles.routes`, `409 peer_outdated`).
+`agent.orchestrator` (ADR-112 section 4): the runner keeps the orchestrator mode - an orchestrator snapshot binds only
+its own session, a session of the mode starts only on a guest that withholds its tools and the guest of a running
+session learns a changed profile at once. The hub refuses to assign the profile `orchestrator` to a task while an active
+device assigned to a workgroup of the org has not announced it (`409 peer_outdated`), and a `subagent.request` with the
+child profile `orchestrator` from a device that has not (`denied`, `rights_denied`).
 `log.support` (ADR-096): the runner verifies the membership-log entries `support_grant`/`support_revoke` and the
 platform role `support` (the hub refuses to append them while an active device - of the org, or for the platform log
 of any kind - has not announced it: an older runner would stop at the unknown type or value).
@@ -63,8 +68,12 @@ VM_CHOICE = "vm.choice"
 GITHUB_IDENTITIES = "github.identities"
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
+AGENT_ORCHESTRATOR = "agent.orchestrator"
+"""The runner keeps the orchestrator mode (ADR-112 section 4)."""
 PLATFORM_ANALYSIS = "platform.analysis"
-MAX_FEATURES = 16
+MAX_FEATURES = 32
+"""A runner announces 14 features and up to three GitHub ways (ADR-112 raised it from 16: a 17th would have dropped
+the last token in sorted order)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

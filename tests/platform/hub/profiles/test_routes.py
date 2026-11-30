@@ -9,7 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.device.features import AGENT_PROFILES
+from agent_hub.device.features import AGENT_ORCHESTRATOR, AGENT_PROFILES
 from agent_hub.profiles.model import BUILTIN, CLASSES
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.operations.support import Ops
@@ -207,3 +207,39 @@ def test_the_role_analysis_is_built_in_and_its_name_reserved(ops: Ops) -> None:
     assigned = writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": "analysis"})
     assert assigned.json() == {"profile": BUILTIN["analysis"].as_json()}
     assert writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": None}).status_code == 200
+
+
+def test_the_orchestrator_mode_needs_runners_that_keep_it(ops: Ops) -> None:
+    """ADR-112 section 4: the profile `orchestrator` is assigned only while every device of the organization announced
+    `agent.orchestrator` (an older runner would neither keep the mode in the guest nor pass it by for children)."""
+    _announce(ops, AGENT_PROFILES)
+    task, _session = ops.session()
+    writer = ops.scene.writer
+    outdated = writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": "orchestrator"})
+    assert (outdated.status_code, outdated.json()["error"]) == (409, "peer_outdated")
+    assert sorted(outdated.json()["detail"]["devices"]) == sorted([ops.scene.device.id, ops.scene.other_device.id])
+    assert writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": "review"}).status_code == 200
+    _announce(ops, AGENT_PROFILES, AGENT_ORCHESTRATOR)
+    assigned = writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": "orchestrator"})
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json() == {"profile": BUILTIN["orchestrator"].as_json()}
+    assert audit_rows(ops.desk, "task.agent_profile")[-1][-1] == {"profile": "orchestrator", "reads": "all"}
+    assert writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": None}).json() == {"profile": None}
+
+
+def test_the_role_orchestrator_is_built_in_and_wins_over_an_old_own_profile(ops: Ops) -> None:
+    """ADR-112 section 2: an own profile stored under the name before the role existed never shadows it."""
+    writer = ops.scene.writer
+    ops.desk.execute(
+        "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by, updated_at)"
+        " VALUES ('wg', %s, %s, 'orchestrator', %s, 'all', %s, now())",
+        ops.desk.wg,
+        ops.desk.org,
+        ["github.push", "subagent.request"],
+        writer.id,
+    )
+    listed = {item["name"]: item for item in _listing(ops, writer).json()["profiles"]}
+    assert listed["orchestrator"]["scope"] == "builtin"
+    assert listed["orchestrator"]["operations"] == ["subagent.instruct", "subagent.request", "subagent.stop"]
+    refused = _wg(ops, writer, "orchestrator")
+    assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/name"]})

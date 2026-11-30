@@ -3,7 +3,9 @@
 //
 // - `profileOf(value)`: a well-formed `agent_profile` snapshot of a task or session row (kept as received), else null.
 // - `sessionRole(sessions, session, taskProfile)`: the name of the profile a session works with - its own (a child
-//   started with one), else the nearest parent's, else its task's; null without any (every right).
+//   started with one), else the nearest parent's, else its task's; null without any (every right). The orchestrator
+//   mode (ADR-112) binds only its own session: a parent's or - for a subagent - the task's `orchestrator` is passed.
+// - `isOrchestrator(profile)`: the profile is the orchestrator mode.
 // - `listProfiles` (`GET /v1/workgroups/{wg}/agent-profiles`): the built-in roles and the own profiles usable in the
 //   workgroup; `saveProfile` / `deleteProfile` (`PUT`/`DELETE …/agent-profiles/{name}` of a workgroup or an
 //   organization); `setTaskProfile` (`PUT /v1/tasks/{task}/agent-profile`; the task row in the store follows).
@@ -14,8 +16,17 @@ import { putTasks, type SessionEntry } from '../store/slices/tasks';
 export const NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 export const REACHES = ['task', 'workgroup', 'all'] as const;
 export type Reach = (typeof REACHES)[number];
-/** The built-in roles (derived from the operation classes by the hub; `analysis`: ADR-097 section 2). */
-export const ROLES = ['read_only', 'development', 'security', 'review', 'merge', 'analysis'] as const;
+/** The built-in roles (derived from the operation classes by the hub; `analysis`: ADR-097 section 2;
+ * `orchestrator`: the orchestrator mode, ADR-112). */
+export const ROLES = ['read_only', 'development', 'security', 'review', 'merge', 'analysis', 'orchestrator'] as const;
+/** The orchestrator mode (ADR-112): the session only monitors and instructs other sessions; its profile binds only
+ * itself (and a task's only the task's main sessions), never a child. */
+export const ORCHESTRATOR = 'orchestrator';
+
+/** True when the profile is the orchestrator mode. */
+export function isOrchestrator(profile: AgentProfile | null): boolean {
+  return profile?.name === ORCHESTRATOR;
+}
 
 export interface AgentProfile {
   readonly name: string;
@@ -49,7 +60,8 @@ export function profileLabel(profile: AgentProfile | null, none: string): string
   return profile === null ? none : profile.name;
 }
 
-/** The profile name a session works with (module comment). */
+/** The profile name a session works with (module comment). An orchestrator profile of a parent, or of the task for a
+ * subagent, binds only its own session (ADR-112 section 2): the walk passes it. */
 export function sessionRole(
   sessions: Readonly<Record<string, SessionEntry>>,
   session: string,
@@ -57,16 +69,19 @@ export function sessionRole(
 ): string | null {
   const seen = new Set<string>();
   let current: string | null = session;
+  let main = true;
   while (current !== null && !seen.has(current)) {
     seen.add(current);
     const row: Readonly<Record<string, unknown>> | undefined = sessions[current]?.row as
       Readonly<Record<string, unknown>> | undefined;
     if (row === undefined) break;
     const own = profileOf(row.agent_profile);
-    if (own !== null) return own.name;
+    if (own !== null && (current === session || !isOrchestrator(own))) return own.name;
     current = typeof row.parent_session_id === 'string' ? row.parent_session_id : null;
+    if (current !== null) main = false;
   }
-  return profileOf(taskProfile)?.name ?? null;
+  const task = profileOf(taskProfile);
+  return task === null || (!main && isOrchestrator(task)) ? null : task.name;
 }
 
 function listed(value: unknown): ListedProfile | null {

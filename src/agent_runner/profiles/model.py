@@ -5,7 +5,9 @@ A profile is `{name, operations, reads}`: the operation types a session may requ
 the effective profile of every session; the runner only reads them (`state.py`) and applies them:
 
 - `allows(profile, op_type)`: may the session request the type;
-- `within(child, parent)`: a child's profile allows nothing its parent does not;
+- `within(child, parent)`: a child's profile allows nothing its parent may delegate;
+- `binds_children(profile)` / `orchestrating(profile)`: the orchestrator mode (ADR-112), whose profile binds only its
+  own session;
 - `tool_type(tool)`: the operation type a platform MCP tool that is no operation stands for (`workvm_*` ->
   `workvm.request`, `browser_*` -> `browser.open`, `contracts/ops/classes.json` `tools`), None for a read tool;
 - `parse(value)`: a profile of the wire form (`ValueError` for anything else), None for null.
@@ -22,6 +24,8 @@ REACHES = ("task", "workgroup", "all")
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
 TOOL_PREFIXES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "browser.open"}
+ORCHESTRATOR = "orchestrator"
+"""The built-in profile of the orchestrator mode (ADR-112)."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,16 @@ def _type(item: object) -> bool:
 
 def allows(profile: Profile | None, op_type: str) -> bool:
     return profile is None or op_type in profile.operations
+
+
+def binds_children(profile: Profile) -> bool:
+    """False for the orchestrator mode (ADR-112 section 2): its profile binds only its own session."""
+    return profile.name != ORCHESTRATOR
+
+
+def orchestrating(profile: Profile | None) -> bool:
+    """The session works in the orchestrator mode (ADR-112)."""
+    return profile is not None and profile.name == ORCHESTRATOR
 
 
 def within(child: Profile, parent: Profile | None) -> bool:

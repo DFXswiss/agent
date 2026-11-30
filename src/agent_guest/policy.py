@@ -3,6 +3,9 @@
 Rules in this order; the first match decides (rule numbers as in 05 section 5.3, deny texts of
 ``contracts/mcp/hook-deny-reasons.json``):
 
+0. a tool the session's rights profile withholds (``profiles.disallowed_tools``; above all the orchestrator mode,
+   ADR-112 section 3) -> deny ``tool_withheld``, journaled and audited as rule 2. The control process decides it
+   before ``Policy.evaluate`` (``control_routes/hooks.py``), because only it knows the session's profile
 1. ``mcp__platform__<tool>`` with ``<tool>`` in the tool list of 03-api.md section 8.1 -> allow; also
    ``mcp__orchestrator__search`` and ``mcp__orchestrator__run``, the agent tool's server of the main orchestrator's
    session (05-runner.md section 17.5; only that session has the server, ``/mcp-orchestrator`` refuses every other)
@@ -148,6 +151,10 @@ REASONS: dict[str, str] = {
     "tool_forbidden_unnamed": (
         "This tool is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools "
         "(mcp__platform__request_operation)."
+    ),
+    "tool_withheld": (
+        "The rights profile of this session does not allow this tool (mcp__platform__get_context names the profile). "
+        "In the orchestrator mode a session only monitors and instructs other sessions. Do not look for another way."
     ),
     "pattern_outside_workspace": (
         "Glob and Grep patterns must stay inside the workspace: no leading / or ~, no .. segment and no NUL character."

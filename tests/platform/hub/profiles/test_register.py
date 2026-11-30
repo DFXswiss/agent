@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.device.features import AGENT_ORCHESTRATOR, AGENT_PROFILES
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles.model import BUILTIN
 from tests.platform.hub.operations.support import Ops
@@ -114,6 +115,71 @@ def test_the_device_state_names_the_effective_profiles(ops: Ops) -> None:
     assert section["sessions"][other] is None
     assert sorted(section["workgroups"][ops.desk.wg]) == sorted(BUILTIN)
     assert other_task != task
+
+
+def _keeps_the_mode(ops: Ops, *, keeps: bool = True) -> None:
+    features = [AGENT_PROFILES, AGENT_ORCHESTRATOR] if keeps else [AGENT_PROFILES]
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, ops.device.id)
+
+
+def test_the_orchestrator_mode_refuses_every_type_but_delegation(ops: Ops) -> None:
+    """E-48, ADR-112 sections 1 and 3: H2b denies every operation type outside the class `delegate` for a session of
+    the mode - each denial audited - and accepts starting, instructing and stopping its subagents."""
+    task, session = ops.session()
+    _task_profile(ops, task, "orchestrator")
+    for op_type in sorted(OPERATION_TYPES):
+        operation, answer = ops.decide(session, op_type)
+        if op_type in BUILTIN["orchestrator"].operations:
+            assert answer["state"] == "accepted", op_type
+        else:
+            assert answer == {"state": "denied", "error_code": "rights_denied"}, op_type
+            assert ops.audit(operation)[0][:2] == ("operation.denied", "denied"), op_type
+
+
+def test_the_children_of_an_orchestrator_get_what_it_may_delegate(ops: Ops) -> None:
+    """ADR-112 section 2: the task's orchestrator snapshot binds only its main session; a child works with the task
+    owner's rights or the role it was given, its own children inherit that."""
+    task, session = ops.session()
+    _task_profile(ops, task, "orchestrator")
+    worker = _child(ops, session)
+    assert worker["state"] == "accepted"
+    assert "child_profile" not in worker
+    assert ops.decide(worker["child_session_id"], "github.push")[1] == {"state": "accepted"}
+    reviewer = _child(ops, session, "review")
+    assert reviewer["child_profile"] == BUILTIN["review"].as_json()
+    assert ops.decide(reviewer["child_session_id"], "github.commit")[1] == {"state": "denied", "error_code": "rights_denied"}
+    assert ops.decide(reviewer["child_session_id"], "review.verdict")[1] == {"state": "accepted"}
+    grandchild = _child(ops, reviewer["child_session_id"])["child_session_id"]
+    assert ops.decide(grandchild, "github.push")[1] == {"state": "denied", "error_code": "rights_denied"}
+    # the main session itself stays in the mode
+    assert ops.decide(session, "github.push")[1] == {"state": "denied", "error_code": "rights_denied"}
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]["sessions"]
+    assert state[session] == BUILTIN["orchestrator"].as_json()
+    assert state[worker["child_session_id"]] is None
+    assert state[reviewer["child_session_id"]] == BUILTIN["review"].as_json()
+
+
+def test_an_orchestrator_child_needs_a_device_that_keeps_the_mode(ops: Ops) -> None:
+    """ADR-112 sections 2 and 4: a session starts a child in the mode only on a device that announced
+    `agent.orchestrator`; the child then delegates within what its parent may delegate, never more."""
+    task, session = ops.session()
+    _task_profile(ops, task, "development")
+    _keeps_the_mode(ops, keeps=False)
+    assert _child(ops, session, "orchestrator") == {"state": "denied", "error_code": "rights_denied"}
+    _keeps_the_mode(ops)
+    child = _child(ops, session, "orchestrator")
+    orchestrator = child["child_session_id"]
+    assert child["child_profile"] == BUILTIN["orchestrator"].as_json()
+    assert ops.decide(orchestrator, "github.commit")[1] == {"state": "denied", "error_code": "rights_denied"}
+    worker = _child(ops, orchestrator)["child_session_id"]
+    assert ops.decide(worker, "github.commit")[1] == {"state": "accepted"}
+    assert ops.decide(worker, "github.merge")[1] == {"state": "denied", "error_code": "rights_denied"}
+    assert _child(ops, orchestrator, "merge") == {"state": "denied", "error_code": "rights_denied"}
+    assert _child(ops, orchestrator, "review")["state"] == "accepted"
+    # an orchestrator under an orchestrator: the inner one binds itself, its children skip both
+    inner = _child(ops, orchestrator, "orchestrator")["child_session_id"]
+    assert ops.decide(inner, "github.commit")[1] == {"state": "denied", "error_code": "rights_denied"}
+    assert ops.decide(_child(ops, inner)["child_session_id"], "github.commit")[1] == {"state": "accepted"}
 
 
 def test_a_child_of_an_analysis_task_stays_marked_as_one(ops: Ops) -> None:

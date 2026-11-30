@@ -20,7 +20,9 @@
   "role.review": "Review",
   "role.merge": "Merge",
   "role.analysis": "Analysis",
+  "role.orchestrator": "Orchestrator",
   "task.current": "Rights profile:",
   "task.none": "Every right (no profile)",
-  "task.change": "Change"
+  "task.change": "Change",
+  "task.orchestrator": "Orchestrator mode: the agent of this task only monitors and instructs other sessions. Files, commands, issues, pull requests and every other action of its own are blocked; its subagents do the work."
 }

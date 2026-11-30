@@ -5,7 +5,8 @@
   own) and the class of every operation type;
 - `profile set --wg|--org --name --operation … --reads`: create or change an own profile (writers of the workgroup,
   admins of the organization); `profile delete --wg|--org --name`;
-- `task profile --task (--profile NAME | --clear)`: assign or clear the profile of a task's main sessions;
+- `task profile --task (--profile NAME | --clear)`: assign or clear the profile of a task's main sessions; the
+  built-in `orchestrator` is the orchestrator mode (ADR-112): the agent only monitors and instructs other sessions;
 - `review verdicts --task`: the review verdicts and security reports of a task with their verified results.
 
 A profile is a voluntary restriction (E-11): without one a session may do what its human may.
@@ -160,10 +161,12 @@ def register(tree: Tree) -> None:
         task_group,
         "profile",
         _task,
-        "assign (--profile) or clear (--clear) the rights profile of a task's main sessions",
+        "assign (--profile) or clear (--clear) the rights profile of a task's main sessions; --profile orchestrator"
+        " is the orchestrator mode (ADR-112: the agent only monitors and instructs other sessions)",
         writes=True,
-        example="agent-platform task profile --task <task_id> --profile review",
-        words="rechteprofil aufgabe rolle zuweisen assign task profile role",
+        example="agent-platform task profile --task <task_id> --profile orchestrator",
+        words="rechteprofil aufgabe rolle zuweisen assign task profile role orchestrator orchestrator-modus überwachen"
+        " delegieren monitor delegate",
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--profile")

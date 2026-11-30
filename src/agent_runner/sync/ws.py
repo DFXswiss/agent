@@ -57,6 +57,7 @@ FEATURES = (
     "prompt.withdraw",
     "subscriptions",
     "agent.profiles",
+    "agent.orchestrator",
     "platform.analysis",
     "subscriptions.parallel",
     "vnc",
@@ -67,7 +68,9 @@ ways of "Connect GitHub" it can run (`features`, KOR-65), so a device without th
 `prompt.withdraw` - the withdrawal of waiting prompts through `prompt_queue.withdrawn` of the device state (ADR-083
 section 3); `subscriptions` - `claude.login` for further subscriptions (`subscription_id`, `name`, `note`, `email`;
 ADR-094 section 2), so clients send those fields only to such a device;
-`agent.profiles` - the rights profiles of the section `agent_profiles` (ADR-094 section 3); `platform.analysis` - the
+`agent.profiles` - the rights profiles of the section `agent_profiles` (ADR-094 section 3); `agent.orchestrator` - the
+orchestrator mode (ADR-112 section 4: its profile binds only its own session, its sessions start only on a guest that
+withholds their tools, a running session's guest learns a changed profile at once); `platform.analysis` - the
 session read tools `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics` (ADR-097 section 3), so the
 hub creates an analysis task only while every device of the organization announced it; `subscriptions.parallel` -
 logins of different subscriptions side by side (slot), the record's own mailbox, `account`, `extended`, `click`,

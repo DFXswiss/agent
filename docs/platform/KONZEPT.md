@@ -1092,6 +1092,61 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-109](adr/109-prompt-attachments.md) (ATT-01); Anhänge mit dem Agentenwerkzeug
   ([E-04](#e-04)) folgen in einem eigenen Paket.
 
+<a id="e-48"></a>
+
+### E-48 – Orchestrator-Modus: eine Session, die nur überwacht und delegiert
+
+- **Datum:** 2026-11-30
+- **Regel:** Eine Agent-Session kann in den Orchestrator-Modus versetzt werden. Darin überwacht sie andere Sessions,
+  liest deren Status, Fortschritt und Ergebnisse und gibt ihnen Anweisungen – sonst nichts. Jede eigene operative
+  Arbeit ist gesperrt: keine Dateien, kein Code, keine Befehle, keine Issues, keine Pull Requests, keine Reviews,
+  keine anderen eigenen Aktionen. Die Sperre setzt die Plattform technisch durch (die Werkzeuge der Session und die
+  Prüfung jeder Operation), ein Hinweis im Harness allein genügt nicht. Die Session erhält nur die Funktionen zum
+  Überwachen und Anweisen.
+- **Wortlaut:**
+  > ## 3. Orchestrator Mode
+  >
+  > Eine Agent-Session kann in einen speziellen Orchestrator-Modus versetzt werden. In diesem Modus ist jegliche
+  > eigenständige operative Arbeit vollständig verboten.
+  >
+  > ### Ausschliesslich erlaubte Aktionen
+  >
+  > - Andere Agent-Sessions überwachen.
+  > - Status, Fortschritt und Ergebnisse anderer Sessions auslesen.
+  > - Anweisungen an andere Sessions vergeben.
+  >
+  > ### Verbotene Aktionen
+  >
+  > Alle Aktionen ausserhalb der ausdrücklich erlaubten Überwachung und Anweisung anderer Sessions sind verboten. Dies
+  > umfasst insbesondere:
+  >
+  > - Eigenständige Ausführung jeglicher operativer Arbeiten.
+  > - Dateien erstellen, bearbeiten oder löschen.
+  > - Code schreiben oder verändern.
+  > - Terminalbefehle zur operativen Arbeit ausführen.
+  > - GitHub Issues erstellen oder bearbeiten.
+  > - Pull Requests erstellen, bearbeiten oder reviewen.
+  > - Sonstige eigenständige Aktionen ausserhalb der Orchestrierung.
+  >
+  > ### Technische Durchsetzung
+  >
+  > - Die Einschränkungen müssen auf Harness-Ebene technisch erzwungen werden.
+  > - Ein entsprechender System-Prompt allein ist nicht ausreichend.
+  > - Der Orchestrator erhält ausschliesslich Zugriff auf die für die Überwachung und Anweisung anderer Sessions
+  >   erforderlichen Funktionen.
+  > - Alle anderen Funktionen und Tools sind gesperrt.
+  >
+  > **Grundprinzip:** Der Orchestrator arbeitet niemals selbst. Er überwacht und delegiert ausschliesslich.
+- **Bezug:** schränkt für diesen Modus [Idee 34](#k-idee-34) (der delegierte Hauptorchestrator) und
+  [§10](#k-10) (Hooks blockieren unerlaubte Aktionen vor der Ausführung, [Punkt 5](#k-10-b5)) weiter ein; ändert die
+  Auslegung [A1](#a-1) (Subagenten dürfen dasselbe wie ihr Hauptagent) für den Modus: Die Session im Modus darf
+  weniger als die Subagenten, die sie startet. Der Modus ist eine Einschränkung, die eine Person wählt
+  ([E-11](#e-11) bleibt: nichts ist voreingestellt). Einzelheiten und die abgelösten Stellen: ADR-112.
+- **Umsetzung:** gebaut – [ADR-112](adr/112-orchestrator-mode.md): das eingebaute Rechteprofil `orchestrator` (nur
+  `subagent.request`, `subagent.instruct`, `subagent.stop` und die Lesewerkzeuge), durchgesetzt von Hub, Runner und
+  Gast (Hook und Werkzeugliste), für einen Task in der Weboberfläche und mit dem Agentenwerkzeug wählbar, für einen
+  Subagenten mit `subagent.request` `profile`.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

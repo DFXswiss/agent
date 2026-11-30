@@ -1152,9 +1152,26 @@ class SessionManager:
         return access if isinstance(access, str) else None
 
     def profile(self, session_id: str) -> dict[str, Any] | None:
-        """The rights profile of the session's current start (ADR-094 section 3), None without one."""
+        """The rights profile of the session's current start or of its last ``set_profile`` (ADR-094 section 3,
+        ADR-112 section 3), None without one."""
         found = self._meta(session_id).get("profile")
         return found if isinstance(found, dict) else None
+
+    def set_profile(self, session_id: str, profile: Mapping[str, Any] | None) -> None:
+        """``PUT /v1/sessions/{id}/profile`` (ADR-112 section 3): the session's current rights profile, from now on
+        for the PreToolUse hook and the local check of ``request_operation``, and for the next run of its agent
+        (``--disallowedTools``). An unknown or ended session is ``not_found``."""
+        value = None if profile is None else dict(profile)
+        with self._lock:
+            session = self.context.state.session(session_id)
+            meta = self._meta(session_id)
+            if session is None or session.state in FINAL_STATES or not meta:
+                raise SessionError("not_found")
+            self._write_meta(session_id, {**meta, "profile": value})
+            pending, running = self._starts.get(session_id), self._running.get(session_id)
+            for start in (pending, None if running is None else running.start):
+                if start is not None:
+                    start.profile = value
 
     def depth(self, session_id: str) -> int | None:
         """The depth of the session's stored identity (0: the main session of its task), None when unknown."""

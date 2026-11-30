@@ -20,7 +20,7 @@ def test_every_type_has_the_class_of_the_contract() -> None:
 
 
 def test_roles_are_derived_from_the_classes() -> None:
-    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis"}
+    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis", "orchestrator"}
     read_only = BUILTIN["read_only"].operations
     assert "github.get_pull_request" in read_only
     assert "subagent.request" in read_only
@@ -36,6 +36,41 @@ def test_roles_are_derived_from_the_classes() -> None:
     assert "github.merge" in BUILTIN["merge"].operations
     assert not {"github.merge", "github.commit"} & BUILTIN["review"].operations
     assert all(item.reads == model.REACH_ALL for item in BUILTIN.values())
+
+
+def test_the_orchestrator_mode_allows_only_delegation() -> None:
+    """E-48 / ADR-112 section 1: monitoring is reading, instructing is the delegate types; every other type of every
+    other class is refused - among them every one the owner named: files and code (commit, push), issues, pull
+    requests and reviews, commands and test runs, questions to a person."""
+    orchestrator = BUILTIN[model.ORCHESTRATOR]
+    assert orchestrator.operations == {"subagent.request", "subagent.instruct", "subagent.stop"}
+    assert orchestrator.reads == model.REACH_ALL
+    for op_type, op_class in CLASSES.items():
+        assert allows(orchestrator, op_type) is (op_class == model.DELEGATE), op_type
+    named = {
+        "github.commit",
+        "github.push",
+        "github.create_branch",
+        "github.merge_base",
+        "github.create_issue",
+        "github.update_issue",
+        "github.comment",
+        "github.create_pull_request",
+        "github.update_pull_request",
+        "github.get_pull_request",
+        "github.list_reviews",
+        "review.verdict",
+        "github.merge",
+        "test.run",
+        "workvm.request",
+        "browser.open",
+        "human.question",
+        "human.approval",
+        "task.set_title",
+    }
+    assert not named & orchestrator.operations
+    assert not model.binds_children(orchestrator)
+    assert all(model.binds_children(item) for name, item in BUILTIN.items() if name != model.ORCHESTRATOR)
 
 
 def test_no_profile_allows_everything_and_a_profile_its_types() -> None:

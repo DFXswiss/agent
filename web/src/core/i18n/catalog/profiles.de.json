@@ -20,7 +20,9 @@
   "role.review": "Prüfung",
   "role.merge": "Freigabe",
   "role.analysis": "Analyse",
+  "role.orchestrator": "Orchestrator",
   "task.current": "Rechteprofil:",
   "task.none": "Alle Rechte (kein Profil)",
-  "task.change": "Ändern"
+  "task.change": "Ändern",
+  "task.orchestrator": "Orchestrator-Modus: Der Agent dieses Tasks überwacht andere Sessions und gibt ihnen Anweisungen, sonst nichts. Dateien, Befehle, Issues, Pull Requests und jede andere eigene Aktion sind gesperrt; die Arbeit machen seine Subagenten."
 }

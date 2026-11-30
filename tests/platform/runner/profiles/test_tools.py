@@ -15,9 +15,10 @@ from psycopg_pool import AsyncConnectionPool
 from agent_runner.profiles import check, model, session_request
 from agent_runner.queries.rights import ReadRefused, ReadScope
 from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.start import StartFailed
 from agent_runner.workvm.journal import Calls
 
-from .test_state import MAIN, NARROW, READ_ONLY, WG, _session, section
+from .test_state import MAIN, NARROW, ORCHESTRATOR, READ_ONLY, WG, _session, section
 
 RUNNER = {"name": "runner", "operations": ["workvm.request", "browser.open"], "reads": "workgroup"}
 
@@ -178,7 +179,47 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
     with_pool(store_dsn, body)
 
 
+async def _golden_vm(pool: Any, vm_id: str, guest: str) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state)"
+            " VALUES (%s, %s, '1', %s, 'sha256:x', 'ready') ON CONFLICT DO NOTHING",
+            (f"g-{guest}", f"golden-{guest}", guest),
+        )
+        await conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, %s, %s, 'running', 'x', 1, 1024)",
+            (vm_id, vm_id, f"g-{guest}"),
+        )
+
+
+def test_a_session_of_the_orchestrator_mode_starts_only_on_a_guest_that_keeps_it(store_dsn: str) -> None:
+    """ADR-112 section 3: on a guest before 0.14.0 nothing would withhold the agent's tools, so the start (and a
+    resume, `on_resume`) fails `hook_unavailable`; from 0.14.0, or on a new VM of the current golden, it carries the
+    profile."""
+
+    async def body(pool: Any) -> None:
+        context = SimpleNamespace(pool=pool)
+        await _store(pool, ORCHESTRATOR)
+        async with pool.connection() as conn:
+            await _session(conn, MAIN, None, 0)
+        await _golden_vm(pool, "vm-00000001", "0.13.0")
+        await _golden_vm(pool, "vm-00000002", "0.14.0")
+        with pytest.raises(StartFailed) as failed:
+            await session_request.amend(context, local(vm_id="vm-00000001"), {"harness": {"context_markdown": "x"}})
+        assert failed.value.reason == "hook_unavailable"
+        for vm_id in ("vm-00000002", None):
+            request: dict[str, Any] = {"harness": {"context_markdown": "x"}}
+            await session_request.amend(context, local(vm_id=vm_id), request)
+            assert request["profile"] == ORCHESTRATOR
+        assert [item.on_resume for item in session_request.AMENDERS] == [True]
+
+    with_pool(store_dsn, body)
+
+
 def test_guest_versions() -> None:
+    assert session_request.knows_profiles("0.14.0", session_request.ORCHESTRATOR_GUEST)
+    assert not session_request.knows_profiles("0.13.9", session_request.ORCHESTRATOR_GUEST)
     assert session_request.knows_profiles("0.4.0")
     assert session_request.knows_profiles("1.0.0-rc1")
     assert not session_request.knows_profiles("0.3.9")

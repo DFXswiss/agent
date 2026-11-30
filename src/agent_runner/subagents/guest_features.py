@@ -39,6 +39,9 @@ OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
 """Operation error codes of a newer contract -> the code an older guest knows."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
+ORCHESTRATOR = (0, 14, 0)
+"""The first guest version that keeps the orchestrator mode: it withholds the tools of a profile in its hook and takes
+a changed profile of a running session (`PUT /v1/sessions/{id}/profile`; ADR-112 section 3)."""
 
 
 def older_code(code: Any) -> Any:

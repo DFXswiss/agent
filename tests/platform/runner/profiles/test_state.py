@@ -28,6 +28,11 @@ CHILD = "0193000b-0000-7000-8000-000000000011"
 GRANDCHILD = "0193000b-0000-7000-8000-000000000012"
 READ_ONLY = {"name": "read_only", "operations": ["github.get_issue", "subagent.request"], "reads": "all"}
 NARROW = {"name": "narrow", "operations": ["github.get_issue"], "reads": "task"}
+ORCHESTRATOR = {
+    "name": "orchestrator",
+    "operations": ["subagent.instruct", "subagent.request", "subagent.stop"],
+    "reads": "all",
+}
 
 
 def section(sessions: dict[str, Any] | None = None, names: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -150,12 +155,53 @@ def test_effective_profiles_follow_the_chain(store_dsn: str) -> None:
     with_conn(store_dsn, body)
 
 
+def test_the_orchestrator_mode_binds_only_its_own_session(store_dsn: str) -> None:
+    """ADR-112 section 2: an ancestor's orchestrator profile is passed by the walk; `delegable` passes the session's
+    own as well (what it may give a child)."""
+
+    async def body(conn: AsyncConnection[Any]) -> None:
+        await _session(conn, MAIN, None, 0)
+        await _session(conn, CHILD, MAIN, 1)
+        await _session(conn, GRANDCHILD, CHILD, 2)
+        await state.store(conn, {"agent_profiles": section({MAIN: ORCHESTRATOR})})
+        assert await state.effective(conn, MAIN, None) == model.parse(ORCHESTRATOR)
+        assert await state.delegable(conn, MAIN, None) is None  # the task's orchestrator binds only its main session
+        assert await state.effective(conn, CHILD, MAIN) is None
+        await state.store(conn, {"agent_profiles": section({MAIN: READ_ONLY, CHILD: ORCHESTRATOR})})
+        assert await state.effective(conn, CHILD, MAIN) == model.parse(ORCHESTRATOR)
+        assert await state.delegable(conn, CHILD, MAIN) == model.parse(READ_ONLY)
+        assert await state.effective(conn, GRANDCHILD, CHILD) == model.parse(READ_ONLY)
+        # a remembered answer of the hub for an orchestrator child is passed the same way
+        await state.store(conn, {"agent_profiles": section({MAIN: READ_ONLY})})
+        await state.remember_child(conn, CHILD, model.parse(ORCHESTRATOR))
+        assert await state.effective(conn, GRANDCHILD, CHILD) == model.parse(READ_ONLY)
+        # an ancestor listed without a profile ends the walk with every right
+        await state.store(conn, {"agent_profiles": section({MAIN: None, CHILD: ORCHESTRATOR})})
+        assert await state.effective(conn, GRANDCHILD, CHILD) is None
+
+    with_conn(store_dsn, body)
+
+
+def test_the_orchestrator_model() -> None:
+    orchestrator = model.parse(ORCHESTRATOR)
+    narrow = model.parse(NARROW)
+    assert orchestrator is not None
+    assert narrow is not None
+    assert model.orchestrating(orchestrator)
+    assert not model.orchestrating(narrow)
+    assert not model.orchestrating(None)
+    assert not model.binds_children(orchestrator)
+    assert model.binds_children(narrow)
+
+
 def test_the_reconcile_step(store_dsn: str) -> None:
     async def main() -> None:
         async with AsyncConnectionPool(store_dsn, open=False) as pool:
             await pool.open()
-            await reconcile.step(SimpleNamespace(desired=None, pool=pool))  # type: ignore[arg-type]
-            await reconcile.step(SimpleNamespace(desired={"agent_profiles": section({MAIN: NARROW})}, pool=pool))  # type: ignore[arg-type]
+            context = SimpleNamespace(pool=pool)  # no operation pipeline: nothing to send to guests
+            await reconcile.step(SimpleNamespace(desired=None, pool=pool, context=context))  # type: ignore[arg-type]
+            desired = {"agent_profiles": section({MAIN: NARROW})}
+            await reconcile.step(SimpleNamespace(desired=desired, pool=pool, context=context))  # type: ignore[arg-type]
             async with pool.connection() as conn:
                 assert await state.effective(conn, MAIN, None) == model.parse(NARROW)
         assert [step.name for step in reconcile.STEPS] == ["agent_profiles"]

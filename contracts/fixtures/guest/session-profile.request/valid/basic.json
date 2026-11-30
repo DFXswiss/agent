@@ -1,0 +1,11 @@
+{
+  "profile": {
+    "name": "orchestrator",
+    "operations": [
+      "subagent.instruct",
+      "subagent.request",
+      "subagent.stop"
+    ],
+    "reads": "all"
+  }
+}

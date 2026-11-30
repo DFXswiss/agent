@@ -15,7 +15,8 @@ not_found`) and stores the snapshot; the task row, its `task` frame and the devi
 task's live sessions get `reconcile {}`. A changed definition reaches the organization's devices with `reconcile {}`
 (the runner resolves the profile of a child from the device state; the hub decides bindingly anyway).
 Assigning a profile (never clearing one) passes the feature gate `agent.profiles` of the organization's devices
-(`409 peer_outdated`): only the runner can check reads and the work VM and browser tools.
+(`409 peer_outdated`): only the runner can check reads and the work VM and browser tools. The profile `orchestrator`
+(the orchestrator mode, ADR-112) passes `agent.orchestrator` as well: only such a runner keeps the mode in the guest.
 Every change is audited (`agent_profile.set`, `agent_profile.delete`, `task.agent_profile`); a repetition without
 change is not. The profile of an analysis task (ADR-097 section 2) is never widened or cleared: only a profile within
 its snapshot is assigned, anything else is `403 forbidden` with detail `{"reason": "analysis"}`. The narrower snapshot
@@ -35,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
-from agent_hub.device.features import AGENT_PROFILES, outdated_devices
+from agent_hub.device.features import AGENT_ORCHESTRATOR, AGENT_PROFILES, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.github.identities import MAX_DETAIL_DEVICES
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -243,10 +244,10 @@ async def delete_org_profile(context: Context, principal: CurrentPrincipal, org:
     return {}
 
 
-def require_feature(connection: Any, org_id: UUID, root_key: bytes) -> None:
+def require_feature(connection: Any, org_id: UUID, root_key: bytes, feature: str = AGENT_PROFILES) -> None:
     """The feature gate (module docstring): `409 peer_outdated` with the outdated devices."""
     devices = [str(device) for device in org_device_ids(connection, org_id, root_key)]
-    outdated = outdated_devices(connection, devices, AGENT_PROFILES)
+    outdated = outdated_devices(connection, devices, feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 
@@ -263,7 +264,9 @@ def set_task_profile(
         if profile is None:
             raise HubError("not_found")
         require_feature(connection, task.org_id, root_key)
-    current = connection.execute("SELECT agent_profile, analysis FROM hub.task WHERE id = %s", (task.id,)).fetchone()
+        if profile.name == model.ORCHESTRATOR:
+            require_feature(connection, task.org_id, root_key, AGENT_ORCHESTRATOR)
+    current =connection.execute("SELECT agent_profile, analysis FROM hub.task WHERE id = %s", (task.id,)).fetchone()
     if current[1] is not None:
         if profile is None or not model.within(profile, model.from_json(current[0])):
             # an analysis task always reads only: only a narrower profile (ADR-097 section 2)

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-profile.request.json",
+  "title": "guest PUT /v1/sessions/{id}/profile request",
+  "description": "Request of PUT /v1/sessions/{id}/profile (03-api.md section 7.1, ADR-112 section 3; guest 0.14.0 and later): the current rights profile of a running session, sent by the runner when a person changed it (above all the orchestrator mode). From then on the PreToolUse hook withholds what the profile withholds and request_operation refuses what it does not allow.",
+  "type": "object",
+  "properties": {
+    "profile": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/agent_profile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the session's effective rights profile; null: every right"
+    }
+  },
+  "required": [
+    "profile"
+  ],
+  "additionalProperties": false
+}

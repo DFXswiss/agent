@@ -10,6 +10,9 @@
 - `effective(conn, session)`: the effective profile of a local session: the stored section's entry, else the child's
   remembered answer, else - for a child the section does not list yet - its parent's (a child without a profile of
   its own has its parent's rights); None without a section (no profiles at this hub) or for a session of no profile.
+  An ancestor's `orchestrator` profile binds only that ancestor (ADR-112 section 2): the walk passes it and takes the
+  next ancestor's. `delegable(conn, session)`: what the session may give a child - the same walk with the session's
+  own orchestrator profile passed as well.
 - `named(conn, wg_id, name)`: what a profile name resolves to in a workgroup (for the pre-check of `subagent.request`);
   None for an unknown name.
 """
@@ -22,7 +25,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-from agent_runner.profiles.model import Profile, parse
+from agent_runner.profiles.model import Profile, binds_children, parse
 from agent_runner.reconcile import wire
 
 SECTION = "agent_profiles"
@@ -77,26 +80,42 @@ async def _section(conn: AsyncConnection[Any]) -> dict[str, Any] | None:
     return None if row is None else dict(row[0])
 
 
-async def effective(conn: AsyncConnection[Any], session_id: str, parent_id: str | None) -> Profile | None:
-    """The effective profile of a local session (module docstring)."""
+async def _entry(conn: AsyncConnection[Any], section: Mapping[str, Any], session_id: str) -> tuple[bool, Profile | None]:
+    """Whether the hub named the session's effective profile (section, else a remembered answer), and that profile."""
+    if session_id in section["sessions"]:
+        return True, parse(section["sessions"][session_id])
+    cursor = await conn.execute("SELECT profile FROM runner.session_profile WHERE session_id = %s", (session_id,))
+    row = await cursor.fetchone()
+    return (False, None) if row is None else (True, parse(row[0]))
+
+
+async def effective(
+    conn: AsyncConnection[Any], session_id: str, parent_id: str | None, *, delegated: bool = False
+) -> Profile | None:
+    """The effective profile of a local session (module docstring); `delegated`: what the session may give a child
+    (`delegable`)."""
     section = await _section(conn)
     if section is None:
         return None
     current, parent, seen = session_id, parent_id, set()
     while current not in seen:
         seen.add(current)
-        if current in section["sessions"]:
-            return parse(section["sessions"][current])
-        cursor = await conn.execute("SELECT profile FROM runner.session_profile WHERE session_id = %s", (current,))
-        row = await cursor.fetchone()
-        if row is not None:
-            return parse(row[0])
+        named, profile = await _entry(conn, section, current)
+        # an ancestor's orchestrator profile binds only that ancestor: look further up (ADR-112 section 2)
+        if named and (profile is None or (current == session_id and not delegated) or binds_children(profile)):
+            return profile
         if parent is None:
             return None
         cursor = await conn.execute("SELECT parent_id::text FROM runner.session WHERE id = %s", (parent,))
         found = await cursor.fetchone()
         current, parent = parent, None if found is None else found[0]
     return None
+
+
+async def delegable(conn: AsyncConnection[Any], session_id: str, parent_id: str | None) -> Profile | None:
+    """What a local session may give a child: its effective profile, or - for a session of the orchestrator mode -
+    that of its nearest ancestor outside the mode (ADR-112 section 2; the hub decides bindingly)."""
+    return await effective(conn, session_id, parent_id, delegated=True)
 
 
 async def named(conn: AsyncConnection[Any], wg_id: str, name: str) -> Profile | None:
