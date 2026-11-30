@@ -51,6 +51,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
 | quotas | settings/quotas | `quotas` | done |
 | subscriptions-list | screens/subscriptions and the card "My subscriptions" of screens/home (every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
+| subscriptions-usage | screens/subscriptions, section "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; usage through DFX access per person; ADR-103) | `subscriptions usage --period --since --until` (DFX access: `billing --org`) | done |
 | settings-subscriptions | settings/subscriptions (the link to the page "My subscriptions", ADR-091) | `subscriptions list` | done |
 | subscriptions-add | screens/subscriptions ("Add subscription") and settings/subscription-logins (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
 | subscriptions-add-many | screens/subscriptions ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
@@ -90,6 +91,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | org-create | screens/home | `org create` | done |
 | attention-view | screens/home | `status --attention --org` | done |
 | attention-list | screens/home | `task list --org --state --mine --limit` | done |
+| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md) | `status --overview --org` | done |
+| home-overview-list | screens/home (a number of the overview: exactly its tasks, `?show=working\|waiting\|no_agent`; the states `working`, `waiting`, `no-agent` of the tool) | `task list --org --state` | done |
 | agents-by-person | screens/home (switch "By situation \| By person", ADR-095 section 5: one row per person, a person's paged main agents with name, handle, state, GitHub identity and subagents) | `agents people --org --after --limit`, `agents list --org --owner --before --limit`, `task list --wg --by-person` | done |
 | agent-tree | screens/home (a main agent's tree on demand: handles, purposes, states, GitHub identities, ADR-095 sections 5 and 6) | `agents show --task` | done |
 | agent-rename | screens/home, screens/task ("Rename" of a main agent for writers of its workgroup: a sealed `task.agent_name`, or back to the automatic name, ADR-095 section 2) | `agents rename --task --name --automatic` | done |
@@ -244,6 +247,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/me/devices` | github-connect, github-token, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
 | `GET /v1/me/quotas` | quotas |
 | `GET /v1/me/subscriptions` | subscriptions-list |
+| `GET /v1/me/subscriptions/usage` | subscriptions-usage |
 | `GET /v1/subscriptions/{id}` | subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout |
 | `PUT /v1/subscriptions/{id}` | subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox |
 | `DELETE /v1/subscriptions/{id}` | subscriptions-remove |
@@ -275,8 +279,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/notifications/read` | notifications-read |
 | `GET /v1/operations/{operation}` | operations, triggered-by |
 | `POST /v1/orgs` | org-create |
-| `GET /v1/orgs/{org}/attention` | attention-view, attention-list |
-| `GET /v1/orgs/{org}/attention/summary` | attention-view |
+| `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
+| `GET /v1/orgs/{org}/attention/summary` | attention-view, home-overview |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |

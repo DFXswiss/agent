@@ -27,7 +27,13 @@ DIGESTS = {
     "0.5.0": "65bdd75600df0600fde3252bfd8e0ad2ef1abe4d35defc0a8d36d67de11c0d3f",
     "0.6.0": "bec16234c889a7b4ebff0d81c67707186d46421cb99c719ff80924540d98a8ed",  # KOR-53: the analysis reads
     "0.7.0": "5e4bd6d934bc0900b8e8f15b0aa97cedcc4f35716af57ec4dd88be887e127c25",  # KOR-74: the operation mail.find
-    "0.8.0": "a7256c64ebeee00da546384eff504a6b1c2839e0937990b55b76e09c7960f741",  # KOR-75: the operation task.mode
+    "0.8.0": "42a9b683e8b84fe28145f2774e73ae4264bd91d3b41d0717eb882eb9c96d9ea0",  # HOT-33: repo_read_only, fork
+    "0.9.0": "3ffe7a6e0a6dd11f7790b898e3ea5736c75da7614abb864b213200fdc4275e68",  # HOT-30: github.update_pull_request
+    "0.10.0": "661daa4714faae365cf71689e6768bfc3eba4b9602f4db9a47d22cc6f5fb1092",  # HOT-26: usage.refusal
+    "0.11.0": "4c441078a513b6a03c27f90109827bd8734197e1422984b2f73f229f6e391857",  # KOR-29: a work VM still starting
+    # FIX-02: known export, a38_review, stop_error
+    "0.12.0": "748478fd2d3aa7a4c84d34f9fea1d18b16b4df7907cfadec06ebd7f2c8d4a8fe",
+    "0.13.0": "c0ce17e907879b0e983b0012be1f658b763cc6a639f5d0134621adbbff89420f",  # KOR-75: the operation task.mode
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 

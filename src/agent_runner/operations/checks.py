@@ -14,7 +14,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `merge`, each decided path once (`params_invalid`) and valid (`path_invalid`, KOR-48); `github.update_issue`
    names at least one of `state`, `title`, `body`, `labels`, and `state_reason` only together with a fitting
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
-   this to the runner, KOR-25);
+   this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
+   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every type with `repo`, so
    not `github.list_repositories` and `github.request_connection`; without a list every repository passes, KOR-30);
@@ -24,9 +25,11 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `github.list_identities`; `credentials.acting`; which identity, and whether the acting user may use it, the
    pre-check decides, KOR-47);
 6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`);
-7. `subagent.request`: `model_id` is allowed for the parent session's access kind by the model catalog
-   (`model_not_allowed`). Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a running child of
-   the session is the subagent area's pre-check (`subagents/target_checks.py`).
+7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
+   (`model_not_allowed`); which access serves it - possibly another one than the parent's - and whether the owner's
+   preference, settings and the task's consent allow that access, the subagent area decides at the start
+   (`subagents.controller`, HOT-31). Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
+   running child of the session is the subagent area's pre-check (`subagents/target_checks.py`).
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace
@@ -41,6 +44,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
 from agent_runner.operations import rules
 from agent_runner.operations.extensions import CheckFailed
@@ -71,6 +75,7 @@ EVIDENCE_REF_LENGTH = 1000
 CHOICES = ("head", "base", "deleted", "edited")
 ISSUE_TITLE_MAX = 256
 UPDATE_FIELDS = ("state", "title", "body", "labels")
+PULL_UPDATE_FIELDS = ("title", "body", "draft", "labels")
 
 Rule = Callable[[object], bool]
 
@@ -280,6 +285,7 @@ TYPES: Mapping[str, TypeRules] = {
             "repo": REPO,
             "number": _number,
             "body": _text(1, rules.COMMENT_LIMITS["body_max_length"]),
+            "a38_review": BOOL,  # FIX-02: posted only when the A38 guard would count it
             "github_identity": UUID,
         },
         ("repo", "number", "body"),
@@ -325,6 +331,19 @@ TYPES: Mapping[str, TypeRules] = {
             "state_reason": _one_of("completed", "not_planned", "reopened"),
             "title": _text(1, ISSUE_TITLE_MAX),
             "body": _text(0, rules.COMMENT_LIMITS["body_max_length"]),
+            "labels": _labels,
+            "github_identity": UUID,
+        },
+        ("repo", "number"),
+    ),
+    # HOT-30: a pull request's title, text, draft state and labels; no state, merge or review field
+    "github.update_pull_request": TypeRules(
+        {
+            "repo": REPO,
+            "number": _number,
+            "title": _text(1, rules.PULL_REQUEST_LIMITS["title_max_length"]),
+            "body": _text(0, rules.PULL_REQUEST_LIMITS["body_max_length"]),
+            "draft": BOOL,
             "labels": _labels,
             "github_identity": UUID,
         },
@@ -520,6 +539,16 @@ def _update_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _pull_update_check(params: Mapping[str, Any]) -> None:
+    """`github.update_pull_request` changes something (one of `PULL_UPDATE_FIELDS`, HOT-30)."""
+    if not any(name in params for name in PULL_UPDATE_FIELDS):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=sorted(_pointer(name) for name in PULL_UPDATE_FIELDS),
+            message="The update names none of title, body, draft and labels.",
+        )
+
+
 def effective(op_type: str, params: Mapping[str, Any], settings: WorkgroupSettings) -> dict[str, Any]:
     """Branch names without `refs/heads/`; a pull request's missing `draft` from the settings."""
     out = dict(params)
@@ -541,6 +570,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         _merge_check(params)
     if op_type == "github.update_issue":
         _update_check(params)
+    if op_type == "github.update_pull_request":
+        _pull_update_check(params)
     out = effective(op_type, params, settings)
     github = op_type.startswith("github.")
     if "repo" in out and not settings.allows(out["repo"]):
@@ -553,8 +584,9 @@ def check(request: CheckRequest) -> dict[str, Any]:
     if op_type == "github.push" and out["commit_sha"] not in request.task_commits:
         raise CheckFailed("not_found", message="The commit was not created by a commit operation of this task.")
     if op_type == "subagent.request" and "model_id" in out:
-        kind = request.session.model_access
-        allowed = request.catalog.policy(kind).allowed if kind is not None else ()
-        if out["model_id"] not in allowed:
-            raise CheckFailed("model_not_allowed", message="The model is not allowed for this session.")
+        catalog = request.catalog
+        if request.session.model_access is None or not any(
+            out["model_id"] in catalog.policy(kind).allowed for kind in ACCESS_KINDS
+        ):
+            raise CheckFailed("model_not_allowed", message="The model is not in the model catalog of any model access.")
     return out

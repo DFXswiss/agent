@@ -116,7 +116,8 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads what its o
   test.setTimeout(600_000);
   await orchestrator.loadScenario('model', FOREIGN_SCENARIO);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator, 2);
+  // The pool holds one VM: the foreign workgroup's task takes it, the reading session's workgroup takes the clone path.
+  await poolReady(orchestrator, 1);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, NAME);
   const user = await PageUser.open(page, onboarded.recoveryCode);

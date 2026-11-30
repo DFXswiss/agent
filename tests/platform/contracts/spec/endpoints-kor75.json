@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of working modes (ADR-098, KOR-75): the catalogue, switching a mode of a task on and off, and the outcome of a task.mode operation reported by the device.",
+  "description": "Endpoints of two packages under the key KOR-75: working modes (ADR-098) – the catalogue, switching a mode of a task on and off, and the outcome of a task.mode operation reported by the device – and who used how much of which Claude subscription (ADR-103).",
   "rights": [
     "user",
     "wg:write",
@@ -49,6 +49,14 @@
         "device:wg"
       ],
       "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/usage",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
     }
   ]
 }

@@ -36,6 +36,12 @@ measure only). The token is created on the device and never printed here.
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed.
 - `subscriptions remove --id`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
+- `subscriptions usage [--period five_hour|week|range] [--since] [--until]` (ADR-103): `GET
+  /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
+  per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
+  `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
+  `email` as `list` shows them; another owner's subscription is named by `owner_id` and lists only the caller's row.
+  `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083).
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
 `subscriptions.parallel` (else `no_device`, `reason: device_outdated`); every `claude.login` to such a device names its
@@ -59,6 +65,10 @@ subscription as the plaintext `slot`, so logins of different subscriptions do no
   link). The check for humans is done by a person; the platform only carries the click.
 - Every `claude.login` root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
   and the new progress stages (`devicereq`).
+- `subscriptions add|login --vnc` (ADR-106, only the user's own identity, only with a device that announced `vnc`):
+  the root says `vnc: true`; when the device answers `needs_human` with `vnc_available`, the tool opens the screen of
+  the check by VNC on its own (`agent_platform.vnc.take_over`, no link to click) and follows the login again after the
+  connection ended; the result carries the connection's outcome under `vnc`.
 """
 
 from __future__ import annotations
@@ -70,8 +80,9 @@ import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
-from agent_platform import devicereq
+from agent_platform import devicereq, vnc
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
@@ -110,6 +121,12 @@ LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SCOPE_RE = re.compile(r"^[a-z_:]{1,64}$")
 RELOGIN = "renewal_refused"
 MAX_ORGS = 50
+USAGE_PERIODS = ("five_hour", "week", "range")
+TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
+ESTIMATE_NOTE = (
+    "estimated_percent is an estimate: the provider measures the quota per subscription only; each person's share of"
+    " the tokens on the subscription in the window times the measured use of the window"
+)
 PARALLEL = "subscriptions.parallel"
 """The device keys logins by slot, reads the record's mailbox and knows `account`, `verify`, `click` and `relay`."""
 CONSENTS = ("terms", "age", "marketing")
@@ -323,16 +340,17 @@ def overview(account: Account) -> dict[str, Any]:
 # --- login on a device ---
 
 
-def _device(account: Account, device: str | None, *, parallel: bool = False) -> Target:
+def _device(account: Account, device: str | None, *, parallel: bool = False, screen: bool = False) -> Target:
     """The named device, else an online one that announced `subscriptions` (with `parallel`: also
-    `subscriptions.parallel`), preferring one that runs logins side by side (module docstring)."""
+    `subscriptions.parallel`; with `screen`: also `vnc`), preferring one that runs logins side by side (module
+    docstring)."""
     rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
     able: dict[str, tuple[bool, bool]] = {}
     for row in rows:
         features = row.get("features")
         if not isinstance(row.get("device_id"), str) or not isinstance(features, list) or FEATURE not in features:
             continue
-        if parallel and PARALLEL not in features:
+        if (parallel and PARALLEL not in features) or (screen and vnc.FEATURE not in features):
             continue
         online, side = able.get(row["device_id"], (False, False))
         able[row["device_id"]] = (online or row.get("online") is True, side or PARALLEL in features)
@@ -367,6 +385,8 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
             f"{request_id} --out frame.jpg` and clicks with `--click X,Y` (fractions of its width and height), or "
             "gives up with `--relay`; never let a model answer it"
         )
+    if found["step"] == "needs_human":
+        return f"a person takes the screen over with `agent-platform vnc --login {request_id}`"
     if found["step"] in ("progress", "waiting"):
         return f"agent-platform subscriptions check --request {request_id}"
     return None
@@ -494,6 +514,8 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
     body: dict[str, Any] = {"mode": entry["mode"], "subscription_id": record_id}
     if side:
         body["extended"] = True
+    if entry.get("vnc") is True:
+        body["vnc"] = True
     if entry["extended"]:
         _create(account, record_id, entry)
         if "account" in entry:
@@ -510,15 +532,34 @@ def _wait_option(args: Any) -> None:
         raise PlatformError("invalid_argument")
 
 
+def needs_screen(account: Account, prepared: dict[str, Any]) -> bool:
+    """The device said that a check for humans waits and that its sandbox has a screen (ADR-106)."""
+    return any(
+        item["status"] == "verified" and item["body"]["step"] == "needs_human" and item["body"]["vnc_available"]
+        for item in read(account, prepared)["responses"]
+    )
+
+
 def _run_login(
     account: Account, args: Any, context: Context, record_id: str, entry: dict[str, Any], *, parallel: bool = False
 ) -> dict[str, Any]:
-    target = _device(account, args.device, parallel=parallel or entry["extended"])
-    prepared = _start(account, target, record_id, entry)
-    found = wait(account, prepared, args.wait, STEPS)
+    screen = getattr(args, "vnc", False) is True
+    if screen:
+        vnc.human_only(account)
+    target = _device(account, args.device, parallel=parallel or entry["extended"] or screen, screen=screen)
+    prepared = _start(account, target, record_id, {**entry, "vnc": screen})
+    found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
+    taken = None
+    if screen and found["step"] in ("needs_human", "verify") and needs_screen(account, prepared):
+        # the person takes the check over by VNC; then the login goes on by itself (ADR-106)
+        taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"])
+        found = wait(account, prepared, args.wait, STEPS - {"verify"})
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")
-    return _result(record_id, prepared, found)
+    result = _result(record_id, prepared, found)
+    if taken is not None:
+        result["vnc"] = taken
+    return result
 
 
 def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
@@ -805,11 +846,71 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
     return overview(account)
 
 
+# --- who used how much (ADR-103) ---
+
+
+def _usage_entry(item: object) -> dict[str, Any]:
+    texts = ("subscription_id", "owner_id", "since", "until")
+    if (
+        not isinstance(item, dict)
+        or not all(isinstance(item.get(name), str) for name in texts)
+        or not isinstance(item.get("own"), bool)
+        or not isinstance(item.get("primary"), bool)
+        or not isinstance(item.get("people"), list)
+        or not all(isinstance(person, dict) and isinstance(person.get("user_id"), str) for person in item["people"])
+        or not (item.get("measured") is None or isinstance(item.get("measured"), dict))
+        or not (item.get("total") is None or isinstance(item.get("total"), dict))
+    ):
+        raise unverified("response_invalid")
+    return item
+
+
+def usage_overview(account: Account, period: str, since: str | None, until: str | None) -> dict[str, Any]:
+    """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list`."""
+    if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
+        raise PlatformError("invalid_argument", reason="period")
+    query = {"period": period}
+    for name, value in (("since", since), ("until", until)):
+        if value is not None:
+            if not TIME_RE.fullmatch(value):
+                raise PlatformError("invalid_argument", reason=name)
+            query[name] = value
+    answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
+    entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
+    names: dict[str, dict[str, Any]] = {}
+    if any(entry["own"] for entry in entries):
+        names = {item["id"]: item for item in overview(account)["subscriptions"]}
+    found = []
+    for entry in entries:
+        named = names.get(entry["subscription_id"], {})
+        people = [{**person, "you": person["user_id"] == account.user_id} for person in entry["people"]]
+        found.append({**entry, "name": named.get("name"), "email": named.get("email"), "people": people})
+    result: dict[str, Any] = {
+        "period": period,
+        "subscriptions": found,
+        "estimate": ESTIMATE_NOTE,
+        "dfx_access": "agent-platform billing --org <org_id>",
+    }
+    for name in ("since", "until"):
+        if isinstance(answer.get(name), str):
+            result[name] = answer[name]
+    return result
+
+
+def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    return usage_overview(account, args.period, args.since, args.until)
+
+
 def _login_options(sub: Any) -> None:
     sub.add_argument("--automatic", action="store_true", help="sign in through the user's mailbox (no browser)")
     sub.add_argument("--email", help="with --automatic: the address to sign in with (default: the mailbox's)")
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
+    sub.add_argument(
+        "--vnc",
+        action="store_true",
+        help="when a check for humans waits, open its screen by VNC for the user (only the user's own identity)",
+    )
 
 
 def _mailbox_options(sub: Any) -> None:
@@ -818,6 +919,22 @@ def _mailbox_options(sub: Any) -> None:
     sub.add_argument("--mailbox-user", help="IMAP user")
     sub.add_argument("--mailbox-email", help="the mailbox's own address")
     sub.add_argument("--mailbox-password-stdin", action="store_true", help="read the IMAP password from stdin")
+
+
+def _register_usage(tree: Tree, group: Any) -> None:
+    """`subscriptions usage` (ADR-103)."""
+    sub = tree.command(
+        group,
+        "usage",
+        _usage,
+        "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person",
+        example="agent-platform subscriptions usage --period week",
+        words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person"
+        " usage colleagues who how much tokens share estimated window week period person",
+    )
+    sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
+    sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
+    sub.add_argument("--until", help="with --period range: end (default now)")
 
 
 def register(tree: Tree) -> None:
@@ -830,6 +947,7 @@ def register(tree: Tree) -> None:
         example="agent-platform subscriptions list",
         words="abos abonnements kontingent übersicht rest woche messen subscriptions quota overview remaining",
     )
+    _register_usage(tree, group)
     sub = tree.command(
         group,
         "add",

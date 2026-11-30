@@ -418,6 +418,17 @@
             }
           ],
           "description": "the person whose instruction this follows from (ADR-083 section 2): the acting user of the turn, or of the subagent.request of a child session; null when the turn had several authors or none"
+        },
+        "subscription_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the Claude subscription record that served the requests (ADR-103 section 1): the primary record of the session's owner or the record of a shared pool entry sub-<id>; null for any other access; sent only to a hub whose device state has subscriptions.api >= 2"
         }
       },
       "required": [
@@ -2679,7 +2690,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.model_switched: the runner moved a session to another model access because its access was used up, could not be used or was released again (ADR-081 sections 4 and 5): the access kinds and models before and after, the cause and the release time of the used-up access (null without one). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "description": "detail of audit rows with action session.model_switched: the runner moved a session to another model access because its access was used up, could not be used or was released again (ADR-081 sections 4 and 5), or continued a session whose access the provider refused once a renewed or another access was there (cause renewed, HOT-26; from_access and to_access may be equal), or holds a session whose subscription does not cover its model while no subscription with access to that model is free (cause model_unavailable, HOT-26; the session's model on both sides, until null): the access kinds and models before and after, the cause and the release time of the used-up access (null without one). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
               "type": "object",
               "properties": {
                 "from_access": {
@@ -2725,7 +2736,9 @@
                   "enum": [
                     "exhausted",
                     "unusable",
-                    "released"
+                    "released",
+                    "renewed",
+                    "model_unavailable"
                   ]
                 },
                 "until": {
@@ -2840,6 +2853,80 @@
                 "waited_seconds",
                 "timed_out",
                 "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.continued"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, ADR-070). The prompt ID is the continuation's, never its text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "credit",
+                    "model"
+                  ]
+                },
+                "prompt_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "triggered_by": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cause",
+                "prompt_id",
+                "triggered_by"
               ],
               "additionalProperties": false
             }

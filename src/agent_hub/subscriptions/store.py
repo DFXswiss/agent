@@ -9,10 +9,15 @@ and delete it. Further records are created without the mark and never get it.
 - `answer(identity)`: the body of `GET /v1/subscriptions/{id}` and `GET /v1/device/subscriptions/{id}`.
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
-- `rows_for(connection, user)`: `GET /v1/me/subscriptions` - every record of the user, newest change first (then ID
+- `rows_for(connection, user, now)`: `GET /v1/me/subscriptions` - every record of the user, newest change first (then ID
   descending), each with its newest reading: the primary record's from the owner's `quota_snapshot` (the newest
   fetch and its device, every window of that device's newest report) or `quota_unreadable`; a further record's from
-  `subscription_quota`; `null` before the first reading.
+  `subscription_quota`; `null` before the first reading. With a reading, `state` names whether the subscription is
+  usable now, the window that binds it and the release of an exhausted one - the rule of the summary of `GET
+  /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`, ADR-081 section 6), always over the windows the reading shows
+  (for the primary record those of the newest measuring device, never a stale row of another device, plus its latest
+  limit); `null` without a reading. `reading_of(...)`: that reading of one record (also of another owner's record,
+  for the usage overview of ADR-103).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`).
 - `store_reading(connection, ...)`: the `quota` item of a further subscription (`agent_hub.usage.outbox`): kept when
@@ -41,6 +46,7 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.models.quotas import own_usage, subscription_usage
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -113,25 +119,42 @@ def _primary_reading(connection: Connection, user: UUID) -> dict[str, Any] | Non
     }
 
 
-def rows_for(connection: Connection, user: UUID) -> list[dict[str, Any]]:
-    """`GET /v1/me/subscriptions` (module docstring)."""
-    readings = {
+FURTHER_READINGS = (
+    "SELECT credential_id, windows, unreadable, fetched_at, device_id FROM hub.subscription_quota WHERE {where}"
+)
+
+
+def _further_readings(connection: Connection, where: str, value: UUID) -> dict[UUID, dict[str, Any]]:
+    return {
         row[0]: {
             "fetched_at": format_time(row[3]),
             "device_id": str(row[4]),
             "unreadable": row[2],
             "windows": [] if row[1] is None else list(row[1]),
         }
-        for row in connection.execute(
-            "SELECT credential_id, windows, unreadable, fetched_at, device_id FROM hub.subscription_quota"
-            " WHERE owner_id = %s",
-            (user,),
-        ).fetchall()
+        for row in connection.execute(FURTHER_READINGS.format(where=where), (value,)).fetchall()
     }
+
+
+def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool) -> dict[str, Any] | None:
+    """The newest reading of one subscription record, as `rows_for` gives it (ADR-103 section 2)."""
+    if primary:
+        return _primary_reading(connection, owner)
+    return _further_readings(connection, "credential_id = %s", record).get(record)
+
+
+def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`GET /v1/me/subscriptions` (module docstring)."""
+    readings = _further_readings(connection, "owner_id = %s", user)
     found = []
     for identity in owner_records(connection, user):
-        reading = _primary_reading(connection, user) if identity.primary else readings.get(identity.id)
-        found.append({**subscription_meta(identity), "reading": reading})
+        if identity.primary:
+            reading = _primary_reading(connection, user)
+            state = None if reading is None else own_usage(connection, user, reading["windows"], now)
+        else:
+            reading = readings.get(identity.id)
+            state = None if reading is None else subscription_usage(reading["windows"], now)
+        found.append({**subscription_meta(identity), "reading": reading, "state": state})
     return found
 
 
