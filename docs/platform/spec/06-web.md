@@ -308,15 +308,15 @@ The home of an organization shows where people are needed, across all workgroups
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
   `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – per provider a
   collapsible line with the time to the reset, a bar and the share left of all its accounts together, never its
-  fullest account (named as such: "all 9", with one account "1 account"): the mean of what each subscription has left
-  in its binding window – the smaller rest of its 5-hour window and its week (a week per model does not count,
-  ADR-081 §2), so a subscription whose 5 hours or week are used up counts 0 % however much the other has; unreadable
-  subscriptions are left out and named with their number ("1 not readable"); next to it "usable now: X of N" and,
+  fullest account (named as such: "all 9", with one account "1 account"): the mean of the one figure of each usable or
+  not usable subscription (below; a subscription only to look at – use "measure only" – is not counted), so a
+  subscription whose 5 hours or week are used up counts 0 %; unreadable subscriptions are left out and named with their
+  number ("1 not readable"); next to it "usable now: X of N" and,
   when an account waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"); opened, every
   account with the source and age of its reading and ONE figure (ADR-091 §3, 2026-11-30): "usable" or "not usable",
   when it is usable again (not usable: the hub's release) or its tightest window resets (usable), as time of day and
-  "in x h y min", one bar and one share left – that of its binding window, 0 % while it is not usable, whichever window
-  ran out –, and the age of the provider's newest read. Only "detailed" adds, set back in smaller grey type, the 5-hour
+  "in x h y min", one bar and one share left – the product of the shares left of the counted windows (5 hours × week, a
+  week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable –, and the age of the provider's newest read. Only "detailed" adds, set back in smaller grey type, the 5-hour
   window, the week and the week per model as totals and every window of every account (a token file its binding one),
   each with share left, bar and time to its reset; the card never shows them. A total counts the accounts that have a reading of that window:
   what is left is the mean of their shares left, every account weighted equally (an account without the window does

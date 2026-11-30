@@ -33,6 +33,8 @@ const FRESH = iso(NOW - 5 * 60_000);
 const OLD = iso(NOW - 2 * 3600_000);
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
 const LIST = 'GET /v1/me/subscriptions';
+/** A use that counts in the provider's total (the pool); without a use a further subscription is "measure only". */
+const POOL = { pool: true, orgs: [] };
 
 const id = (n: number) => `0190f000-0000-7000-8000-0000000005${String(n).padStart(2, '0')}`;
 
@@ -230,14 +232,14 @@ describe('the card of the home page', () => {
     expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 9');
     // no account waits for a release
     expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
-    // what each measured subscription has left in its binding window: Team 5, own 50, Gamma 90, team-a 60; Beta is
-    // not readable and counted apart
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('51.3% free');
+    // the mean of the products 5 hours × week of the measured subscriptions: Team 5 (week only), own 80 × 50 = 40,
+    // Gamma 100 (its 5 hours reset since) × 90 = 90, team-a 60 – 195 / 4; Beta is not readable and counted apart
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('48.8% free');
     expect(within(provider).getByTestId('subscriptions.provider.unreadable')).toHaveTextContent('1 not readable');
     expect(within(provider).getByTestId('subscriptions.provider.reset')).toHaveTextContent('<1 min');
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'ok');
-    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '51');
-    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuetext', '51.3% free');
+    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '49');
+    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuetext', '48.8% free');
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-label', 'Claude – all 9');
     expect(screen.queryByTestId('subscriptions.provider.details')).toBeNull();
     toggle(provider, true);
@@ -251,7 +253,7 @@ describe('the card of the home page', () => {
     expect(own.getByTestId('subscriptions.account.when')).toHaveTextContent(
       `resets ${clockAt(NOW + 27 * 3600_000)} (in 1 d 3 h)`,
     );
-    expect(own.getByTestId('subscriptions.account.free')).toHaveTextContent('50% free');
+    expect(own.getByTestId('subscriptions.account.free')).toHaveTextContent('40% free');
     expect(own.getByTestId('subscriptions.account.bar')).toHaveAttribute('aria-label', 'own sessions');
     expect(within(details).getByTestId('subscriptions.provider.recorded')).toHaveTextContent('measured 5 min ago');
     toggle(provider, false);
@@ -288,8 +290,8 @@ describe('the review of KOR-68', () => {
         }),
       ],
     }));
-    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' });
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two' });
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL });
     await operator(t, [operatorSub('file', 10, FRESH)]);
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
@@ -348,9 +350,9 @@ describe('what is left of each subscription and the window that binds it', () =>
         }),
       ],
     }));
-    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Nora' });
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Otto' });
-    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Pia' });
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Nora', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Otto', use: POOL });
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Pia', use: POOL });
     return t;
   }
 
@@ -378,8 +380,8 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
       `next release ${clock(FIVE_DONE, 'en')} (in 1 h 30 min)`,
     );
-    // the mean of the one figure of each: Nora 0 (5 hours used up), Otto 0 (week), Pia 80 – (0 + 0 + 80) / 3
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('26.7% free');
+    // the mean of the one figure of each: Nora 0 (5 hours used up), Otto 0 (week), Pia 90 × 80 = 72 – 72 / 3
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('24% free');
     expect(within(provider).queryByTestId('subscriptions.provider.unreadable')).toBeNull();
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
@@ -401,13 +403,13 @@ describe('what is left of each subscription and the window that binds it', () =>
       '0',
       'low',
     ]);
-    // usable: what its tightest window has left and when that window resets
+    // usable: the product of its windows (5 hours 90 % × week 80 %) and when its tightest window resets
     expect(figure(id(3))).toEqual([
       'yes',
       'usable',
       `resets ${clock(NOW + 3 * 86400_000, 'en')} (in 3 d 0 h)`,
-      '80% free',
-      '80',
+      '72% free',
+      '72',
       'ok',
     ]);
     // the windows one by one only under "detailed": not here
@@ -453,8 +455,8 @@ describe('what is left of each subscription and the window that binds it', () =>
         }),
       ],
     }));
-    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Tessa' });
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Uwe' });
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Tessa', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Uwe', use: POOL });
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
     const provider = await screen.findByTestId('subscriptions.provider');
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('0% frei');
@@ -497,7 +499,7 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
       `nächste Freigabe ${clock(FIVE_DONE, 'de')} (in 1 h 30 min)`,
     );
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('26.7% frei');
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('24% frei');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     expect(figure(id(1))).toEqual([
@@ -511,8 +513,44 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(figure(id(3)).slice(1, 4)).toEqual([
       'nutzbar',
       `Reset ${clock(NOW + 3 * 86400_000, 'de')} (in 3 T 0 h)`,
-      '80% frei',
+      '72% frei',
     ]);
+  });
+
+  it('multiplies the windows (50 % × 50 % = 25 %, 100 % × 30 % = 30 %) and leaves one only to look at out', async () => {
+    const t = await world();
+    const later = NOW + 4 * 86400_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('five_hour', 50, NOW + 3600_000), win('seven_day', 50, later)]),
+          state: state(true, 'seven_day'),
+        }),
+        item(2, {
+          reading: measured([win('five_hour', 0, NOW + 3600_000), win('seven_day', 70, later)]),
+          state: state(true, 'seven_day'),
+        }),
+        // "measure only": shown with its figure, not counted in the total
+        item(3, {
+          reading: measured([win('five_hour', 0, NOW + 3600_000), win('seven_day', 0, later)]),
+          state: state(true, 'seven_day'),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Half', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Week', use: { pool: false, orgs: [t.org] } });
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    // (25 + 30) / 2: the third only looks
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('27.5% free');
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 3 of 3');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    expect(figure(id(1)).slice(0, 4)).toEqual(['yes', 'usable', expect.stringMatching(/^resets /), '25% free']);
+    expect(figure(id(2))[3]).toBe('30% free');
+    expect(figure(id(3))[3]).toBe('100% free');
+    expect(cells(3)[5]).toHaveTextContent('measure only');
   });
 });
 
@@ -645,7 +683,8 @@ describe('the page', () => {
     expect(within(own).getAllByTestId('subscriptions.account.binding')).toHaveLength(1);
     expect(own).toHaveAttribute('data-usable', 'yes');
     expect(own).toHaveAttribute('data-exhausted', 'no');
-    expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('50% free');
+    // the one figure: 5 hours 80 % × week 50 % (a week per model does not count)
+    expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('40% free');
     expect(
       within(own)
         .getAllByTestId('subscriptions.account.window.bar')
@@ -728,7 +767,7 @@ describe('the page', () => {
       'listed',
       '—',
       // the one figure: what is left and usable or not; when its tightest window resets
-      '50% · usable',
+      '40% · usable',
       `resets ${clockAt(NOW + 27 * 3600_000)} (in 1 d 3 h)`,
       'platform device',
       '5 min ago',
@@ -795,7 +834,7 @@ describe('the page', () => {
     expect(text('operator:team-b')[7]).toBe('later');
     // "detailed": each window too, set back below the one figure
     fireEvent.click(screen.getByTestId('subscriptions.detailed'));
-    expect(text(2)[8]).toBe('50% · usable5h: 80%Week: 50%Week opus: 25%');
+    expect(text(2)[8]).toBe('40% · usable5h: 80%Week: 50%Week opus: 25%');
     expect(text(2)[9]).toBe(
       `resets ${clockAt(NOW + 27 * 3600_000)} (in 1 d 3 h)5h: 2 h 5 minWeek: 1 d 3 hWeek opus: —`,
     );

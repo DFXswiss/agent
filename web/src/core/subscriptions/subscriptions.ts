@@ -20,10 +20,10 @@
 //   provider needs no change here) and shows the total of all its accounts, never the fullest account (`totalWindows`,
 //   ADR-091 section 3): each window (5 hours, week, week per model, fullest) counts the accounts that measured it – the
 //   share left is their mean, every account weighted equally (an account without that window does not count), the
-//   reset the next one of them. Every subscription has ONE figure (`accountFree`): what its binding window has left –
-//   the smallest of its counted windows –, 0 % while the hub counts it as not usable, and when it is usable again or its
+//   reset the next one of them. Every subscription has ONE figure (`accountFree`): the product of the shares left of
+//   its counted windows (5 hours × week), 0 % while the hub counts it as not usable, and when it is usable again or its
 //   binding window resets. The headline is the mean of those figures (unreadable ones are left out and counted apart,
-//   one without a figure is left out), with "usable
+//   one without a figure and one only to look at – `viewOnly`, "measure only" – are left out), with "usable
 //   now: X of N" and the next release over the hub's states of its rows (counted here, as the summary of ADR-081
 //   section 6 counts them: only the browser knows which rows are listed – names are sealed, a token file named like a
 //   record is that record); the details are the total windows, then every account with all its windows.
@@ -386,36 +386,62 @@ export function bindingFree(
 
 /** The one figure of a subscription (ADR-091 section 3, rule of 2026-11-30): what is left, usable or not, and when. */
 export interface AccountFree {
-  /** What is left: the share left of the binding window – the smallest of the counted windows –, 0 % while the
+  /** What is left: the product of the shares left of the windows that count (5 hours × week), 0 % while the
    *  subscription is not usable (never a full bar for one that cannot be used). */
   readonly freePercent: number;
   /** The hub's state: usable now. */
   readonly usable: boolean;
-  /** Unix ms: not usable, when it is usable again (the hub's release); usable, the next reset of its binding window
-   *  (the tightest one); null when unknown. */
+  /** Unix ms: not usable, when it is usable again (the hub's release: the reset of the used-up window); usable, the
+   *  next reset of its binding window (the tightest one); null when unknown. */
   readonly at: number | null;
 }
 
+/** The windows whose shares left multiply into the figure of a subscription: the 5 hours and the week (a token file:
+ *  its binding one); a week per model limits only its model (ADR-081 section 2). */
+const counts = (window: string): boolean => WHOLE.has(window);
+
+/** The product of the shares left of the counted windows in percent (each `freePercent`, one value per window), null
+ *  when the reading has none of them. */
+export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
+  const seen = new Set<string>();
+  let product: number | null = null;
+  for (const window of windows) {
+    if (!counts(window.window) || seen.has(window.window)) continue;
+    seen.add(window.window);
+    product = (product ?? 1) * (freePercent(window.usedPercent, window.resetsAt, now) / 100);
+  }
+  return product === null ? null : product * 100;
+}
+
 /**
- * The one figure of a subscription (ADR-091 section 3, 2026-11-30: "kann ich es nutzen" und "wann wird es resettet"):
- * exhausted by the hub's state – a used-up 5 hours or week, a limit – it has 0 % and is usable again at the hub's
- * release, whichever window it was; a state that counts as neither (a blocked token file) is not usable, 0 %, with no
- * time. Usable, it has what its binding window has left (`bindingFree`) and that window's reset. Null where
- * `bindingFree` has nothing and the hub names no exhaustion (no reading, unreadable, no state).
+ * The one figure of a subscription (ADR-091 section 3, 2026-11-30: "kann ich es nutzen" und "wann wird es resettet";
+ * "Das Restkontingent von einem Abo ist das Ergebnis aus den Faktoren miteinander multipliziert"): what is left is the
+ * product of the shares left of the counted windows (`windowProduct`: 5 hours 50 % × week 50 % = 25 %), so a used-up
+ * window makes it 0 %. Exhausted by the hub's state – a used-up window, a limit – it has 0 % and is usable again at the
+ * hub's release; a state that counts as neither (a blocked token file) is not usable, 0 %, with no time. Usable, its
+ * time is the reset of its binding window (`bindingFree`). Null without a reading, for an unreadable one, without the
+ * hub's state and without a counted window (unless the hub names it exhausted).
  */
 export function accountFree(row: SubscriptionRow, now: number): AccountFree | null {
   const state = row.usage?.state ?? null;
   if (state === 'exhausted') return { freePercent: 0, usable: false, at: row.usage!.release };
-  const found = bindingFree(row, now);
-  if (found === null) return null;
+  if (state === null || row.reading === null || row.reading.unreadable) return null;
+  const product = windowProduct(row.reading.windows, now);
+  if (product === null) return null;
   return state === 'usable'
-    ? { freePercent: found.freePercent, usable: true, at: found.resetsAt }
+    ? { freePercent: product, usable: true, at: bindingFree(row, now)?.resetsAt ?? null }
     : { freePercent: 0, usable: false, at: null };
 }
 
+/** A subscription only to look at (use "measure only": no own sessions, no pool, no organization): it is shown, but
+ *  never counted in the provider's total (2026-11-30). */
+export const viewOnly = (row: SubscriptionRow): boolean =>
+  row.use !== null && row.use !== 'own' && !row.use.pool && row.use.orgs.length === 0;
+
 /** The headline of a provider: the mean of the one figure of its subscriptions (`accountFree`). */
 export interface Headline {
-  /** The mean share left, every counted subscription weighted equally (a subscription not usable counts 0 %). */
+  /** The mean share left over the usable and the not usable subscriptions, every one weighted equally (one not usable
+   *  counts 0 %); one only to look at (`viewOnly`) does not count. */
   readonly freePercent: number;
   /** How many subscriptions it counts (at least 1). */
   readonly accounts: number;
@@ -427,8 +453,9 @@ export interface Headline {
 
 function headlineOf(rows: readonly SubscriptionRow[], now: number): Headline | null {
   const counted = rows.flatMap((row) => {
-    // unreadable ones are left out and counted apart; a subscription without a reading has nothing to show
-    if (row.reading === null || row.reading.unreadable) return [];
+    // unreadable ones are left out and counted apart; a subscription without a reading has nothing to show; one only
+    // to look at is shown but not counted
+    if (row.reading === null || row.reading.unreadable || viewOnly(row)) return [];
     const found = accountFree(row, now);
     return found === null
       ? []
