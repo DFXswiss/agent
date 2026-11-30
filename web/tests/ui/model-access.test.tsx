@@ -2,7 +2,7 @@
 // access and quotas" of the active organization (own subscription with windows or "not readable" and the last observed
 // limit, the operator's subscriptions, DFX access, the summary) and the model switch line of the task view.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n';
 import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -18,6 +18,8 @@ import { mount } from './chat-world';
 
 const AT = '2026-11-24T13:05:00.000Z';
 const LATER = '2026-11-24T14:05:00.000Z';
+
+afterEach(() => vi.useRealTimers());
 const clock = (value: string) =>
   formatClock(Date.parse(value), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
 
@@ -126,6 +128,8 @@ describe('model access and quotas', () => {
   });
 
   it('shows the own and the operator subscriptions with state, share and release, DFX access and the summary', async () => {
+    // before the releases (a window whose reset has passed is free again)
+    vi.useFakeTimers({ now: Date.parse(AT), toFake: ['Date'] });
     const t = await taskWorld();
     let answer: () => unknown = () => QUOTAS;
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
@@ -138,8 +142,9 @@ describe('model access and quotas', () => {
       `Subscriptions: 1 available · 2 used up – next release ${clock(LATER)}`,
     );
     const bars = screen.getByTestId('model-quotas.own.bars');
-    expect(bars).toHaveTextContent(`5 hours: 100% used · release ${clock(LATER)}`);
-    expect(bars).toHaveTextContent('Week, opus: 30% used');
+    // what is left, as on the page "My subscriptions"
+    expect(bars).toHaveTextContent(`5 hours: 0% free · release ${clock(LATER)}`);
+    expect(bars).toHaveTextContent('Week, opus: 70% free');
     expect(screen.getByTestId('model-quotas.own.limited')).toHaveTextContent(
       `Last observed limit: ${clock(AT)} – free from ${clock(LATER)}`,
     );
@@ -150,7 +155,7 @@ describe('model access and quotas', () => {
     expect(within(a).getByTestId('model-quotas.subscription.release')).toHaveTextContent(
       `Used up until ${clock(LATER)}`,
     );
-    expect(within(a).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '1');
+    expect(within(a).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '0');
     expect(within(b).getByTestId('model-quotas.subscription.release')).toHaveTextContent(`release ${clock(LATER)}`);
     expect(within(b).queryByTestId('model-quotas.subscription.limited')).toBeNull();
     // not readable: said honestly, with the last observed limit time
@@ -221,12 +226,28 @@ describe('model switch line', () => {
     expect(await screen.findByTestId('task.model-switch')).toHaveTextContent(
       `Model switched: Claude subscription → DFX access over OpenRouter (deepseek/flash) · used up until ${clock(LATER)}`,
     );
-    const cases: [Record<string, unknown>, string][] = [
+    const cases: [Record<string, unknown>, string | RegExp][] = [
       [{ cause: 'exhausted', until: null, from_model: 'claude-opus' }, 'Claude subscription (claude-opus) → '],
       [{ cause: 'unusable', to_access: 'api_key', to_model: null }, '→ API key · former access could not be used'],
       [
         { cause: 'exhausted', until: null, from_access: 'operator', to_model: null },
         'operator subscription → DFX access',
+      ],
+      [
+        { cause: 'released', from_access: 'platform', to_access: 'subscription', to_model: null },
+        'subscription free again',
+      ],
+      [
+        { cause: 'renewed', from_access: 'operator', to_access: 'operator', to_model: null, until: null },
+        /^Access renewed – continuing \(operator subscription\)$/,
+      ],
+      [
+        { cause: 'model_unavailable', from_access: 'operator', to_access: 'operator', to_model: 'claude-fable' },
+        /^Waiting: no subscription with access to claude-fable free$/,
+      ],
+      [
+        { cause: 'model_unavailable', from_access: 'operator', to_access: 'operator', to_model: null },
+        /^Waiting: no subscription with access to operator subscription free$/,
       ],
       [
         { cause: 'released', from_access: 'platform', to_access: 'subscription', to_model: null },
@@ -244,7 +265,7 @@ describe('model switch line', () => {
       throw new HubError('unavailable', 503);
     });
     hello(t);
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(7));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(11));
     expect(screen.getByTestId('task.model-switch')).toHaveAttribute('data-to', 'subscription');
     // a row outside the contract's lists is no switch
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [switchRow(3, { cause: 'later' })], next_before: null }));

@@ -26,6 +26,10 @@
       "group": "auth"
     },
     {
+      "action": "auth.session_renew",
+      "group": "auth"
+    },
+    {
       "action": "auth.refused",
       "group": "auth"
     },
@@ -950,6 +954,10 @@
       "group": "session"
     },
     {
+      "action": "session.continued",
+      "group": "session"
+    },
+    {
       "action": "session.interrupted",
       "group": "session"
     },
@@ -967,6 +975,10 @@
     },
     {
       "action": "read.me.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.usage",
       "group": "read"
     },
     {
@@ -1024,6 +1036,30 @@
     {
       "action": "read.org.support",
       "group": "read"
+    },
+    {
+      "action": "read.me.mailboxes",
+      "group": "read"
+    },
+    {
+      "action": "read.mailbox",
+      "group": "read"
+    },
+    {
+      "action": "read.device.mailboxes",
+      "group": "read"
+    },
+    {
+      "action": "mail.read",
+      "group": "runner"
+    },
+    {
+      "action": "vnc.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "vnc.close",
+      "group": "device_request"
     }
   ]
 }

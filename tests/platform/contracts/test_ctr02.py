@@ -79,7 +79,8 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action", ""),
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace", "files bytes"),
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths", "files skipped"),
+    # known and omitted: contracts/changes/FIX-02.md
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known", "files skipped omitted"),
     # context checkpoints: contracts/changes/KOR-33.md
     ("POST", "/v1/sessions/{id}/context/export"): (
         "workspace_max_bytes transcript_max_bytes",
@@ -188,10 +189,10 @@ SPEC_JOURNAL = {
 }
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
-    "session.state": "harness_version",
+    "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
-    "usage": "provider_outside_allowlist",  # contracts/changes/GST-04.md
+    "usage": "provider_outside_allowlist refusal",  # contracts/changes/GST-04.md, HOT-26.md
     "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
@@ -277,10 +278,12 @@ SPEC_TOOLS = {
         "entity_kind entity_id metric points",
     ),
     "get_subagent_result": ("session_id wait_seconds", "session_id state final_text finished_at instruction_id"),
-    # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call
+    # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
+    # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md)
     "workvm_exec": (
         "command cwd env stdin timeout_seconds wait_seconds sync",
-        "job_id command state exit_code output output_start output_bytes duration_ms synced",
+        "job_id command state exit_code output output_start output_bytes duration_ms synced"
+        " workvm_id started_at queue_position message",
     ),
     "workvm_output": (
         "job_id offset limit wait_seconds",
@@ -292,7 +295,10 @@ SPEC_TOOLS = {
     ),
     "workvm_status": ("", "workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
     "workvm_sync": ("direction path", "direction path files bytes deleted skipped"),
-    "workvm_browse": ("url action selector text wait_ms path", "url final_url status title text screenshot job_id"),
+    "workvm_browse": (
+        "url action selector text wait_ms path",
+        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message",
+    ),
     # 13-work-vm.md section 13.4 (contracts/changes/KOR-44.md): the platform browser tools, answered through
     # workvm.call; every one answers output_browser (its nested rows: SPEC_NESTED)
     "browser_navigate": ("url history query wait_until snapshot", BROWSER_ANSWER),
@@ -685,21 +691,22 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "github.create_branch": ("repo branch from github_identity", "branch sha", "repo branch", 86400),
+    "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
     "github.commit": (
         "repo branch message paths github_identity author committer co_authors signing merge decisions",
-        "commit_sha parent_sha tree_sha files_changed merge_parent",
+        "commit_sha parent_sha tree_sha files_changed merge_parent fork",
         "repo branch parent_sha tree_sha",
         86400,
     ),
-    "github.push": ("repo branch commit_sha github_identity", "branch sha url", "repo branch commit_sha", 86400),
+    "github.push": ("repo branch commit_sha github_identity", "branch sha url fork", "repo branch commit_sha", 86400),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
-        "number url id draft existing",
+        "number url id draft existing fork",
         "repo head base",
         604800,
     ),
-    "github.comment": ("repo number body github_identity", "comment_id url", "repo number body", 86400),
+    # a38_review and a38: contracts/changes/FIX-02.md
+    "github.comment": ("repo number body a38_review github_identity", "comment_id url a38", "repo number body", 86400),
     "github.list_issues": (
         "repo state labels sort direction per_page page github_identity",
         "issues next_page truncated note",
@@ -717,6 +724,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.update_issue": (
         "repo number state state_reason title body labels github_identity",
         "number url state state_reason title labels",
+        "",
+        None,
+    ),
+    # HOT-30: no state, merge or review field
+    "github.update_pull_request": (
+        "repo number title body draft labels github_identity",
+        "number url title state draft labels",
         "",
         None,
     ),
@@ -783,6 +797,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "github.merge": ("repo number head_sha method github_identity", "merged sha number", "repo number head_sha", 86400),
+    # ADR-099 section 4 (contracts/changes/KOR-74.md)
+    "mail.find": (
+        "mailbox from subject since until folder limit body id wait_seconds",
+        "mailbox messages waited_seconds timed_out",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -797,6 +818,8 @@ SPEC_TEXT_LIMITS = [
     ("task.set_title", "title", 120),
     ("human.question", "question", 4000),
     ("human.approval", "question", 4000),
+    ("mail.find", "from", 200),
+    ("mail.find", "subject", 200),
 ]
 SPEC_PROTECTED_DEFAULT: list[str] = []
 

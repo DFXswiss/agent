@@ -1184,7 +1184,7 @@ throw-away VMs of the shared pool and ties every job to a task. Contract changes
 - **The CI area of `agent-runner`** (`src/agent_runner/ci/area.py`, daemon task `ci`): switched on by
   `<HOME>/ci/area.json` (`{socket, gid}`); a Unix socket with mode 0660 and the controller's group
   (`src/agent_runner/ci/link.py`), never a network port.
-- **CI VMs** are work VMs of scope `ci` (`runner.workvm`, migration `0039_ci_vms.sql`): the work image with the
+- **CI VMs** are work VMs of scope `ci` (`runner.workvm`, migration `0043_ci_vms.sql`): the work image with the
   GitHub runner pinned by version and SHA-256 (`images/workvm/provision.sh`, updates off); a separate `ci-linux-arm64`
   profile (§7) follows when its content differs.
 

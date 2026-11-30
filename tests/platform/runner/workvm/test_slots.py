@@ -637,7 +637,8 @@ def test_the_slot_metrics_are_rendered_only_with_work_vms() -> None:
     assert 'agent_runner_admission_active{kind="work"} 2' in with_slots
     assert 'agent_runner_admission_waiting{kind="session"} 0' in with_slots
     without = textfile.render(textfile.metrics_of(dataclasses.replace(sample.snapshot(1.0), workvm_slots=None)))
-    assert "agent_runner_workvm_" not in without
+    # the slot and capacity series go; the start counters of 13-work-vm.md section 7 are device counters and stay
+    assert not [line for line in without.splitlines() if "agent_runner_workvm_" in line and "_start" not in line]
 
 
 def test_a_failing_mirror_row_does_not_hold_the_queue(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

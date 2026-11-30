@@ -7,11 +7,14 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   ``GET /login/device`` (an informational page; the decision is made through ``POST /_double/device``).
 - REST on the API host: user, installations and ``GET /user/repos``, repositories, commits, tarball (``302`` to the
   codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), refs, the Git Data API, compare, pull
-  requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``), issues
+  requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
+  ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
   ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``) and issue comments. A repository
   with ``has_issues: false`` answers the issue routes ``410 Issues are disabled for this repo`` (comments too, unless
   the number is a pull request).
+- Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
+  them; a pull request's ``head`` may name a branch of another account's fork (``<owner>:<branch>``).
 - Git Data commits (KOR-47, ADR-078 "Pre-study"): ``POST …/git/commits`` takes ``author`` and ``committer``
   (``{name, email, date?}``; ``date`` in ISO 8601, stored in UTC with ``+0000``; the author defaults to the
   authenticated user with its ``email``, else its ``<id>+<login>@users.noreply.github.com`` address, at the double's
@@ -19,6 +22,9 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   commit id is the one git computes for the signed object). Wrong JSON types are ``422`` in GitHub's wording. The
   ``verification`` of commit answers (git commit, REST commit, compare) and the account attribution by email
   (``author``/``committer`` of the REST commit) follow `agent_doubles.github.repos`.
+- GraphQL (HOT-30): ``POST /graphql`` answers only the two mutations of a pull request's draft state
+  (``convertPullRequestToDraft``, ``markPullRequestReadyForReview``), with ``200`` and ``data`` or ``errors`` like
+  GitHub; the node's repository is checked like a REST write of pull requests.
 - SSH signing keys of the authenticated user: ``GET``/``POST /user/ssh_signing_keys``,
   ``GET``/``DELETE /user/ssh_signing_keys/{key_id}`` (``POST {title?, key}`` is ``201 {key, id, title,
   created_at}``; an invalid or already registered key ``422 Validation Failed``; another account's or an unknown key
@@ -210,6 +216,9 @@ ROUTES = (
     Route("GET", "/user/ssh_signing_keys/{key_id}", "api", "get_signing_key"),
     Route("DELETE", "/user/ssh_signing_keys/{key_id}", "api", "delete_signing_key"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
+    Route("GET", "/repos/{owner}/{repo}/forks", "api", "list_forks"),
+    Route("POST", "/repos/{owner}/{repo}/forks", "api", "create_fork"),
+    Route("POST", "/repos/{owner}/{repo}/merge-upstream", "api", "merge_upstream"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/check-runs", "api", "list_check_runs"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/status", "api", "combined_status"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}", "api", "commit"),
@@ -228,6 +237,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/pulls", "api", "list_pulls"),
     Route("POST", "/repos/{owner}/{repo}/pulls", "api", "create_pull"),
     Route("GET", "/repos/{owner}/{repo}/pulls/{number}", "api", "get_pull"),
+    Route("PATCH", "/repos/{owner}/{repo}/pulls/{number}", "api", "update_pull"),
     Route("GET", "/repos/{owner}/{repo}/pulls/{number}/files", "api", "pull_files"),
     Route("GET", "/repos/{owner}/{repo}/pulls/{number}/commits", "api", "pull_commits"),
     Route("GET", "/repos/{owner}/{repo}/pulls/{number}/reviews", "api", "list_reviews"),
@@ -242,6 +252,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "list_comments"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
+    Route("POST", "/graphql", "api", "graphql"),
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
@@ -253,13 +264,28 @@ WRITE_PERMISSIONS = {
     "create_blob": "contents",
     "create_tree": "contents",
     "create_commit": "contents",
+    "merge_upstream": "contents",
     "create_pull": "pull_requests",
+    "update_pull": "pull_requests",
+    "graphql": "pull_requests",
     "create_comment": "issues",
     "create_issue": "issues",
     "update_issue": "issues",
 }
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
+
+
+GRAPHQL_MUTATIONS = ("convertPullRequestToDraft", "markPullRequestReadyForReview")
+"""The GraphQL mutations the double answers (a pull request's draft state, HOT-30)."""
+
+
+def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, Any]:
+    """A GraphQL answer with one error, as GitHub sends it with status ``200``."""
+    error: dict[str, Any] = {"type": kind, "message": message, "locations": [{"line": 1, "column": 1}]}
+    if mutation is None:
+        return {"errors": [error]}
+    return {"data": {mutation: None}, "errors": [{**error, "path": [mutation]}]}
 
 
 def match_route(method: str, path: str) -> tuple[Route, dict[str, str]] | None:
@@ -824,8 +850,9 @@ class _Handler(DoubleHandler):
         call.repo = repo = world.repo(owner, call.params["repo"])
         needed = WRITE_PERMISSIONS.get(call.route.name)
         self._check_policies(token, owner, repo, needed is not None)
+        read_only = repo is not None and needed == "contents" and repo.key in call.the_user.readonly
         if token.kind != "app":
-            if repo is None or not token.reaches(repo):
+            if repo is None or not token.reaches(repo) or read_only:
                 raise not_found()
             if needed is not None and not token.can_write(repo):
                 raise Reply(403, render.error_body(403, "Resource not accessible by personal access token"))
@@ -833,7 +860,7 @@ class _Handler(DoubleHandler):
         inst = world.installation_for(call.the_user, repo) if repo else None
         if inst is None:
             raise not_found()
-        if needed is not None and inst.permissions.get(needed) != "write":
+        if read_only or (needed is not None and inst.permissions.get(needed) != "write"):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
 
     def _check_policies(self, token: Token, owner: str, repo: Repo | None, write: bool) -> None:
@@ -849,6 +876,8 @@ class _Handler(DoubleHandler):
     def _can_push(self, call: Call, repo: Repo) -> bool:
         """Whether the token may push to `repo` (``permissions.push`` of repository answers)."""
         token = call.the_token
+        if repo.key in call.the_user.readonly:
+            return False
         if token.kind != "app":
             return token.can_write(repo)
         inst = self.double.world.installation_for(call.the_user, repo)
@@ -1017,8 +1046,47 @@ class _Handler(DoubleHandler):
     # --- repositories, commits, tarball -------------------------------------------------------------
 
     def _r_repository(self, call: Call) -> Result:
-        push = self._can_push(call, call.the_repo)
-        return 200, render.repository(self.double.urls, call.the_repo, push=push), []
+        return 200, self._repository(call, call.the_repo), []
+
+    def _repository(self, call: Call, repo: Repo) -> dict[str, Any]:
+        """A repository answer with the token's permissions (a ``readonly`` repository: the role triage)."""
+        push = self._can_push(call, repo)
+        triage = push or repo.key in call.the_user.readonly
+        return render.repository(self.double.urls, repo, push=push, triage=triage)
+
+    # --- forks (HOT-33) -------------------------------------------------------------------------------
+
+    def _r_list_forks(self, call: Call) -> Result:
+        world, token = self.double.world, call.the_token
+        reached = {found.key for found in world.token_repos(call.the_user, token)}
+        found = [repo for repo in world.forks(call.the_repo) if repo.key in reached]
+        page, headers = self._paginate(call, found)
+        return 200, [self._repository(call, repo) for repo in page], headers
+
+    def _r_create_fork(self, call: Call) -> Result:
+        repo, world = call.the_repo, self.double.world
+        if not repo.allow_forking and world.fork_of(repo, call.the_user.login) is None:
+            raise Reply(403, render.error_body(403, "Forking is disabled for this repository."))
+        made = world.add_fork(repo, call.the_user)
+        return 202, self._repository(call, made), []
+
+    def _r_merge_upstream(self, call: Call) -> Result:
+        repo = call.the_repo
+        branch = call.json_body().get("branch")
+        parent = repo.parent
+        ours = repo.branch(branch) if isinstance(branch, str) else None
+        theirs = parent.branch(branch) if parent is not None and isinstance(branch, str) else None
+        if parent is None or ours is None or theirs is None:
+            raise unprocessable("Branch could not be synced: it is missing in the fork or in its upstream.")
+        upstream = f"{parent.owner}:{branch}"
+        if theirs in repo.ancestors(ours):
+            payload = {"message": "This branch is not behind the upstream", "merge_type": "none"}
+            return 200, {**payload, "base_branch": upstream}, []
+        if ours not in repo.ancestors(theirs):
+            raise Reply(409, render.error_body(409, "There are merge conflicts"))
+        repo.refs[f"refs/heads/{branch}"] = theirs
+        payload = {"message": f"Successfully fetched and fast-forwarded from upstream {upstream}."}
+        return 200, {**payload, "merge_type": "fast-forward", "base_branch": upstream}, []
 
     def _resolve(self, call: Call, ref: str) -> str:
         sha = call.the_repo.resolve(ref)
@@ -1272,7 +1340,7 @@ class _Handler(DoubleHandler):
         found = [p for p in repo.pulls.values() if state in {"all", p.state}]
         if "head" in call.query:
             owner, _, branch = call.query["head"].partition(":")
-            found = [p for p in found if owner.lower() == repo.owner.lower() and p.head == branch]
+            found = [p for p in found if owner.lower() == (p.source or repo).owner.lower() and p.head == branch]
         if "base" in call.query:
             found = [p for p in found if p.base == call.query["base"]]
         page, headers = self._paginate(call, self._sorted(call, found, PULL_SORTS, default_desc=False))
@@ -1288,23 +1356,27 @@ class _Handler(DoubleHandler):
             raise Reply(422, render.validation_error("", "PullRequest", "title", code="missing_field"))
         if not isinstance(draft, bool) or (text is not None and not isinstance(text, str)):
             raise unprocessable("Invalid request.\n\nInvalid draft or body.")
+        world = self.double.world
+        source: Repo | None = repo
         if isinstance(head, str) and ":" in head:
             owner, _, head = head.partition(":")
-            head = head if owner.lower() == repo.owner.lower() else None
-        if not isinstance(head, str) or repo.branch(head) is None:
+            # another account's head is a branch of its fork of this repository (HOT-33)
+            source = repo if owner.lower() == repo.owner.lower() else world.fork_of(repo, owner)
+        if not isinstance(head, str) or source is None or source.branch(head) is None:
             raise Reply(422, render.validation_error("", "PullRequest", "head", code="invalid"))
         if not isinstance(base, str) or repo.branch(base) is None:
             raise Reply(422, render.validation_error("", "PullRequest", "base", code="invalid"))
-        if any(p.state == "open" and p.head == head and p.base == base for p in repo.pulls.values()):
-            message = f"A pull request already exists for {repo.owner}:{head}."
+        origin = None if source is repo else source
+        if any(p.state == "open" and (p.source, p.head, p.base) == (origin, head, base) for p in repo.pulls.values()):
+            message = f"A pull request already exists for {source.owner}:{head}."
             raise Reply(422, render.validation_error(message, "PullRequest"))
-        head_sha, base_sha = repo.branch(head), repo.branch(base)
+        head_sha, base_sha = source.branch(head), repo.branch(base)
         assert head_sha is not None
         assert base_sha is not None
         if not repo.history(head_sha, repo.ancestors(base_sha)):
             raise Reply(422, render.validation_error(f"No commits between {base} and {head}", "PullRequest"))
-        world = self.double.world
         pull = world.add_pull(repo, title=title, body=text, head=head, base=base, draft=draft, user=call.the_user.login)
+        pull.source = origin
         payload = render.pull(self.double.urls, world, repo, pull)
         return 201, payload, [("location", payload["url"])]
 
@@ -1320,6 +1392,62 @@ class _Handler(DoubleHandler):
         known = repo.read_mergeability(pull) and not (call.fault is not None and call.fault.kind == "mergeable_unknown")
         return 200, render.pull(self.double.urls, self.double.world, repo, pull, known=known), []
 
+    def _r_update_pull(self, call: Call) -> Result:
+        """``PATCH …/pulls/{number}``: ``title``, ``body`` and ``state`` as GitHub takes them. GitHub ignores ``draft``
+        here (only GraphQL changes it), so a request that sends it is a failure of the client."""
+        pull, body = self._pull(call), call.json_body()
+        if "draft" in body:
+            self.double.fail(f"{call.route.key}: draft is ignored by GitHub (GraphQL changes it)")
+        title = body.get("title", pull.title)
+        if not isinstance(title, str) or not title:
+            raise Reply(422, render.validation_error("", "PullRequest", "title", code="missing_field"))
+        text = self._issue_text(body, "body") if "body" in body else pull.body
+        state = body.get("state", pull.state)
+        if state not in {"open", "closed"}:
+            raise invalid("PullRequest", "state")
+        world = self.double.world
+        now = world.stamp()
+        if state != pull.state:
+            pull.closed = now if state == "closed" else None
+        pull.title, pull.body, pull.state, pull.updated = title, text, state, now
+        return 200, render.pull(self.double.urls, world, call.the_repo, pull), []
+
+    def _pull_of_node(self, node: object) -> tuple[Repo, Pull] | None:
+        """The repository and pull request of a GraphQL node id, None for an unknown one."""
+        for repo in self.double.world.repos.values():
+            for pull in repo.pulls.values():
+                if node == render.node_id("PullRequest", pull.id):
+                    return repo, pull
+        return None
+
+    def _r_graphql(self, call: Call) -> Result:
+        """``POST /graphql`` (HOT-30): the two mutations of a pull request's draft state,
+        ``convertPullRequestToDraft`` and ``markPullRequestReadyForReview`` with ``variables.id``, answered like GitHub:
+        ``200`` with ``data`` or ``errors`` (``NOT_FOUND`` for a node the token cannot see, ``FORBIDDEN`` without the
+        right to write pull requests, ``UNPROCESSABLE`` for a closed pull request). Any other query is a failure."""
+        body = call.json_body()
+        query, variables = body.get("query"), body.get("variables")
+        mutation = next((name for name in GRAPHQL_MUTATIONS if isinstance(query, str) and name in query), None)
+        if mutation is None or not isinstance(variables, dict):
+            self.double.fail(f"{call.route.key}: unsupported GraphQL request")
+            return 200, graphql_error(None, "UNSUPPORTED", "The double answers only the draft mutations."), []
+        node = variables.get("id")
+        found = self._pull_of_node(node)
+        if found is None:
+            message = f"Could not resolve to a node with the global id of '{node}'"
+            return 200, graphql_error(mutation, "NOT_FOUND", message), []
+        repo, pull = found
+        call.params.update(owner=repo.owner, repo=repo.name)
+        try:
+            self._check_repo_access(call)
+        except Reply as refused:
+            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+            return 200, graphql_error(mutation, kind, "Resource not accessible by integration"), []
+        if pull.state != "open":
+            return 200, graphql_error(mutation, "UNPROCESSABLE", "Pull request is closed"), []
+        pull.draft, pull.updated = mutation == "convertPullRequestToDraft", self.double.world.stamp()
+        return 200, {"data": {mutation: {"pullRequest": {"isDraft": pull.draft}}}}, []
+
     def _r_pull_files(self, call: Call) -> Result:
         repo = call.the_repo
         head, _, changes, _ = render.pull_changes(repo, self._pull(call))
@@ -1330,7 +1458,7 @@ class _Handler(DoubleHandler):
 
     def _r_pull_commits(self, call: Call) -> Result:
         repo, pull = call.the_repo, self._pull(call)
-        head, base = repo.branch(pull.head) or "", repo.branch(pull.base) or ""
+        head, base = repo.head_of(pull) or "", repo.branch(pull.base) or ""
         shas = repo.history(head, repo.ancestors(base)) if head and base else []
         page, headers = self._paginate(call, shas)
         return 200, [render.git_commit(self.double.urls, repo, sha) for sha in page], headers
@@ -1346,7 +1474,7 @@ class _Handler(DoubleHandler):
         event, text = body.get("event"), body.get("body", "")
         if event not in REVIEW_EVENTS or not isinstance(text, str):
             raise invalid("PullRequestReview", "event")
-        head = repo.branch(pull.head) or ""
+        head = repo.head_of(pull) or ""
         commit = body.get("commit_id", head)
         if not isinstance(commit, str) or repo.objects.kind(commit) != "commit":
             raise unprocessable("Commit not found")
@@ -1362,7 +1490,7 @@ class _Handler(DoubleHandler):
         method = body.get("merge_method", "merge")
         if method not in MERGE_METHODS:
             raise invalid("PullRequest", "merge_method")
-        head, base = repo.branch(pull.head), repo.branch(pull.base)
+        head, base = repo.head_of(pull), repo.branch(pull.base)
         if pull.state != "open" or pull.draft or head is None or base is None or not repo.merges_cleanly(base, head):
             raise Reply(405, render.error_body(405, "Pull Request is not mergeable"))
         expected = body.get("sha")
@@ -1371,7 +1499,7 @@ class _Handler(DoubleHandler):
         world = self.double.world
         when = world.stamp()
         signature = Signature(call.the_user.name or call.the_user.login, noreply_email(call.the_user), when)
-        message = f"Merge pull request #{pull.number} from {repo.owner}/{pull.head}"
+        message = f"Merge pull request #{pull.number} from {(pull.source or repo).owner}/{pull.head}"
         commit = Commit(repo.merged_tree(base, head), (base, head), signature, signature, message, None)
         sha = repo.objects.put_commit(commit)
         repo.refs[f"refs/heads/{pull.base}"] = sha

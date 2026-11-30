@@ -279,7 +279,8 @@
         "merge_pending",
         "merge_unsupported",
         "workspace_dirty",
-        "device_failed"
+        "device_failed",
+        "repo_read_only"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -548,7 +549,8 @@
         "claude.login",
         "credential.check",
         "mailbox.check",
-        "github.pull_status"
+        "github.pull_status",
+        "vnc.open"
       ]
     },
     "request_state": {

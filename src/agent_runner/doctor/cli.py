@@ -11,7 +11,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.keys orgs=<verified org logs> scope_keys=<n>
     runner.status.vm vm_id=… lima_name=… state=… wg_id=<id|none> golden_version=…      (per VM, not deleted)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
-    runner.status.pool size=<POOL_SIZE> ready=<n>
+    runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
         cpu_load_pct=… cpu_load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
@@ -313,6 +313,9 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_subscriptions(config),
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
+        checks.check_workvm_volume(
+            config, options.volume, options.fstab, config.workvm_slots_self or options.workvms_installed(config)
+        ),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

@@ -28,7 +28,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "platform_budget": None,
     "billing": {"api": 1, "active": False, "orgs": {}},
     "github_defaults": [],
-    "model_fallback": {"api": 1},  # KOR-50; dfx_keys only for the issuer, dfx_key_held only for org devices
+    "model_fallback": {"api": 2},  # KOR-50; dfx_keys only for the issuer, dfx_key_held only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
@@ -40,7 +40,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "subagent_max_runtime_seconds": 0,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
-    "subscriptions": {"api": 1, "shared": []},  # KOR-69 (ADR-090 sections 3 and 4)
+    "subscriptions": {"api": 2, "shared": []},  # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103)
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,

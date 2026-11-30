@@ -1,20 +1,28 @@
-"""Whether the guest of a VM knows ADR-088 (full subagents and limits as settings) or the names of KOR-52.
+"""Whether the guest of a VM knows ADR-088 (full subagents and limits as settings), the names of KOR-52 or the
+`known` export of FIX-02 (`KNOWN_EXPORT`).
 
 A guest validates its answers against the contracts bundled with it and refuses an answer its contracts do not allow
 (`request_invalid`: the tool call then times out). A guest before ADR-088 (golden with guest version below `CURRENT`)
 still has the former contracts: `get_context.limits` with depth at most 2, parallel at most 3, total at most 10 and no
 nulls; `get_subagent_result` without a result while `idle`; no `subagent.instruct` or `subagent.stop`. A guest before
-`NAMES` knows no `agent` and no `children` in `get_context` (KOR-52, ADR-095 section 3; HOT-23). The runner reads the
-guest version from the VM's golden record (`runner.vm.golden_version` -> `runner.golden.guest_version`).
+`NAMES` knows no `agent` and no `children` in `get_context` (KOR-52, ADR-095 section 3; HOT-23). A guest before
+`START_ANSWER` knows neither the `starting` answer of `workvm_exec` and `workvm_browse` nor `started_at` and
+`queue_position` in `workvm_status` (13-work-vm.md section 3, contracts/changes/KOR-29-implicit-start.md). The runner
+reads the guest version from the VM's golden record (`runner.vm.golden_version` -> `runner.golden.guest_version`).
 
 - `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least `version` - also for no VM
   yet (`vm_id` None: a new VM is cloned from the current golden). A VM or golden the store does not know, or a version
   that does not read as `major.minor.patch`, counts as an older guest (its answers stay valid for both).
+- A guest before `FORKS` knows neither the operation error code `repo_read_only` nor `fork` in the results of the
+  GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
+  `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
+  answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -23,6 +31,32 @@ CURRENT = (0, 3, 0)
 """The first guest version that knows ADR-088."""
 NAMES = (0, 5, 0)
 """The first guest version that knows `agent` and `children` in `get_context` (KOR-52, ADR-095 section 3)."""
+KNOWN_EXPORT = (0, 12, 0)
+"""The first guest version whose `files/export` takes `known` and answers `omitted` (FIX-02)."""
+FORKS = (0, 8, 0)
+"""The first guest version that knows `repo_read_only` and the results' `fork` (HOT-33)."""
+OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
+"""Operation error codes of a newer contract -> the code an older guest knows."""
+START_ANSWER = (0, 11, 0)
+"""The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
+
+
+def older_code(code: Any) -> Any:
+    """The code an older guest knows (module docstring); any other value as it is."""
+    return OLDER_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def older_answer(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `FORKS` accepts (module docstring)."""
+    out = dict(answer)
+    result, error = out.get("result"), out.get("error")
+    if isinstance(result, dict):
+        out["result"] = {key: value for key, value in result.items() if key != "fork"}
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": older_code(error.get("code"))}
+    return out
+
+
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = "SELECT g.guest_version FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version WHERE v.id = %s"
 

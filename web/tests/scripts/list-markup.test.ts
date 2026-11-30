@@ -26,6 +26,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subscriptions of the user (at most 40, ADR-090)',
   },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
+  'src/ui/subscriptions/AddSeveral.tsx': {
+    count: 2,
+    reason: 'the rows and the progress of one batch of subscriptions (at most 40, ADR-090, ADR-100)',
+  },
+  'src/ui/subscriptions/fields.tsx': {
+    count: 2,
+    reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
+  },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
@@ -58,6 +66,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
+    count: 1,
+    reason: 'mailboxes of the user (at most 100, ADR-099 section 2)',
+  },
+  'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
+    count: 1,
+    reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
+  },
+  'src/ui/settings/sections/mailboxes/Release.tsx': {
+    count: 1,
+    reason: "workgroups of the user's organizations with explicit access and the released ones (at most 50)",
+  },
   'src/ui/settings/sections/credentials/DevicePicker.tsx': {
     count: 1,
     reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
@@ -144,6 +165,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the fixed chart ranges and the charts of one entity kind (closed lists)',
   },
   'src/ui/terminal/TerminalView.tsx': { count: 2, reason: 'the fixed modes and replay speeds of the terminal' },
+  'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
+    count: 1,
+    reason: 'the notices above the Claude Code input: at most a failure and "offline" (KONZEPT E-43)',
+  },
+  'src/ui/task-tabs/terminal/TerminalStart.tsx': {
+    count: 1,
+    reason: 'the fixed start steps of a session (core/tasks/countdown STEPS, seven)',
+  },
   'src/ui/whiteboard/LineDiff.tsx': {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',
@@ -173,6 +202,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the org workgroups (the candidates are a Picker)',
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
+  'src/ui/screens/home/Overview.tsx': {
+    count: 2,
+    reason:
+      'the three numbers of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
+      'shown number (a handful)',
+  },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 4,
     reason:
@@ -203,7 +238,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
-  'src/ui/screens/tasks/OverviewScreen.tsx': { count: 1, reason: 'native <option>s of the readable workgroups' },
+  'src/ui/screens/tasks/OverviewScreen.tsx': {
+    count: 2,
+    reason: 'native <option>s of the four situations (closed list) and of the readable workgroups',
+  },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
@@ -224,6 +262,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/community/parts.tsx': {
     count: 1,
     reason: 'text and link pieces of one message (at most 2 000 characters, 14-community.md section 3)',
+  },
+  'src/ui/task-tabs/chat/LinkedText.tsx': {
+    count: 1,
+    reason:
+      'text and link pieces of one text (a piece per URL; chat texts at most 20 000 characters at a time, HOT-05; a ' +
+      'whiteboard entry at most 64 KiB)',
   },
   'src/ui/screens/community/MutedUsers.tsx': {
     count: 1,
@@ -249,10 +293,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 3,
+    count: 4,
     reason:
       "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set), and " +
-      'the windows of one provider (5 hours, week, week per model: at most 16 per reading)',
+      'the windows of one provider and of one subscription (5 hours, week, week per model: at most 16 per reading)',
+  },
+  'src/ui/subscriptions/UsageOverview.tsx': {
+    count: 4,
+    reason:
+      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 40, and those ' +
+      'of others the user used) and the people who used one subscription in the span (ADR-103)',
   },
   'src/ui/screens/subscriptions/SubscriptionsScreen.tsx': {
     count: 4,
