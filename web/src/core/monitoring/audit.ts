@@ -275,6 +275,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.model_consent',
   'task.placement',
   'vm.switch_requested',
+  'vnc.close',
+  'vnc.connect',
   'wg.placement',
   'whiteboard.notify',
   'wrap.put',
