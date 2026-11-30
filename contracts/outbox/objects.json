@@ -710,7 +710,8 @@
           "type": "string",
           "enum": [
             "session",
-            "work"
+            "work",
+            "mac"
           ]
         },
         "size": {

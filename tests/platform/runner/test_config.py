@@ -90,7 +90,7 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 58
+    assert len(NAMES) == len(set(NAMES)) == 63
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES

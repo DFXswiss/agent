@@ -19,7 +19,8 @@
 // `browser.open` (ADR-085) has the requested URL as subject and the browser ID, the opened URL and the VM's ready time
 // as facts; `browser.close` the browser ID, the number of actions and the reason. `subagent.instruct` (ADR-088) has
 // the start of its prompt as subject and the subagent session as fact; `subagent.stop` the subagent session as subject
-// and fact with its state after the stop.
+// and fact with its state after the stop. `mac.request` (ADR-112) has its purpose as subject and the dedicated Mac,
+// its box and the end of its reservation as facts; `mac.release` the dedicated Mac.
 import { safeUrl } from '../chat/links';
 import { parseTestRunResult, TEST_RUN_TYPE, type TestRunResult } from '../chat/testrun';
 import { isRecord } from '../registry';
@@ -161,6 +162,8 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   if (type === 'task.set_title') return text(params.title);
   if (type === 'workvm.request') return text(params.size) ?? 'standard';
   if (type === 'workvm.release') return text(params.scope) ?? 'task';
+  if (type === 'mac.request') return text(params.purpose);
+  if (type === 'mac.release') return text(params.scope) ?? 'task';
   if (type === TEST_RUN_TYPE) return testSubject(params);
   if (type === 'browser.open') return text(params.url);
   if (type === 'human.question' || type === 'human.approval') return text(params.question);
@@ -290,6 +293,14 @@ export function factsOf(type: string, result: Readonly<Record<string, unknown>>,
     case 'workvm.request':
     case 'workvm.release':
       return link('workvm', result.workvm_id, null);
+    case 'mac.request':
+      return [
+        ...link('mac', result.mac_id, null),
+        ...link('box', result.box, null),
+        ...link('until', result.until, null),
+      ];
+    case 'mac.release':
+      return link('mac', result.mac_id, null);
     case TEST_RUN_TYPE:
       return [...link('run', result.run_id, null), ...link('exit_code', result.exit_code, null)];
     case 'browser.open':

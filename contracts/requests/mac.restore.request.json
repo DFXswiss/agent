@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/mac.restore.request.json",
+  "title": "device request body mac.restore",
+  "description": "the emergency path of a dedicated Mac (ADR-112 section 6b): the DFU restore of a box from the device that controls it; only for the users of the device's MAC_OPERATORS",
+  "type": "object",
+  "properties": {
+    "box": {
+      "$ref": "../ops/objects.json#/$defs/mac_box"
+    }
+  },
+  "required": [
+    "box"
+  ],
+  "additionalProperties": false
+}

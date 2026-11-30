@@ -63,6 +63,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
         {"mailbox"},
         {"from", "subject", "since", "until", "folder", "limit", "body", "id", "wait_seconds"},
     ),
+    # ADR-112
+    "mac.request": ({"purpose"}, {"duration_minutes", "scope"}),
+    "mac.release": (set(), {"scope"}),
     # ADR-110 (DBG-01)
     "dfx.debug": ({"table", "select", "limit"}, {"where", "groupBy", "orderBy", "offset"}),
 }
@@ -136,6 +139,10 @@ MANDATORY = [
     "only through the GitHub operations",
     "The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.",
     "type `workvm.release`",
+    # ADR-112: the dedicated Mac
+    "order a dedicated Mac",
+    'the work VM tools with `"target": "mac"`',
+    "erased completely before another task gets it",
     # KOR-39 (05-runner.md section 8, ADR-076 sections 3 and 8): ask a person only through an operation, then end
     "ask with `mcp__platform__request_operation` of type `human.question` or `human.approval` and then end your turn",
     "do not use the tool `AskUserQuestion`",

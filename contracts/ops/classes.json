@@ -36,6 +36,8 @@
     "github.update_pull_request": "write",
     "human.approval": "ask",
     "human.question": "ask",
+    "mac.release": "run",
+    "mac.request": "run",
     "mail.find": "read",
     "review.verdict": "review",
     "security.report": "scan",

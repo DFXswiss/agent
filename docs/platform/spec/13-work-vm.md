@@ -1,5 +1,9 @@
 # 11 Work VM on request (ADR-059)
 
+> A whole physical Mac instead of a VM: **dedicated Mac**, `docs/platform/spec/17-dedicated-mac.md` (ADR-112). It
+> uses the tools of section 3 with `target: "mac"`, the job protocol of section 5, the records of section 8 and the
+> billing of section 7; everything else is in that chapter.
+
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub

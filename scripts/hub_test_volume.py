@@ -674,6 +674,17 @@ class Seeder:
                     "",
                 )
             )  # fmt: skip
+            workvm.append(
+                (
+                    "mac.state",
+                    {"mac_id": f"mac-{index:08x}", "state": "released", "scope": "task",
+                     "purpose": f"Build the iOS app {index}", "box": "mini-01", "model": "Mac mini (M6)",
+                     "chip": "Apple M6", "position": None, "reason": "released", "until": at, "started_at": at,
+                     "ended_at": at, "runtime_ms": 3600000},
+                    session,
+                    "",
+                )
+            )  # fmt: skip
             if self.workvm:
                 kinds.extend(workvm)
             operation = str(uuid7())
@@ -775,6 +786,7 @@ class Seeder:
                 "chat:workvm.state",
                 "chat:test.run",
                 "chat:browser.state",
+                "chat:mac.state",
                 "list:session.workvm.runs",
             )
             self.unseedable.update(

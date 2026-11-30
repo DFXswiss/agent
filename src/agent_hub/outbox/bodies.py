@@ -381,7 +381,7 @@ class RuntimeBody(Strict):
 
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
-    vm_kind: Literal["session", "work"]
+    vm_kind: Literal["session", "work", "mac"]
     size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
     from_: Time = Field(alias="from")
     to: Time

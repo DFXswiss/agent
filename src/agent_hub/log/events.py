@@ -142,6 +142,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     # Platform browser (ADR-085, 13-work-vm.md section 13.5): every action of a session's browser and its lifecycle
     KindRule("browser.action", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
     KindRule("browser.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
+    # Dedicated Macs (ADR-112, 17-dedicated-mac.md section 8): waiting, assigned, released
+    KindRule("mac.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
 )
 _BY_KEY = {(rule.kind, rule.scope, author): rule for rule in KIND_RULES for author in rule.authors}
 

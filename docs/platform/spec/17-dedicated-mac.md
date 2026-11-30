@@ -1,0 +1,183 @@
+# 17 Dedicated Mac (ADR-112)
+
+Decision of the client of 2026-11-26 (ADR-112): besides a Linux work VM, a session can order a dedicated Mac, a whole
+physical Mac mini of a stock of boxes the operator released for it. This chapter is binding for the runner (area
+`agent_runner/mac/`), the box's bootstrap package (`images/mac/`), the contracts, the hub and the web. It builds on
+13-work-vm.md: wherever this chapter says nothing, the rule of the work VM holds.
+
+## 1. Terms
+- **Box**: one physical Mac (target model Mac mini M6) in the **stock** of one execution device, its **controller**.
+  ID `mb-<8 hex>`, a name of the operator (`^[a-z][a-z0-9-]{0,31}$`), its address on the controller's private link,
+  serial number, model, chip, CPUs, memory and disk, and its **erase method** (`mdm` or `restore`).
+- **Dedicated Mac**: one allocation of one box to one task (scope `task`) or one session (scope `session`). ID
+  `mac_id` = `mac-<8 hex>`. A subagent always gets scope `session` (as for work VMs: `/workspace` mirrors one
+  workspace).
+- **Account**: the macOS administrator `agent-<8 hex>` created for one allocation; every command runs as it.
+- **Controller account**: `agentctl` on the box, the only account the runner logs in with (SSH key of the runner).
+
+## 2. Operations (03-api.md §9, ADR-012)
+
+| Type | Params | Result | Dedupe |
+|---|---|---|---|
+| `mac.request` | `{purpose: 1–500, duration_minutes?: 15–10080 (default 240), scope?: "task"\|"session"}` | `{mac_id, state: "assigned", scope, box, model, chip, cpus, memory_gib, disk_gib, account, until, created, ready_ms}` | none (idempotent: the Mac of the scope is returned with `created:false` and `until` extended to at least now + duration) |
+| `mac.release` | `{scope?: "task"\|"session"}` | `{released, mac_id?}` | none (nothing to release is `released:false`) |
+
+- Class `run` (ADR-094) for both; the work VM tools with `target: "mac"` stand for `mac.request` in a profile.
+- Waiting (no cap per task, owner or organization, A5): without a free box the request waits FIFO per device, at most
+  `MAC_QUEUE_SECONDS` (default 3600), and writes `mac.state` `waiting` with its place (`position`, 1 = next) and the
+  reason (`all_assigned`, `erasing`, `no_stock`) whenever one of them changes; the MCP call answers `pending` after
+  20 s and the `operation.finished` ping follows. At the end of the wait: `timeout` (retryable) and `mac.state`
+  `released` with reason `timeout`.
+- Errors: no box in the stock (all retired or none added) → `workvm_unavailable` with the message "This execution
+  device has no dedicated Macs in its stock …"; used-up credit on a platform device → `credit_exhausted`; the box could
+  not be prepared (account) → `upstream_error` (retryable) and the box is erased; the Mac of the scope is being
+  released → `timeout` (retryable).
+- Exclusive: the oldest free box is booked together with the allocation in one transaction (`SELECT … FOR UPDATE SKIP
+  LOCKED`); the unique partial indexes `mac_box_live`, `mac_task_live`, `mac_session_live` refuse a second live
+  allocation of a box, task or session.
+- Audit: the operation records (registration and transitions at the hub), the `mac.state` events (task log), the
+  runner's log lines `runner.mac assigned|released|erase_started|erased|erase_failed|setup_needed|prepare_failed`.
+
+## 3. Working on the Mac (03-api.md §8.1)
+- `workvm_exec`, `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync` take the optional `target`
+  (`"vm"`, the default, or `"mac"`). With `"mac"` the call goes to the session's dedicated Mac: its own session Mac,
+  else (main session) the task's Mac. No implicit Mac: without one the call answers `not_found` "No dedicated Mac:
+  request one with request_operation type mac.request.". `workvm_browse` takes no `target`.
+- The job protocol is that of 13-work-vm.md §5: the box's `workvm-job` (`images/mac/files/usr/local/sbin/workvm-job`)
+  wraps the work image's helper unchanged (`/usr/local/libexec/agent-mac/workvm-job-core`) and differs only in what
+  macOS needs: no systemd (a detached supervisor with its PID), the command runs as the allocation's account (home,
+  `zsh`, Homebrew in `PATH`, passwordless `sudo`), jobs in `/var/db/agent-mac/jobs`, the mirror's files belong to the
+  account. The runner reads every answer as untrusted (`agent_runner.workvm.jobs`).
+- Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; long output is kept as an
+  encrypted log like a work VM job's.
+- `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
+  scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
+- `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
+
+## 4. The box
+- **Bootstrap package** (installed by the MDM after every enrollment, or by the operator after a restore): the
+  controller account `agentctl` (administrator, SSH key login only, the runner's public key from `agent-runner mac
+  key`), Remote Login (SSH) on the private link only, the Xcode command line tools (`/usr/bin/python3`), the helpers
+  `/usr/local/sbin/agent-mac` and `/usr/local/sbin/workvm-job` with the core helper, `/var/db/agent-mac/generation`
+  (a fresh `uuidgen` at the first boot), Screen Sharing off. Xcode itself is installed by the session as it needs it
+  (or from a cached `.xip` of the operator).
+- **`agent-mac`** (root via `sudo -n`, one JSON line per answer): `probe` `{generation, accounts (UID ≥ 501), workspace,
+  helper}`, `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed, `/workspace` owned by
+  the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin;
+  Screen Sharing for the account), `screen-stop`.
+- **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
+  UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
+  the host key is pinned at each verification (§6).
+- **Network** (ADR-112 §8): the box is cabled only to the controller (Thunderbolt Bridge or a USB-C Ethernet adapter),
+  never to the site network; the controller forwards its traffic only out of the Cloudflare client's tunnel and blocks
+  private, link-local, loopback and its own addresses (pf anchor `com.apple/001.agent.mac`, fail-closed; written by
+  the installation step of the live test, like the work VM's anchor). Wi-Fi is switched off by the MDM's restriction.
+
+## 5. Release
+- Reasons: `released` (`mac.release`), `idle` (no call and no running job for `MAC_IDLE_SECONDS`, default 3600),
+  `expired` (`until` passed), `session_ended` (scope `session`; scope `task`: no session of the task active on this
+  device), `task_closed` (the desired state names the task closed), `credit_exhausted` (platform device; a box cannot
+  be paused like a VM), `failed` (the box did not answer for `MAC_LOST_SECONDS`, default 300, or the account could not
+  be created).
+- On release: open runs recorded (`lost` while running), log captures awaited (at most 300 s), the allocation
+  `released`, `mac.state` `released` with `runtime_ms`, then the box's erase starts at once. Shielded from cancellation.
+- Daemon task `mac` (every 30 s): idle, expiry, lost boxes, credit, then the erase pass. Reconcile step `mac` (order 46):
+  closed tasks and credit. Observer `mac.session_end`: a session in a final state.
+- Restart: allocations stay (the box keeps the work); an allocation whose session (scope `session`) or task (scope
+  `task`) is no longer active on the device is released, a release that was cut off is finished (reason `failed`), a box
+  left `assigned` without an allocation is erased.
+
+## 6. Erase and verification
+- States of a box: `setup` (waiting for the operator: a new box, or after a restore) → `free` → `assigned` →
+  `erasing` → `free` (or `setup` after a restore); `failed` (the operator decides); `retired`.
+- Every erase has a method, `mdm` or `restore` (`runner.mac_erase.method`; the box's own `erase_method` is the
+  default). The daemon's erase pass (every 30 s) asks the method's eraser how far it is: `running`, `done` (then the
+  verification), `setup` (a click is needed: the box goes `setup` with the reason, its screen is offered,
+  `Deps.offer_screen`), `failed`. A failed MDM erase of a box with an ECID falls back to the restore (ADR-112 §6b).
+- **MDM interface** (`agent_runner.mac.mdm`, ADR-112 §6a): `Mdm` with `devices()`, `device(serial)`,
+  `clear_activation_lock(serial)`, `erase(serial)`, `command(serial, id)`, `install_package(serial, package)`.
+  `MdmEraser`: start = the device is known and assigned by ADE, Activation Lock cleared, `EraseDevice` sent, the command
+  ID and the time kept in `runner.mac_erase` (`mdm_command`, `mdm_sent_at`); status = the command `acknowledged`, the
+  box enrolled again after the erase (`enrolled_at` later than `mdm_sent_at`), the agent package
+  (`agent-mac-bootstrap`) installed once (`package_command`) → `done`; a pane the box waits on → `setup` "Setup
+  Assistant waits on <pane>"; a command `error`, a box the MDM does not know or no new enrollment within 2 h →
+  `failed`. The ADE profile the MDM must hold: `EnrollmentSettings.profile()` (`await_device_configuration`,
+  `skip_setup_items`, supervised, not removable, hidden administrator `agentctl`).
+- **Connector** (`MAC_MDM_COMMAND`, `CommandMdm`): `<connector> <verb> [args]`, the last non-empty line of stdout one
+  JSON object, exit ≠ 0 `mdm_failed`, time-out 120 s, every answer checked (`mdm_answer_invalid` otherwise):
+
+  | Verb | Answer |
+  |---|---|
+  | `devices` | `{"devices": [device, …]}` (at most 10000) |
+  | `device SERIAL` | `{"device": device \| null}` |
+  | `clear-activation-lock SERIAL` | `{"ok": true}` |
+  | `erase SERIAL` / `install SERIAL PACKAGE` | `{"command_id": ID}` (`^[A-Za-z0-9._:-]{1,128}$`) |
+  | `command SERIAL ID` | `{"state": "queued"\|"acknowledged"\|"error"\|"not_now"}` |
+
+  `device` = `{serial (^[A-Z0-9]{8,14}$), enrolled, enrolled_at, last_seen (ISO-8601 with zone or null),
+  ade_assigned, setup_pane (null or a pane name), packages [names]}`, exactly these keys. Without a connector every
+  MDM erase fails `mdm_not_configured` (and falls back to the restore when the box is cabled).
+- **Restore** (`agent_runner.mac.restore.DfuRestore`, ADR-112 §6b): for a box with an ECID (`agent-runner mac add
+  --ecid 0x…`): `sudo -n /usr/local/sbin/macvdmtool dfu`, then `cfgutil --format JSON list` every 3 s (at most 90 s)
+  until the ECID shows up, then `cfgutil --ecid <ECID> restore` in the background (at most 2 h). After the restore,
+  with a connector the MDM follow-up of `MdmEraser` (`done` / `setup`), else `setup`: the operator finishes Setup
+  Assistant with the checklist of `docs/platform/runbooks/dedicated-mac.md` and runs `agent-runner mac ready <box>`.
+  A restore cut off by a runner restart starts again. Expected 20–40 minutes.
+- **`mac.restore`** (device request, `contracts/requests/mac.restore.*`): body `{box}`; only users in
+  `MAC_OPERATORS` of the device (else `failed` `forbidden`); a box that is unknown, assigned, retired or has no ECID
+  is `failed` `upstream_error`; answer `{step: "done", box, state: "erasing"|"failed", problem}`. A running MDM erase
+  is taken over by the restore. `agent-platform mac restore --device … --box … [--wait]`; operator:
+  `agent-runner mac restore <box>`.
+- **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
+  `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
+  answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
+  erase is a row of `runner.mac_erase` (method, start, end, outcome).
+
+## 7. Data (runner migration 0043)
+`runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
+= `released_at − created_at`.
+
+## 8. Events
+- `mac.state` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task` set):
+  `{mac_id, state: "waiting"|"assigned"|"released", scope, purpose, box, model, chip, position, reason, until,
+  started_at, ended_at, runtime_ms}`; `box`, `model`, `chip` null while waiting and after a wait that ended without a
+  box.
+- `workvm.run` of a command on the Mac (`workvm_id` = `mac_id`).
+
+## 9. Capacity, device overview, billing
+- The heartbeat's `capacity` gains `macs_total` (boxes not retired), `macs_free`, `macs_assigned`, `macs_erasing`
+  (erasing or in `setup`) when the device has a stock (`<area>/capacity.py:REPORT`). A box holds no RAM or VM slot of
+  the controller (`USAGE` empty). The hub keeps them with the device's capacity; the device overview shows them.
+- Billing (ADR-062, 12-billing.md §4): every assigned Mac is metered to the second as `vm_kind` `mac`, price-list size
+  `mac`; a task Mac is shared by the task's holding sessions, a session Mac belongs to its session. Erase time is not
+  billed.
+- Operator: `agent-runner mac key|add|ready|erase|restore|retire|list|devices` (`agent_runner.mac.cli`).
+
+## 10. What production needs
+- Mac minis (M6) for the stock, each cabled to its controller (a free Thunderbolt/USB-C port per box; a second USB-C
+  cable from an Apple-silicon controller to the box's DFU port for the restore), on Ethernet through the controller.
+- Apple Business Manager (free; D-U-N-S number of DFX) with the boxes added (bought through Apple or an authorised
+  reseller, or added with Apple Configurator for iPhone) and assigned to the MDM server.
+- An MDM with an API (recommendation of ADR-112 §6a: hosted, Mosyle Business first, Jamf Pro as fallback) and its
+  connector for `MAC_MDM_COMMAND`; the APNs MDM push certificate (through the vendor, renewed yearly); the ADE profile
+  of `EnrollmentSettings.profile()`; a Remote Management/Screen Sharing profile (macOS lets only an MDM switch Screen
+  Sharing on remotely); the agent package signed with a Developer ID Installer certificate (Apple Developer Program).
+- A KVM over IP per box (e.g. PiKVM on HDMI/USB) only if the live test shows that Setup Assistant still needs a click.
+- Always: Apple Configurator (`cfgutil`, free) and `macvdmtool` on the controller for the emergency path.
+- Licence: macOS on Apple hardware, one user at a time per box (exclusivity).
+
+## 11. Tests
+- `tests/platform/runner/mac/` against a migrated store with doubles for the box (`FakeControl`: host key, probe,
+  account; the work VM's fake job helper) and the erase (`FakeEraser`): exclusive allocation under concurrency, waiting
+  with place and reason and the time-out, extension of a held Mac, every release reason, erase → verification → free,
+  a box that was not erased (same host key or generation, accounts or `/workspace` left) stays `failed`, a box is never
+  handed out again before its erase is verified, restore with the operator's `ready`, the tool calls (exec, output,
+  kill, status, sync both ways), reconcile after a restart, the billing source and the capacity counters, the CLI.
+- MDM interface (`test_mdm.py`) with the MDM double (`mdm_double.py`: commands queued and acknowledged at the next
+  check-in, re-enrollment after the erase, a pane that needs a click, failures per verb and command): the connector's
+  closed answers, Activation Lock before the erase, the package, every failure, the state in the store, and the full
+  cycle release → `EraseDevice` → re-enrollment → package → verification → the next task gets the box.
+- Emergency path (`test_restore.py`, `test_requests.py`, manager tests): DFU, ECID wait, restore, time-out, the MDM
+  follow-up, the fallback after a failed MDM erase, `mac.restore` only for `MAC_OPERATORS`.
+- Live test (manual, on the first box): erase cycle time, whether Setup Assistant runs through without a click (Return
+  to Service is unconfirmed on Mac), Xcode build, Screen Sharing through the VNC block (ADR-106).

@@ -1017,6 +1017,138 @@
       ],
       "additionalProperties": false
     },
+    "mac_id": {
+      "type": "string",
+      "description": "ID of a dedicated Mac: one allocation of one box of the stock to a task or session (17-dedicated-mac.md section 1)",
+      "pattern": "^mac-[0-9a-f]{8}$"
+    },
+    "mac_box": {
+      "type": "string",
+      "description": "the operator's name of a box of the stock (17-dedicated-mac.md section 1)",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "params_mac_request": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "duration_minutes": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 10080
+        },
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    },
+    "params_mac_release": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        }
+      },
+      "additionalProperties": false
+    },
+    "result_mac_request": {
+      "type": "object",
+      "properties": {
+        "mac_id": {
+          "$ref": "#/$defs/mac_id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "assigned"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        },
+        "box": {
+          "$ref": "#/$defs/mac_box"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "chip": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "memory_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "account": {
+          "type": "string",
+          "description": "the macOS administrator account of this allocation (commands run as it)",
+          "pattern": "^agent-[0-9a-f]{8}$"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created": {
+          "type": "boolean",
+          "description": "false: the dedicated Mac the scope already held was returned (its until extended)"
+        },
+        "ready_ms": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "mac_id",
+        "state",
+        "scope",
+        "box",
+        "model",
+        "chip",
+        "cpus",
+        "memory_gib",
+        "disk_gib",
+        "account",
+        "until",
+        "created",
+        "ready_ms"
+      ],
+      "additionalProperties": false
+    },
+    "result_mac_release": {
+      "type": "object",
+      "properties": {
+        "released": {
+          "type": "boolean"
+        },
+        "mac_id": {
+          "$ref": "#/$defs/mac_id"
+        }
+      },
+      "required": [
+        "released"
+      ],
+      "additionalProperties": false
+    },
     "test_run_id": {
       "type": "string",
       "description": "ID of a test run (ADR-080)",
@@ -1474,6 +1606,12 @@
         },
         {
           "$ref": "#/$defs/result_mail_find"
+        },
+        {
+          "$ref": "#/$defs/result_mac_request"
+        },
+        {
+          "$ref": "#/$defs/result_mac_release"
         },
         {
           "$ref": "#/$defs/result_dfx_debug"

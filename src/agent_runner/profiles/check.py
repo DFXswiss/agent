@@ -5,8 +5,8 @@
   `subagent.request` with the parameter `profile`, that profile must be known in the session's workgroup and within
   the session's effective profile (`rights_denied`); the checked name is returned for the registration
   (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused.
-- `tool(conn, session, tool)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for;
-  the sentence of a refusal, None when allowed.
+- `tool(conn, session, tool, target)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for
+  (`mac.request` for a work VM tool with `target: "mac"`); the sentence of a refusal, None when allowed.
 - `reach(db, session_id, parent_id)`: the reach of the session's reads (`all` without a profile); the read tools apply
   it to every workgroup and task they read (`queries.rights.ReadScope.outside_reach`); `read_profile` adds the
   profile's name (`analysis` reads other workgroups only as figures, `queries.rights.FiguresOnly`). `read_refusal(reach,
@@ -58,9 +58,10 @@ async def operation(db: Any, op: Any, session: Any) -> dict[str, Any]:
     return {CHILD_PROFILE: name}
 
 
-async def tool(conn: AsyncConnection[Any], session: Any, name: str) -> str | None:
-    """The refusal of a work VM or browser tool (module docstring), None when allowed."""
-    needed = model.tool_type(name)
+async def tool(conn: AsyncConnection[Any], session: Any, name: str, target: str | None = None) -> str | None:
+    """The refusal of a work VM or browser tool (module docstring), None when allowed; a work VM tool with
+    `target: "mac"` stands for `mac.request` (ADR-112 section 3)."""
+    needed = "mac.request" if target == "mac" else model.tool_type(name)
     if needed is None:
         return None
     profile = await state.effective(conn, session.id, session.parent_id)

@@ -1,0 +1,882 @@
+"""Dedicated Macs of this runner (ADR-112; docs/platform/spec/17-dedicated-mac.md sections 2 to 7).
+
+`Macs` owns the stock of the device and every dedicated Mac:
+
+- **request** (`mac.request` executor): the live Mac of the scope is returned (`created:false`, its `until` extended to
+  at least now + duration); otherwise the request waits FIFO for a free box (at most `MAC_QUEUE_SECONDS`, then
+  `timeout`, retryable), announcing its place with a `mac.state` `waiting` event whenever place or reason change. A
+  free box is booked with its allocation in one transaction (`records.allocate`): exclusive by database rule. The
+  runner then creates the allocation's own administrator account on the box (`agent-<8 hex>`) and writes `mac.state`
+  `assigned`.
+- **release** (`mac.release`, idle, expiry, session end, task close, credit, an unreachable box): the open runs are
+  recorded (`lost` while running), their logs kept, `mac.state` `released` with the runtime written, and the box
+  goes to **erasing** at once.
+- **erase pass**: asks the box's eraser (`erase.Eraser`) how far it is; a box whose erase is done is **verified**
+  (`verify`: new host key, new generation, no account but the controller's, no `/workspace`, the helper answers) and
+  only then becomes `free`; anything else leaves it `failed` with the reason for the operator. A box that waits for a
+  click in Setup Assistant goes to `setup` and its screen is offered (`Deps.offer_screen`) until `agent-runner mac
+  ready`. A failed MDM erase of a box cabled for DFU falls back to the DFU restore from the controller (`restore`,
+  also requested by `restore(name)`: the device request `mac.restore` and `agent-runner mac restore`).
+- **calls** of the work VM tools with `target: "mac"` (`journal.py` of the work VM area): resolved from the session
+  that carried the call (a subagent only its own session Mac, a main session its own, else the task's), never from
+  arguments. Commands, output, kill, status and the workspace mirror use the protocol of the work VM's job helper
+  (`agent_runner.workvm.jobs`, `.sync`); every command is a `workvm.run` record with the `mac_id` as `workvm_id`.
+- **restart**: allocations are kept (the box keeps the work); a Mac whose session or task is no longer active on this
+  device is released, an unfinished release finished, a box left `assigned` without an allocation erased.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+import tempfile
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from agent_runner.errors import RunnerError
+from agent_runner.mac import records
+from agent_runner.mac.box import CONTROL_USER, Control, MacError
+from agent_runner.mac.erase import Eraser, Status
+from agent_runner.mac.records import Box, Mac
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sessions.records import LocalSession
+from agent_runner.workvm import jobs, sync
+from agent_runner.workvm import records as workvm_records
+from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
+from agent_runner.workvm.manager import (
+    ANSWER_RESERVE,
+    CALL_MARGIN,
+    CAPTURE_TIMEOUT,
+    NO_CREDIT,
+    RUN_COMMAND_LIMIT,
+    RUN_OUTPUT_LIMIT,
+    SYNC_LIMIT,
+    SYNC_TIMEOUT,
+    WORKSPACE,
+    CallFailed,
+    Identity,
+    Run,
+    below,
+    export_directory,
+    export_for_merge,
+    import_directory,
+    iso,
+    remaining,
+)
+
+DEFAULT_DURATION_MINUTES = 240
+QUEUE_POLL = 5.0
+NO_STOCK = (
+    "This execution device has no dedicated Macs in its stock. This is a state of the platform: tell the user that the"
+    " operator adds Mac minis to the stock; use a work VM (workvm.request) for everything that runs on Linux."
+)
+NO_MAC = "No dedicated Mac: request one with request_operation type mac.request."
+RELEASING = "The dedicated Mac is being released. Request a new one with mac.request."
+UNREADY = "The dedicated Mac did not answer as expected. Try again."
+TIMEOUT = (
+    "No dedicated Mac became free in time: every box of this device is assigned or being erased. Request it again;"
+    " the request keeps no place after this answer."
+)
+PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request again."
+WAIT_REASONS = ("all_assigned", "erasing", "no_stock")
+
+
+@dataclass(frozen=True)
+class Settings:
+    idle_seconds: int
+    queue_seconds: int
+    lost_seconds: int
+
+
+async def _no_emit(_identity: Identity, _kind: str, _body: Mapping[str, Any]) -> None:
+    return None
+
+
+def _never(_org_id: str) -> bool:
+    return False
+
+
+async def _no_offer(_box: Box, _problem: str) -> None:
+    return None
+
+
+Capture = Callable[[Mac, Shell, Identity, str, int], Awaitable[dict[str, Any] | None]]
+
+
+@dataclass
+class Deps:
+    """Collaborators (injected; production wiring in `service.py`)."""
+
+    db: Any
+    settings: Settings
+    now: Callable[[], datetime]
+    control: Control
+    shell_for: Callable[[Box], Shell]
+    erasers: Mapping[str, Eraser]
+    log: Callable[[str], None]
+    emit: Callable[[Identity, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    scratch: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
+    exhausted: Callable[[str], bool] = field(default_factory=lambda: _never)
+    capture: Capture | None = None
+    """Stores the output of a final job (`mac, shell, identity, job_id, output_bytes`) as a log; returns its ref."""
+    offer_screen: Callable[[Box, str], Awaitable[None]] = field(default_factory=lambda: _no_offer)
+    """Offers the screen of a box that waits for a click in Setup Assistant (ADR-112 section 6a); default: none."""
+
+
+def new_mac_id() -> str:
+    return "mac-" + secrets.token_hex(4)
+
+
+def new_account() -> str:
+    return "agent-" + secrets.token_hex(4)
+
+
+class Macs:
+    def __init__(self, deps: Deps) -> None:
+        self.deps = deps
+        self.queue: list[str] = []
+        self.last_call: dict[str, datetime] = {}
+        self.lost: dict[str, datetime] = {}
+        self.runs: dict[str, Run] = {}
+        self.locks: dict[str, asyncio.Lock] = {}
+        self.captures: dict[str, set[asyncio.Task[None]]] = {}
+
+    def _lock(self, mac_id: str) -> asyncio.Lock:
+        return self.locks.setdefault(mac_id, asyncio.Lock())
+
+    # -- request / release -------------------------------------------------------------------------------------
+
+    async def request(
+        self, session: LocalSession, params: Mapping[str, Any], *, triggered_by: str | None = None
+    ) -> dict[str, Any]:
+        scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
+        duration = timedelta(minutes=int(params.get("duration_minutes", DEFAULT_DURATION_MINUTES)))
+        started = self.deps.now()
+        own = session.id if scope == "session" else None
+        existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
+        if existing is not None:
+            if existing.state != "assigned":
+                raise OperationFailed("timeout", retryable=True, message=RELEASING)
+            extended = await records.set_mac(
+                self.deps.db,
+                existing.id,
+                expect=("assigned",),
+                until=max(existing.until, started + duration),
+                last_used_at=started,
+            )
+            box = await records.box(self.deps.db, existing.box_id)
+            assert box is not None  # the foreign key
+            return self._result(box, extended or existing, created=False, started=started)
+        if self.deps.exhausted(session.org_id):
+            raise OperationFailed("credit_exhausted", message=NO_CREDIT)
+        counts = await records.stock(self.deps.db)
+        if sum(counts.values()) - counts["retired"] == 0:
+            raise OperationFailed("workvm_unavailable", message=NO_STOCK)
+
+        def build(box: Box) -> Mac:
+            return Mac(
+                id=mac_id,
+                box_id=box.id,
+                scope=scope,
+                task_id=session.task_id,
+                session_id=own,
+                requested_by=session.id,
+                org_id=session.org_id,
+                wg_id=session.wg_id,
+                owner_id=session.owner_id,
+                triggered_by=triggered_by,
+                purpose=str(params["purpose"]),
+                account=new_account(),
+                state="assigned",
+                created_at=self.deps.now(),
+                last_used_at=self.deps.now(),
+                until=self.deps.now() + duration,
+            )
+
+        mac_id = new_mac_id()
+        waiting = Mac(
+            id=mac_id,
+            box_id="",
+            scope=scope,
+            task_id=session.task_id,
+            session_id=own,
+            requested_by=session.id,
+            org_id=session.org_id,
+            wg_id=session.wg_id,
+            owner_id=session.owner_id,
+            triggered_by=triggered_by,
+            purpose=str(params["purpose"]),
+            account="",
+            state="waiting",
+            created_at=started,
+            last_used_at=started,
+            until=started + duration,
+        )
+        box, mac = await self._wait_for_box(waiting, build)
+        return await self._prepare(box, mac, started)
+
+    async def _wait_for_box(self, waiting: Mac, build: Callable[[Box], Mac]) -> tuple[Box, Mac]:
+        """Wait FIFO for a free box (module docstring); announce place and reason while waiting."""
+        ticket = secrets.token_hex(8)
+        self.queue.append(ticket)
+        deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        announced: tuple[int, str] | None = None
+        try:
+            while True:
+                if self.queue[0] == ticket:
+                    try:
+                        found = await records.allocate(self.deps.db, build)
+                    except RunnerError:
+                        raise OperationFailed(
+                            "timeout",
+                            retryable=True,
+                            message="This scope got a dedicated Mac meanwhile; request again.",
+                        ) from None
+                    if found is not None:
+                        return found
+                place = (self.queue.index(ticket) + 1, await self._wait_reason())
+                if place != announced:
+                    await self._emit_state(waiting, "waiting", None, reason=place[1], position=place[0])
+                    announced = place
+                if self.deps.now() >= deadline:
+                    await self._emit_state(waiting, "released", None, reason="timeout")
+                    raise OperationFailed("timeout", retryable=True, message=TIMEOUT)
+                await self.deps.sleep(QUEUE_POLL)
+        finally:
+            self.queue.remove(ticket)  # a time-out, a cancelled operation or a failing check never blocks the queue
+
+    async def _wait_reason(self) -> str:
+        counts = await records.stock(self.deps.db)
+        if counts["erasing"] + counts["setup"] > 0:
+            return "erasing"
+        if counts["assigned"] + counts["free"] == 0:
+            return "no_stock"
+        return "all_assigned"
+
+    async def _prepare(self, box: Box, mac: Mac, started: datetime) -> dict[str, Any]:
+        """Create the allocation's administrator on the booked box; a box that cannot be prepared is erased."""
+        try:
+            await self.deps.control.add_account(box, mac.account)
+        except (RunnerError, OSError) as error:
+            self.deps.log(f"runner.mac prepare_failed mac_id={mac.id} box={box.name} error={_code(error)}")
+            await self.end(mac, reason="failed")
+            raise OperationFailed("upstream_error", retryable=True, message=PREPARE_FAILED) from None
+        await self._emit_state(mac, "assigned", box)
+        self.deps.log(f"runner.mac assigned mac_id={mac.id} box={box.name} task_id={mac.task_id}")
+        return self._result(box, mac, created=True, started=started)
+
+    def _result(self, box: Box, mac: Mac, *, created: bool, started: datetime) -> dict[str, Any]:
+        return {
+            "mac_id": mac.id,
+            "state": "assigned",
+            "scope": mac.scope,
+            "box": box.name,
+            "model": box.model,
+            "chip": box.chip,
+            "cpus": box.cpus,
+            "memory_gib": box.memory_gib,
+            "disk_gib": box.disk_gib,
+            "account": mac.account,
+            "until": iso(mac.until),
+            "created": created,
+            "ready_ms": max(0, int((self.deps.now() - started).total_seconds() * 1000)),
+        }
+
+    async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
+        scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
+        own = session.id if scope == "session" else None
+        mac = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
+        if mac is None:
+            return {"released": False}
+        await self.end(mac, reason="released")
+        return {"released": True, "mac_id": mac.id}
+
+    async def end(self, mac: Mac, *, reason: str) -> None:
+        """Release the Mac and start the erase of its box. Shielded: a cancelled caller never leaves it half done."""
+        await asyncio.shield(asyncio.ensure_future(self._end(mac, reason=reason)))
+
+    async def _end(self, mac: Mac, *, reason: str) -> None:
+        async with self._lock(mac.id):
+            current = await records.mac(self.deps.db, mac.id)
+            if current is None or current.state == "released":
+                return
+            await records.set_mac(self.deps.db, mac.id, state="releasing")
+            box = await records.box(self.deps.db, current.box_id)
+            assert box is not None  # the foreign key
+            await self._settle_runs(box, current, at_teardown=True)
+            pending = self.captures.get(mac.id, set())
+            if pending:
+                await asyncio.wait(set(pending), timeout=CAPTURE_TIMEOUT)
+            await records.set_mac(
+                self.deps.db, mac.id, state="released", released_at=self.deps.now(), release_reason=reason
+            )
+            await self._emit_state(current, "released", box, reason=reason)
+            self.last_call.pop(mac.id, None)
+            self.lost.pop(mac.id, None)  # its runs left `self.runs` when they were settled above
+            await self._start_erase(box, mac.id)
+        self.deps.log(f"runner.mac released mac_id={mac.id} box={box.name} reason={reason}")
+
+    # -- erase and verification --------------------------------------------------------------------------------
+
+    async def _method(self, box: Box) -> str:
+        """The method of the box's running erase (the DFU restore may have taken over), else its own."""
+        row = await records.open_erase(self.deps.db, box.id)
+        return box.erase_method if row is None else str(row["method"])
+
+    async def _start_erase(self, box: Box, mac_id: str | None, method: str | None = None) -> None:
+        way = method or box.erase_method
+        now = self.deps.now()
+        await records.erase_started(self.deps.db, box.id, mac_id, way, now)
+        await records.set_box(self.deps.db, box.id, state="erasing", state_since=now, problem=None)
+        status = await self._begin(box, way)
+        if status.state == "failed":
+            if not await self._fall_back(box, way, status.detail or "erase could not start"):
+                await self._fail(box, status.detail or "erase could not start")
+            return
+        self.deps.log(f"runner.mac erase_started box={box.name} method={way}")
+
+    async def _begin(self, box: Box, way: str) -> Status:
+        try:
+            return await self.deps.erasers[way].start(box)
+        except Exception as error:  # an eraser that breaks must leave the box out of the stock, never free
+            return Status("failed", f"erase could not start ({type(error).__name__})")
+
+    async def _fall_back(self, box: Box, way: str, problem: str) -> bool:
+        """The emergency path (ADR-112 section 6b): a failed MDM erase of a box cabled for DFU becomes a DFU restore
+        from the controller. False when there is none (the caller fails the box)."""
+        if way != "mdm" or box.ecid is None or "restore" not in self.deps.erasers:
+            return False
+        await records.set_erase_method(self.deps.db, box.id, "restore")
+        status = await self._begin(box, "restore")
+        if status.state == "failed":
+            await self._fail(box, f"{problem}; DFU restore: {status.detail}")
+            return True
+        self.deps.log(f"runner.mac erase_fallback box={box.name} method=restore")
+        return True
+
+    async def _fail(self, box: Box, problem: str) -> None:
+        now = self.deps.now()
+        await records.set_box(self.deps.db, box.id, state="failed", state_since=now, problem=problem[:500])
+        await records.erase_ended(self.deps.db, box.id, "failed", now)
+        self.deps.log(f"runner.mac erase_failed box={box.name}")
+
+    async def erase_pass(self) -> list[str]:
+        """Advance every erase (module docstring); returns the names of the boxes that became free."""
+        freed: list[str] = []
+        for box in await records.boxes(self.deps.db, "erasing"):
+            way = await self._method(box)
+            try:
+                status = await self.deps.erasers[way].status(box)
+            except Exception as error:  # a status that cannot be read is asked again next round
+                self.deps.log(f"runner.mac erase_status_failed box={box.name} error={type(error).__name__}")
+                continue
+            if status.state == "failed":
+                if not await self._fall_back(box, way, status.detail or "erase failed"):
+                    await self._fail(box, status.detail or "erase failed")
+            elif status.state == "setup":
+                problem = status.detail or "set the box up, then run agent-runner mac ready " + box.name
+                await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
+                self.deps.log(f"runner.mac setup_needed box={box.name}")
+                await self._offer_screen(box, problem)
+            elif status.state == "done" and await self.verify(box):
+                freed.append(box.name)
+        return freed
+
+    async def _offer_screen(self, box: Box, problem: str) -> None:
+        """A click is needed in Setup Assistant: offer the box's screen to the person responsible for the stock
+        (ADR-112 section 6a, through the VNC block of ADR-106; `Deps.offer_screen`)."""
+        try:
+            await self.deps.offer_screen(box, problem)
+        except Exception as error:  # the box stays in `setup` with its reason; the log keeps the fact
+            self.deps.log(f"runner.mac screen_offer_failed box={box.name} error={type(error).__name__}")
+
+    async def restore(self, name: str) -> Box:
+        """The DFU restore from the controller (the emergency path, ADR-112 section 6b): for a box that is not
+        assigned - also one whose erase is running or failed, or that does not start any more."""
+        box = await records.box_named(self.deps.db, name)
+        if box is None:
+            raise RunnerError("mac_box_unknown", name)
+        if box.state in ("assigned", "retired"):
+            raise RunnerError("mac_box_busy", box.state)
+        if box.ecid is None or "restore" not in self.deps.erasers:
+            raise RunnerError("mac_restore_unavailable", name)
+        if box.state == "erasing":
+            await records.set_erase_method(self.deps.db, box.id, "restore")
+            status = await self._begin(box, "restore")
+            if status.state == "failed":
+                await self._fail(box, f"DFU restore: {status.detail}")
+        else:
+            await self._start_erase(box, None, method="restore")
+        found = await records.box(self.deps.db, box.id)
+        assert found is not None
+        self.deps.log(f"runner.mac restore_requested box={name}")
+        return found
+
+    async def verify(self, box: Box) -> bool:
+        """Free the box only when its new installation is proven (ADR-112 section 7); else it is `failed`."""
+        try:
+            host_key = await self.deps.control.host_key(box)
+            probe = await self.deps.control.probe(box, host_key)
+        except (RunnerError, OSError) as error:
+            await self._fail(box, f"not reachable after the erase ({_code(error)})")
+            return False
+        problems: list[str] = []
+        if box.host_key is not None and host_key == box.host_key:
+            problems.append("host key unchanged")
+        if box.generation is not None and probe.generation == box.generation:
+            problems.append("generation unchanged")
+        left = [name for name in probe.accounts if name != CONTROL_USER]
+        if left:
+            problems.append("accounts left: " + ",".join(left))
+        if probe.workspace:
+            problems.append("/workspace left")
+        if not probe.helper:
+            problems.append("helper missing")
+        if problems:
+            await self._fail(box, "; ".join(problems))
+            return False
+        now = self.deps.now()
+        await records.set_box(
+            self.deps.db,
+            box.id,
+            state="free",
+            state_since=now,
+            host_key=host_key,
+            generation=probe.generation,
+            problem=None,
+        )
+        seconds = await records.erase_ended(self.deps.db, box.id, "erased", now)
+        self.deps.log(f"runner.mac erased box={box.name} seconds={'-' if seconds is None else seconds}")
+        return True
+
+    async def ready(self, name: str) -> Box:
+        """The operator finished the set-up of a box (a new box, a restore, a failed one checked): verify it."""
+        box = await records.box_named(self.deps.db, name)
+        if box is None:
+            raise RunnerError("mac_box_unknown", name)
+        if box.state not in ("setup", "failed"):
+            raise RunnerError("mac_box_busy", box.state)
+        await self.verify(box)
+        found = await records.box(self.deps.db, box.id)
+        assert found is not None
+        return found
+
+    async def erase(self, name: str) -> Box:
+        """Erase a box that is not assigned (the operator's `mac erase`)."""
+        box = await records.box_named(self.deps.db, name)
+        if box is None:
+            raise RunnerError("mac_box_unknown", name)
+        if box.state not in ("free", "setup", "failed"):
+            raise RunnerError("mac_box_busy", box.state)
+        await self._start_erase(box, None)
+        found = await records.box(self.deps.db, box.id)
+        assert found is not None
+        return found
+
+    async def retire(self, name: str) -> Box:
+        """Take a box out of the stock (only while no task holds it)."""
+        box = await records.box_named(self.deps.db, name)
+        if box is None:
+            raise RunnerError("mac_box_unknown", name)
+        retired = await records.set_box(
+            self.deps.db, box.id, expect=("setup", "free", "failed"), state="retired", state_since=self.deps.now()
+        )
+        if retired is None:
+            raise RunnerError("mac_box_busy", box.state)
+        return retired
+
+    # -- lifetime ----------------------------------------------------------------------------------------------
+
+    async def idle_pass(self) -> list[str]:
+        """Release Macs that expired, are idle, lost their box or whose organization ran out of credit."""
+        ended: list[str] = []
+        settings = self.deps.settings
+        for mac in await records.live(self.deps.db, "assigned"):
+            now = self.deps.now()
+            reason: str | None = None
+            if self.deps.exhausted(mac.org_id):
+                reason = "credit_exhausted"
+            elif now >= mac.until:
+                reason = "expired"
+            else:
+                box = await records.box(self.deps.db, mac.box_id)
+                assert box is not None
+                try:
+                    await self._settle_runs(box, mac, at_teardown=False)
+                    running = [job for job in await self._jobs(box) if job["state"] == "running"]
+                except (WorkVmError, MacError, OSError):
+                    first = self.lost.setdefault(mac.id, now)
+                    if now - first >= timedelta(seconds=settings.lost_seconds):
+                        reason = "failed"
+                else:
+                    self.lost.pop(mac.id, None)
+                    last = max(mac.last_used_at, self.last_call.get(mac.id, mac.last_used_at))
+                    if not running and now - last >= timedelta(seconds=settings.idle_seconds):
+                        reason = "idle"
+            if reason is not None:
+                await self.end(mac, reason=reason)
+                ended.append(mac.id)
+        return ended
+
+    async def session_ended(self, session: LocalSession, *, reason: str = "session_ended") -> None:
+        """Its session Mac goes; the task Mac goes when no other session of the task is active."""
+        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
+        if own is not None:
+            await self.end(own, reason=reason)
+        task_mac = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
+        if (
+            task_mac is not None
+            and await workvm_records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0
+        ):
+            await self.end(task_mac, reason=reason)
+
+    async def close_task(self, task_id: str) -> list[str]:
+        """Every Mac of a closed task goes at once (`task_closed`)."""
+        ended: list[str] = []
+        for mac in await records.live(self.deps.db):
+            if mac.task_id == task_id:
+                await self.end(mac, reason="task_closed")
+                ended.append(mac.id)
+        return ended
+
+    async def reconcile(self) -> None:
+        """After a restart (module docstring)."""
+        for mac in await records.live(self.deps.db):
+            if mac.state == "releasing":
+                await self.end(mac, reason="failed")
+            elif not await self._held(mac):
+                await self.end(mac, reason="session_ended")
+        for box in await records.boxes(self.deps.db, "assigned"):
+            if await records.holder(self.deps.db, box.id) is None:
+                await self._start_erase(box, None)
+
+    async def _held(self, mac: Mac) -> bool:
+        """A session Mac's session, or a session of a task Mac's task, is still active on this device."""
+        if mac.scope == "session":
+            return await records.session_active(self.deps.db, str(mac.session_id))
+        return await records.task_active(self.deps.db, mac.task_id)
+
+    # -- events ------------------------------------------------------------------------------------------------
+
+    async def _emit_state(
+        self,
+        mac: Mac,
+        state: str,
+        box: Box | None,
+        *,
+        reason: str | None = None,
+        position: int | None = None,
+    ) -> None:
+        now = self.deps.now()
+        ended = now if state == "released" else None
+        runtime = 0 if ended is None or box is None else max(0, int((ended - mac.created_at).total_seconds() * 1000))
+        body = {
+            "mac_id": mac.id,
+            "state": state,
+            "scope": mac.scope,
+            "purpose": mac.purpose,
+            "box": None if box is None else box.name,
+            "model": None if box is None else box.model,
+            "chip": None if box is None else box.chip,
+            "position": position,
+            "reason": reason,
+            "until": None if state == "waiting" else iso(mac.until),
+            "started_at": iso(mac.created_at),
+            "ended_at": None if ended is None else iso(ended),
+            "runtime_ms": runtime,
+        }
+        await self._emit(Identity(mac.org_id, mac.wg_id, mac.task_id, mac.session_id or mac.requested_by), body)
+
+    async def _emit(self, identity: Identity, body: Mapping[str, Any], kind: str = "mac.state") -> None:
+        try:
+            await self.deps.emit(identity, kind, body)
+        except Exception as error:  # an event that cannot be written must not break the Mac; the log keeps the fact
+            self.deps.log(f"runner.mac event_failed kind={kind} error={type(error).__name__}")
+
+    async def _record(
+        self, box: Box, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False
+    ) -> None:
+        """The `workvm.run` record of a job (the work VM's rule: at its start and once final; a long output is kept
+        as a log first, in the background)."""
+        run = self.runs.get(job_id)
+        final = (state or view.state) != "running"
+        if run is None or (not final and not initial):
+            return
+        if final:
+            del self.runs[job_id]
+            if view.output_bytes > RUN_OUTPUT_LIMIT and self.deps.capture is not None:
+                task = asyncio.ensure_future(self._captured(box, run, job_id, view, state=state))
+                self.captures.setdefault(run.workvm_id, set()).add(task)
+                task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
+                return
+        await self._write_run(run, job_id, view, state=state, final=final)
+
+    async def _captured(self, box: Box, run: Run, job_id: str, view: JobView, *, state: str | None) -> None:
+        log: dict[str, Any] | None = None
+        mac = await records.mac(self.deps.db, run.workvm_id)
+        capture = self.deps.capture
+        assert mac is not None  # rows of dedicated Macs are never deleted
+        assert capture is not None  # `_record` captures only with a capture
+        try:
+            log = await capture(mac, self.deps.shell_for(box), run.identity, job_id, view.output_bytes)
+        except Exception as error:  # the run is recorded without its log; the log line keeps the fact
+            self.deps.log(f"runner.mac capture_failed job_id={job_id} error={type(error).__name__}")
+        await self._write_run(run, job_id, view, state=state, final=True, log=log)
+
+    async def _write_run(
+        self,
+        run: Run,
+        job_id: str,
+        view: JobView,
+        *,
+        state: str | None,
+        final: bool,
+        log: dict[str, Any] | None = None,
+    ) -> None:
+        body: dict[str, Any] = {
+            "workvm_id": run.workvm_id,
+            "job_id": job_id,
+            "kind": run.kind,
+            "command": run.command[:RUN_COMMAND_LIMIT],
+            "state": state or view.state,
+            "exit_code": view.exit_code,
+            "started_at": iso(run.started_at),
+            "ended_at": iso(self.deps.now()) if final else None,
+            "duration_ms": view.duration_ms,
+            "output": view.output[-RUN_OUTPUT_LIMIT:],
+            "output_bytes": view.output_bytes,
+        }
+        if log is not None:
+            body["log"] = log
+        await self._emit(run.identity, body, kind="workvm.run")
+
+    async def _settle_runs(self, box: Box, mac: Mac, *, at_teardown: bool) -> None:
+        """Record the final state of the open runs of the Mac; at teardown a still running job is `lost`."""
+        for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == mac.id]:
+            try:
+                view = await self._wait(box, {"job_id": job_id, "wait_seconds": 0, "limit": RUN_OUTPUT_LIMIT})
+            except (WorkVmError, MacError, OSError):
+                if not at_teardown:
+                    raise
+                view = JobView(job_id, "", "running", None, "", 0, 0, 0)
+            if view.state == "running" and at_teardown:
+                await self._record(box, job_id, view, state="lost")
+            elif view.state != "running":
+                await self._record(box, job_id, view)
+
+    # -- tool calls --------------------------------------------------------------------------------------------
+
+    async def call(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """The result of one tool call with `target: "mac"` (raises `CallFailed` for a tool error)."""
+        if tool == "workvm_status":
+            return await self.status(session)
+        mac = await self._mac_of(session)
+        if mac is None:
+            raise CallFailed("not_found", NO_MAC)
+        if mac.state != "assigned":
+            raise CallFailed("unavailable", RELEASING)
+        box = await records.box(self.deps.db, mac.box_id)
+        assert box is not None
+        self.last_call[mac.id] = self.deps.now()
+        begun = time.monotonic()
+        try:
+            if tool == "workvm_exec":
+                return await self._exec(env, box, mac, session, arguments, begun=begun)
+            if tool == "workvm_output":
+                wait = remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
+                view = await self._wait(box, {**arguments, "wait_seconds": wait})
+                await self._record(box, view.job_id, view)
+                return view.result()
+            if tool == "workvm_kill":
+                return await self._kill(box, arguments)
+            return await self._sync(env, box, mac, session, arguments)
+        except WorkVmError as error:
+            if error.code == "workvm_job_unknown":
+                raise CallFailed("not_found", "There is no job with this job_id on the dedicated Mac.") from None
+            raise CallFailed("unavailable", UNREADY) from None
+        except (MacError, OSError):
+            raise CallFailed("unavailable", UNREADY) from None
+
+    async def _mac_of(self, session: LocalSession) -> Mac | None:
+        """A subagent works only on its own session Mac; a main session on its own, else the task's."""
+        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
+        if own is not None or session.parent_id is not None:
+            return own
+        return await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
+
+    async def status(self, session: LocalSession) -> dict[str, Any]:
+        mac = await self._mac_of(session)
+        if mac is None:
+            return {"mac": None, "jobs": []}
+        box = await records.box(self.deps.db, mac.box_id)
+        assert box is not None
+        found: list[dict[str, Any]] = []
+        if mac.state == "assigned":
+            try:
+                found = [{**job, "started_at": iso(_from_ms(job["started_at"]))} for job in await self._jobs(box)]
+            except (WorkVmError, MacError, OSError):
+                found = []
+        last = max(mac.last_used_at, self.last_call.get(mac.id, mac.last_used_at))
+        return {
+            "mac": {
+                "mac_id": mac.id,
+                "state": mac.state,
+                "scope": mac.scope,
+                "box": box.name,
+                "model": box.model,
+                "chip": box.chip,
+                "cpus": box.cpus,
+                "memory_gib": box.memory_gib,
+                "disk_gib": box.disk_gib,
+                "account": mac.account,
+                "purpose": mac.purpose,
+                "until": iso(mac.until),
+                "created_at": iso(mac.created_at),
+                "last_used_at": iso(last),
+            },
+            "jobs": found,
+        }
+
+    def _started(self, mac: Mac, session: LocalSession, job_id: str, command: str) -> None:
+        self.runs[job_id] = Run(
+            identity=Identity(session.org_id, session.wg_id, session.task_id, session.id),
+            workvm_id=mac.id,
+            kind="exec",
+            command=command,
+            started_at=self.deps.now(),
+        )
+
+    async def _exec(
+        self, env: Any, box: Box, mac: Mac, session: LocalSession, arguments: Mapping[str, Any], *, begun: float
+    ) -> dict[str, Any]:
+        synced: dict[str, int] | None = None
+        if arguments.get("sync", "to_vm") == "to_vm":
+            pushed = await self.push(env, box, mac, session, ".")
+            synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
+        command = str(arguments["command"])
+        job_id = jobs.new_job_id()
+        shell = self.deps.shell_for(box)
+        started = await shell(
+            jobs.start_argv(job_id, str(arguments.get("cwd", WORKSPACE)), arguments.get("timeout_seconds")),
+            stdin=jobs.start_input(command, arguments.get("env", []), arguments.get("stdin")),
+            timeout=30.0,
+            limit=jobs.HEADER_LIMIT,
+        )
+        if started.returncode != 0:
+            raise WorkVmError("workvm_answer_invalid")
+        self._started(mac, session, job_id, command)
+        await self._record(box, job_id, JobView(job_id, command, "running", None, "", 0, 0, 0), initial=True)
+        wait = remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
+        view = await self._wait(box, {"job_id": job_id, "wait_seconds": wait}, command)
+        await self._record(box, job_id, view)
+        result = view.result()
+        if synced is not None:
+            result["synced"] = synced
+        return result
+
+    async def _wait(self, box: Box, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
+        job_id = str(arguments["job_id"])
+        limit = int(arguments.get("limit", jobs.OUTPUT_LIMIT))
+        wait = float(arguments.get("wait_seconds", 30 if command is None else 0))
+        result = await self.deps.shell_for(box)(
+            jobs.wait_argv(job_id, arguments.get("offset"), limit, wait),
+            stdin=None,
+            timeout=wait + CALL_MARGIN,
+            limit=jobs.HEADER_LIMIT + limit + 1,
+        )
+        label = command if command is not None else await self._label(box, job_id)
+        return jobs.parse_wait(result, job_id=job_id, command=label, limit=limit)
+
+    async def _label(self, box: Box, job_id: str) -> str:
+        run = self.runs.get(job_id)
+        if run is not None:
+            return run.command
+        for job in await self._jobs(box):
+            if job["job_id"] == job_id:
+                return str(job["command"])
+        return ""
+
+    async def _kill(self, box: Box, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        job_id = str(arguments["job_id"])
+        await self.deps.shell_for(box)(
+            jobs.kill_argv(job_id, str(arguments.get("signal", "TERM"))), stdin=None, timeout=10.0, limit=4096
+        )
+        view = await self._wait(box, {"job_id": job_id, "wait_seconds": 2})
+        await self._record(box, job_id, view)
+        return view.result()
+
+    async def _jobs(self, box: Box) -> list[dict[str, Any]]:
+        shell = self.deps.shell_for(box)
+        return jobs.parse_list(await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT))
+
+    # -- workspace mirror --------------------------------------------------------------------------------------
+
+    async def push(self, env: Any, box: Box, mac: Mac, session: LocalSession, root: str) -> dict[str, int]:
+        """Mirror the changed files of the workspace (`root` below it) into `/workspace` of the Mac."""
+        with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+            exported = Path(scratch) / "export.tar"
+            await export_directory(env, session, root, exported)
+            plan = sync.plan_push(
+                await records.mirror(self.deps.db, mac.id, session.id, root), sync.read_export(exported)
+            )
+            files, size = len(plan.changed), 0
+            if plan.changed or plan.deleted:
+                packed = Path(scratch) / "push.tar"
+                files, size = sync.write_push_tar(exported, plan, packed, "" if root == "." else root)
+                applied = await self.deps.shell_for(box)(
+                    ["sudo", "-n", jobs.HELPER, "apply", root], stdin=packed, timeout=SYNC_TIMEOUT, limit=4096
+                )
+                if applied.returncode != 0:
+                    raise WorkVmError("workvm_sync_failed")
+            await records.set_mirror(self.deps.db, mac.id, session.id, root, manifest=plan.manifest, at=self.deps.now())
+        return {"files": files, "bytes": size, "deleted": len(plan.deleted)}
+
+    async def _sync(
+        self, env: Any, box: Box, mac: Mac, session: LocalSession, arguments: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        direction = str(arguments["direction"])
+        path = arguments.get("path")
+        if direction == "to_vm":
+            pushed = await self.push(env, box, mac, session, str(path) if path is not None else ".")
+            return {"direction": direction, "path": path, **pushed, "skipped": 0}
+        if path is None:
+            raise CallFailed("params_invalid", "from_vm needs path: a directory of the workspace.")
+        root = str(path)
+        with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+            packed, workspace, merged = (Path(scratch) / name for name in ("mac.tar", "ws.tar", "merged.tar"))
+            result = await self.deps.shell_for(box)(
+                ["sudo", "-n", jobs.HELPER, "pack", root],
+                stdin=None,
+                timeout=SYNC_TIMEOUT,
+                limit=SYNC_LIMIT,
+                out=packed,
+            )
+            if result.returncode != 0 or result.truncated:
+                raise WorkVmError("workvm_sync_failed")
+            await export_for_merge(env, session, root, workspace)
+            mirrored = await records.mirror(self.deps.db, mac.id, session.id, ".")
+            outcome = sync.merge_from_vm(workspace, packed, None if mirrored is None else below(mirrored, root), merged)
+            await import_directory(env, session, root, merged)
+        return {
+            "direction": direction,
+            "path": root,
+            "files": outcome.files,
+            "bytes": outcome.bytes,
+            "deleted": outcome.deleted,
+            "skipped": outcome.skipped,
+        }
+
+
+def _from_ms(milliseconds: int) -> datetime:
+    from datetime import UTC  # noqa: PLC0415
+
+    return datetime.fromtimestamp(milliseconds / 1000, UTC)
+
+
+def _code(error: BaseException) -> str:
+    return error.code if isinstance(error, RunnerError) else type(error).__name__

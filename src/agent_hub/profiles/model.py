@@ -52,6 +52,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.update_pull_request": WRITE,
         "human.approval": ASK,
         "human.question": ASK,
+        "mac.release": RUN,
+        "mac.request": RUN,
         "mail.find": READ,
         "review.verdict": REVIEW,
         "security.report": SCAN,

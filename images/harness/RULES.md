@@ -89,6 +89,17 @@ starting services and containers are allowed there without asking.
 
 The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.
 
+## A dedicated Mac
+
+When the work needs real Apple hardware (Xcode, the iOS simulator, signing, macOS itself), order a dedicated Mac: a
+whole physical Mac mini only for this task, with `mcp__platform__request_operation` type `mac.request` and a
+`purpose` (and a `duration_minutes`, default 240). When no Mac is free the request waits and the answer says why;
+check it with `get_operation`. Work on it with the work VM tools with `"target": "mac"` (`workvm_exec`,
+`workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync`): your workspace is mirrored to `/workspace` on the Mac,
+commands run as its administrator account and may use `sudo`. Everything is allowed there. Release it with type
+`mac.release` when you are done; it also ends after an hour without use, at the end of its duration and with the task.
+It is then erased completely before another task gets it: keep what must survive in your workspace.
+
 ## The platform browser
 
 For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page on the
@@ -244,6 +255,11 @@ Operation types and parameter examples:
   groupBy, orderBy, limit and offset as the dfx-debug CLI takes them; the server's allowlist decides tables and
   columns. There is no write. Never sign in to the DFX API yourself and never ask for its signature:
   `{"type": "dfx.debug", "params": {"table": "buy_crypto", "select": [{"kind": "aggregate", "column": "id", "aggregate": "count", "as": "n"}], "where": {"kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass"}, "limit": 1}}`
+- `mac.request` – a dedicated Mac (a whole Mac mini) for this task, with its purpose (`duration_minutes` 15-10080 and
+  `scope` optional); it waits while no Mac is free:
+  `{"type": "mac.request", "params": {"purpose": "Build and test the iOS app with Xcode", "duration_minutes": 240}}`
+- `mac.release` – give the dedicated Mac back; it is erased before another task gets it (`scope` optional):
+  `{"type": "mac.release", "params": {}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

@@ -281,20 +281,20 @@ SPEC_TOOLS = {
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md)
     "workvm_exec": (
-        "command cwd env stdin timeout_seconds wait_seconds sync",
+        "target command cwd env stdin timeout_seconds wait_seconds sync",
         "job_id command state exit_code output output_start output_bytes duration_ms synced"
         " workvm_id started_at queue_position message",
     ),
     "workvm_output": (
-        "job_id offset limit wait_seconds",
+        "target job_id offset limit wait_seconds",
         "job_id command state exit_code output output_start output_bytes duration_ms synced",
     ),
     "workvm_kill": (
-        "job_id signal",
+        "target job_id signal",
         "job_id command state exit_code output output_start output_bytes duration_ms synced",
     ),
-    "workvm_status": ("", "workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
-    "workvm_sync": ("direction path", "direction path files bytes deleted skipped"),
+    "workvm_status": ("target", "mac workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
+    "workvm_sync": ("target direction path", "direction path files bytes deleted skipped"),
     "workvm_browse": (
         "url action selector text wait_ms path",
         "url final_url status title text screenshot job_id workvm_id state started_at queue_position message",
@@ -808,6 +808,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-112 (17-dedicated-mac.md sections 2 and 5)
+    "mac.request": (
+        "purpose duration_minutes scope",
+        "mac_id state scope box model chip cpus memory_gib disk_gib account until created ready_ms",
+        "",
+        None,
+    ),
+    "mac.release": ("scope", "released mac_id", "", None),
     # ADR-110 section 4 (contracts/changes/DBG-01.md)
     "dfx.debug": (
         "table select where groupBy orderBy limit offset",
@@ -831,6 +839,7 @@ SPEC_TEXT_LIMITS = [
     ("human.approval", "question", 4000),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
+    ("mac.request", "purpose", 500),
 ]
 SPEC_PROTECTED_DEFAULT: list[str] = []
 

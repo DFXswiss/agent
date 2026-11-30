@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""Job helper of a dedicated Mac (ADR-112 section 3; docs/platform/spec/17-dedicated-mac.md section 4).
+
+The box's bootstrap package installs the work image's helper unchanged as
+`/usr/local/libexec/agent-mac/workvm-job-core` and this file as `/usr/local/sbin/workvm-job`. It speaks exactly the
+protocol of the work VM's helper (`start`, `wait`, `kill`, `list`, `selftest`, `apply`, `pack`, `packfile`; formats of
+`agent_runner.workvm.jobs` and `.sync`) and differs only where macOS differs:
+
+- no systemd: `start` detaches the job's supervisor itself (a new session, its PID in `supervisor.pid`), and a
+  supervisor whose PID is gone counts as ended (`unit_active`);
+- the command runs as the allocation's administrator (the name in `/var/db/agent-mac/account`, written by
+  `agent-mac account-add`), with its home, `zsh` as `SHELL` and Homebrew in `PATH`; it may use `sudo` without a password
+  (E-08: everything is allowed on the box);
+- the jobs live in `/var/db/agent-mac/jobs`; files the mirror writes below `/workspace` belong to the account.
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pwd
+import subprocess
+import sys
+
+CORE = "/usr/local/libexec/agent-mac/workvm-job-core"
+ACCOUNT_FILE = "/var/db/agent-mac/account"
+JOBS = "/var/db/agent-mac/jobs"
+PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def load_core(path: str = CORE):
+    loader = importlib.machinery.SourceFileLoader("workvm_job_core", path)
+    spec = importlib.util.spec_from_loader("workvm_job_core", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def account(path: str = ACCOUNT_FILE) -> pwd.struct_passwd:
+    with open(path, encoding="utf-8") as handle:
+        return pwd.getpwnam(handle.read().strip())
+
+
+def adapt(core, user: pwd.struct_passwd):
+    """The core helper with the macOS parts of the module docstring."""
+    core.ROOT = JOBS
+    core.BASE_ENV = {
+        "PATH": PATH,
+        "HOME": user.pw_dir,
+        "USER": user.pw_name,
+        "LOGNAME": user.pw_name,
+        "SHELL": "/bin/zsh",
+        "LANG": "en_US.UTF-8",
+        "TERM": "dumb",
+    }
+
+    def unit_active(job_id: str) -> bool:
+        try:
+            with open(os.path.join(JOBS, job_id, "supervisor.pid"), encoding="utf-8") as handle:
+                os.kill(int(handle.read().strip()), 0)
+        except (OSError, ValueError):
+            return False
+        return True
+
+    def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
+        directory = core.job_dir(job_id)
+        spec = json.load(sys.stdin)
+        if not isinstance(spec, dict) or not isinstance(spec.get("command"), str):
+            core.die("invalid job spec")
+        os.makedirs(JOBS, mode=0o700, exist_ok=True)
+        os.mkdir(directory, 0o700)
+        core.write_json(
+            os.path.join(directory, "spec.json"),
+            {
+                "command": spec["command"],
+                "env": {str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+                "cwd": cwd,
+                "timeout": int(timeout),
+                "created_at": core.now_ms(),
+            },
+        )
+        open(os.path.join(directory, "output"), "wb").close()
+        if isinstance(spec.get("stdin"), str):
+            with open(os.path.join(directory, "stdin"), "w", encoding="utf-8") as handle:
+                handle.write(spec["stdin"])
+        supervisor = subprocess.Popen(
+            [sys.executable, "-I", os.path.abspath(__file__), "_run", job_id],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+        with open(os.path.join(directory, "supervisor.pid"), "w", encoding="utf-8") as handle:
+            handle.write(str(supervisor.pid))
+        print(json.dumps({"job_id": job_id, "state": "running"}))
+
+    popen = core.subprocess.Popen
+
+    class AsAccount:
+        """`subprocess` of the core whose `Popen` of the job's shell runs as the allocation's account."""
+
+        def __getattr__(self, name: str):
+            return getattr(subprocess, name)
+
+        @staticmethod
+        def Popen(argv, **kwargs):  # noqa: N802 - the name of subprocess.Popen
+            if list(argv[:2]) == ["/bin/bash", "-lc"]:
+                groups = os.getgrouplist(user.pw_name, user.pw_gid)
+                kwargs.update(user=user.pw_uid, group=user.pw_gid, extra_groups=groups)
+            return popen(argv, **kwargs)
+
+    apply = core.apply
+
+    def apply_as_account(root: str, source, out) -> dict:
+        result = apply(root, source, out)
+        for base, directories, files in os.walk(core.WORKSPACE):
+            for name in directories + files:
+                os.lchown(os.path.join(base, name), user.pw_uid, user.pw_gid)
+        os.lchown(core.WORKSPACE, user.pw_uid, user.pw_gid)
+        return result
+
+    core.unit_active = unit_active
+    core.cmd_start = cmd_start
+    core.subprocess = AsAccount()
+    core.apply = apply_as_account
+    return core
+
+
+def main(argv: list[str]) -> None:
+    adapt(load_core(), account()).main(argv)  # the core's dispatch finds the replaced functions by name
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

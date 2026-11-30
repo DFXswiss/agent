@@ -43,7 +43,7 @@ from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_response, seal_request, verify_response
 
-KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open")
+KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open", "mac.restore")
 ENDED = frozenset({"answered", "failed", "expired"})
 FAILURE_CODES = frozenset(
     {
@@ -97,6 +97,7 @@ MAX_SIDE = 4096
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
 USER_CODE_RE = re.compile(r"[A-Z0-9-]{4,16}")
 CODE_RE = re.compile(r"[!-~]{1,512}")
+MAC_BOX_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 POLL_S = 2.0
 WAIT_MAX_S = 600
 VNC_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -194,6 +195,16 @@ def _vnc(body: dict[str, Any]) -> bool:
             and 1 <= seconds <= VNC_IDLE_MAX
         )
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in VNC_REASONS
+def _mac_restore(body: dict[str, Any]) -> bool:
+    """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
+    problem = body.get("problem")
+    return (
+        body.get("step") == "done"
+        and _keys(body, {"step", "box", "state", "problem"})
+        and _match(body.get("box"), MAC_BOX_RE, 32)
+        and body.get("state") in ("erasing", "failed")
+        and (problem is None or (isinstance(problem, str) and len(problem) <= 500))
+    )
 
 
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
@@ -203,6 +214,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mailbox.check": _check,
     "github.pull_status": valid_response,
     "vnc.open": _vnc,
+    "mac.restore": _mac_restore,
 }
 
 

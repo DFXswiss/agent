@@ -800,6 +800,16 @@
    "MAX_PARAM": "size",
    "MAX_PARAMS_TEXT": "size"
   },
+  "src/agent_runner/mac/box.py": {
+   "ANSWER_LIMIT": "size",
+   "MAX_ACCOUNTS": "answer"
+  },
+  "src/agent_runner/mac/erase.py": {
+   "DETAIL_LIMIT": "size"
+  },
+  "src/agent_runner/mac/screen.py": {
+   "ANSWER_LIMIT": "size"
+  },
   "src/agent_runner/mail/executors.py": {
    "DEFAULT_LIMIT": "page",
    "MAX_ANSWER_BYTES": "size"
@@ -1217,6 +1227,9 @@
   "src/agent_runner/github/reach.py": {
    "f'{TOKEN_NAME} {owner}'[:40]": "size",
    "text[:1024]": "size"
+  },
+  "src/agent_runner/mac/manager.py": {
+   "problem[:500]": "size"
   },
   "src/agent_runner/mail/mailboxes.py": {
    "f'No mailbox named {wanted} is released to this workgroup.{here} {REMEDY}'[:1024]": "size"
@@ -1738,6 +1751,7 @@
    "/$defs/body_browser_action/properties/image/anyOf/0/properties/width/maximum": "size",
    "/$defs/body_browser_action/properties/tab/maximum": "integer",
    "/$defs/body_browser_state/properties/idle_seconds/maximum": "time",
+   "/$defs/body_mac_state/properties/position/anyOf/0/maximum": "integer",
    "/$defs/body_prompt/properties/attachments/maxItems": "answer",
    "/$defs/body_settings_workgroup/properties/protected_branches/maxItems": "open",
    "/$defs/body_settings_workgroup/properties/repositories/maxItems": "open",
@@ -1859,7 +1873,10 @@
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/cpus/maximum": "integer",
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/disk_gib/maximum": "integer",
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/memory_mib/maximum": "size",
-   "/$defs/rpc_id/anyOf/1/maximum": "integer"
+   "/$defs/rpc_id/anyOf/1/maximum": "integer",
+   "/$defs/workvm_status_mac/properties/cpus/maximum": "integer",
+   "/$defs/workvm_status_mac/properties/disk_gib/maximum": "integer",
+   "/$defs/workvm_status_mac/properties/memory_gib/maximum": "integer"
   },
   "contracts/mcp/tools-call.result.json": {
    "/properties/content/maxItems": "answer"
@@ -1900,6 +1917,7 @@
    "/$defs/params_github_list_pull_requests/properties/page/maximum": "time",
    "/$defs/params_github_list_pull_requests/properties/per_page/maximum": "time",
    "/$defs/params_github_update_issue/properties/labels/maxItems": "answer",
+   "/$defs/params_mac_request/properties/duration_minutes/maximum": "time",
    "/$defs/params_github_update_pull_request/properties/labels/maxItems": "answer",
    "/$defs/params_mail_find/properties/limit/maximum": "page",
    "/$defs/params_mail_find/properties/wait_seconds/maximum": "time",
@@ -1930,6 +1948,9 @@
    "/$defs/result_github_list_reviews/properties/verdicts/maxItems": "page",
    "/$defs/result_github_merge_base/properties/conflicts/maxItems": "answer",
    "/$defs/result_github_update_issue/properties/labels/maxItems": "answer",
+   "/$defs/result_mac_request/properties/cpus/maximum": "integer",
+   "/$defs/result_mac_request/properties/disk_gib/maximum": "integer",
+   "/$defs/result_mac_request/properties/memory_gib/maximum": "integer",
    "/$defs/result_github_update_pull_request/properties/labels/maxItems": "answer",
    "/$defs/result_mail_find/properties/messages/maxItems": "page",
    "/$defs/result_mail_find/properties/waited_seconds/maximum": "time",

@@ -44,6 +44,7 @@ export const CHAT_KINDS = [
   'workvm.state',
   'test.run',
   'browser.state',
+  'mac.state',
 ] as const;
 
 /** The query of the paged chat events of a task (with `session`: of one session, the session chat). */

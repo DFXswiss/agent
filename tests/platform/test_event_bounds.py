@@ -34,6 +34,7 @@ EVENT_BOUNDS = {
     "test.run": "at most two per test run (a test.run operation): running at its start and its final state",
     "browser.action": "one per browser tool call of a session (13-work-vm.md 13.5); a watched kind, read on demand",
     "browser.state": "one per state change of a platform browser session (starting, open, restarted, closed)",
+    "mac.state": "one per change of a dedicated Mac (waiting with a new place or reason, assigned, released)",
 }
 ITEM_BOUNDS = {
     "event": "EVENT_BOUNDS",

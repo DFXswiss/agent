@@ -1,0 +1,144 @@
+#!/usr/bin/python3 -I
+"""Box helper of a dedicated Mac (ADR-112 sections 3, 4 and 7; docs/platform/spec/17-dedicated-mac.md section 4).
+
+Installed by the box's bootstrap package; the runner calls it as `sudo -n /usr/local/sbin/agent-mac …` over SSH as
+the controller account `agentctl`. Every answer is one JSON line (the runner checks it against a closed shape).
+
+  agent-mac probe              {"generation": str, "accounts": [str], "workspace": bool, "helper": bool}
+  agent-mac account-add NAME   a fresh administrator NAME (random password, never printed), /workspace owned by it,
+                               NAME written to /var/db/agent-mac/account; {"ok": true}
+  agent-mac screen-start       reads a one-time password (8 letters or digits) on stdin, enables Screen Sharing for
+                               the allocation's account with that VNC password, on the box's loopback only;
+                               {"ok": true}
+  agent-mac screen-stop        disables Screen Sharing again; {"ok": true}
+
+`generation` is written once by the bootstrap package at the first boot after an erase (`uuidgen`), so a new value
+proves a new installation. `accounts` are the local accounts with a UID of 501 or more (people's accounts; Apple's own
+have lower UIDs).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import re
+import secrets
+import subprocess
+import sys
+
+STATE = "/var/db/agent-mac"
+GENERATION = os.path.join(STATE, "generation")
+ACCOUNT_FILE = os.path.join(STATE, "account")
+WORKSPACE = "/workspace"
+HELPER = "/usr/local/sbin/workvm-job"
+CORE = "/usr/local/libexec/agent-mac/workvm-job-core"
+NAME_RE = re.compile(r"^agent-[0-9a-f]{8}$")
+PASSWORD_RE = re.compile(r"^[A-Za-z0-9]{8}$")
+KICKSTART = (
+    "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
+)
+
+
+def answer(value: dict) -> None:
+    print(json.dumps(value))
+
+
+def fail(message: str) -> None:
+    sys.stderr.write(f"agent-mac: {message}\n")
+    sys.exit(2)
+
+
+def run(argv: list[str], text: str | None = None) -> None:
+    result = subprocess.run(argv, input=text, capture_output=True, text=True, check=False, timeout=120)
+    if result.returncode != 0:
+        fail(f"{argv[0]} exit {result.returncode}")
+
+
+def people() -> list[str]:
+    return sorted(entry.pw_name for entry in pwd.getpwall() if entry.pw_uid >= 501 and not entry.pw_name.startswith("_"))
+
+
+def cmd_probe() -> None:
+    try:
+        with open(GENERATION, encoding="utf-8") as handle:
+            generation = handle.read().strip()
+    except OSError:
+        fail("no generation")
+    answer(
+        {
+            "generation": generation,
+            "accounts": people(),
+            "workspace": os.path.lexists(WORKSPACE),
+            "helper": os.access(HELPER, os.X_OK) and os.path.isfile(CORE),
+        }
+    )
+
+
+def cmd_account_add(name: str) -> None:
+    if not NAME_RE.fullmatch(name):
+        fail("invalid account name")
+    password = secrets.token_urlsafe(24)
+    run(["/usr/sbin/sysadminctl", "-addUser", name, "-fullName", name, "-password", "-", "-admin"], password + "\n")
+    entry = pwd.getpwnam(name)
+    os.makedirs(WORKSPACE, mode=0o755, exist_ok=False)
+    os.chown(WORKSPACE, entry.pw_uid, entry.pw_gid)
+    with open(f"/etc/sudoers.d/{name}", "w", encoding="utf-8") as handle:
+        handle.write(f"{name} ALL=(ALL) NOPASSWD: ALL\n")
+    os.chmod(f"/etc/sudoers.d/{name}", 0o440)
+    with open(ACCOUNT_FILE, "w", encoding="utf-8") as handle:
+        handle.write(name + "\n")
+    answer({"ok": True})
+
+
+def cmd_screen_start() -> None:
+    password = sys.stdin.readline().strip()
+    if not PASSWORD_RE.fullmatch(password):
+        fail("invalid password")
+    with open(ACCOUNT_FILE, encoding="utf-8") as handle:
+        name = handle.read().strip()
+    run(
+        [
+            KICKSTART,
+            "-activate",
+            "-configure",
+            "-access",
+            "-on",
+            "-users",
+            name,
+            "-privs",
+            "-all",
+            "-clientopts",
+            "-setvnclegacy",
+            "-vnclegacy",
+            "yes",
+            "-setvncpw",
+            "-vncpw",
+            password,
+            "-restart",
+            "-agent",
+        ]
+    )
+    answer({"ok": True})
+
+
+def cmd_screen_stop() -> None:
+    run([KICKSTART, "-deactivate", "-configure", "-access", "-off"])
+    answer({"ok": True})
+
+
+def main(argv: list[str]) -> None:
+    commands = {
+        "probe": (cmd_probe, 0),
+        "account-add": (cmd_account_add, 1),
+        "screen-start": (cmd_screen_start, 0),
+        "screen-stop": (cmd_screen_stop, 0),
+    }
+    if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
+        fail("usage: agent-mac probe|account-add NAME|screen-start|screen-stop")
+    function, _count = commands[argv[0]]
+    function(*argv[1:])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
