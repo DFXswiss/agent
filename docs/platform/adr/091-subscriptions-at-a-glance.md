@@ -58,11 +58,31 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      one, the next release ("next release 14:05 (in 1 h 30 min)", the time written as the counter writes it), counted
      over the hub's states of the listed rows as the summary of ADR-081 §6 counts them – only the browser knows which
      rows are listed (names are sealed; a token file named like a record is that record).
-   - **Every subscription** shows the source and time of its measurement and ALL its windows (5 hours, week, week per
-     model; a token file only its binding one), each with share left, bar and time to its reset. The hub's binding
-     window is marked ("binding"); an exhausted subscription is marked "not usable now until 14:05 (in 1 h 30 min)" –
-     also when its week is nearly free.
-   - **Table.** Per subscription the share left ("Free") and the reset of every window.
+   - **Every subscription has ONE figure** (2026-11-30, binding: "Wenn die Woche 0% ist, dann muss du das Abo mit 0%
+     anzeigen, und wenn das 5h Limit auf 0% ist, dann auch … Die Unterscheidung von 5h limit oder wochenlimit ist egal,
+     ich kann es nicht nutzen. Was mich interessiert ist: "kann ich es nutzen" und "wann wird es resettet""): one bar
+     and one share left – the **product** of the shares left of the windows that count (decision of 2026-11-30: "Das
+     Restkontingent von einem Abo ist das Ergebnis aus den Faktoren miteinander multipliziert"; without Fable 5 hours ×
+     week, a token file its binding window): 5 hours 50 % × week 50 % = 25 %, 5 hours 100 % × week 30 % = 30 %, and a
+     used-up window makes it 0 %; 0 % also while the hub counts it as not usable for another reason (a limit), so never
+     a full green bar for a subscription that cannot be used – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
+     hub's release, "usable again 22:00 (in 3 h 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
+     3 h 5 min)"). The provider's total "free" is the mean of these products over the usable and the not usable
+     subscriptions (2026-11-30: "und die gleiche logik gilt auch auf das total bei mehreren abos" – first the product
+     per account, then the mean; never the product of the window totals: one account 5 hours 100 % and week 0 %, another
+     5 hours 0 % and week 100 % total 0 %, not 25 %); one only to look at (use "measure only": no own sessions, no pool,
+     no organization) is shown but not counted.
+   - **Three levels** (2026-11-30, binding: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann
+     klick ich drauf und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d
+     aufschlüsselung"): (1) per provider one line – "10 subscriptions · net 30% free" with a bar, "usable now: x of y"
+     and the next release; (2) a click lists its subscriptions, one line each – name, "usable" or "not usable" and when,
+     a bar and "net x% free"; (3) a click on one shows its counted windows (5 hours and week; a token file its binding
+     one), each with share left, a thinner bar and its reset as time of day and time to it, and the source and age of
+     its measurement. The clicks replace the switch "detailed", which is removed; there are no totals per window. "usable now", "next release" and "least free first" follow the same figure (`accountFree`). The
+     headline of the provider line above (the mean of the binding windows) is replaced by this mean. History: before, every account showed all its windows side by side, so an account with 5
+     hours 100 % free, the week 0 % free and the week of a model 75 % free looked partly green while it could not be
+     used; then the figure was the smallest window, so 5 hours 50 % and week 50 % read 50 % instead of 25 %.
+   - **Table.** Per subscription the one figure ("Free": share left and usable or not) and its time ("Reset").
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
      measurement older than 60 minutes is marked old; the headline is old when one of the readings it counts is. Times
      to the reset read as the local dashboard's (`5 d 19 h`, `3 h 12 min`, `4 min`, `<1 min`, due); ages as
@@ -71,8 +91,40 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      across the accounts – with nine subscriptions it read 99 % while about a fifth of the weekly quota was left. Then
      the figures were the used share and each account showed one bar, its week, so an account with 5 hours at 100 % and
      the week at 13 % looked green and free while it could not be used. Both did not meet E-30 and were corrected.
+
+3a. **The switch "Fable"** (2026-11-30: "hier soll es oben einen checkbox geben "Fable" und dann wird die Fable
+   restkontingent angezeigt und alles so berechnet als würde man nur fable nutzen wollen. wenn fable nicht aktiviert
+   ist, sieht man keine fable restguthaben informationen"; 2026-11-30: "falls oben fable aktiviert ist, werden alle
+   angeben ausschliesslich auf dem fable restkontingent berechnet"). A switch at the top of the page next to "least free
+   first", off by default, kept like it while the page is open. The card of the home page has no switch and shows what
+   the page shows with it off.
+   - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
+     Fable") is left out of every level and the table. Everything is counted on 5 hours × week by the hub's `state`
+     (§3).
+   - **On:** every figure on all three levels is computed only on what is left for Fable. The factors of a
+     subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
+     (decision of 2026-11-30); the 5 hours count because they block Fable too. Usable or not and when come from the
+     hub's second state `fable_state` of `GET /v1/me/subscriptions`: a subscription is exhausted for Fable while its
+     5 hours, its week of all models or its week of Fable is at 100 % or more with a reset in the future (or by its
+     latest observed limit), released when the last of them resets. So the week of all models is no factor, but when it
+     is used up it blocks Fable: the figure is 0 %, "not usable", and the third level shows that week beside the
+     5 hours and the week of Fable as the reason. Level 3 otherwise shows the 5 hours and the week of Fable. A token
+     file brings `fable` from `GET /v1/orgs/{org}/quotas` (the fullest of the three and the release of a used-up one;
+     one value, so no product); it is exhausted for Fable also while its own state is exhausted (a limit binds every
+     model). A reading without a week of Fable counts its 5 hours; an older hub without `fable_state` counts the
+     subscription nowhere for Fable.
+   - **Does the week of all models block Fable?** Yes. The provider documents that Fable use is part of the overall
+     weekly limit and can never exceed it: Fable may use up to 50 % of the weekly limit, use of other models draws from
+     the same limit (support.claude.com, "Claude Fable 5.2 launch offers": "you can use up to 50% of your weekly usage
+     limits on Fable models"; its example: 80 % of the week used, 50 % of it on Fable – after a reset of the Fable limit
+     30 % remain, so Fable use sat inside the week). The measurement shows the same structure: the usage document
+     (`windows_snapshot`, 05-runner §10.6) reports the week of all models and, beside it, a separate week per model
+     (`limits[].kind = weekly_scoped`, "Week Fable") – a cap inside the week, not a quota of its own. A live reading of
+     a subscription with the week of all models at 100 % and Fable still answering was not available to verify it on
+     real data. The week of another model never limits Fable (ADR-081 §2).
+   - Rule 2026-11-27 holds in both modes: a window used up counts 0 % free.
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
-   KOR-68 stage 0), collapsed and opened per provider, with a link to the page `/subscriptions` (both switches, the
+   KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
    table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent

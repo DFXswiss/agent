@@ -1609,9 +1609,12 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   skipped) up to the next empty row or the input field "Paste code here if prompted", joined, and only once that input
   field is on the screen below the link; checked like every authorize URL (else `login_cli_failed`). The automation of
   §11.3 opens the same link.
-- **No keychain.** `PATH` begins with a private directory of the login holding `security`, a script that always
-  exits 1; the program reaches the keychain only through it and keeps the login in its plaintext store inside the
-  temporary directory.
+- **No keychain.** `PATH` begins with a private directory of the login holding `security`, a script that answers
+  lookups and deletes with 44 (not found), refuses everything else with 1 and writes nothing.
+  The program reaches the keychain only through it; the keychain is never written.
+  Measured with 2.1.330 on 2026-11-30 past the code input: a failed lookup stops the program
+  ("Couldn't save your login …", exit 1); not found (44) for lookup and delete plus a refused write keeps the
+  login in its plaintext store inside the temporary directory.
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;

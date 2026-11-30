@@ -204,6 +204,49 @@
                     "type": "null"
                   }
                 ]
+              },
+              "fable": {
+                "type": "object",
+                "description": "for using Fable only (ADR-091 section 3a): the fullest of the 5 hours, the week and the week of Fable, and the reset of the last of them used up (null while none is); absent from an older hub",
+                "properties": {
+                  "used_percent": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "resets_at": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "release": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "used_percent",
+                  "resets_at",
+                  "release"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
