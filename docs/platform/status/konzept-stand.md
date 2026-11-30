@@ -46,8 +46,8 @@ Keine Termine.
 |---|---|---|---|---|---|---|---|
 | A – Konzept (Grundprinzip, §1–§14, Ideen 26–47, §16; je Punkt) | 125 | 119 | 6 | 0 | 0 | 0 | 0 |
 | B – Regeln auf `develop` (E-01 – E-36) | 36 | 30 | 0 | 2 | 0 | 0 | 4 |
-| B – Regeln und Entscheide auf Branches (E-37 – E-42, ADR-098 §7) | 7 | 1 | 0 | 5 | 0 | 1 | 0 |
-| **Teil B gesamt** | **43** | **31** | **0** | **7** | **0** | **1** | **4** |
+| B – Regeln und Entscheide auf Branches (E-37 – E-42, E-44, ADR-098 §7) | 8 | 1 | 0 | 5 | 0 | 2 | 0 |
+| **Teil B gesamt** | **44** | **31** | **0** | **7** | **0** | **2** | **4** |
 
 Kurz:
 
@@ -64,7 +64,7 @@ Kurz:
 - **Auf Branches:** E-37 (Postfach als Plattform-Werkzeug) ist auf `develop` schon gebaut (KOR-74, ADR-099, E2E-74),
   die Regel selbst steht erst auf `ad5f2026-doc-11`. In Arbeit sind E-39 (Fernsteuerung), E-40 (angemeldet bleiben,
   PR 266), E-41 (Tasks wie Tickets), E-42 (Landing-Page) und ADR-098 §7. E-38 (Agent-Tresor) ist ausdrücklich nur
-  Konzept.
+  Konzept, ebenso E-44 (einheitlich kleine Sitzungs-VMs, Größe nach Erfahrung; PR 284).
 - **Die Dokumentation hinkt dem Code hinterher:** Teil D von KONZEPT.md, Block R-16 und Block R-E führen elf gebaute
   Punkte noch als „offen“ oder „teils“. Auf den Branches kollidieren Nummern: E-37, ADR-099 und KOR-74 je zweimal
   (Abschnitt 6).
@@ -261,6 +261,7 @@ and A23“) und sind dort schon fortlaufend nach E-36 nummeriert. Sie verlinken 
 | E-40 – Angemeldet bleiben | in Arbeit | PR 266 (Entwurf, `ad5f2026-stay-signed-in`, 3 vor, 23 hinter `develop`): `POST /v1/session/renew`, Gerätschlüssel des Browsers, Schalter auf der Anmeldeseite und in den Einstellungen | Nummern angleichen (PR nennt E-37, ADR-099, KOR-74 – alle drei anders vergeben), auf `develop` bringen, prüfen, mergen, ausliefern | PR 266 | S | Umnummerierung |
 | E-41 – Tasks erfassen wie Tickets in Jira (mit A22) | in Arbeit | `ad5f2026-e41-build` (13 Commits: Task-Übersicht über alle Organisationen mit Zählern, Filtern und Reihenfolge) | Felder Person, Thema, GitHub-Organisation, Repository, Dringlichkeit, Status todo/inProgress/completed; Erfassen ohne Agent, Start durch Person; Werkzeug (E-04) – Umfang des Branches gegen die Regel zu prüfen | `ad5f2026-e41-build` | M | Idee 43 und §2 P5 werden geändert |
 | E-42 – Landing-Page wie dfx.swiss, gebaut mit Fable 5.2 (mit A23) | in Arbeit | Regel: „in Arbeit – Aufgabe auf agent mit Fable 5.2“; unter den Branches vom 26.11. keiner erkennbar zugeordnet | Seite selbst; die Plattform kennt keine Modellwahl je Task (laut Regel) | Aufgabe auf agent | M | Modellwahl je Task (Lücke) |
+| [E-44](../KONZEPT.md#e-44) – Sitzungs-VMs einheitlich und klein, lieber mehrere; Größe nach Erfahrung nur als Konzept | nur Konzept | PR 284: Regel in KONZEPT.md, Umsetzung „nicht beauftragt – nur Konzept“; präzisiert Idee 38 und E-08 | ausdrücklich nicht beauftragt („das aber nur als Konzept erfassen, noch nicht jetzt umsetzen“): einheitliche kleine Größe, mehr VMs statt einer größeren, große VM nach gemessenem Spitzenspeicher früherer Läufe | – | M | Auftrag des Auftraggebers; Platzprüfung des Geräts (HOT-32) |
 
 ## 3. Offene Entscheidungen des Auftraggebers
 
