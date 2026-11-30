@@ -4,6 +4,7 @@
 import { useId } from 'react';
 import { mergeValues, type SettingsInput } from '../../../core/wg-settings/settings';
 import { useI18n } from '../../i18n';
+import '../../../core/i18n/lazy/wg-settings';
 
 const FIELD = 'min-h-11 w-24 rounded border border-gray-300 px-2';
 

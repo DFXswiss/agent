@@ -73,8 +73,12 @@ describe('no technical ID instead of a name', () => {
     );
     for (const entry of Object.keys(ID_CUTS)) expect(lines.has(entry)).toBe(true);
     const keys = new Set(
-      readdirSync(CATALOG_DIR).flatMap((name) =>
-        Object.keys(JSON.parse(readFileSync(join(CATALOG_DIR, name), 'utf8'))).map((k) => `${name.split('.')[0]}.${k}`),
+      [CATALOG_DIR, LAZY_DIR].flatMap((dir) =>
+        readdirSync(dir)
+          .filter((name) => name.endsWith('.json'))
+          .flatMap((name) =>
+            Object.keys(JSON.parse(readFileSync(join(dir, name), 'utf8'))).map((k) => `${name.split('.')[0]}.${k}`),
+          ),
       ),
     );
     for (const id of Object.keys(ID_MESSAGES)) expect(keys.has(id)).toBe(true);

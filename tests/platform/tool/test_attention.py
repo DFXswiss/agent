@@ -336,9 +336,10 @@ def test_an_overview_list_leaves_out_records_of_another_overview(world: World, h
 
 
 def test_bad_attention_arguments(world: World, tool: Tool) -> None:
+    # without an attention category, `--org` lists the task dashboard of that organization (ADR-108)
+    assert tool.run("task", "list", "--org", world.org)[0] == 0
+    assert tool.run("task", "list", "--org", world.org, "--state", "open")[0] == 0
     for argv in (
-        ("task", "list", "--org", world.org),
-        ("task", "list", "--org", world.org, "--state", "open"),
         ("task", "list", "--org", world.org, "--state", "done", "--limit", "0"),
         ("task", "list", "--org", world.org, "--state", "done", "--limit", "1001"),
         ("task", "list", "--org", "not-a-uuid", "--state", "done"),
