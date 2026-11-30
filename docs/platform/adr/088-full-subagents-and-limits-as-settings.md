@@ -77,7 +77,9 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   limits as unknown.
 - **Room of the VM.** Children run in their parent's VM. Before a child is started or resumed the runner also checks the
   VM's room (`AGENT_RUNNER_SESSIONS_PER_VM`, ADR-075 §1): a full VM refuses with `limit_exceeded` and the sentence
-  naming that setting, never with a crash of the VM.
+  naming that setting, never with a crash of the VM. *Replaced (2026-11-27, HOT-32, ADR-075 addendum 5): a child is
+  never refused for the room of its VM - it belongs to running work; the reserve for children is kept when a new task
+  is placed (05-runner.md §3.3.1).*
 - **Clear message.** A request over a limit ends `rejected` (runner pre-check) or `denied` (hub) with `limit_exceeded`
   and a sentence that names the limit, its value and the setting, e.g. "This task already has 50 running subagents,
   the limit of this platform (setting subagent_max_running). Stop one with subagent.stop or wait until one ends." The
@@ -85,6 +87,15 @@ message when one is reached, reporting caps never make monitoring blind), rules 
 - **Visible through the interfaces (E-04):** `GET /v1/config` (everyone), `get_context.limits` and the harness context
   (the session). Changing a value is an operator setting like the other hub limits (ADR-075 §1), so the browser gains
   no new action.
+
+> **Addendum (2026-11-26): no number of running children.** ADR-075 addendum 2 removes every fixed number of what
+> may run at once, `AGENT_HUB_SUBAGENT_MAX_RUNNING` included: an older hub environment that sets it starts, the value
+> is ignored and named once. How many children run is decided by the measured room of their VM (`vm.room`, ADR-075
+> addendum 1; the former `AGENT_RUNNER_SESSIONS_PER_VM` is gone as well): a VM without free resources refuses a child or
+> the resume of a suspended one with `limit_exceeded` and the sentence "The computer of this task has no free
+> resources for one more session right now (its RAM or CPU is used up). …". Depth, total and runtime stay settings.
+> For older peers the hub keeps publishing `subagent_max_running`, always 0 (no limit); the runner reads it past and
+> its harness line says "no limit of running subagents".
 
 ### 3. Reporting never cuts
 - The guest's `GET /v1/health` and `GET /v1/metrics` list **every** session of the VM (the 64 cap and the runner's

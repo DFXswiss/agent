@@ -1,13 +1,16 @@
 """VM capacity of the runner device (docs/platform/spec/05-runner.md section 3.4, 03-api.md section 4.6.2, ADR-009).
 
-    budget_mib     = physical RAM - MEMORY_RESERVE_MIB
-    vm_slots_total = floor(budget_mib / VM_MEMORY_MIB), at most MAX_VMS when set (ADR-075)
+    budget_mib     = physical RAM - host base need   (4 GiB measured, or MEMORY_RESERVE_MIB when set)
+    vm_slots_total = floor(budget_mib / (VM_MEMORY_MIB + VM_HOST_MIB))   (no fixed number, ADR-075 addendum 2)
     vm_slots_free  = vm_slots_total - (VMs in pool, assigning, running, stopping) - slots of other areas
 
 Stopped VMs use no slot (the host gets their RAM back on stop). VMs being cloned for the pool count as well (they
 are not in the store yet), so a refill never overbooks. VMs of other runner areas (e.g. work VMs) are reported by
 their `<area>/capacity.py:USAGE` providers as a `Usage` (VM count and memory); they hold their memory and
-`max(count, ceil(memory / VM_MEMORY_MIB))` slots (ADR-075 section 2, decisions/KOR-41.md). `Capacity.heartbeat()` is
+`max(count, ceil(memory / VM_MEMORY_MIB))` slots (ADR-075 section 2, decisions/KOR-41.md) - except the part they
+report as yielding (work VMs, ADR-059 addendum 4): workgroup VMs come first, so `slots_free` does not count it and a
+workgroup VM that needs that room gets it through the areas' `RECLAIM` (`slots_yielding`, `slots_free_now`; the pool
+refill uses only `slots_free_now`). `Capacity.heartbeat()` is
 the base `capacity` object of the device row (02-data-model.md section 2.1, also the enrollment body);
 `capacity_low` is the warning threshold of 03-api.md section 4.6.2.
 
@@ -37,9 +40,18 @@ class Usage:
 
     vms: int = 0
     memory_mib: int = 0
+    yielding_vms: int = 0
+    """Of `vms`, those the area gives back when a workgroup VM needs the room (its `RECLAIM`, ADR-059 addendum 4)."""
+    yielding_mib: int = 0
+    """Their memory (part of `memory_mib`)."""
 
     def __add__(self, other: Usage) -> Usage:
-        return Usage(self.vms + other.vms, self.memory_mib + other.memory_mib)
+        return Usage(
+            self.vms + other.vms,
+            self.memory_mib + other.memory_mib,
+            self.yielding_vms + other.yielding_vms,
+            self.yielding_mib + other.yielding_mib,
+        )
 
 
 NO_USAGE = Usage()
@@ -54,6 +66,14 @@ class Capacity:
     pool_ready: int
     other_vms: int = 0
     """VMs of other runner areas (`work_vms_running`)."""
+    slots_yielding: int = 0
+    """Slots of `slots_free` that VMs of other areas still hold but give back on demand (work VMs, ADR-059 addendum 4):
+    a workgroup VM may take them after `RECLAIM`; a speculative start (the pool) uses `slots_free_now`."""
+
+    @property
+    def slots_free_now(self) -> int:
+        """Free slots without asking another area to give room back."""
+        return max(self.slots_free - self.slots_yielding, 0)
 
     @property
     def capacity_low(self) -> bool:
@@ -73,24 +93,28 @@ class Capacity:
 def compute(
     *,
     physical_mib: int,
-    reserve_mib: int,
+    reserve_mib: int | None,
     vm_memory_mib: int,
     vms: Sequence[tuple[str, int]],
     in_flight: int = 0,
-    max_vms: int = 0,
     other: Usage = NO_USAGE,
 ) -> Capacity:
-    """Capacity from the VM rows `(state, memory_mib)` plus `in_flight` VMs being created for the pool, at most
-    `max_vms` slots (0: the budget alone), less the slots of `other` areas."""
-    budget = max(physical_mib - reserve_mib, 0)
-    total = budget // vm_memory_mib
-    if max_vms:
-        total = min(total, max_vms)
+    """Capacity from the VM rows `(state, memory_mib)` plus `in_flight` VMs being created for the pool, less the slots
+    of `other` areas; the memory budget alone decides the slots (no fixed number, ADR-075 addendum 2). Every VM costs
+    its memory plus its host share (`VM_HOST_MIB`, its Lima helper on the host); `reserve_mib` None: the host's own
+    base need (`host_reserve_mib`)."""
+    budget = max(physical_mib - host_reserve_mib(reserve_mib), 0)
+    size = vm_footprint_mib(vm_memory_mib)
+    total = budget // size
     occupying = [memory for state, memory in vms if state in SLOT_STATES]
     pool_ready = sum(1 for state, _ in vms if state == "pool")
-    used = sum(occupying) + in_flight * vm_memory_mib + other.memory_mib
-    other_slots = max(other.vms, -(-other.memory_mib // vm_memory_mib))
-    free = max(total - len(occupying) - in_flight - other_slots, 0)
+    other_mib = other.memory_mib + other.vms * VM_HOST_MIB
+    firm_mib = other.memory_mib - other.yielding_mib + (other.vms - other.yielding_vms) * VM_HOST_MIB
+    used = sum(vm_footprint_mib(memory) for memory in occupying) + in_flight * size + other_mib
+    other_slots = max(other.vms, -(-other_mib // size))
+    firm = max(other.vms - other.yielding_vms, -(-firm_mib // size))
+    free = max(total - len(occupying) - in_flight - firm, 0)
+    now = max(total - len(occupying) - in_flight - other_slots, 0)
     return Capacity(
         budget_mib=budget,
         used_mib=used,
@@ -98,6 +122,7 @@ def compute(
         slots_free=free,
         pool_ready=pool_ready,
         other_vms=other.vms,
+        slots_yielding=free - now,
     )
 
 
@@ -107,6 +132,14 @@ async def own_usage(_context: Any) -> Usage:
 
 
 USAGE = own_usage
+
+
+async def own_reclaim(_context: Any, _need_mib: int) -> int:
+    """The VM area's own `RECLAIM`: its VMs are the ones the room is given back to."""
+    return 0
+
+
+RECLAIM = own_reclaim
 
 
 def disk_free_mib(path: str, usage: Callable[[str], Any] = shutil.disk_usage) -> int | None:
@@ -120,6 +153,46 @@ def disk_free_mib(path: str, usage: Callable[[str], Any] = shutil.disk_usage) ->
 def physical_memory_mib(sysconf: Callable[[str], int] = os.sysconf) -> int:
     """Installed RAM of this machine in MiB."""
     return sysconf("SC_PHYS_PAGES") * sysconf("SC_PAGE_SIZE") // MIB
+
+
+HOST_BASE_MIB = 4096
+"""The host's own need without VMs (05-runner.md section 1.3, measured on the platform device under load, 2026-11-26):
+macOS services about 1 GB, the runner's store (PostgreSQL) 1.73 GB, the runner 0.23 GB - about 3 GB, so 4 GiB."""
+VM_HOST_MIB = 208
+"""The host share of every running VM: its Lima helper (`limactl`), measured 1.96 GB for 9 VMs (about 0.2 GiB each)."""
+
+
+def host_reserve_mib(setting: int | None = None) -> int:
+    """The host reserve of every device: its base need `HOST_BASE_MIB`, the same on every device whatever its RAM
+    (the VMs' own host share is counted with each VM, `vm_footprint_mib`) - unless `MEMORY_RESERVE_MIB` is set."""
+    return HOST_BASE_MIB if setting is None else setting
+
+
+def vm_footprint_mib(memory_mib: int) -> int:
+    """What one VM costs the host: its configured memory plus its host share (counted when the VM is admitted)."""
+    return memory_mib + VM_HOST_MIB
+
+
+CPU_RESERVE_DIVISOR = 8
+CPU_RESERVE_FLOOR = 1
+CPU_RESERVE_CEILING = 2
+CPU_RATIO_FLOOR = 0.5
+
+
+def host_cpu_ratio(cores: int | None) -> float:
+    """The load per core up to which the admission starts new VMs when `CPU_LOAD_MAX_PERCENT` is not set: about 1-2
+    cores stay free for macOS, the runner and the VMs' input and output (an eighth of the cores, at least 1, at most 2;
+    no fixed reserve), at least half of the cores on a very small machine."""
+    count = max(cores or 1, 1)
+    free = max(CPU_RESERVE_FLOOR, min(CPU_RESERVE_CEILING, count // CPU_RESERVE_DIVISOR))
+    return max(CPU_RATIO_FLOOR, (count - free) / count)
+
+
+def cpu_load_per_core(
+    loadavg: Callable[[], tuple[float, float, float]] = os.getloadavg, cpus: Callable[[], int | None] = os.cpu_count
+) -> float:
+    """The host's CPU load: the 1-minute load average per core (1.0 = every core busy; work VMs, ADR-059 addendum 4)."""
+    return loadavg()[0] / (cpus() or 1)
 
 
 @dataclass(frozen=True)

@@ -67,7 +67,26 @@ describe('operator subscriptions', () => {
       limitedAt: ms(AT),
       until: ms(LATER),
       fetchedAt: ms(AT),
+      fable: null,
     });
+    // for using Fable only (ADR-091 section 3a): the fullest of the three windows and the release of a used-up one
+    expect(
+      operatorSubscription(subscription({ fable: { used_percent: 100, resets_at: LATER, release: LATER } }))!.fable,
+    ).toEqual({ usedPercent: 100, resetsAt: ms(LATER), release: ms(LATER) });
+    expect(operatorSubscription(subscription({ fable: {} }))!.fable).toEqual({
+      usedPercent: null,
+      resetsAt: null,
+      release: null,
+    });
+    for (const fable of [
+      { used_percent: -1 },
+      { used_percent: 'full' },
+      { used_percent: Infinity },
+      { used_percent: 5, resets_at: 'soon' },
+      { used_percent: 5, release: 'soon' },
+      'x',
+    ])
+      expect(operatorSubscription(subscription({ fable }))!.fable).toBeNull();
     // not readable: no share, no times (also when the fields are absent)
     const unreadable = operatorSubscription({ label: 'b', state: 'usable', readable: false });
     expect(unreadable).toEqual({
@@ -79,6 +98,7 @@ describe('operator subscriptions', () => {
       limitedAt: null,
       until: null,
       fetchedAt: null,
+      fable: null,
     });
     // what is left of the binding window (`freePercent`): free again once its reset has passed
     const before = Date.parse(LATER) - 1;

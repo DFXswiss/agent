@@ -180,6 +180,34 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     assert states[primary] == {"usable": False, "binding": "seven_day", "release": format_time(later)}
 
 
+def _fable_states(owner: Actor) -> dict[str, object]:
+    response = owner.browser.get("/v1/me/subscriptions")
+    assert response.status_code == 200, response.text
+    return {item["id"]: item["fable_state"] for item in response.json()["subscriptions"]}
+
+
+def test_every_subscription_names_its_state_for_using_fable_only(meter: Meter) -> None:
+    """ADR-091 section 3a: `fable_state` counts the 5 hours, the week and the week of Fable; `state` stays without
+    the week of Fable."""
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
+    fable_up, free = _further(meter, writer), _further(meter, writer)
+    soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
+    assert _fable_states(writer)[fable_up] is None  # no reading, no state
+    fable = window("weekly:Fable", 100, format_time(later))
+    five = window("five_hour", 20, format_time(soon))
+    assert _reading(meter, writer, fable_up, five, window("seven_day", 40, format_time(later)), fable) == ("ok", None)
+    assert _reading(meter, writer, free, five, window("weekly:Fable", 30, format_time(later))) == ("ok", None)
+    windows = (window("five_hour", 90, format_time(soon)), window("weekly:Fable", 60, format_time(later)))
+    assert meter.quota(writer.id, *windows, fetched=meter.time(-2)) == ("ok", None)
+    states, fables = _states(writer), _fable_states(writer)
+    assert states[fable_up] == {"usable": True, "binding": "seven_day", "release": None}
+    assert fables[fable_up] == {"usable": False, "binding": "weekly:Fable", "release": format_time(later)}
+    assert fables[free] == {"usable": True, "binding": "weekly:Fable", "release": None}
+    assert fables[primary] == {"usable": True, "binding": "five_hour", "release": None}
+
+
 def test_the_primary_state_comes_from_the_windows_its_reading_shows(meter: Meter) -> None:
     """With two measuring devices the primary record's state, binding window and release follow the newest device's
     windows - the ones its reading shows - never a stale row of the older device."""
