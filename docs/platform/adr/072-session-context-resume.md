@@ -125,7 +125,9 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
   `context_reason`.
 
 ### 6. Quotas and deletion (settings with generous defaults, PROJECT.md 13/14)
-Hub: `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default 8 GiB per checkpoint), `AGENT_HUB_CONTEXT_KEEP` (default 3 complete
+Hub (HOT-37, [ADR-111](111-bounded-hub-storage.md) §1: a session keeps only its newest checkpoint, `KEEP` defaults to 1
+and a closed task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default
+8 GiB per checkpoint), `AGENT_HUB_CONTEXT_KEEP` (default 3 complete
 checkpoints per task; older ones are deleted when a newer one completes), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
 `session.context_refused {reason, scope, limit, used, requested}`, the runner keeps the local copy and a restore on

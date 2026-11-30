@@ -5,12 +5,13 @@ with the rules of `github.tarsafe` (normalised relative paths, sizes and counts 
 the host):
 
 - `inspect(path, limits)`: the first member is `context.json` (at most `CONTEXT_JSON_MAX` bytes, `parse_context`);
-  every further member lies below `transcript/` or `work/`, and no workspace path has a protected name
-  (`tarsafe.protected`). Regular files and directories everywhere; symbolic links only below `work/` and only with
-  a relative target that stays inside the workspace (the guest keeps such links, review KOR-33 no. 5). Transcript
-  lines are not checked one by one (review no. 13): the archive's integrity is the AEAD of its chunks, the digest
-  and the signed manifest, and Claude Code tolerates damaged lines of its own transcripts; the export already cut an
-  incomplete last line of every `.jsonl`. The highest `version` field of the transcript lines that parse is kept
+  the second may be `git.json` (HOT-37: the archive leaves out what git holds, `agent_runner.contexts.gitpart`;
+  checked by `gitpart.parse_git`, part of `content_sha256`); every further member lies below `transcript/` or
+  `work/`, and no workspace path has a protected name (`tarsafe.protected`). Regular files and directories
+  everywhere; symbolic links only below `work/` and only with a relative target that stays inside the workspace
+  (the guest keeps such links, review KOR-33 no. 5). Transcript lines are not checked one by one (review no. 13):
+  the archive's integrity is the AEAD of its chunks, the digest and the signed manifest, and Claude Code tolerates
+  damaged lines of its own transcripts; the export already cut an incomplete last line of every `.jsonl`. The highest `version` field of the transcript lines that parse is kept
   (`Context.max_version`, the version rule of `restore.compatible`); a line that does not parse, a version with
   absurdly many digits or a nesting deeper than the parser takes is ignored for it. The conversation file itself
   (`transcript/projects/<key of cwd>/<claude_session_id>.jsonl`) must hold a complete turn - a `user` and an
@@ -41,6 +42,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import IO, Any, BinaryIO
 
+from agent_runner.contexts.gitpart import GIT_JSON, GIT_JSON_MAX, parse_git
 from agent_runner.crypto.context import CHUNK_BYTES
 from agent_runner.github import tarsafe
 
@@ -113,6 +115,8 @@ class Context:
     """The highest Claude Code `version` written into the transcript lines (`inspect`), None when there is none."""
     content_sha256: str = ""
     """SHA-256 of the transcript and workspace members (`inspect`, see the module docstring)."""
+    git: bool = False
+    """The archive leaves out what git holds and names it in `git.json` (`agent_runner.contexts.gitpart`)."""
 
     @property
     def workspace_state(self) -> str:
@@ -280,6 +284,30 @@ def _member_head(entry: tarsafe.Entry) -> bytes:
     return f"{entry.kind}\0{entry.path}\0{executable}\0{entry.size}\0{target}\0".encode("utf-8", "surrogateescape")
 
 
+def _git_reference(entry: tarsafe.Entry) -> bytes:
+    """The checked text of the `git.json` member (`gitpart.parse_git`); `context_invalid` otherwise."""
+    if entry.kind != "file" or entry.size > GIT_JSON_MAX:
+        raise ArchiveInvalid("context_invalid")
+    raw = _read_exact(entry.reader, entry.size)
+    try:
+        parse_git(raw)
+    except (ValueError, UnicodeDecodeError, RecursionError, tarsafe.UnsafeArchive):
+        raise ArchiveInvalid("context_invalid") from None
+    return raw
+
+
+def _checked_place(entry: tarsafe.Entry) -> str:
+    """The top-level directory of a transcript or workspace member (see the module docstring); refused otherwise."""
+    top, _, rest = entry.path.partition("/")
+    if top not in (TRANSCRIPT, WORK) or (not rest and entry.kind != "dir"):
+        raise ArchiveInvalid("context_invalid")
+    if top == WORK and rest and tarsafe.protected(rest):
+        raise ArchiveInvalid("path_invalid")
+    if entry.kind == "symlink" and (top != WORK or not _link_ok(entry.path, entry.target)):
+        raise ArchiveInvalid("path_invalid")
+    return top
+
+
 def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     """Check the whole archive (see the module docstring) and return its `context.json`."""
     found: Context | None = None
@@ -287,21 +315,20 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     digest = hashlib.sha256()
     conversation = ""
     kinds: set[str] = set()
+    git = False
     try:
-        for entry in tarsafe.entries(source, limits=limits, links="symlinks"):
+        for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
             if found is None:
                 if entry.path != CONTEXT_JSON or entry.kind != "file" or entry.size > CONTEXT_JSON_MAX:
                     raise ArchiveInvalid("context_invalid")
                 found = parse_context(_read_exact(entry.reader, entry.size))
                 conversation = f"{TRANSCRIPT}/projects/{cwd_key(found.cwd)}/{found.claude_session_id}.jsonl"
                 continue
-            top, _, rest = entry.path.partition("/")
-            if top not in (TRANSCRIPT, WORK) or (not rest and entry.kind != "dir"):
-                raise ArchiveInvalid("context_invalid")
-            if top == WORK and rest and tarsafe.protected(rest):
-                raise ArchiveInvalid("path_invalid")
-            if entry.kind == "symlink" and (top != WORK or not _link_ok(entry.path, entry.target)):
-                raise ArchiveInvalid("path_invalid")
+            if index == 1 and entry.path == GIT_JSON:
+                digest.update(b"git\0" + _git_reference(entry))
+                git = True
+                continue
+            top = _checked_place(entry)
             digest.update(_member_head(entry))
             if entry.kind != "file":
                 continue
@@ -317,7 +344,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         raise ArchiveInvalid(refused.code) from None
     if found is None or kinds != TURN_KINDS:
         raise ArchiveInvalid("context_invalid" if found is None else "context_incomplete")
-    return replace(found, max_version=highest, content_sha256=digest.hexdigest())
+    return replace(found, max_version=highest, content_sha256=digest.hexdigest(), git=git)
 
 
 def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int:

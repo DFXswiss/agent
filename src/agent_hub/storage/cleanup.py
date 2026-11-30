@@ -1,0 +1,118 @@
+"""The one-time cleanup of the stored backlog (HOT-37, ADR-111 section 1): `agent-hub storage-cleanup`.
+
+The rules of ADR-111 bound what the hub keeps from now on; the cleanup applies them once to what was stored before.
+It runs beside the live hub, as the hub's writer role (the configuration of the hub process), in small batches - each
+object its own short transaction, with a pause of `--pause-ms` between batches - and can be stopped and started again
+at any time: every phase finds its remaining work anew. Phases (`--phase` runs a subset):
+
+1. `contexts`: checkpoints the commit rule supersedes (`agent_hub.storage.contexts.superseded`: those of a task beyond
+   `AGENT_HUB_CONTEXT_KEEP`) and those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago - or
+   `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
+
+It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
+bytes of the removed checkpoints) - framed by a `before` and an `after` line with the size of the database and of
+every table (`agent_hub.storage.sizes`), and with `--kinds` the events and sealed bytes per event kind. Deleted rows
+free space inside the tables for new rows at once (autovacuum); giving the space back to the file system is the
+separate step `agent-hub storage-reclaim` (`agent_hub.storage.reclaim`).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, TextIO
+from uuid import UUID
+
+import psycopg
+from psycopg_pool import ConnectionPool
+
+from agent_hub.storage import contexts, sizes
+from agent_hub.storage.counts import Pruned
+
+Pool = ConnectionPool[psycopg.Connection[Any]]
+PHASES = ("contexts",)
+DEFAULT_BATCH = 2000
+DEFAULT_PAUSE_MS = 50
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What the run removes and how gently: the rules of the hub's configuration and the batch and pause."""
+
+    keep: int
+    closed_days: int
+    batch: int = DEFAULT_BATCH
+    pause_ms: int = DEFAULT_PAUSE_MS
+
+
+@dataclass
+class Run:
+    """One run: the pool, the hub clock, the settings, the output and the pause between batches."""
+
+    pool: Pool
+    now: datetime
+    settings: Settings
+    out: TextIO
+    sleep: Callable[[float], None] = time.sleep
+
+    def pause(self) -> None:
+        if self.settings.pause_ms:
+            self.sleep(self.settings.pause_ms / 1000)
+
+    def emit(self, record: dict[str, Any]) -> None:
+        print(json.dumps(record, separators=(",", ":")), file=self.out, flush=True)
+
+
+Find = Callable[[psycopg.Connection[Any]], list[UUID]]
+
+
+def _contexts(run: Run) -> Pruned:
+    total = Pruned()
+    cutoff = run.now - timedelta(days=run.settings.closed_days)
+
+    def superseded(connection: psycopg.Connection[Any]) -> list[UUID]:
+        return contexts.superseded(connection, run.settings.keep, run.settings.batch)
+
+    def closed(connection: psycopg.Connection[Any]) -> list[UUID]:
+        return contexts.closed(connection, cutoff, run.settings.batch)
+
+    finders: tuple[Find, ...] = (superseded, closed)
+    for find in finders:
+        while True:
+            with run.pool.connection() as connection:
+                found = find(connection)
+            if not found:
+                break
+            total += contexts.delete(run.pool, found)
+            run.pause()
+    return total
+
+
+STEPS: dict[str, Callable[[Run], Pruned]] = {"contexts": _contexts}
+
+
+def _sizes(run: Run, label: str, kinds: bool) -> None:
+    with run.pool.connection() as connection:
+        measured = sizes.measure(connection)
+        record: dict[str, Any] = {label: {"database": measured.database, "tables": dict(measured.tables)}}
+        if kinds:
+            record[label]["kinds"] = {kind: list(found) for kind, found in sizes.event_kinds(connection).items()}
+    run.emit(record)
+
+
+def cleanup(run: Run, phases: tuple[str, ...] = PHASES, *, kinds: bool = False) -> dict[str, Pruned]:
+    """Run the phases in their order (module docstring); what each removed."""
+    _sizes(run, "before", kinds)
+    done: dict[str, Pruned] = {}
+    for phase in PHASES:
+        if phase not in phases:
+            continue
+        started = time.monotonic()
+        done[phase] = STEPS[phase](run)
+        seconds = round(time.monotonic() - started, 3)
+        run.emit({"phase": phase, "removed": done[phase].events, "bytes": done[phase].bytes, "seconds": seconds})
+    _sizes(run, "after", kinds)
+    return done

@@ -262,6 +262,7 @@
    "MAX_CAPACITY_REFUSALS": "retry",
    "MAX_CATALOG_BYTES": "size",
    "MAX_CONTEXT_BYTES": "size",
+   "MAX_CONTEXT_CLOSED_DAYS": "setting",
    "MAX_CONTEXT_KEEP": "size",
    "MAX_DEVICE_FAILOVER_SECONDS": "time",
    "MAX_DEVICE_ONLINE_SECONDS": "size",
@@ -571,6 +572,10 @@
   },
   "src/agent_runner/contexts/checkpoint.py": {
    "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_runner/contexts/gitpart.py": {
+   "GIT_JSON_MAX": "size",
+   "IGNORE_MAX": "size"
   },
   "src/agent_runner/credentials/acting.py": {
    "MAX_ACCOUNT_ID": "integer"

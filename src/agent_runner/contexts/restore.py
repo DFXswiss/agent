@@ -41,7 +41,12 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    (`store.restore_failed`) is not used again (`restore_failed`).
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
-5. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
+5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
+   (`gitpart.expand`): the committed files of each named repository come from the device's encrypted copies; a
+   repository the device holds no copy of is left `pending` - the archive's changes go to `restore-pending/<dir>/`,
+   the note names the commit to check out, and the workspace counts as `partial`. The restored session gets the
+   complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out again.
+6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
    not in the create, review no. 9), then the request gets `restore {claude_session_id, object_id, note}`: `note` is the
    one sentence about what changed (`restored_line`: same VM, another VM of this device, the new version of a VM
    switched to a newer golden (ADR-093) or a VM of another device - review no. 22 -, the checkpoint time, the workspace
@@ -73,13 +78,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from agent_runner.contexts import archive, store
+from agent_runner.contexts import archive, gitpart, gittree, store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.contexts.store import StoredObject
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import SALT_BYTES
+from agent_runner.github import tarsafe
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESTART_LINE, listed, restarted
@@ -134,6 +140,28 @@ class Restored:
     object_id: str
     context: archive.Context
     manifest: Mapping[str, Any]
+    pending: tuple[gitpart.Pending, ...] = ()
+    """Repositories whose committed files this device does not hold (`gitpart.expand`)."""
+
+    @property
+    def workspace_state(self) -> str:
+        return "partial" if self.pending else self.context.workspace_state
+
+
+def pending_text(restored: Restored) -> str:
+    """What the session must fetch from git itself (empty when nothing)."""
+    if not restored.pending:
+        return ""
+    named = "; ".join(
+        f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
+        + (f" (branch {item.branch})" if item.branch else "")
+        + f", then move your changes from {gitpart.PENDING}/{item.dir} over it"
+        for item in restored.pending
+    )
+    return (
+        " The committed files of these repositories are not on this device and were not restored, only your changes"
+        f" to them (paths you had deleted are listed in {gitpart.PENDING}/<dir>.deleted): {named}."
+    )
 
 
 @dataclass(frozen=True)
@@ -296,9 +324,9 @@ class Restorer:
         request["restore"] = {
             "claude_session_id": restored.context.claude_session_id,
             "object_id": object_id,
-            "note": restored_line(restored, where=where, stale=stale, failover=failover),
+            "note": restored_line(restored, where=where, stale=stale, failover=failover) + pending_text(restored),
         }
-        detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.context.workspace_state, "stale": stale}
+        detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.workspace_state, "stale": stale}
         if where == "golden" and failover is None and "vm_switch" in (env.sessions.desired or {}):
             detail["moved"] = "golden"  # only to a hub that knows the field (it names `vm_switch`, ADR-093 section 4)
         async with env.sessions.transaction() as conn:
@@ -443,6 +471,7 @@ class Restorer:
         async with env.sessions.transaction() as conn:
             if await store.restore_failed(conn, session.task_id, object_id):
                 raise RestoreFailed("restore_failed")
+        expanded: gitpart.Expanded | None = None
         scratch = Path(tempfile.mkdtemp(dir=env.scratch, prefix="ctx-"))
         try:
             tar = scratch / "context.tar"
@@ -457,7 +486,17 @@ class Restorer:
                 target = await records.agent_version(conn, session.vm_id)
             if not compatible(context, target):
                 raise RestoreFailed("version_incompatible")
-            await self._stage(session, tar)
+            staged = tar
+            if context.git:  # the files git holds come back from the device's copies (HOT-37)
+                staged = scratch / "expanded.tar"
+                try:
+                    expanded = await asyncio.to_thread(gitpart.expand, tar, staged, env.blobs, self._limits())
+                except (gitpart.BlobMissing, tarsafe.UnsafeArchive, ValueError):
+                    raise RestoreFailed("context_invalid") from None
+            await self._stage(session, staged)
+            if expanded is not None:
+                async with env.sessions.transaction() as conn:
+                    await gittree.adopt(conn, session.id, expanded.bases)
             if fetched is not None:
                 async with env.sessions.transaction() as conn:
                     await store.insert_object(
@@ -478,7 +517,8 @@ class Restorer:
             raise
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        return Restored(object_id=object_id, context=context, manifest=manifest)
+        pending = () if expanded is None else tuple(expanded.pending)
+        return Restored(object_id=object_id, context=context, manifest=manifest, pending=pending)
 
     def _limits(self) -> Any:
         return archive.limits_for(self.env.transcript_bytes, self.env.workspace_bytes)
