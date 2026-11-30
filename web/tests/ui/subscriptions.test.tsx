@@ -631,7 +631,7 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(found.getByTestId('subscriptions.account.when').textContent).toMatch(/^Reset /);
     expect(found.getByTestId('subscriptions.account.free')).toHaveTextContent('netto 0% frei');
     expect(cells(1)[8]).toHaveTextContent('0% · nur Ansicht');
-    expect(cells(1)[9].textContent).toMatch(/^Reset /);
+    expect(cells(1)[9]!.textContent).toMatch(/^Reset /);
   });
 
   it('totals several accounts as the mean of their products: 5 h 100 % × week 0 % and 5 h 0 % × week 100 % is 0 %', async () => {
