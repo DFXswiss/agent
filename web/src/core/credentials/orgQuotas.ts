@@ -34,6 +34,24 @@ export interface OperatorSubscription {
   readonly limitedAt: number | null;
   readonly until: number | null;
   readonly fetchedAt: number | null;
+  /** For using Fable only (ADR-091 section 3a): the fullest of the 5 hours, the week and the week of Fable, its reset
+   *  and the release of those windows when one is used up; null from an older hub or when malformed. */
+  readonly fable: FableFullest | null;
+}
+
+export interface FableFullest {
+  readonly usedPercent: number | null;
+  readonly resetsAt: number | null;
+  readonly release: number | null;
+}
+
+function fableFullest(value: unknown): FableFullest | null {
+  if (!isRecord(value)) return null;
+  const used = value.used_percent ?? null;
+  if (used !== null && (typeof used !== 'number' || !Number.isFinite(used) || used < 0)) return null;
+  const [resetsOk, resetsAt] = when(value.resets_at);
+  const [releaseOk, release] = when(value.release);
+  return resetsOk && releaseOk ? { usedPercent: used, resetsAt, release } : null;
 }
 
 export interface OrgQuotas {
@@ -81,6 +99,7 @@ export function operatorSubscription(value: unknown): OperatorSubscription | nul
     limitedAt: limitedAt!,
     until: until!,
     fetchedAt: fetchedAt!,
+    fable: fableFullest(value.fable),
   };
 }
 

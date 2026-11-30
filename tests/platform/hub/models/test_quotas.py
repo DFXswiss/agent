@@ -57,6 +57,51 @@ def test_the_binding_window_and_the_state_of_one_subscription() -> None:
     assert quotas.subscription_usage([], now) == {"usable": True, "binding": None, "release": None}
 
 
+def test_the_state_for_using_fable_only() -> None:
+    """ADR-091 section 3a: for Fable the 5 hours, the week and the week of Fable count; without the switch the week
+    of Fable never binds and never exhausts."""
+    now = parse_time("2026-11-26T12:00:00.000Z")
+    soon, later = format_time(now + timedelta(hours=1)), format_time(now + timedelta(days=2))
+    passed = format_time(now - timedelta(minutes=1))
+    assert all(quotas.is_fable(name) for name in ("weekly:Fable", "weekly:claude-fable-5-2"))
+    assert not any(quotas.is_fable(name) for name in ("weekly:opus", "seven_day", "Fable"))
+
+    def name(*windows: Json, fable: bool) -> object:
+        found = quotas.binding_window(list(windows), now, fable=fable)
+        return None if found is None else found["window"]
+
+    fable_full = [window("five_hour", 20, soon), window("seven_day", 40, later), window("weekly:Fable", 100, later)]
+    # the week of Fable used up: without Fable the week binds and it is usable, for Fable it is exhausted
+    assert name(*fable_full, fable=False) == "seven_day"
+    assert name(*fable_full, fable=True) == "weekly:Fable"
+    assert quotas.subscription_usage(fable_full, now) == {"usable": True, "binding": "seven_day", "release": None}
+    assert quotas.subscription_usage(fable_full, now, fable=True) == {
+        "usable": False,
+        "binding": "weekly:Fable",
+        "release": later,
+    }
+    # Fable use counts in the 5 hours and the week too: the 5 hours used up exhaust both
+    five_full = [window("five_hour", 100, soon), window("seven_day", 30, later), window("weekly:Fable", 50, later)]
+    assert quotas.subscription_usage(five_full, now, fable=True) == {
+        "usable": False,
+        "binding": "five_hour",
+        "release": soon,
+    }
+    # the week of Fable on a tie, then the week; a week of another model never binds; a passed reset counts 0
+    assert name(window("seven_day", 60, later), window("weekly:Fable", 60, later), fable=True) == "weekly:Fable"
+    assert name(window("five_hour", 60, soon), window("seven_day", 60, later), fable=True) == "seven_day"
+    assert name(window("weekly:opus", 99, later), window("weekly:Fable", 10, later), fable=True) == "weekly:Fable"
+    assert name(window("weekly:Fable", 100, passed), window("seven_day", 5, later), fable=True) == "seven_day"
+    assert quotas.subscription_state([window("weekly:Fable", 100, passed)], now, fable=True) is None
+    # without a week of Fable the 5 hours and the week count
+    plain = [window("five_hour", 10, soon), window("seven_day", 20, later)]
+    assert quotas.subscription_usage(plain, now, fable=True) == {
+        "usable": True,
+        "binding": "seven_day",
+        "release": None,
+    }
+
+
 def _quotas(keys: Keys, actor: Any = None) -> Json:
     response = (actor or keys.bill.scene.writer).browser.get(f"/v1/orgs/{keys.org}/quotas")
     assert response.status_code == 200, response.text
@@ -167,7 +212,14 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
                 window("five_hour", 20, format_time(soon)),
                 window("seven_day", 55, None),
                 window("weekly:opus", 99, None),
+                window("weekly:Fable", 70, format_time(later)),
             ],
+            fetched_at=format_time(now),
+        ),
+        _subscription(
+            "max-05",
+            "usable",
+            windows=[window("five_hour", 10, format_time(soon)), window("weekly:Fable", 100, format_time(later))],
             fetched_at=format_time(now),
         ),
         _subscription("max-01", "exhausted", readable=False, limited_at=format_time(now), until=format_time(soon)),
@@ -192,9 +244,15 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
         ("max-02", "usable", 55),
         ("max-03", "exhausted", None),
         ("max-04", "blocked", None),
+        ("max-05", "usable", 10),
     ]
     assert found["operator"]["subscriptions"][1]["resets_at"] is None  # the seven-day window is the fullest
-    assert found["summary"] == {"usable": 1, "exhausted": 3, "next_release": format_time(soon)}
+    # for using Fable only the week of Fable counts too (ADR-091 section 3a): the fullest and a used-up one's release
+    fable = {entry["label"]: entry["fable"] for entry in found["operator"]["subscriptions"]}
+    assert fable["max-02"] == {"used_percent": 70, "resets_at": format_time(later), "release": None}
+    assert fable["max-05"] == {"used_percent": 100, "resets_at": format_time(later), "release": format_time(later)}
+    assert fable["max-01"] == {"used_percent": None, "resets_at": None, "release": None}
+    assert found["summary"] == {"usable": 2, "exhausted": 3, "next_release": format_time(soon)}
     # a platform device that left the org is not counted
     keys.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
