@@ -255,7 +255,7 @@ TABLES = {
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
-    # 0043 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
+    # 0045 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
