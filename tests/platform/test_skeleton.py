@@ -25,6 +25,7 @@ AREAS: dict[ModuleType, list[str]] = {
     agent_hub: [
         "agents",
         "analysis",
+        "attachments",
         "attention",
         "audit",
         "auth",
@@ -69,6 +70,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "usage",
         "users",
         "vmswitch",
+        "vnc",
         "whiteboards",
         "workgroups",
         "wraps",
@@ -110,6 +112,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "subagents",
         "sync",
         "vm",
+        "vnc",
         "workvm",
     ],
     agent_guest: ["api_routes", "control_routes", "hook_addons", "mcp_tools", "sandbox"],
