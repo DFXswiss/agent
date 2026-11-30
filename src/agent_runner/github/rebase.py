@@ -162,7 +162,8 @@ async def _merged(
     result = dict(plan.result)
     for path in plan.content:
         base, ours, theirs = await reads.blob(o.get(path)), await reads.blob(a[path]), await reads.blob(b[path])
-        assert ours is not None and theirs is not None  # content paths are regular files on both sides
+        assert ours is not None  # content paths are regular files on both sides
+        assert theirs is not None
         if not (merge3.is_text(ours) and merge3.is_text(theirs) and (base is None or merge3.is_text(base))):
             conflicts.append(path)
             continue
@@ -212,7 +213,7 @@ def _author(found: Mapping[str, Any]) -> signing.Person:
 
 
 async def _replay(
-    ctx: OperationContext, github: GitHubClient, item: Mapping[str, Any], parent: str, tree: str, entries: list[Any]
+    ctx: OperationContext, github: GitHubClient, item: Mapping[str, Any], *, parent: str, tree: str, entries: list[Any]
 ) -> tuple[str, str]:
     """The tree and the signed commit of one replayed commit: `(commit_sha, tree_sha)`."""
     repo = str(ctx.params["repo"])
@@ -275,7 +276,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
         expected = gitobj.build_tree(merged)
-        current, tree = await _replay(ctx, github, item, current, tree, entries)
+        current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries)
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
         files = merged

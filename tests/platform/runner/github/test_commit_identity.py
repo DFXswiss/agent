@@ -186,10 +186,41 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         assert (verification.verified, verification.reason) == (True, "valid")
         assert op.checked is not None
         assert op.checked["data"]["commit"]["signer"]["github_identity"] == keyed
+        kit.change(sid)  # the key is cached now: found without listing at the hub again
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert op.result is not None
+        assert double_commit(github, op.result["commit_sha"]).signature is not None
         kit.change(sid)
         op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
         assert op.result is not None
         assert double_commit(github, op.result["commit_sha"]).signature is None
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_own_primary_key_signs_for_a_named_record_of_the_same_account(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """FIX-02: the named committer (a company record of the account) holds no key, the acting user's own primary record
+    of the same account does: that key signs."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        await kit.legacy(ALICE, "alice", identity_body(token=TOKEN, signing_key=signing_key()))
+        unkeyed = kit.hub.add(identity_body(), owner=ORG_A, kind="org")
+        sid = await r.session()
+        await kit.checkout(sid)
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", {**COMMIT, "committer": unkeyed})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        sha = op.result["commit_sha"]
+        verification = github.double.world.repo("octo-org", "hello").verification(sha)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        assert op.checked is not None
+        assert op.checked["data"]["commit"]["signer"]["identity_primary"] is True
 
     run10(store_dsn, github, tmp_path, body)
 

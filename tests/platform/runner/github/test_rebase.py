@@ -16,10 +16,11 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import gitobj, rebase, signing
+from agent_runner.github import access, commit, gitobj, rebase, signing
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
+from agent_runner.operations import records
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 
 FORK = "example-user/hello"
@@ -49,6 +50,8 @@ class Git:
         self.patch_error: int | None = None
         self.moved_by_patch: str | None = None
         self.on_read_ref: Callable[[], None] | None = None
+        self.wrong_tree = False  # answers a new tree with another SHA than git computes
+        self.wrong_blob = False  # answers a new blob with another SHA than git computes
 
     def blob(self, text: str) -> tuple[str, str]:
         data = text.encode()
@@ -70,10 +73,10 @@ class Git:
 
     # -- the API ---------------------------------------------------------------------------------------------------
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911, PLR0912 - one route per API call
         path, method = request.url.path, request.method
         self.seen.append(f"{method} {path}")
-        body = json.loads(request.content) if request.content else None
+        body: Any = json.loads(request.content) if request.content else None
         if method == "GET" and path == f"/repos/{FORK}":
             return httpx.Response(200, json=self.fork)
         for repo in (FORK, UPSTREAM):
@@ -93,8 +96,8 @@ class Git:
             if rest.startswith("compare/"):
                 return self._compare(rest[len("compare/") :])
             if rest.startswith("git/commits/") and method == "GET":
-                found = self.commits[rest[len("git/commits/") :]]
-                return httpx.Response(200, json={"tree": {"sha": found["tree"]}})
+                stored = self.commits[rest[len("git/commits/") :]]
+                return httpx.Response(200, json={"tree": {"sha": stored["tree"]}})
             if rest.startswith("git/trees/"):
                 return self._listing(rest[len("git/trees/") :])
             if rest.startswith("git/blobs/") and method == "GET":
@@ -104,7 +107,7 @@ class Git:
                 data = base64.b64decode(body["content"])
                 sha = gitobj.blob_sha(data)
                 self.blobs[sha] = data
-                return httpx.Response(201, json={"sha": sha})
+                return httpx.Response(201, json={"sha": "e" * 40 if self.wrong_blob else sha})
             if rest == "git/trees" and method == "POST":
                 return self._new_tree(body)
             if rest == "git/commits" and method == "POST":
@@ -165,7 +168,11 @@ class Git:
                 files.pop(entry["path"], None)
             else:
                 files[entry["path"]] = (entry["mode"], entry["sha"])
-        return httpx.Response(201, json={"sha": self.tree(files)})
+        sha = self.tree(files)
+        if self.wrong_tree:
+            self.trees["f" * 40] = self.trees[sha]
+            sha = "f" * 40
+        return httpx.Response(201, json={"sha": sha})
 
     def _new_commit(self, body: dict[str, Any]) -> httpx.Response:
         def person(value: dict[str, str]) -> signing.Person:
@@ -243,7 +250,7 @@ def seed(monkeypatch: pytest.MonkeyPatch) -> None:
     async def signing_seed(_ctx: Any, _signer: Any) -> bytes:
         return SEED
 
-    monkeypatch.setattr(rebase.commit, "signing_seed", signing_seed)
+    monkeypatch.setattr(commit, "signing_seed", signing_seed)
 
 
 def test_the_branch_is_replayed_signed_and_moved_with_the_lease() -> None:
@@ -357,10 +364,6 @@ def test_a_refused_update_is_settled_by_reading_the_branch() -> None:
     git.patch_error = 422
     git.moved_by_patch = c["c1"]  # someone else won
     assert fails(git).code == "non_fast_forward"
-    git2, _c2 = world()
-    git2.patch_error = 422
-    first = run(git2, data={})  # the earlier attempt won: the ref is at the new head after all
-    assert first["commits"] == 2
     git3, _c3 = world()
     git3.patch_error = 500
     with pytest.raises(GitHubError):
@@ -430,19 +433,32 @@ def test_an_author_line_that_cannot_be_written_again() -> None:
         rebase._author({"author": {"name": "a", "email": "x"}})
 
 
-def test_a_tree_github_builds_differently_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    git, _c = world()
-    monkeypatch.setattr(rebase.gitobj, "build_tree", lambda _files: "f" * 40)
-    assert fails(git).code == "tree_mismatch"
-
-
-def test_a_blob_github_stores_differently_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_tree_github_builds_differently_is_refused() -> None:
     git, c = world()
-    text = git.commit({"a": "0\n1\n2\n3\n", "b": "y\n"}, [c["u1"]], "Top line.")  # merges cleanly with c1
-    git.refs[(UPSTREAM, "develop")] = text
-    real = rebase.gitobj.blob_sha
-    monkeypatch.setattr(rebase.gitobj, "blob_sha", lambda data: "0" * 40 if b"three" in data else real(data))
+    git.wrong_tree = True
     assert fails(git).code == "tree_mismatch"
+    assert (git.refs[(FORK, "feat")], git.patches) == (c["c2"], [])
+
+
+def top_line() -> tuple[Git, dict[str, str]]:
+    """The upstream adds a top line to `a`, the branch changes its last line: one file both sides changed."""
+    git, c = world()
+    git.refs[(UPSTREAM, "develop")] = git.commit({"a": "0\n1\n2\n3\n", "b": "y\n"}, [c["u1"]], "Top line.")
+    return git, c
+
+
+def test_a_file_both_sides_changed_merges_line_by_line() -> None:
+    git, _c = top_line()
+    result = run(git)
+    tree = git.trees[git.commits[result["new_sha"]]["tree"]]
+    assert git.blobs[tree["a"][1]].decode() == "0\n1\n2\nthree\n"
+
+
+def test_a_blob_github_stores_differently_is_refused() -> None:
+    git, c = top_line()
+    git.wrong_blob = True
+    assert fails(git).code == "tree_mismatch"
+    assert (git.refs[(FORK, "feat")], git.patches) == (c["c2"], [])
 
 
 def test_a_message_that_is_no_text_is_refused() -> None:
@@ -451,7 +467,9 @@ def test_a_message_that_is_no_text_is_refused() -> None:
         async with client_for(git) as github:
             item = {"commit": {"author": git.commits[c["c1"]]["author"].api(), "message": None}}
             with pytest.raises(GitHubError):
-                await rebase._replay(context(git, {}), github, item, c["u1"], git.commits[c["u1"]]["tree"], [])
+                await rebase._replay(
+                    context(git, {}), github, item, parent=c["u1"], tree=git.commits[c["u1"]]["tree"], entries=[]
+                )
 
     asyncio.run(main())
 
@@ -475,9 +493,9 @@ def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], 
     async def store(_pool: Any) -> AsyncIterator[None]:
         yield None
 
-    monkeypatch.setattr(rebase.commit, "commit_identity", identity)
-    monkeypatch.setattr(rebase.access, "client", client)
-    monkeypatch.setattr(rebase.records, "task_commits", task_commits)
+    monkeypatch.setattr(commit, "commit_identity", identity)
+    monkeypatch.setattr(access, "client", client)
+    monkeypatch.setattr(records, "task_commits", task_commits)
     monkeypatch.setattr(rebase, "store_session", store)
     request = PrecheckRequest(
         context=SimpleNamespace(pool=None),

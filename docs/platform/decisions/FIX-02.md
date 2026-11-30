@@ -109,10 +109,15 @@ record of the **same GitHub account** (the one #1706 was committed with). So mos
 default `signing: none` hid it.
 
 Changed (`commit.account_signer`): when the committer record has no key, the commit is signed with the key of another
-record of the same account (`user_id` equal) that the acting user may use - the own primary record or a cached own or
-company record. The key is registered at that account, so GitHub verifies the commit as the committer's. A key of
-another account is never used; `signing: none` still turns signing off; only when no record of the account holds a key
-does the commit stay unsigned, as before. `github.rebase` signs every commit it writes the same way.
+record of the same account (`user_id` equal) that the acting user may use - the own primary record, or a record of
+the user, the task organization or the operator organization (the user's membership checked). The cached records are
+looked at first; only when none of them holds a key are the owners' lists read again at the hub, so a key added after
+the cache was filled is found too, and a signed commit costs no extra request. The key is registered at that account,
+so GitHub verifies the commit as the committer's. A key of another account is never used; `signing: none` still turns
+signing off; only when no record of the account holds a key does the commit stay unsigned, as before. A hub that does
+not answer leaves a commit without `signing` unsigned rather than refused. `github.rebase` signs every commit it writes the same way.
+
+Guest version 0.14.0: the bundled `ops/objects.json` gains `github.rebase` (an older guest refuses the type locally).
 
 ## 7. A task could not rebase its pull-request branch
 

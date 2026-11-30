@@ -102,7 +102,7 @@ from agent_runner.operations.extensions import (
 from agent_runner.operations.rules import COMMIT_LIMITS, find_secret, path_valid
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session as store_session
-from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.http import HubRefusal
 
 MAX_CHANGES = COMMIT_LIMITS["files"]
 MAX_FILE = COMMIT_LIMITS["file_bytes"]
@@ -325,37 +325,45 @@ async def account_signer(
     request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
 ) -> dict[str, Any] | None:
     """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
-    the acting user's primary record, then every cached record (the user's own and the task organization's records are
-    listed at the hub first when none is cached). Its key is registered at that account, so GitHub verifies the
-    commit as that account's. None when there is none."""
+    the acting user's primary record, then the records of the user, the task organization and the operator
+    organization - the cached ones first (listed at the hub when none of an owner is cached), and only when none of
+    them holds a key the owners' lists read again at the hub (a key added since the last listing). Its key is
+    registered at that account, so GitHub verifies the commit as that account's. None when there is none."""
     context, user, org = request.context, resolved.acting_user, request.session.org_id
     own = await identity.primary(context, request.operation)
     if own is not None and await _keyed(request, own.data(), account):
         return own.data()
-    for owner in (user, org):
-        try:
-            await identities.known(context, owner)
-        except (HubRefusal, HubTransportError):
-            continue  # the cached records are still looked at
-    async with store_session(context.pool) as conn:
-        cached = await identities.cached_ids(conn)
-    for identity_id in cached:
-        try:
-            found = await identities.meta(context, identity_id)
-        except (HubRefusal, RecordRefused):
-            continue
-        if found is None or identity.usable(context, book, found.owner, found.owner_kind, user=user, org_id=org) is None:
-            continue
-        data = {
-            **resolved.data(),
-            "github_identity": found.id,
-            "identity_owner": found.owner,
-            "identity_kind": found.owner_kind,
-            "identity_primary": False,
-        }
-        if await _keyed(request, data, account):
-            return data
-    return None
+    companies = dict.fromkeys(owner for owner in (org, identity.operator_org(context)) if owner is not None)
+    owners = [user]
+    owners += [
+        owner
+        for owner in companies
+        if identity.usable(context, book, owner, identities.ORG, user=user, org_id=org) is not None
+    ]
+
+    async def cached_signer() -> dict[str, Any] | None:
+        async with store_session(context.pool) as conn:
+            records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
+        for found in records:  # every record of an owner the user may use (`identity.usable`)
+            data = {
+                **resolved.data(),
+                "github_identity": found.id,
+                "identity_owner": found.owner,
+                "identity_kind": found.owner_kind,
+                "identity_primary": False,
+            }
+            if await _keyed(request, data, account):
+                return data
+        return None
+
+    for owner in owners:
+        await identities.known(context, owner)  # a failing list is logged; the cached records are still looked at
+    signer = await cached_signer()
+    if signer is None:
+        for owner in owners:
+            await identities.sync_owner(context, owner)
+        signer = await cached_signer()
+    return signer
 
 
 async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
