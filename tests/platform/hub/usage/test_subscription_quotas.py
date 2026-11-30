@@ -169,7 +169,8 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     assert _reading(meter, writer, free, past, window("seven_day", 40, format_time(later))) == ("ok", None)
     gone = {"owner_id": writer.id, "subscription_id": unread, "unavailable": True, "fetched_at": meter.time(-1)}
     assert meter.status("quota", gone, meter.low) == ("ok", None)
-    # the primary one: exactly as the summary of the org quotas counts it (both windows at 100 %, the later reset)
+    # the primary one: by the rule of the summary of the org quotas over its shown windows (both at 100 %, the later
+    # reset)
     windows = (window("five_hour", 100, format_time(soon)), window("seven_day", 100, format_time(later)))
     assert meter.quota(writer.id, *windows, fetched=meter.time(-2)) == ("ok", None)
     states = _states(writer)
@@ -177,3 +178,48 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     assert states[free] == {"usable": True, "binding": "seven_day", "release": None}
     assert states[unread] == {"usable": True, "binding": None, "release": None}
     assert states[primary] == {"usable": False, "binding": "seven_day", "release": format_time(later)}
+
+
+def test_the_primary_state_comes_from_the_windows_its_reading_shows(meter: Meter) -> None:
+    """With two measuring devices the primary record's state, binding window and release follow the newest device's
+    windows - the ones its reading shows - never a stale row of the older device."""
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
+    soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
+
+    def snapshot(*rows: tuple[str, float, object, str, int]) -> None:
+        meter.execute("DELETE FROM hub.quota_snapshot WHERE owner_id = %s", writer.id)
+        for name, used, resets, device, seconds in rows:
+            meter.execute(
+                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                writer.id,
+                name,
+                used,
+                resets,
+                meter.time(seconds),
+                device,
+            )
+
+    # the older device's week at 90 % does not bind: the newest device's 5 hours at 50 % do
+    snapshot(("seven_day", 90.0, later, meter.low.id, -9), ("five_hour", 50.0, soon, meter.high.id, -4))
+    response = writer.browser.get("/v1/me/subscriptions")
+    assert response.status_code == 200, response.text
+    entry = next(item for item in response.json()["subscriptions"] if item["id"] == primary)
+    assert [item["window"] for item in entry["reading"]["windows"]] == ["five_hour"]
+    assert entry["state"] == {"usable": True, "binding": "five_hour", "release": None}
+    # the older device's used-up 5 hours do not make it "not usable": the shown week reads 10 %
+    snapshot(("five_hour", 100.0, soon, meter.low.id, -9), ("seven_day", 10.0, later, meter.high.id, -4))
+    assert _states(writer)[primary] == {"usable": True, "binding": "seven_day", "release": None}
+    # the latest limit still counts, as in the summary of the org quotas
+    meter.execute(
+        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, %s, true, %s, %s)",
+        writer.id,
+        meter.hub.clock(),
+        soon,
+        meter.high.id,
+        meter.time(-1),
+    )
+    assert _states(writer)[primary] == {"usable": False, "binding": "seven_day", "release": format_time(soon)}

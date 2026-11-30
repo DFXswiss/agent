@@ -1,8 +1,9 @@
 // The provider rows of "My subscriptions" (rule E-30, KOR-68, ADR-091 section 3, after the page "Subscriptions" of the
 // local dashboard). Everything shows what is LEFT ("free"), coloured by it. Per provider a line with the time to the
-// reset, a bar and the share left of the week as the total of all its accounts ("all 9", `totalWindows`: the mean of
-// the accounts that measured it, the next reset of them – never the fullest account), how many accounts are usable
-// now and the next release; opened, the 5-hour window, the week and the week per model as such totals, then every
+// reset, a bar and the share left of all its accounts together ("all 9", `providerGroups`: the mean of what each
+// account has left in the binding window the hub names, the next reset of those windows – never the fullest account;
+// unreadable ones counted apart), how many accounts are usable now and the next release; opened, the 5-hour window,
+// the week and the week per model as totals (`totalWindows`: the mean of the accounts that measured it), then every
 // account with the source and age of its measurement and ALL its windows, each with share left, bar and time to the
 // reset (`freePercent`, as the settings sections) – the window that binds it now marked and an exhausted account
 // marked "not usable now until …", both by the hub's state (`Usage`, ADR-081 section 6) –, and the age of the
@@ -282,6 +283,11 @@ function Provider({
           >
             {t('subscriptions.usable', { n: group.usable, total: group.rows.length })}
           </span>
+          {group.unreadable > 0 && (
+            <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.unreadable">
+              {t('subscriptions.unreadable', { n: group.unreadable })}
+            </span>
+          )}
           {group.nextRelease !== null && (
             <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.release">
               {release('subscriptions.next-release', group.nextRelease, now)}

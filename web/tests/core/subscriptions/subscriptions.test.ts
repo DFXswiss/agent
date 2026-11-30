@@ -13,6 +13,7 @@ import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
 import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   ageParts,
+  bindingFree,
   freeLevel,
   FULLEST,
   KIND,
@@ -637,6 +638,63 @@ describe('providers', () => {
     });
   });
 
+  it('totals the provider as the mean of what each subscription has left in its binding window', () => {
+    // the readings of 27.11. 09:24, under invented names: a subscription whose 5 hours or week are used up counts 0 %
+    const sub = (key: string, five: number, week: number, binding: 'five_hour' | 'seven_day', usable = true) =>
+      rowOf(key, 'claude', [w('five_hour', five), w('seven_day', week)], NOW, {
+        state: usable ? 'usable' : 'exhausted',
+        binding,
+        release: usable ? null : ms(LATER),
+      });
+    const unreadable: SubscriptionRow = {
+      ...rowOf('x', 'claude', null),
+      status: 'not_readable',
+      reading: { fetchedAt: NOW, deviceId: null, unreadable: true, windows: [] },
+    };
+    const group = providerGroups(
+      [
+        sub('a', 10, 17, 'seven_day'), // 83
+        sub('b', 10, 18, 'seven_day'), // 82
+        sub('c', 10, 21, 'seven_day'), // 79
+        sub('d', 10, 28, 'seven_day'), // 72
+        sub('e', 53, 20, 'five_hour'), // 47: the 5 hours bind
+        sub('f', 10, 67, 'seven_day'), // 33
+        sub('g', 10, 89, 'seven_day'), // 11
+        sub('h', 10, 99, 'seven_day'), // 1
+        sub('i', 100, 15, 'five_hour', false), // 0: 5 hours full, the week nearly free
+        sub('j', 100, 15, 'five_hour', false), // 0
+        sub('k', 0, 100, 'seven_day', false), // 0: week full
+        sub('l', 0, 100, 'seven_day', false), // 0
+        unreadable,
+      ],
+      NOW,
+    )[0]!;
+    expect(group.headline).toMatchObject({ accounts: 12 });
+    // 408 / 12 – not the week alone (48.3 % used on the old view)
+    expect(group.headline!.freePercent).toBeCloseTo(34.0, 10);
+    expect(group.unreadable).toBe(1);
+    expect(group.usable).toBe(8);
+    expect(group.nextRelease).toBe(ms(LATER));
+    // the binding window is only ever the hub's (never chosen here): the window it names, whatever the others read
+    const named = (binding: string | null, windows = [w('five_hour', 53), w('seven_day', 20)]) =>
+      bindingFree(rowOf('p', 'claude', windows, NOW, { state: 'usable', binding, release: null }), NOW);
+    expect(named('five_hour')).toEqual({ freePercent: 47, resetsAt: null });
+    expect(named('seven_day')).toEqual({ freePercent: 80, resetsAt: null });
+    expect(named(FULLEST, [w(FULLEST, 70)])).toEqual({ freePercent: 30, resetsAt: null });
+    // without the hub's binding window (no state, as from an older hub, or none named) nothing counts
+    expect(bindingFree(rowOf('p', 'claude', [w('five_hour', 53), w('seven_day', 20)]), NOW)).toBeNull();
+    expect(named(null)).toBeNull();
+    // a window the reading does not show, or a week per model, names nothing
+    expect(named('seven_day', [w('five_hour', 53)])).toBeNull();
+    expect(named('weekly:opus', [w('weekly:opus', 100)])).toBeNull();
+    expect(bindingFree(unreadable, NOW)).toBeNull();
+    const unread: SubscriptionRow = {
+      ...rowOf('p', 'claude', null),
+      usage: { state: 'usable', binding: 'seven_day', release: null },
+    };
+    expect(bindingFree(unread, NOW)).toBeNull();
+  });
+
   it('counts a window whose reset has passed as free in the total', () => {
     const at = (name: string, used: number, resets: string): QuotaWindow => ({
       window: name,
@@ -733,14 +791,16 @@ describe('providers', () => {
   });
 
   it('groups by provider with the total per window, by ID or least left first', () => {
+    // the hub's binding window of each (the one with the least left)
+    const binds = (binding: string): Usage => ({ state: 'usable', binding, release: null });
     const rows = [
-      rowOf('c1', 'claude', [w('five_hour', 30), w('seven_day', 50)], ms(AT)),
-      rowOf('c2', 'claude', [w('seven_day', 80), w('five_hour', 10)], ms(LATER)),
-      rowOf('c3', 'claude', [w(FULLEST, 99)], ms(EARLIER)),
+      rowOf('c1', 'claude', [w('five_hour', 30), w('seven_day', 50)], ms(AT), binds('seven_day')),
+      rowOf('c2', 'claude', [w('seven_day', 80), w('five_hour', 10)], ms(LATER), binds('seven_day')),
+      rowOf('c3', 'claude', [w(FULLEST, 99)], ms(EARLIER), binds(FULLEST)),
       rowOf('o1', 'openai', null),
-      rowOf('z1', 'zeta', [w(FULLEST, 95)]),
-      rowOf('y1', 'yota', [w('seven_day', 100)]),
-      rowOf('y2', 'yota', [w('seven_day', 20)]),
+      rowOf('z1', 'zeta', [w(FULLEST, 95)], ms(AT), binds(FULLEST)),
+      rowOf('y1', 'yota', [w('seven_day', 100)], ms(AT), binds('seven_day')),
+      rowOf('y2', 'yota', [w('seven_day', 20)], ms(AT), binds('seven_day')),
       rowOf('a1', 'alpha', null),
     ];
     const groups = providerGroups(rows, NOW);
@@ -748,25 +808,30 @@ describe('providers', () => {
     const claude = groups[1]!;
     expect(claude).toMatchObject({
       name: 'Claude',
-      headline: { window: 'seven_day', usedPercent: 65, freePercent: 35, accounts: 2 },
+      // what each subscription has left in its binding window: (50 + 20 + 1) / 3
+      headline: { accounts: 3, resetsAt: null, measuredAt: ms(EARLIER) },
       windows: [
         { window: 'five_hour', usedPercent: 20, freePercent: 80, accounts: 2 },
         { window: 'seven_day', usedPercent: 65, freePercent: 35, accounts: 2 },
         { window: FULLEST, usedPercent: 99, freePercent: 1, accounts: 1 },
       ],
       newest: ms(LATER),
-      // the oldest reading the headline counts (c3 has no week)
-      headlineAt: ms(AT),
+      // the oldest reading the headline counts
+      headlineAt: ms(EARLIER),
+      unreadable: 0,
     });
+    expect(claude.headline!.freePercent).toBeCloseTo(71 / 3);
     expect(claude.rows.map((found) => found.key)).toEqual(['c1', 'c2', 'c3']);
     expect(groups[2]).toMatchObject({ name: 'ChatGPT', headline: null, headlineAt: null, windows: [], newest: null });
-    // without a week the fullest total window is the headline
-    expect(groups[4]!.headline).toMatchObject({ window: FULLEST, usedPercent: 95 });
-    expect(
-      providerGroups([rowOf('q1', 'quux', [w('five_hour', 20), w(FULLEST, 70), w('weekly:opus', 40)])], NOW)[0]!
-        .headline,
-    ).toMatchObject({ window: FULLEST, usedPercent: 70, freePercent: 30 });
-    // least left first: zeta (5 %), claude (35 %), yota (40 %, although one of its accounts is used up)
+    expect(groups[4]!.headline).toMatchObject({ freePercent: 5, accounts: 1 });
+    // a week per model never binds the subscription: the headline follows the hub's binding window
+    const quux = [w('five_hour', 20), w(FULLEST, 70), w('weekly:opus', 95)];
+    expect(providerGroups([rowOf('q1', 'quux', quux, ms(AT), binds(FULLEST))], NOW)[0]!.headline).toMatchObject({
+      freePercent: 30,
+      accounts: 1,
+    });
+    expect(providerGroups([rowOf('q1', 'quux', quux, ms(AT), binds('weekly:opus'))], NOW)[0]!.headline).toBeNull();
+    // least left first: zeta (5 %), claude (23.7 %), yota (40 %)
     expect(providerGroups(rows, NOW, true).map((group) => group.provider)).toEqual([
       'zeta',
       'claude',

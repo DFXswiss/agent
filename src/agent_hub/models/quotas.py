@@ -19,7 +19,8 @@ checks `org:member`):
   not). `next_release` is the earliest future release time of the exhausted ones.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
-subscription record of the caller (`subscription_usage`, `own_usage`):
+subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's
+reading shows, for the own subscription those of the newest measuring device with its latest limit):
 
 - `binding_window(windows, now)`: the window that binds a subscription now - of its whole windows the one with the
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
@@ -93,11 +94,14 @@ def subscription_usage(windows: list[dict[str, Any]], now: datetime) -> dict[str
     return _usage(windows, subscription_state(windows, now), now)
 
 
-def own_usage(connection: Connection, user: UUID, now: datetime) -> dict[str, Any] | None:
-    """The same `state` of the caller's own (primary) subscription, exactly as the `summary` counts it (with its
-    latest limit); None while there is no record of it."""
-    part, state = _own(connection, user, now)
-    return None if state is False else _usage(part["windows"], state if isinstance(state, datetime) else None, now)
+def own_usage(connection: Connection, user: UUID, windows: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """The same `state` of the caller's own (primary) subscription, by the rule the `summary` counts with (with its
+    latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions` shows (the newest measuring
+    device's, `agent_hub.subscriptions.store`), so that its binding window and release never come from a stale row of
+    another device."""
+    limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
+    release = subscription_state(windows, now, limited=limit is not None, until=None if limit is None else limit[0])
+    return _usage(windows, release, now)
 
 
 def _own(connection: Connection, user: UUID, now: datetime) -> tuple[dict[str, Any], datetime | bool | None]:

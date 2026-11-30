@@ -215,7 +215,7 @@ describe('the card of the home page', () => {
     expect(screen.queryByTestId('subscriptions.card')).toBeNull();
   });
 
-  it('shows the provider row with what is left of the week as the total of all accounts and opens it', async () => {
+  it('shows the provider row with what all accounts have left in their binding windows and opens it', async () => {
     const t = await fullWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
@@ -227,12 +227,14 @@ describe('the card of the home page', () => {
     expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 9');
     // no account waits for a release
     expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
-    // what is left of the week of the three accounts that measured it: (5 + 50 + 90) / 3, the next reset of them
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('48.3% free');
+    // what each measured subscription has left in its binding window: Team 5, own 50, Gamma 90, team-a 60; Beta is
+    // not readable and counted apart
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('51.3% free');
+    expect(within(provider).getByTestId('subscriptions.provider.unreadable')).toHaveTextContent('1 not readable');
     expect(within(provider).getByTestId('subscriptions.provider.reset')).toHaveTextContent('<1 min');
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'ok');
-    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '48');
-    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuetext', '48.3% free');
+    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '51');
+    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuetext', '51.3% free');
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-label', 'Claude – all 9');
     expect(screen.queryByTestId('subscriptions.provider.details')).toBeNull();
     toggle(provider, true);
@@ -286,11 +288,11 @@ describe('the review of KOR-68', () => {
     await operator(t, [operatorSub('file', 10, FRESH)]);
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
-    // the total counts an old reading: the line is marked old; 130 % used counts as 0 % left: (0 + 10) / 2
+    // the total counts an old reading: the line is marked old; 130 % used counts as 0 % left: (0 + 10 + 90) / 3
     expect(within(provider).getByTestId('subscriptions.provider.old')).toHaveTextContent('old (2 h ago)');
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('5% free');
-    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '5');
-    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'low');
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('33.3% free');
+    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('aria-valuenow', '33');
+    expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'ok');
     toggle(provider, true);
     expect(within(account(id(1))).getByTestId('subscriptions.account.free')).toHaveTextContent('0% free');
     expect(within(account(id(1))).getByTestId('subscriptions.account.bar')).toHaveAttribute('aria-valuenow', '0');
@@ -302,7 +304,9 @@ describe('the review of KOR-68', () => {
     ]);
     cleanup();
     // fresh readings: no mark
-    t.client.on(LIST, () => ({ subscriptions: [item(2, { reading: measured([win('seven_day', 20, null)]) })] }));
+    t.client.on(LIST, () => ({
+      subscriptions: [item(2, { reading: measured([win('seven_day', 20, null)]), state: state(true, 'seven_day') })],
+    }));
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     await screen.findByTestId('subscriptions.provider.free');
     expect(screen.queryByTestId('subscriptions.provider.old')).toBeNull();
@@ -355,8 +359,10 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
       `next release ${clock(FIVE_DONE, 'en')} (in 1 h 30 min)`,
     );
-    // the provider line stays with the mean of the week, as what is left: (87 + 0 + 80) / 3
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('55.7% free');
+    // the provider line is the mean of what each has left in the binding window the hub names, not the mean of the
+    // week: Nora 0 (5 hours used up), Otto 0 (week), Pia 80 – (0 + 0 + 80) / 3
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('26.7% free');
+    expect(within(provider).queryByTestId('subscriptions.provider.unreadable')).toBeNull();
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     const windows = (key: string) =>
@@ -420,7 +426,7 @@ describe('what is left of each subscription and the window that binds it', () =>
     expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
       `nächste Freigabe ${clock(FIVE_DONE, 'de')} (in 1 h 30 min)`,
     );
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('55.7% frei');
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('26.7% frei');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     const nora = account(id(1));
@@ -573,7 +579,6 @@ describe('the page', () => {
       ['own sessions – Week', 'ok'],
       ['own sessions – Week opus', 'warn'],
     ]);
-    // the 5 hours bind (28 % left against 90 % of the week): amber
     // Gamma: its 5 hours (72 % used) have reset since the reading – free again –, the week binds
     expect(lines(id(5))).toEqual([
       ['five_hour', 'no', '5hdue100% free'],
