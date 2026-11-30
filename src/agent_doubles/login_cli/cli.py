@@ -28,16 +28,18 @@ Exit 2 for invalid arguments. The state and verifier derive from ``--seed``, so 
 configuration), so callers can check that a temporary configuration directory is cleaned up.
 
 ``auth login [--claudeai] [--email ADDRESS]`` (KOR-71) behaves like the full login of the real program (2.1.330,
-probed up to the code input): ``$BROWSER`` gets an authorize URL whose redirect is ``http://localhost:<port>/callback``;
-the screen shows "Opening browser to sign in…", "If the browser didn't open, visit:", the code page's authorize URL
-(scopes `codes.FULL_SCOPE`, ``login_hint`` with ``--email``) and "Paste code here if prompted >". After the code
-exchange it asks the keychain whether it can be used - ``security find-generic-password -s "Claude
-Code-credentials-double"`` through ``PATH``, a read only - and, when ``security`` answers 0 or 44 (the real tool:
-found or not found, i.e. a usable keychain), stores nothing (the real program would write the keychain); only when the
-keychain is refused does it write ``$CLAUDE_CONFIG_DIR/.credentials.json`` (``claudeAiOauth`` with ``accessToken``,
-``refreshToken``, ``expiresAt`` in ms, ``scopes``, ``subscriptionType`` ``max``, ``rateLimitTier``) and
-``oauthAccount.emailAddress`` into ``.claude.json``, shows "Login successful." and exits 0. Variant ``no-profile``
-asks for the scopes without ``user:profile``.
+measured on 2026-11-30 past the code input): ``$BROWSER`` gets an authorize URL whose redirect is
+``http://localhost:<port>/callback``; the screen shows "Opening browser to sign in…", "If the browser didn't open,
+visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint`` with ``--email``) and "Paste code here
+if prompted >". After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
+-s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
+shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
+exits 1 without storing. Otherwise it probes with ``security -i`` with empty input, so it never writes a keychain:
+exit 0 stores nothing (the real program writes the keychain); a refused write or an exception from either probe writes
+``$CLAUDE_CONFIG_DIR/.credentials.json`` (``claudeAiOauth`` with ``accessToken``, ``refreshToken``, ``expiresAt`` in ms,
+``scopes``, ``subscriptionType`` ``max``, ``rateLimitTier``) and ``oauthAccount.emailAddress`` into ``.claude.json``,
+shows "Login successful." and exits 0. Variant ``no-profile`` asks for the scopes without ``user:profile``. Without
+``CLAUDE_CONFIG_DIR`` nothing is stored.
 
 Variants (``--variant``): ``ok`` (default); ``no-url`` never opens a browser nor shows a URL and gives up after
 ``--code-timeout`` seconds; ``timeout`` shows the URL and the input field but ignores every input and fails after
@@ -84,9 +86,9 @@ ERROR_HINT = "Press Enter to retry"
 TOKEN_MARKER = "Your OAuth token (valid for 1 year):"
 VARIANTS = ("ok", "no-url", "timeout", "no-profile")
 VISIT = "If the browser didn't open, visit:"
-KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double")
+KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
-"""Exit codes of the real `security find-generic-password`: found, not found - both mean a usable keychain."""
+"""Lookup results that allow the write attempt: found, not found."""
 NO_PROFILE_SCOPE = "user:inference user:sessions:claude_code"
 
 
@@ -482,16 +484,23 @@ class Flow:
                 self.painter.static([f"OAuth error: {exc}"])
                 linger(args.stdin_fd, args.code_timeout, clock=self.clock, wait=self.wait)
                 return EXIT_FAILED
-        if not self.keychain_refused() and config_dir is not None:
-            self.painter.static(["Login successful."])  # the real program would have written the keychain
-            return EXIT_OK
-        if config_dir is not None:
+        lookup = self.keychain_lookup()
+        if lookup is not None and lookup not in KEYCHAIN_USABLE:
+            self.painter.static(
+                [
+                    "Couldn't log in: Couldn't save your login. "
+                    "If your Mac's keychain is locked, unlock it and log in again."
+                ]
+            )
+            return EXIT_FAILED
+        refused = lookup is None or self.keychain_write_refused()
+        if refused and config_dir is not None:
             self.store(config_dir, answer)
         self.painter.static(["Login successful."])
         return EXIT_OK
 
-    def keychain_refused(self) -> bool:
-        """Ask ``security`` in ``PATH`` (a read only) whether the keychain can be used."""
+    def keychain_lookup(self) -> int | None:
+        """The read-only lookup through ``PATH``; None when the probe cannot run."""
         try:
             done = self.run(
                 ["security", *KEYCHAIN_PROBE],
@@ -503,8 +512,24 @@ class Flow:
                 env={"PATH": self.env.get("PATH", "")},
             )
         except (OSError, subprocess.SubprocessError):
+            return None
+        return int(done.returncode)
+
+    def keychain_write_refused(self) -> bool:
+        """Probe ``security -i`` through ``PATH`` with empty input, so it never writes a keychain."""
+        try:
+            done = self.run(
+                ["security", "-i"],
+                input=b"",
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=BROWSER_TIMEOUT,
+                check=False,
+                env={"PATH": self.env.get("PATH", "")},
+            )
+        except (OSError, subprocess.SubprocessError):
             return True
-        return done.returncode not in KEYCHAIN_USABLE
+        return int(done.returncode) != 0
 
     def store(self, config_dir: Path, answer: Mapping[str, Any]) -> None:
         """The plaintext store of the real program and the account's address."""
