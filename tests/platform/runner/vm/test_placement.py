@@ -11,18 +11,20 @@ Lima is the fake of `guests.py` with real guest control processes, the store a r
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_runner.errors import RunnerError
-from agent_runner.vm import records
+from agent_runner.vm import records, room
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
 from agent_runner.vm.room import Room
 
 from .guests import NOW, ORG, SETTINGS, WG_A, Harness
 
+MIB = 1024 * 1024
 LARGER = {"cpus": 8, "memory_mib": 16384}
 """A new size for the tests: it fits the harness budget next to one VM of the old size (8 GiB)."""
 
@@ -177,6 +179,67 @@ def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> Non
     working, found = harness.run(body, reconcile=False)
     task = harness.sql("SELECT task_id::text AS task FROM runner.session WHERE id = %s", (working,))[0]["task"]
     assert found == {working: task}
+
+
+class Guest:
+    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, and the
+    sessions it has started (`reported`)."""
+
+    def __init__(self, reported: list[str]) -> None:
+        self.reported = reported
+
+    async def metrics(self) -> dict[str, Any]:
+        vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
+        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "disk_total_bytes": 2, "load1": 0.4}
+        vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
+        names = ("cpu_usage_usec", "tasks_current", "io_read_bytes", "io_write_bytes", "workspace_bytes")
+        counts = dict.fromkeys(names, 1)
+        sessions = [
+            {"session_id": session_id, "state": "working", "mem_current_bytes": 512 * MIB, **counts}
+            for session_id in self.reported
+        ]
+        return {"vm": vm, "sessions": sessions}
+
+    async def aclose(self) -> None:
+        return None
+
+
+def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -> None:
+    """Review of HOT-32: the placement books the session on its VM long before the guest starts it. The real
+    `room.checker` counts such a session (`records.session_tasks` names it, the guest does not report it yet) as one
+    more largest task, so two new tasks one after the other do not both take the room for one."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    running, first, second = new_session(harness), new_session(harness), new_session(harness)
+    guest = Guest([running])
+
+    async def body(manager: VmManager) -> Any:
+        async def client(_row: Any) -> Guest:
+            return guest
+
+        async def tasks_of(row: Any) -> dict[str, str]:
+            return await records.session_tasks(manager.env.db, row.id)
+
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=running)
+        set_state(harness, running, "working")
+        manager.env.session_room = room.checker(
+            SimpleNamespace(client=client, log=manager.env.log), load_max=0.85, tasks_of=tasks_of
+        )
+        # 1.5 GiB available, the largest task 512 MiB, 0.8 GiB stay free for the guest: room for one more task
+        one = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        # the first one is booked but not started (the guest reports only `running`): it holds 512 MiB, no more room
+        two = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        return vm, one, two
+
+    vm, one, two = harness.run(body)
+    assert one.id == vm.id
+    assert two.id != vm.id
+    judged = [fields for name, fields in harness.logs if name == "vm.session_room"]
+    assert [(fields["fits"], fields.get("pending", 0), fields["available_mib"]) for fields in judged] == [
+        ("yes", 0, 1536),
+        ("no", 1, 1024),
+    ]
+    assert placements(harness)[-1]["passed_over"] == f"{vm.id}:full"
 
 
 def test_an_unmeasured_vm_gets_no_new_session(harness: Harness) -> None:

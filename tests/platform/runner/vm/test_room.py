@@ -63,6 +63,27 @@ def test_a_new_task_keeps_the_reserve_for_the_subagents_of_the_tasks_there() -> 
     assert (split.fits, split.need_mib, split.fields()["after_pct"]) == (True, 3072, 75)
 
 
+def test_a_session_the_guest_does_not_report_yet_holds_one_more_largest_task() -> None:
+    """Review of HOT-32: a session booked on the VM but not started by its guest yet uses nothing measurable; it holds
+    the size of the largest task, at least `PENDING_MIB` and `PENDING_LOAD`, so a burst does not fill one VM."""
+    reported = "0193000a-0000-7000-8000-000000000000"
+    starting = ["0193000a-0000-7000-8000-0000000000aa", "0193000a-0000-7000-8000-0000000000bb"]
+    vm = measured(5, 1.0, [GIB])  # 3 GiB available, one task of 1 GiB
+    assert room.judge(vm, cpus=4, load_max=0.85, tasks={reported: "a"}) == room.Room(True, 3072, 1024, 0.25, 0.5)
+    one = room.judge(vm, cpus=4, load_max=0.85, tasks={reported: "a", starting[0]: "b"})
+    assert one == room.Room(True, 2048, 1024, 0.5, 0.75, 1)
+    assert one.fields()["pending"] == 1
+    # two starting hold 2 GiB: the next 1 GiB would leave nothing of the 0.8 GiB the guest keeps (and 100 % load)
+    two = room.judge(vm, cpus=4, load_max=0.85, tasks={reported: "a", starting[0]: "b", starting[1]: "c"})
+    assert (two.fits, two.available_mib, two.pending) == (False, 1024, 2)
+    # an empty VM: the starting sessions hold at least 512 MiB and a load of 0.5 each, here the CPU decides
+    empty = measured(1, 0.0)
+    many = {f"0193000a-0000-7000-8000-0000000001{index:02d}": f"t{index}" for index in range(7)}
+    assert room.judge(empty, cpus=4, load_max=0.85, tasks=dict(list(many.items())[:6])).fits is True
+    assert room.judge(empty, cpus=4, load_max=0.85, tasks=many).fits is False
+    assert room.judge(empty, cpus=4, load_max=0.85, tasks=many).available_mib == 7 * 1024 - 7 * 512
+
+
 SESSIONS = [350 * MB, 380 * MB, 410 * MB, 430 * MB, 450 * MB, 480 * MB, 510 * MB]
 """The DFX workgroup VM on 2026-11-26, 18:34: 7 sessions of 350-510 MB, about 3 % of a CPU each."""
 

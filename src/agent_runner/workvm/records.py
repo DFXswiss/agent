@@ -363,6 +363,18 @@ async def session_live(db: Any, session_id: str) -> bool:
     return int(rows[0]["n"]) > 0
 
 
+async def working_sessions(db: Any, task_id: str, *, session_id: str | None = None) -> int:
+    """Sessions of the task on this device (only `session_id` when given) that are neither final (`stopped`,
+    `failed`) nor `suspended`: their work may still use a work VM of the task (`give_way`, HOT-32)."""
+    rows = await _rows(
+        db,
+        "SELECT count(*) AS n FROM runner.session WHERE task_id = %s"
+        " AND state NOT IN ('stopped', 'failed', 'suspended') AND (%s::uuid IS NULL OR id = %s::uuid)",
+        (task_id, session_id, session_id),
+    )
+    return int(rows[0]["n"])
+
+
 async def active_sessions(db: Any, task_id: str, *, except_id: str | None = None) -> int:
     """Sessions of the task on this device that are not final (`stopped`, `failed`)."""
     rows = await _rows(

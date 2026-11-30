@@ -10,11 +10,12 @@ room of the running VMs first, then of VMs in another state, then of stopped one
 workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resources of the devices decide.
 
 - Only **online** candidates count; without one the answer is `NoPlacement("device_offline")`.
-- Level 1: a running VM of the workgroup with room left. Level 2: a stopped VM with room (it needs a free slot only
-  after the device **refused** a session of the workgroup, `Candidate.refused`, KOR-14, ADR-049). Level 3: a VM in
-  another state with room (the same refusal rule), else a new VM: a ready pool VM or a free slot (after the pending
-  sessions' new VMs) and, when the device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free. Otherwise the
-  device is skipped.
+- Level 1: a running VM of the workgroup with room left. Level 2: a stopped VM with room. Level 3: a VM in another
+  state with room, else a new VM: a ready pool VM or a free slot (after the pending sessions' new VMs) and, when the
+  device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free. Levels 1-3 with an existing VM need a free slot
+  after the device **refused** a session of the workgroup (`Candidate.refused`, KOR-14, ADR-049): the runner measured
+  its VMs full (HOT-32), so the session goes to a device with a free slot. Such a device with a running VM is level 4
+  (`LAST_RESORT`): asked again only when no other device can take the session. Otherwise the device is skipped.
 - A device assigned only through the organization whose wrap of the workgroup's current key is missing
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
@@ -55,6 +56,8 @@ PLATFORM_ACCESS_REQUIRED = "platform_access_required"
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
+LAST_RESORT = 4
+"""The level of a running VM on a device that refused the workgroup and has no free slot (HOT-32)."""
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
     "cpus",
@@ -215,20 +218,24 @@ class Candidate:
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
         exempt = not self.refused
-        if left[RUNNING] > 0:
+        if left[RUNNING] > 0 and (exempt or slots > 0):
             return Fit(1, False, slots, pending_new)
         if left[STOPPED] > 0 and (exempt or slots > 0):
             return Fit(2, False, slots, pending_new)
         if left[OTHER] > 0 and (exempt or slots > 0):
             return Fit(3, False, slots, pending_new)
         # a new VM takes a ready pool VM (no further slot) or a free slot
-        if self.pinned_vm is not None or slots + capacity.pool_ready <= 0 or not capacity.disk_ok:
-            return Fit(0, False, slots, pending_new)
-        return Fit(3, True, slots, pending_new)
+        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and capacity.disk_ok:
+            return Fit(3, True, slots, pending_new)
+        if left[RUNNING] > 0:
+            # refused, no free slot: its running VM was measured full; asked again only when no device can do better
+            # (its VMs may have room again: the refusal ends with the next session placed there)
+            return Fit(LAST_RESORT, False, slots, pending_new)
+        return Fit(0, False, slots, pending_new)
 
     def estimate_ms(self, fit: Fit) -> int:
         """The countdown estimate when this device is chosen with `fit`."""
-        if fit.level == 1:
+        if fit.level in (1, LAST_RESORT):
             return ESTIMATE_RUNNING_MS
         if fit.level == 2:
             return ESTIMATE_STOPPED_MS

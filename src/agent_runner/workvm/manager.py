@@ -1152,10 +1152,12 @@ class WorkVms:
 
     async def give_way(self, need_mib: int) -> int:
         """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a workgroup VM that
-        needs it - ready pool entries, then the idle task and session VMs (no job and no call in progress: stopped,
-        reason `idle`, their disks stay and they start again when there is room), least recently used first. Running
-        work is never ended: a VM with a job or a call in progress keeps running. Run and browser VMs belong to their
-        owner. Returns the MiB given back."""
+        needs it - ready pool entries, then the idle task and session VMs, least recently used first: stopped, reason
+        `idle`, their disks stay and they start again when there is room. Idle means no job and no call in progress
+        and, besides, either no use for `WORKVM_IDLE_SECONDS` or no working session that may use it (`_unused`: a
+        session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
+        is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
+        off. Run and browser VMs belong to their owner. Returns the MiB given back."""
         released = 0
         for entry in await records.pool(self.deps.db):
             if released < need_mib and entry.state == "ready":
@@ -1163,24 +1165,44 @@ class WorkVms:
                 released += entry.memory_mib
         idle: list[tuple[datetime, str, WorkVm]] = []
         for vm in await records.live(self.deps.db, "running"):
-            if vm.scope not in OWNED_SCOPES and not self.calls[vm.id] and not await self._busy(vm):
-                idle.append((max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at)), vm.id, vm))
+            if vm.scope in OWNED_SCOPES or self.calls[vm.id] or not await self._unused(vm):
+                continue
+            if not await self._busy(vm):
+                idle.append((self._last_use(vm), vm.id, vm))
         for _last, _id, vm in sorted(idle):
             if released >= need_mib:
                 break
-            if await self.stop(vm, reason="idle"):
+            if await self.stop(vm, reason="idle", unless_busy=True):
                 released += vm.memory_mib
         if released:
             self.deps.log(f"runner.workvm gave_way need_mib={need_mib} released_mib={released}")
         return released
 
-    async def stop(self, vm: WorkVm, *, reason: str) -> bool:
-        """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run."""
+    def _last_use(self, vm: WorkVm) -> datetime:
+        return max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
+
+    async def _unused(self, vm: WorkVm) -> bool:
+        """No use for `WORKVM_IDLE_SECONDS`, or no working session (not final, not suspended) that may use the VM:
+        its own session for a session VM, any session of the task for a task VM."""
+        if self.deps.now() - self._last_use(vm) >= timedelta(seconds=self.deps.settings.idle_seconds):
+            return True
+        return await records.working_sessions(self.deps.db, vm.task_id, session_id=vm.session_id) == 0
+
+    async def stop(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
+        """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
+        `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
+        `unless_busy` also while a job runs - checked under the VM's lock, so nothing started in between is ended."""
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
             if current is None or current.state != "running":
                 return False
+            if reason == "idle" and (self.calls[vm.id] or (unless_busy and await self._busy(current))):
+                return False
             await records.update(self.deps.db, vm.id, state="stopping")
+            if reason == "idle" and self.calls[vm.id]:
+                # a call began while the state changed: it saw `running`, so the VM stays
+                await records.update(self.deps.db, vm.id, state="running")
+                return False
             await self._settle_runs(current, at_teardown=True)
             await self.wait_captures(vm.id)
             try:
@@ -1497,17 +1519,20 @@ class WorkVms:
         found = await self._call_vm(session, tool, arguments, begun)
         if isinstance(found, dict):
             return found
+        # counted before the state is read: an idle stop either sees the call or the call sees the VM stopping (`stop`)
+        self.calls[found.id] += 1
         try:
-            vm = await self.ensure_running(found)
-        except WorkVmError:
-            raise CallFailed("unavailable", NOT_RUNNING) from None
-        self.last_call[vm.id] = self.deps.now()
-        self.calls[vm.id] += 1
-        try:
-            return await self._tool(env, vm, session, tool, arguments=arguments, begun=begun)
-        finally:
-            self.calls -= Counter({vm.id: 1})  # drops the entry at zero
+            try:
+                vm = await self.ensure_running(found)
+            except WorkVmError:
+                raise CallFailed("unavailable", NOT_RUNNING) from None
             self.last_call[vm.id] = self.deps.now()
+            try:
+                return await self._tool(env, vm, session, tool, arguments=arguments, begun=begun)
+            finally:
+                self.last_call[vm.id] = self.deps.now()
+        finally:
+            self.calls -= Counter({found.id: 1})  # drops the entry at zero
 
     async def _tool(
         self, env: Any, vm: WorkVm, session: LocalSession, tool: str, *, arguments: Mapping[str, Any], begun: float

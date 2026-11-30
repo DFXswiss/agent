@@ -274,8 +274,10 @@ open task with `capacity_exhausted` and prompts are pending there, the hub creat
 *attempt*: its first transition `requested` carries the reason `capacity_exhausted`) in the same transaction, without
 showing the task `failed` in between; the attempt takes over the undelivered prompts (§4.6.3) and is placed by this
 scheduler. A device that refused counts with `vm_slots_free = 0` until its next heartbeat, and for the refused
-workgroup a stopped VM no longer exempts it from needing a free slot until it reports one (a running VM still does),
-so the attempt goes to another device with room or waits `scheduling` (`capacity_exhausted`). Not after the user
+workgroup neither a stopped nor a running VM exempts it from needing a free slot until it reports one (the runner
+measured its running VM full, HOT-32), so the attempt goes to another device with room; only when no device can take
+it, the refused device's running VM is asked again (level 4, its room may be back), else the attempt waits
+`scheduling` (`capacity_exhausted`). Not after the user
 stopped the session. Refusals in a row for the same prompts (sessions refused before they ever worked) up to
 `AGENT_HUB_CAPACITY_REFUSALS` (default 3) are placed at once; from then on the next attempt waits `scheduling`
 (`capacity_exhausted`) and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS` (default 60, `session.not_before`)

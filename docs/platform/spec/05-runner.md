@@ -369,6 +369,14 @@ now still fits - **both** hold:
 | RAM | `MemAvailable` of the VM − what the largest task uses ≥ 10 % of the VM's RAM | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The 10 % stay for the guest itself (guest API, journald, page cache) and short peaks; below it the guest's OOM killer would end a running session, which must never happen. |
 | CPU | (1-minute load of the VM + the largest task's share) / its **own** vCPUs (`runner.vm.cpus`) ≤ `VM_LOAD_MAX_PERCENT` (default 85 %) | The guest reports no CPU rate per session, so the load is shared evenly over the open sessions and the largest task's share is that per-session load times its sessions. At a load per vCPU of 1.0 processes wait for a CPU and every tool call gets slower; 85 % after one more such task keeps about one vCPU in seven free for bursts (a build, a test run). The finding of 2026-11-27 - 11 sessions, load 4.3 on 4 vCPUs = 108 % already before, tool calls timing out - is full by this rule; the 1-minute load smooths single spikes. |
 
+**Sessions placed but not started yet.** The placement names the VM of a session (`records.assign_session`) under
+the workgroup lock, long before the guest starts it and reports it in `GET /v1/metrics`. Each session of the VM that
+has not ended and that its guest does not report yet holds one more largest task off the measurement - at least
+512 MiB (`PENDING_MIB`, the largest session of 2026-11-26) and a load of 0.5 (`PENDING_LOAD`, a starting agent) -, so
+a burst of new tasks of one workgroup does not land in one VM before any of them can be measured (`pending=` in
+`runner.vm.session_room`). An empty 4 vCPU VM takes at most six starting tasks this way; once the guest reports them,
+their measured use counts instead.
+
 **Reserve for subagents, and why this way.** A subagent is never refused because the VM of its task is full
 (`subagents.limits`, §13): it belongs to running work, and its files are in that VM, so it cannot go elsewhere;
 refusing it would take a running task its subagents. Instead the room is kept where nothing runs yet - at the
@@ -525,9 +533,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
   `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for `VM_MEMORY_MIB`
   (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries, then stops idle work
-  VMs (no job and no call in progress; `workvm.state` `stopped`, reason `idle`, disk kept), least recently used first
-  (`runner.workvm gave_way need_mib= released_mib=`). Running work is never ended for it: a VM with a job or a call in
-  progress keeps running, and the session waits for room or is placed again by the hub. The workgroup pool refill
+  VMs (no job and no call in progress, and either not used for `WORKVM_IDLE_SECONDS` or without a working session
+  that may use it - its own session for a session VM, any session of the task for a task VM, `suspended` and final
+  ones do not count; `workvm.state` `stopped`, reason `idle`, disk kept), least recently used first (`runner.workvm
+  gave_way need_mib= released_mib=`). Running work is never ended for it (HOT-32): a working session between two tool
+  calls keeps its VM with its services and background processes; a VM with a job or a call in progress keeps running -
+  the stop checks both again under the VM's lock and backs off, and a call counts before it reads the VM's state - and
+  the session waits for room or is placed again by the hub. The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`). Run and browser VMs are not yielding. A work VM never runs
   on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
   sessions by the reported capacity.
@@ -608,8 +620,9 @@ use it up to 100 %.
   above the host's base need (§1.3.1) that the
   running VMs of every kind leave; the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
-- **Running work is never ended** to make room. What gives way: warm pool entries, then idle work VMs (§3.7, stopped
-  with their disk, started again on demand).
+- **Running work is never ended** to make room. What gives way: warm pool entries, then idle work VMs (§3.7: no job
+  or call in progress, and unused for `WORKVM_IDLE_SECONDS` or without a working session; stopped with their disk,
+  started again on demand).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`cpu`, `disk`, `turn` or no slot), the hub
   places the next attempt - here or on another device where it fits; a work VM request waits in its queue (§3.7).
 - **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
