@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
 import { ChangeFailed } from '../github-accounts/Outdated';
+import '../../../core/i18n/lazy/wg-settings';
 
 const NONE = '';
 

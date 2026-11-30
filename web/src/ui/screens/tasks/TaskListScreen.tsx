@@ -18,6 +18,7 @@ import { StateFilter, TaskTable } from './TaskTable';
 import { CaptureForm } from './CaptureForm';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
 import { Unlocking } from '../../unlock/Unlocking';
+import '../../../core/i18n/lazy/wg-settings';
 
 export interface TaskListProps {
   readonly org: string;
