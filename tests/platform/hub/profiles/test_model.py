@@ -17,10 +17,22 @@ def test_every_type_has_the_class_of_the_contract() -> None:
     assert data["types"] == dict(CLASSES)
     assert set(CLASSES) == OPERATION_TYPES
     assert set(CLASSES.values()) <= set(data["classes"]) == set(model.CLASS_NAMES)
+    assert set(data["workspace"]) == model.WORKSPACE <= set(CLASSES)
+
+
+def test_the_orchestrator_orchestrates_only() -> None:
+    """ADR-111 section 3: read, write, delegate, ask and merge without the workspace types; no run, scan or review."""
+    orchestrator = BUILTIN[model.ORCHESTRATOR].operations
+    assert {"subagent.request", "github.merge", "github.create_pull_request", "github.comment", "human.question"} <= (
+        orchestrator
+    )
+    assert not orchestrator & model.WORKSPACE
+    assert not {"test.run", "workvm.request", "browser.open", "review.verdict", "security.report"} & orchestrator
+    assert all(CLASSES[name] in model.ORCHESTRATOR_CLASSES for name in orchestrator)
 
 
 def test_roles_are_derived_from_the_classes() -> None:
-    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis"}
+    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis", "orchestrator"}
     read_only = BUILTIN["read_only"].operations
     assert "github.get_pull_request" in read_only
     assert "subagent.request" in read_only

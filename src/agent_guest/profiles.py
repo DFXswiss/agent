@@ -6,7 +6,8 @@ absent: no profile, every right). The guest is the third of three checks (hub, r
 * ``disallowed_tools(profile)``: the tools the agent is not offered at all (``--disallowedTools``): the work VM tools
   without ``workvm.request`` and the browser tools without ``browser.open`` among the allowed types, and the model's
   own ``WebSearch`` for the profile ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs
-  no outside source);
+  no outside source), and Claude Code's file-writing tools for the profile ``orchestrator`` (ADR-111 section 3; the
+  PreToolUse policy denies ``Write`` and ``Edit`` of such a session as well, ``writes_files``);
 * ``refusal(profile, op_type)``: the local error of an operation the profile does not allow (``rights_denied``); the
   control process marks such a request ``local_check: "rejected"`` when it records it (``control_routes/pending.py``),
   so the runner registers it as rejected and never executes it.
@@ -25,6 +26,15 @@ TOOL_TYPES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "brows
 """Name prefixes of the platform tools that stand for an operation type (`contracts/ops/classes.json` `tools`)."""
 NO_WEB_SEARCH = frozenset({"analysis"})
 """Profiles whose sessions are not offered the model's own web search (ADR-097 section 2)."""
+ORCHESTRATOR = "orchestrator"
+"""The profile of the hosted orchestrator (ADR-111 section 3): it orchestrates and never changes a file itself."""
+FILE_WRITE_TOOLS = ("Edit", "NotebookEdit", "Write")
+"""Claude Code's tools that write files: never offered to a session with the profile ``orchestrator``."""
+
+
+def writes_files(profile: Mapping[str, Any] | None) -> bool:
+    """Whether the session may write files in its workspace (every profile but ``orchestrator``)."""
+    return profile is None or profile.get("name") != ORCHESTRATOR
 
 
 def operations(profile: Mapping[str, Any] | None) -> frozenset[str] | None:
@@ -47,6 +57,8 @@ def disallowed_tools(profile: Mapping[str, Any] | None) -> tuple[str, ...]:
     }
     if profile is not None and profile.get("name") in NO_WEB_SEARCH:
         hidden.add(WEB_SEARCH_TOOL)
+    if not writes_files(profile):
+        hidden.update(FILE_WRITE_TOOLS)
     return tuple(sorted(hidden))
 
 

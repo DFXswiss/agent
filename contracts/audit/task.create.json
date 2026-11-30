@@ -26,6 +26,13 @@
         true
       ],
       "description": "a task captured without an agent (ADR-107 section 5); absent for every other task"
+    },
+    "orchestrator": {
+      "type": "boolean",
+      "enum": [
+        true
+      ],
+      "description": "the user's hosted orchestrator (ADR-111 section 1); absent for every other task"
     }
   },
   "required": [

@@ -20,8 +20,9 @@ Rules in this order; the first match decides (rule numbers as in 05 section 5.3,
    count as well
 4. the path (``file_path`` and ``path``, each when present; default the workspace) is resolved; a value that is not a
    non-empty string, starts with ``~``, contains a NUL or cannot be resolved -> deny ``path_unresolvable``
-5. ``Write``/``Edit``: every candidate path lies strictly inside the workspace and no segment below the workspace is
-   protected -> else deny ``write_outside_workspace`` / ``write_protected``
+5. ``Write``/``Edit``: a session that writes no files (``writes`` false: the profile ``orchestrator``, ADR-111
+   section 3) -> deny ``write_orchestrator``; else every candidate path lies strictly inside the workspace and no
+   segment below the workspace is protected -> else deny ``write_outside_workspace`` / ``write_protected``
 6. ``Read``/``Glob``/``Grep``: every candidate path lies inside the workspace or equals the own harness file -> else
    deny ``read_outside_workspace``
 7. allow
@@ -157,6 +158,10 @@ REASONS: dict[str, str] = {
     "input_invalid": "The tool call could not be checked and is denied.",
     "write_outside_workspace": "Write and Edit are allowed only inside the session workspace.",
     "write_protected": "This path is protected in agent.dfx.swiss sessions and cannot be written.",
+    "write_orchestrator": (
+        "The orchestrator changes no files. Create a task for the change and instruct it through the orchestrator "
+        "tools."
+    ),
     "read_outside_workspace": (
         "Read, Glob and Grep are allowed only inside the session workspace and the session harness file."
     ),
@@ -316,7 +321,8 @@ def _hard_linked(path: str, lstat: Lstat) -> bool:
 
 
 class Policy:
-    """The rules for one session: its workspace and its harness file (resolver injectable for tests)."""
+    """The rules for one session: its workspace, its harness file and whether it may write files (resolver injectable
+    for tests)."""
 
     def __init__(
         self,
@@ -324,9 +330,12 @@ class Policy:
         harness: str,
         lstat: Lstat = os.lstat,
         readlink: Callable[[str], str] = os.readlink,
+        *,
+        writes: bool = True,
     ) -> None:
         self.workspace = workspace
         self.harness = harness
+        self.writes = writes
         self._lstat = lstat
         self._readlink = readlink
 
@@ -345,6 +354,8 @@ class Policy:
             return Decision("deny", 1, deny_reason("question_passed"))
         if tool_name not in FILE_TOOLS:
             return Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
+        if tool_name in WRITE_TOOLS and not self.writes:
+            return Decision("deny", 5, deny_reason("write_orchestrator"))
         key = PATTERN_KEYS.get(tool_name)
         if key is not None and key in tool_input and not _pattern_allowed(tool_input[key]):
             return Decision("deny", 3, deny_reason("pattern_outside_workspace"))

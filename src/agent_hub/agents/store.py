@@ -8,7 +8,9 @@ deleted one hour after it (`agents/jobs.py`).
 
 The hub stores public keys, states, times and the two ciphertexts it cannot open; it checks the agent's proof of
 possession and the claim against its hash. Confirmation needs the browser session that the pairing-tagged login
-ceremony created (the passkey gesture), at most `GESTURE_SECONDS` before.
+ceremony created (the passkey gesture), at most `GESTURE_SECONDS` before - except a pairing of the main session of the
+user's own hosted orchestrator, which the user's browser session confirms without that login (ADR-111 section 2,
+`hosted.skip_gesture`).
 
 One main orchestrator per user (concept idea 34, ADR-056 section 4): a user has at most one `confirmed` or `active`
 agent. The passkey confirmation of a new pairing revokes the previous one in the same transaction and records it in
@@ -44,7 +46,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import orchestrator
+from agent_hub.agents import hosted, orchestrator
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
@@ -377,7 +379,9 @@ def confirm(
         if has_passkey(connection, user):
             raise HubError("forbidden")
     else:
-        gesture_session(connection, key_id, body.pairing_id, now)
+        # the hosted orchestrator's session pairing: the browser session of the person suffices (ADR-111 section 2)
+        if not hosted.skip_gesture(connection, user, body.pairing_id):
+            gesture_session(connection, key_id, body.pairing_id, now)
         if body.bundle_ct is not None:
             # a browser confirms after a passkey login: the old form would hand the identity of a person to the
             # agent (ADR-082 section 9.10); the old tab reloads

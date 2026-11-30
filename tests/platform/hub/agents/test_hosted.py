@@ -1,0 +1,223 @@
+"""U-HUB-agents (the hosted orchestrator, ADR-111; 11-agent-access.md section 11a): `POST /v1/tasks` with
+`orchestrator: true` creates the user's one hosted orchestrator in the user's private organization with the built-in
+profile `orchestrator` (audit `task.create` with `orchestrator`), a second one is refused while the first is not closed;
+`GET /v1/me/orchestrator` names the task, its newest main session and that session's agent; the profile never
+changes; the confirmation of its session pairing needs no pairing-tagged login (the browser session of the person
+suffices), every other pairing still does; a suspend keeps its orchestrator, stopped still revokes it. Attacks: another
+organization, an agent of the user, another user."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from agent_hub.agents import hosted
+from agent_hub.profiles import store as profiles_store
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, WORKSPACE, Profile
+from tests.platform.hub.agents.own import confirm_body, submitted
+from tests.platform.hub.agents.support import agent_row, rows
+from tests.platform.hub.agents.test_orchestrator import (
+    Scene,
+    build,
+    execute,
+    hand_over,
+    orchestrator_of,
+    refused,
+    register,
+    transition,
+)
+from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+
+NOT_CONTRACT = {"contract": False}
+
+
+@pytest.fixture
+def world(hub: HubHarness) -> World:
+    return World(hub)
+
+
+@pytest.fixture
+def fleet(world: World) -> Fleet:
+    return Fleet(world)
+
+
+def body(draft: OrgDraft, actor: Actor, task: str | None = None, **extra: Any) -> dict[str, Any]:
+    task_id = task or new_id()
+    wg = draft.default_wg
+    meta = draft.event(actor, "task.meta", scope="wg", scope_id=wg, wg=wg, task=task_id)
+    prompt = draft.event(actor, "prompt", scope="wg", scope_id=wg, wg=wg, task=task_id)
+    return {"task_id": task_id, "wg_id": wg, "events": [meta, prompt], "orchestrator": True, **extra}
+
+
+def create(actor: Actor, sent: dict[str, Any], **options: Any) -> Any:
+    return actor.browser.post("/v1/tasks", json=sent, **options)
+
+
+def me(actor: Actor) -> dict[str, Any]:
+    response = actor.browser.get("/v1/me/orchestrator")
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(world: World) -> None:
+    user = world.user()
+    draft = world.private_org(user)
+    assert me(user) == {"orchestrator": None}
+    sent = body(draft, user)
+    response = create(user, sent)
+    assert response.status_code == 200, response.text
+    task = response.json()["task"]
+    assert task["agent_profile"] == BUILTIN[ORCHESTRATOR].as_json()
+    assert not set(task["agent_profile"]["operations"]) & WORKSPACE
+    assert "test.run" not in task["agent_profile"]["operations"]
+    assert rows(world.hub, "SELECT user_id::text, task_id::text FROM hub.hosted_orchestrator") == [
+        (user.id, sent["task_id"])
+    ]
+    [detail] = rows(world.hub, "SELECT detail FROM hub.audit WHERE action = 'task.create'")
+    assert detail == ({"origin": "browser", "orchestrator": True},)
+    found = me(user)["orchestrator"]
+    session = response.json()["session"]
+    assert found["task_id"] == sent["task_id"]
+    assert (found["org_id"], found["wg_id"]) == (draft.id, draft.default_wg)
+    assert found["session"]["session_id"] == session["session_id"]
+    assert found["agent"] is None
+    assert rows(world.hub, "SELECT count(*) FROM hub.audit WHERE action = 'read.me.orchestrator'") == [(2,)]
+    # the same request again is a repetition; the same events without the flag are another request
+    again = create(user, sent)
+    assert again.json()["replayed"] is True
+    plain = {key: value for key, value in sent.items() if key != "orchestrator"}
+    refused(create(user, plain), 409, "id_conflict")
+
+    # a second hosted orchestrator while the first task is open is refused; a closed one is replaced
+    second = create(user, body(draft, user))
+    assert second.status_code == 409
+    assert second.json() == {"error": "id_conflict", "detail": {"task_id": sent["task_id"]}}
+    execute(world.hub, "UPDATE hub.task SET state = 'closed' WHERE id = %s", sent["task_id"])
+    third = body(draft, user)
+    assert create(user, third).status_code == 200
+    assert me(user)["orchestrator"]["task_id"] == third["task_id"]
+    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator") == [(1,)]
+
+
+def test_only_in_the_users_own_private_organization(world: World) -> None:
+    user = world.user()
+    public = world.public_org(user)
+    refused(create(user, body(public, user)), 409, "orchestrator_unavailable", "not_private")
+    other = world.user()
+    foreign = world.private_org(other)
+    # another user's private organization: the workgroup is not writable for this user
+    assert create(user, body(foreign, user)).status_code in (403, 404)
+    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator") == [(0,)]
+
+
+def test_never_captured_and_never_an_analysis(world: World) -> None:
+    user = world.user()
+    draft = world.private_org(user)
+    captured = body(draft, user)
+    captured["events"] = captured["events"][:1]
+    response = create(user, captured)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/orchestrator"]})
+    analysed = body(draft, user, analysis={"scope": "org"})
+    response = create(user, analysed)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/orchestrator"]})
+    wrong = create(user, body(draft, user, orchestrator="yes"), extensions=NOT_CONTRACT)
+    assert wrong.status_code == 400
+
+
+def test_the_profile_of_the_hosted_orchestrator_never_changes(world: World) -> None:
+    user = world.user()
+    draft = world.private_org(user)
+    sent = body(draft, user)
+    assert create(user, sent).status_code == 200
+    for profile in ("development", None):
+        response = user.browser.put(f"/v1/tasks/{sent['task_id']}/agent-profile", json={"profile": profile})
+        refused(response, 403, "forbidden", "orchestrator")
+    with world.hub.pool.connection() as connection:
+        child = profiles_store.for_task(connection, sent["task_id"], BUILTIN["read_only"])
+        assert (child.name, child.operations) == (ORCHESTRATOR, BUILTIN["read_only"].operations)
+        plain = Profile("review", frozenset({"github.get_checks"}), "all")
+        task = new_id()
+        execute(
+            world.hub,
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " SELECT %s, org_id, wg_id, owner_id, 'idle', created_at, state_at, last_activity_at FROM hub.task"
+            " WHERE id = %s",
+            task,
+            sent["task_id"],
+        )
+        assert profiles_store.for_task(connection, task, plain) == plain
+
+
+# --- approval and lifetime of its session -----------------------------------------------------------------------------
+
+
+def hosted_scene(world: World, fleet: Fleet) -> Scene:
+    scene = build(world, fleet)
+    now = world.hub.clock()
+    execute(
+        world.hub,
+        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+        scene.user.id,
+        scene.task,
+        now,
+    )
+    return scene
+
+
+def test_the_hosted_session_is_confirmed_by_the_browser_session_without_a_gesture(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = register(scene)
+    confirmed = confirm_body(scene.hub, agent, scene.user, [scene.draft], gen=1)
+    response = scene.user.browser.post("/v1/me/agents", json=confirmed.body)
+    assert response.status_code == 200, response.text
+    submitted(scene.draft)
+    hand_over(scene, agent, confirmed.secret)
+    claimed = agent.client(scene.hub).post("/v1/agent/claim", json=confirmed.claim_body)
+    assert claimed.status_code == 200, claimed.text
+    found = me(scene.user)["orchestrator"]
+    assert found["session"]["session_id"] == scene.session
+    assert found["agent"] == {"agent_id": str(agent.agent_id), "state": "active"}
+    # every other pairing still needs the pairing-tagged login
+    plain = build(world, fleet)
+    other = register(plain)
+    sent = confirm_body(plain.hub, other, plain.user, [plain.draft], gen=1)
+    refused(plain.user.browser.post("/v1/me/agents", json=sent.body), 403, "pairing_gesture_required")
+    with world.hub.pool.connection() as connection:
+        assert hosted.skip_gesture(connection, uuid.UUID(scene.user.id), agent.agent_id)
+        assert not hosted.skip_gesture(connection, uuid.UUID(plain.user.id), agent.agent_id)
+        assert not hosted.skip_gesture(connection, uuid.UUID(plain.user.id), other.agent_id)
+
+
+def test_a_suspend_keeps_the_hosted_orchestrator_and_stopped_ends_it(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "active"
+    assert agent.client(scene.hub).get("/v1/agent/me").status_code == 200
+    transition(scene, "resuming")
+    transition(scene, "working")
+    assert me(scene.user)["orchestrator"]["agent"] == {"agent_id": str(agent.agent_id), "state": "active"}
+    transition(scene, "stopping")
+    transition(scene, "stopped")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert me(scene.user)["orchestrator"]["agent"] == {"agent_id": str(agent.agent_id), "state": "closed"}
+
+
+def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    execute(world.hub, "DELETE FROM hub.session WHERE id = %s", scene.session)
+    found = me(scene.user)["orchestrator"]
+    assert (found["session"], found["agent"]) == (None, None)
+    assert found["task_state"] == "working"
+    with world.hub.pool.connection() as connection:
+        assert not hosted.is_hosted_session(connection, uuid.UUID(new_id()))
+        assert hosted.is_hosted_task(connection, uuid.UUID(scene.task))

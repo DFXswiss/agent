@@ -161,7 +161,8 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
     session = _session(context, args["session_id"])
     ask = question is not None and session_depth(context, session.id) == 0
     web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
-    decision = Policy(session.workspace, harness_path(session.id)).evaluate(
+    writes = profiles.writes_files(session_profile(context, session.id))
+    decision = Policy(session.workspace, harness_path(session.id), writes=writes).evaluate(
         tool_name, tool_input, ask=ask, web_search=web_search
     )
     if ask:

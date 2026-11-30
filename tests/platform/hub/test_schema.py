@@ -52,6 +52,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
+    # the hosted orchestrator of a user (ADR-111, migration 0047)
+    "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -840,6 +842,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "hosted_orchestrator": ("user_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),

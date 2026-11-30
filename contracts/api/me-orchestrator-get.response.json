@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestrator-get.response.json",
+  "title": "GET /v1/me/orchestrator response",
+  "description": "the user's hosted orchestrator (ADR-111): its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; null without one",
+  "type": "object",
+  "properties": {
+    "orchestrator": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "org_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "wg_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "task_state": {
+              "type": "string"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "session": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "session_id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "device_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "../common.json#/$defs/uuid"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "session_id",
+                    "state",
+                    "device_id"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "agent": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "agent_id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "confirmed",
+                        "active",
+                        "closed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "agent_id",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "task_id",
+            "org_id",
+            "wg_id",
+            "task_state",
+            "created_at",
+            "session",
+            "agent"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "orchestrator"
+  ],
+  "additionalProperties": false
+}

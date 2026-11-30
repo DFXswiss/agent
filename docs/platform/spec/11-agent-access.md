@@ -569,6 +569,45 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
 | A session outside the private organization or on an org device | refused by the hub and not offered by the page | – |
 | Handover withheld or replayed | pairing single-use, claim deadline 120 s, claim bound to the agent key | denial only |
 
+## 11a. The hosted orchestrator (ADR-111)
+
+The menu entry **Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar)
+opens `/orchestrator`. The page shows only the progress ("Orchestrator wird gestartet …" and the step) and runs in the
+background (`core/agents/hosted.ts`):
+
+1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrator: null}` or `{task_id,
+   org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent: {agent_id, state} |
+   null}` – the newest main session of the task and that session's newest orchestrator agent (`state` as the agent
+   list shows it).
+2. None (or its task is closed): `POST /v1/tasks` in the default workgroup of the user's private organization (the
+   verified log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores the row of
+   `hub.hosted_orchestrator` (one per user) and the task's snapshot of the built-in profile `orchestrator` in the
+   creating transaction, audit `task.create` with `orchestrator: true`; `409 id_conflict` (`detail.task_id`) while
+   another one is not closed, `409 orchestrator_unavailable` (`not_private`) outside the user's private organization,
+   `400 request_invalid` (`/orchestrator`) for a captured task or an analysis.
+3. The page waits for the main session (`working`/`idle`); a task whose main session ended gets the first prompt again.
+4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
+   (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
+   the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session
+   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-111 §2); every other
+   check of §11 stays. An expired sign-in is the normal sign-in (the route needs the unlocked identity).
+5. The page opens the task (`/o/{org}/t/{task}`, the Claude Code view).
+
+The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
+forbidden`, reason `orchestrator`); its subagents keep the name. The guest withholds `Edit`, `Write`, `NotebookEdit`
+and denies `Write`/`Edit` (`write_orchestrator`) of a session with that profile; the harness block "Hosted
+orchestrator" names the fixed instructions.
+
+**Lifetime.** A suspend of the hosted orchestrator's main session does not revoke its agent (the keys stay on the
+stopped VM's disk; the guest serves the tool again once the session runs). The runner keeps the claimed orchestrator's
+state sealed under the owner's `CK` on the device and puts it into the guest of the session's next VM after a VM switch
+(05-runner.md §17.7). Stopped and failed revoke as in §11.5.
+
+| Threat | Protection | Residual risk |
+|---|---|---|
+| A script in the user's unlocked tab makes the hosted session the orchestrator without a gesture | only the user's own hosted orchestrator's session, in the user's private organization, on a platform device, with the device's signature checked; the unlocked identity signs everything anyway | the confirmation of intent by a gesture is given up for this session kind (owner's decision) |
+| A device of another org reads the moved state | sealed under the owner's `CK`, kept only on the executing device, never at the hub | `CK`-eligible devices of the owner could open a copy they obtained |
+
 ## 12. Rollout and rollback
 
 The forward migration (`0010_agent_access.sql`) is additive (a new table, nullable columns, checks `NOT VALID`) and

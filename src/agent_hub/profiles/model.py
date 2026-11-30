@@ -85,6 +85,16 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
 
 ANALYSIS = "analysis"
 
+ORCHESTRATOR = "orchestrator"
+"""The built-in profile of the user's hosted orchestrator (ADR-111 section 3): it orchestrates and does nothing else."""
+ORCHESTRATOR_CLASSES = frozenset({READ, WRITE, DELEGATE, ASK, MERGE})
+"""The classes the orchestrator's profile draws from; `run`, `scan` and `review` are the work of other sessions."""
+WORKSPACE: frozenset[str] = frozenset(
+    {"github.checkout", "github.commit", "github.push", "github.create_branch", "github.merge_base"}
+)
+"""The types that bring code into the workspace or change it (`contracts/ops/classes.json` `workspace`): never the
+orchestrator's."""
+
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
 
@@ -112,7 +122,10 @@ def of_classes(classes: Iterable[str]) -> frozenset[str]:
 
 
 BUILTIN: Mapping[str, Profile] = MappingProxyType(
-    {name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()}
+    {
+        **{name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()},
+        ORCHESTRATOR: Profile(ORCHESTRATOR, of_classes(ORCHESTRATOR_CLASSES) - WORKSPACE, REACH_ALL),
+    }
 )
 
 

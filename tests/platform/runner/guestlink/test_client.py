@@ -180,6 +180,9 @@ def test_orchestrator_endpoints_send_the_documented_requests() -> None:
             await client.answer_relay("pend-2", {"error": "refused"})
             with pytest.raises(GuestProtocolError):
                 await client.answer_relay("../x", {})
+            # ADR-111 section 4: the state of the claimed orchestrator out of one VM and into another
+            assert await client.orchestrator_export(SESSION) == {}
+            await client.orchestrator_import(SESSION, {"pairing_id": "p", "files": {}})
 
     run(body())
     assert [(r.method, r.url.path) for r in seen] == [
@@ -187,10 +190,14 @@ def test_orchestrator_endpoints_send_the_documented_requests() -> None:
         ("POST", f"/v1/sessions/{SESSION}/orchestrator/handover"),
         ("POST", f"/v1/sessions/{SESSION}/orchestrator/end"),
         ("POST", "/v1/relay/pend-2/answer"),
+        ("POST", f"/v1/sessions/{SESSION}/orchestrator/export"),
+        ("POST", f"/v1/sessions/{SESSION}/orchestrator/import"),
     ]
     assert json.loads(seen[0].content) == {"hub_url": "https://hub.example"}
     assert json.loads(seen[2].content) == {"pairing_id": "p"}
     assert json.loads(seen[3].content) == {"error": "refused"}
+    assert json.loads(seen[4].content) == {}
+    assert json.loads(seen[5].content) == {"pairing_id": "p", "files": {}}
 
 
 def test_files_import_and_export() -> None:

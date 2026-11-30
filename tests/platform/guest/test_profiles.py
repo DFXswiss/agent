@@ -52,6 +52,20 @@ def test_the_analysis_is_not_offered_web_search() -> None:
     assert profiles.disallowed_tools({"operations": []}) == profiles.disallowed_tools({**analysis, "name": "x"})
 
 
+def test_the_orchestrator_is_offered_no_file_writing_and_no_development_tools() -> None:
+    """ADR-111 section 3: the hosted orchestrator's profile withholds Claude Code's file-writing tools and every work VM
+    and browser tool; any other profile keeps the file tools."""
+    orchestrator = {"name": "orchestrator", "operations": ["subagent.request", "github.merge"], "reads": "all"}
+    hidden = profiles.disallowed_tools(orchestrator)
+    assert {"Edit", "Write", "NotebookEdit", "mcp__platform__workvm_exec", "mcp__platform__browser_navigate"} <= set(
+        hidden
+    )
+    assert "Read" not in hidden and "WebSearch" not in hidden
+    assert not {"Edit", "Write"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
+    assert profiles.writes_files(None) and profiles.writes_files(READ_ONLY)
+    assert not profiles.writes_files(orchestrator)
+
+
 def test_refusal() -> None:
     assert profiles.refusal(READ_ONLY, "github.get_issue") is None
     refused = profiles.refusal(READ_ONLY, "github.push")

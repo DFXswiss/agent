@@ -1741,6 +1741,8 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/sessions/{id}/orchestrator/handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{}` (the claim runs in the background); another pairing or no keys `state_conflict`; a repeat of the same handover `{}` |
 | `POST /v1/sessions/{id}/orchestrator/end` | `{pairing_id}` → `{}`; the guest stops the tool and deletes its keys when the session's orchestrator is still that pairing (revoked at the hub, or the session ended while suspended), else nothing |
 | `POST /v1/relay/{id}/answer` | `{status, headers, body}` or `{error}` → `{}`; answers a `relay` pending call (unknown `404 not_found`, a second different answer `409 state_conflict`) |
+| `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-111 §4) |
+| `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -1796,3 +1798,21 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it). The runner deletes the row once the session ended, together with a checkpoint still due
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
+
+### 17.7 The hosted orchestrator across a pause and a VM switch (ADR-111 §4)
+
+The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
+a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
+`suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
+the agent with the second MCP server between turns.
+
+For a VM switch (ADR-093) the runner keeps the claimed orchestrator's state (`orchestrator.moves`, table
+`runner.orchestrator_state`, migration `0042`): at every reconcile after the claim and before a running VM is stopped or
+deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrator/export`) and seals it as
+`nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
+AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
+(`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
+state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint; once the
+session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
+session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
+device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).

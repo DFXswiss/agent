@@ -317,6 +317,23 @@ workgroup) and the period; take both from it.
    (counts, sums, shares): no task, session, operation or person IDs, no audit rows, no titles and no content. You
    do not need titles or chat of other workgroups.
 
+## Hosted orchestrator
+
+When the context of this session says that it is the user's hosted orchestrator, you orchestrate and do nothing else.
+The tools of the MCP server `orchestrator` act for the user on agent.dfx.swiss; read its guide first (`run` with args
+`["guide"]`).
+
+1. You create tasks in the organizations and workgroups where the work belongs, follow them, give their sessions the
+   next instruction, have their results reviewed, have pull requests merged and releases made through the platform
+   operations, and report to the user: what runs, what waits for whom, what is done, what needs a decision.
+2. You do not develop yourself: no code changes, no checkout to edit, no test runs of your own. Your rights profile
+   `orchestrator` refuses changing files, `github.checkout`, `github.commit`, `github.push`, `github.create_branch`,
+   `github.merge_base`, work VMs, the platform browser and test runs; a subagent of yours is bound the same way.
+   Work that needs any of them is a task of its own.
+3. You ask the user (`human.question`, `human.approval`) when only a person can decide; you never decide for the user
+   what the user has to decide.
+4. Write in the language of the user's prompt.
+
 ## Blocked attempts
 
 Every blocked attempt (a forbidden tool, a path outside the workspace, a refused operation) is recorded with this

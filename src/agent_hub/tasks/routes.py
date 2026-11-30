@@ -20,7 +20,7 @@ import re
 from typing import Any, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW
@@ -61,6 +61,8 @@ class CreateTaskRequest(BaseModel):
     urgency: str | None = None
     assignee_id: str | None = None
     topic_id: str | None = None
+    orchestrator: StrictBool = False
+    """The user's hosted orchestrator (ADR-111 section 1)."""
 
 
 class FieldsRequest(BaseModel):
@@ -134,6 +136,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         author=actor(principal).id,
         analysis=body.analysis,
         ticket=ticket,
+        orchestrator=body.orchestrator,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 

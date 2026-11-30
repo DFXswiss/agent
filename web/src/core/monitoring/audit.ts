@@ -156,6 +156,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.mailbox',
   'read.me',
   'read.me.agents',
+  'read.me.orchestrator',
   'read.me.audit',
   'read.me.bundles.recovery',
   'read.me.credential',

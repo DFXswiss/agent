@@ -1,5 +1,5 @@
-// Bottom navigation below `md` (06-web.md section 12.1): Home, Tasks, Notifications, Monitoring and More, reachable
-// with the thumb. Tasks opens the task overview of the active org (all readable workgroups, KOR-32).
+// Bottom navigation below `md` (06-web.md section 12.1): Home, Orchestrator (ADR-111), Tasks, Notifications and More,
+// reachable with the thumb (Monitoring is under More). Tasks opens the task overview of the active org (all readable workgroups, KOR-32).
 // More opens a sheet with every other navigation entry (discovered, ADR-027 section 4), the settings and the security
 // page; an entry's badge shows there and as a dot on More. Shown only with an active org (signed in).
 import { useState } from 'react';
@@ -13,7 +13,7 @@ import { NavBadge, navTarget } from '../shell/Nav';
 import { Sheet } from './Sheet';
 
 /** Entries of the bar itself; the rest of the discovered entries go to "More". */
-export const BAR_IDS = ['home', 'tasks', 'monitoring'];
+export const BAR_IDS = ['home', 'orchestrator', 'tasks'];
 
 const ITEM =
   'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs aria-[current=page]:font-semibold ' +
@@ -72,9 +72,9 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
   const badge = (id: string) => entries.find((entry) => entry.id === id)?.Badge;
   const items = [
     { id: 'home', to: base, label: t('home.nav'), end: true, Badge: badge('home') },
+    { id: 'orchestrator', to: '/orchestrator', label: t('orchestratornav.nav'), end: true },
     { id: 'tasks', to: `${base}/tasks`, label: t('shell.tasks'), end: true },
     { id: 'notifications', to: '/notifications', label: t('shell.notifications'), end: true },
-    { id: 'monitoring', to: `${base}/monitoring`, label: t('monitoring.nav'), end: true },
   ];
   return (
     <nav

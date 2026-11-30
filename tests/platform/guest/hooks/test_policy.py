@@ -202,6 +202,18 @@ def test_rule_1_platform_tools_are_allowed(tree: Tree, name: str) -> None:
     assert make(tree).evaluate(f"mcp__platform__{name}", {"file_path": "/etc/shadow"}) == Decision("allow", 1)
 
 
+def test_rule_5_the_hosted_orchestrator_writes_no_files(tree: Tree) -> None:
+    """ADR-111 section 3: a session that writes no files is denied Write and Edit everywhere, also inside its
+    workspace; it still reads there."""
+    reader = Policy(str(tree.ws), str(tree.harness), writes=False)
+    for tool in ("Write", "Edit"):
+        decision = reader.evaluate(tool, {"file_path": "out.txt", "content": "x"})
+        assert (decision.decision, decision.rule) == ("deny", 5)
+        assert decision.reason == policy.REASONS["write_orchestrator"]
+    assert reader.evaluate("Read", {"file_path": "notes.txt"}).decision == "allow"
+    assert reader.evaluate("Bash", {}).rule == 2
+
+
 @pytest.mark.parametrize("name", ["mcp__orchestrator__search", "mcp__orchestrator__run"])
 def test_rule_1_the_orchestrator_tools_are_allowed(tree: Tree, name: str) -> None:
     """The second server of the main orchestrator's session (05-runner.md section 17.5)."""

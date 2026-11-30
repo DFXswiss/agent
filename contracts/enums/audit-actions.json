@@ -578,6 +578,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestrator",
+      "group": "read"
+    },
+    {
       "action": "read.user.identity",
       "group": "read"
     },

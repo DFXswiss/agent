@@ -50,6 +50,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import hosted
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
@@ -65,6 +66,7 @@ from agent_hub.log.events import check_replay
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
 from agent_hub.sessions import prompts, rows
@@ -151,6 +153,8 @@ class Given:
     """The analysis fields the request named (scope, and `since`/`until` when given; ADR-097 section 1): a repetition
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
     ticket: Ticket = field(default_factory=Ticket)
+    orchestrator: bool = False
+    """The request named `orchestrator: true` (ADR-111): a repetition names it too."""
 
 
 def _replayed_create(
@@ -179,6 +183,8 @@ def _replayed_create(
         raise HubError("id_conflict")
     if given.requested is not None and (found[3], found[4]) != given.requested:
         raise HubError("id_conflict")
+    if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
     results = []
     for event in events:
         stored = stored_event(connection, str(event["header"]["id"]))
@@ -198,6 +204,16 @@ def _replayed_create(
     }
 
 
+def _profile_snapshot(checked: analysis_request.Analysis | None, *, orchestrator: bool) -> Jsonb | None:
+    """The task's profile snapshot at its creation: an analysis's (ADR-097), the hosted orchestrator's built-in
+    `orchestrator` (ADR-111), else none."""
+    if checked is not None:
+        return Jsonb(checked.profile().as_json())
+    if orchestrator:
+        return Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+    return None
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -210,11 +226,14 @@ def create_task(
     author: str | None = None,
     analysis: Mapping[str, Any] | None = None,
     ticket: Ticket | None = None,
+    orchestrator: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
-    analysis (ADR-097), `ticket` its ticket fields (ADR-107). `events` holds the `task.meta` and the `prompt`, or
-    only the `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`."""
+    analysis (ADR-097), `ticket` its ticket fields (ADR-107), `orchestrator` the user's hosted orchestrator (ADR-111:
+    only in the user's private organization, one per user, with the built-in profile `orchestrator`; never captured or
+    an analysis). `events` holds the `task.meta` and the `prompt`, or only the `task.meta` of a captured task: no
+    session, no scheduler decision, state `idle`, status `todo`."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -222,11 +241,14 @@ def create_task(
         requested=requested,
         analysis=None if analysis is None else dict(analysis),
         ticket=fields_given,
+        orchestrator=orchestrator,
     )
     actor = Actor("user", user)
     captured = len(events) == 1
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
+    if orchestrator and (captured or analysis is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -245,6 +267,8 @@ def create_task(
             analysis_request.require_features(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
+        if orchestrator:
+            hosted.check_new(connection, user, wg_id)
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
@@ -278,7 +302,7 @@ def create_task(
                 now,
                 github_identity,
                 None if checked is None else Jsonb(checked.stored()),
-                None if checked is None else Jsonb(checked.profile().as_json()),
+                _profile_snapshot(checked, orchestrator=orchestrator),
                 fields.TODO if captured else fields.IN_PROGRESS,
                 *fields_given.stored(),
             ),
@@ -294,6 +318,9 @@ def create_task(
         detail: dict[str, Any] = {"origin": "browser"}
         if checked is not None:
             detail["analysis"] = checked.scope
+        if orchestrator:
+            hosted.mark(connection, user, task_id, now)
+            detail["orchestrator"] = True
         if captured:
             detail["captured"] = True
         audit(connection, actor, "task.create", task, now, detail=detail)

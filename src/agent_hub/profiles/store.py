@@ -30,6 +30,7 @@ from agent_hub.profiles.model import (
     ANALYSIS,
     BUILTIN,
     NAME_RE,
+    ORCHESTRATOR,
     REACHES,
     SCOPE_BUILTIN,
     SCOPE_ORG,
@@ -98,12 +99,20 @@ def effective(connection: Connection, session_id: UUID | str) -> Profile | None:
 
 def for_task(connection: Connection, task_id: UUID | str, profile: Profile) -> Profile:
     """The snapshot of `profile` for a child of the task: on an analysis task (ADR-097 section 2) it keeps the name
-    `analysis` with the profile's types and reach, so the marker holds along the whole chain of sessions."""
+    `analysis`, on the task of a hosted orchestrator (ADR-111 section 3) the name `orchestrator`, each with the
+    profile's types and reach, so the marker holds along the whole chain of sessions (the guest withholds the file
+    tools of every session named `orchestrator`)."""
     marked = cast(
-        tuple[bool],
-        connection.execute("SELECT analysis IS NOT NULL FROM hub.task WHERE id = %s", (task_id,)).fetchone(),
+        tuple[bool, str | None],
+        connection.execute(
+            "SELECT analysis IS NOT NULL, agent_profile->>'name' FROM hub.task WHERE id = %s", (task_id,)
+        ).fetchone(),
     )
-    return Profile(ANALYSIS, profile.operations, profile.reads) if marked[0] else profile
+    if marked[0]:
+        return Profile(ANALYSIS, profile.operations, profile.reads)
+    if marked[1] == ORCHESTRATOR:
+        return Profile(ORCHESTRATOR, profile.operations, profile.reads)
+    return profile
 
 
 def check_name(name: str) -> None:
