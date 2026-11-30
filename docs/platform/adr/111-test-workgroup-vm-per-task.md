@@ -42,7 +42,7 @@ of this workgroup run*. It therefore goes the same way, and nothing new is inven
 - **Runner:** `VmManager.ensure_vm(dedicated=<task>)` takes a VM of `prefer` that was made for the same task (the
   parent's VM for a subagent, the session's own for a resume) when its guest is supported, else a fresh VM of the
   newest golden - from the warm pool or a clone - and records the task on it (`runner.vm.dedicated_task_id`,
-  migration 0043). No other session ever chooses such a VM, and the golden switch never touches it (it goes with its
+  migration 0044). No other session ever chooses such a VM, and the golden switch never touches it (it goes with its
   task). The pool task deletes it (`dedicated_pass`) once no session on it lives any more - the hub stops the
   sessions of a closed task, so this is the task's end - and it was not used for 5 minutes (a resume names its new VM
   on the session row only once the guest took it); a running one first gets its final checkpoints.
