@@ -1,4 +1,4 @@
-"""U-RUN-dfxdebug-dto (ADR-102 section 4): the formal checks of the query DTO - the contract's form plus the bounds of
+"""U-RUN-dfxdebug-dto (ADR-110 section 4): the formal checks of the query DTO - the contract's form plus the bounds of
 the WHERE tree and the value of a leaf by its operator - and the audit's filter summary, which names columns and
 operators and never a value."""
 

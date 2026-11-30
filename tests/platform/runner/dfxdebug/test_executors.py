@@ -1,4 +1,4 @@
-"""U-RUN-dfxdebug (ADR-102 sections 3 to 6): `dfx.debug` on the device against a double of the DFX API.
+"""U-RUN-dfxdebug (ADR-110 sections 3 to 6): `dfx.debug` on the device against a double of the DFX API.
 
 - a session of the owner's task queries an allowed table in a released workgroup and gets the endpoint's answer;
 - a task without a release (no record, released elsewhere, another person's instruction, an owner without access to
@@ -190,11 +190,24 @@ def test_a_sign_in_that_does_not_open_or_is_unusable_is_refused(
 ) -> None:
     async def body(env: Env, api: DfxApi, op_env: OpEnv) -> None:
         store(env, sign_in_body(wgs=[WG]), author="bob")  # alice's record signed by bob
-        assert (await _refused(env)).code == "not_found"
+        unverified = await _refused(env)
+        assert (unverified.code, unverified.message) == ("not_found", access.UNUSABLE)  # store it again
+        # sealed under a CK epoch this device does not hold: the record exists, another device opens it
+        store(env, sign_in_body(wgs=[WG]), epoch=2)
+        await forget(env)
+        no_key = await _refused(env)
+        assert (no_key.code, no_key.message) == ("not_found", access.KEY_MISSING)
+        assert "set-dfx-debug" not in access.KEY_MISSING  # not "store it": it is stored
         for changes in ({"api_url": "http://dfx-api.example.test/v1"}, {"signature": "with space"}, {"address": 7}):
             store(env, sign_in_body(wgs=[WG], **changes))
             await forget(env)
-            assert (await _refused(env)).code == "rights_denied", changes
+            unusable = await _refused(env)
+            # released, but unusable: a new release does not help, the sign-in has to be stored again (E-05)
+            assert (unusable.code, unusable.message) == ("rights_denied", access.UNUSABLE), changes
+        assert "release" in access.UNUSABLE and "stores it again" in access.UNUSABLE
+        store(env, sign_in_body(wgs=[OTHER_WG], api_url="http://dfx-api.example.test/v1"))
+        await forget(env)
+        assert (await _refused(env)).message == access.NOT_RELEASED  # not released here: the release comes first
         store(env, sign_in_body(wgs=[WG]))
         await forget(env)
         env.hub.get_refusals.append((503, {"error": "unavailable"}))
@@ -329,6 +342,25 @@ def test_the_answer_stays_within_its_bound(monkeypatch: pytest.MonkeyPatch) -> N
     assert found["rows"] == rows[: len(found["rows"])]
     assert len(json.dumps(found).encode()) <= 2000
     assert executors.answer("log", client.Answer([], []))["truncated"] is False
+
+
+def test_the_audit_counts_the_rows_the_endpoint_answered_also_when_truncated(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executors, "MAX_ANSWER_BYTES", 2000)
+
+    async def body(env: Env, api: DfxApi, op_env: OpEnv) -> None:
+        store(env, sign_in_body(wgs=[WG]))
+        api.keys = ["id", "text"]
+        api.rows = [[index, "x" * 100] for index in range(50)]
+        found = await debug(operation_context(env, op_env, QUERY))
+        assert (found["truncated"], found["rows_total"]) == (True, 50)
+        assert 0 < len(found["rows"]) < 50
+        (audit,) = op_env.audits()
+        assert audit["detail"]["rows"] == 50  # rows_total (ADR-110 section 6), not the rows kept in the answer
+        env.hub.check("audit/dfx.read.json", audit["detail"])
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_there_is_no_write() -> None:

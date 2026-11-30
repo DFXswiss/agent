@@ -3437,7 +3437,7 @@
     },
     "params_dfx_debug": {
       "type": "object",
-      "description": "dfx.debug (ADR-102 section 4): one read-only, allowlisted query of the DFX API debug endpoint (POST /support/debug) with the debug sign-in its owner released to the session's workgroup - the DTO of the dfx-debug CLI; there is no write (no poll)",
+      "description": "dfx.debug (ADR-110 section 4): one read-only, allowlisted query of the DFX API debug endpoint (POST /support/debug) with the debug sign-in its owner released to the session's workgroup - the DTO of the dfx-debug CLI; there is no write (no poll)",
       "properties": {
         "table": {
           "type": "string",

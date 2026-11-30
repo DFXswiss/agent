@@ -40,11 +40,14 @@ def sign_in_body(*, wgs: list[str] | None = None, **changes: Any) -> Json:
     return body
 
 
-def store(env: Env, body: Json, *, owner: str = ALICE, author: str = "alice", version: int = 1) -> str:
-    """Put a sealed `dfx_debug` record of `owner` on the rig's hub; its record ID."""
+def store(
+    env: Env, body: Json, *, owner: str = ALICE, author: str = "alice", version: int = 1, epoch: int = 1
+) -> str:
+    """Put a sealed `dfx_debug` record of `owner` on the rig's hub (under the owner's `CK` of `epoch`); its record
+    ID."""
     record_id = uuid7()
     env.hub.records[(owner, KIND)] = make_record(
-        body, owner=owner, kind=KIND, author=author, record_id=record_id, version=version
+        body, owner=owner, kind=KIND, author=author, record_id=record_id, version=version, epoch=epoch
     )
     return record_id
 

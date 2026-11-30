@@ -127,7 +127,7 @@ export const isSubscriptionBody = (value: unknown): value is SubscriptionBody =>
   (value.email === null || isEmail(value.email)) &&
   (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value.kind);
 
-/** The DFX debug sign-in (ADR-102 section 2): wallet address, signature, API URL and the release to workgroups. */
+/** The DFX debug sign-in (ADR-110 section 2): wallet address, signature, API URL and the release to workgroups. */
 export interface DfxDebugBody {
   readonly address: string;
   readonly signature: string;

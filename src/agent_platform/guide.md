@@ -650,7 +650,7 @@ printf '%s' "$SIGNATURE" | agent-platform credentials set-dfx-debug --address <w
 agent-platform credentials release-dfx-debug --wg <wg_id>        # only the release changes; --none: no workgroup
 ```
 
-The debug sign-in of the DFX API (ADR-102, rule E-31): `--address` is the address of a wallet with the Debug role,
+The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
 the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
 API's base URL with its version (`https` only). The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token. `--release` (repeatable, workgroup IDs) releases it; a new

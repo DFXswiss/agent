@@ -1,7 +1,7 @@
 # DBG-01 – decisions
 
 Package: sessions of agent.dfx.swiss query the DFX production data through the debug endpoint
-([ADR-102](../adr/102-dfx-debug-queries-by-the-platform.md)).
+([ADR-110](../adr/110-dfx-debug-queries-by-the-platform.md)).
 
 1. **A credential kind of its own, one per user.** The debug sign-in is no mailbox: one record of the new kind
    `dfx_debug` per user, sealed under the user's `CK` like every credential and stored through the existing
@@ -28,5 +28,10 @@ Package: sessions of agent.dfx.swiss query the DFX production data through the d
 8. **The web section follows.** The agent tool stores and releases the sign-in; a settings section like "Mailboxes"
    is not part of this package. The web client knows the kind (it lists, checks and rotates it) so a `CK` rotation from
    the browser keeps the record.
-9. **`agents.md`.** The workspace of this package does not contain the files named `agents.md`; their content is
-   `src/agent_platform/guide.md`, which this package changes – the two copies follow byte for byte.
+9. **`agents.md`.** The files named `agents.md` (`docs/platform/agents.md`, the guide's copy in the documentation, and
+   `web/public/agents.md`, the guide the hub serves at `/agents.md`) are byte-identical copies of
+   `src/agent_platform/guide.md` (`test_guide_is_a_byte_copy`); this package changes the guide and both copies with it.
+10. **A release command of its own.** `credentials release-dfx-debug` does for the one `dfx_debug` record what
+   `mailbox release` does for a mailbox (release to exactly these workgroups, `--none` to none). `mailbox release`
+   addresses one of several mailboxes by `--id` and writes the hub's release mirror of ADR-099 §3; the debug sign-in
+   is one record per user and has no mirror (decision 1), so it gets its own command without `--id`.

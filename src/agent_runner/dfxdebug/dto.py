@@ -1,4 +1,4 @@
-"""The query DTO of `dfx.debug` (ADR-102 section 4; `contracts/ops/objects.json#/$defs/params_dfx_debug`).
+"""The query DTO of `dfx.debug` (ADR-110 section 4; `contracts/ops/objects.json#/$defs/params_dfx_debug`).
 
 The DTO is the one of the dfx-debug CLI and of the endpoint (`DebugQueryDto` of the DFX API): `table`, `select`,
 `where`, `groupBy`, `orderBy`, `limit`, `offset`. The rules here are the formal checks of the runner

@@ -1,4 +1,4 @@
-"""The DFX debug sign-in of the agent tool against the hub double (DBG-01, ADR-102 sections 2 and 3):
+"""The DFX debug sign-in of the agent tool against the hub double (DBG-01, ADR-110 sections 2 and 3):
 `credentials set-dfx-debug` (the signature only on standard input, the address, the API URL and the release as
 options, the stored release kept without `--release`), `credentials release-dfx-debug` (only the release changes)
 and the list, which shows the API URL and the released workgroups but never the address or the signature."""

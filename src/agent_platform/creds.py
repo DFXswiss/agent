@@ -7,10 +7,11 @@
   token, key or password. A record that fails is `unverifiable` with its code.
 - `credentials set-mailbox`: the mailbox of the login automation; the password comes from stdin; the name, purpose
   and release of the stored primary mailbox stay (ADR-099).
-- `credentials set-dfx-debug`: the debug sign-in of the DFX API (ADR-102): the signature from stdin (never on the
+- `credentials set-dfx-debug`: the debug sign-in of the DFX API (ADR-110): the signature from stdin (never on the
   command line), `--address`, `--api-url`, `--release <wg>` (repeatable; without it the stored release stays).
-  `credentials release-dfx-debug --wg <wg>... | --none` changes only the release. The list shows the API URL and the
-  released workgroups, never the address or the signature.
+  `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
+  for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
+  list shows the API URL and the released workgroups, never the address or the signature.
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
 - `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
@@ -203,13 +204,13 @@ def _releases(values: list[str] | None) -> list[str]:
 
 
 def keep_dfx_release(body: Mapping[str, Any], _record: object, current: Mapping[str, Any] | None) -> None:
-    """Keep the release of the stored debug sign-in in a new version written without `--release` (ADR-102 section 3)."""
+    """Keep the release of the stored debug sign-in in a new version written without `--release` (ADR-110 section 3)."""
     if current is not None and "use" in current:
         cast(dict[str, Any], body).setdefault("use", current["use"])
 
 
 def set_dfx_debug(account: Account, args: Any, text: str) -> dict[str, Any]:
-    """`credentials set-dfx-debug`: the debug sign-in of the DFX API (ADR-102 section 2). The signature (the secret)
+    """`credentials set-dfx-debug`: the debug sign-in of the DFX API (ADR-110 section 2). The signature (the secret)
     comes from standard input only, never from the command line, like the password of `set-mailbox`; the wallet
     address and the API URL are options. `--release` replaces the release, without it the stored release stays."""
     wgs = _releases(args.release)

@@ -1,4 +1,4 @@
-"""U-RUN-dfxdebug-pipeline (ADR-102 sections 3 to 6): `dfx.debug` through the real operation pipeline - journaled
+"""U-RUN-dfxdebug-pipeline (ADR-110 sections 3 to 6): `dfx.debug` through the real operation pipeline - journaled
 request, formal checks, pre-check, registration with the sealed `operation.params` event, execution, the sealed
 `operation.result` event, the audit item and the answer to the guest.
 

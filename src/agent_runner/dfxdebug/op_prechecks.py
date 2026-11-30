@@ -1,4 +1,4 @@
-"""Pre-check of `dfx.debug` (`<area>/op_prechecks.py:PRECHECKS`; ADR-102 section 3).
+"""Pre-check of `dfx.debug` (`<area>/op_prechecks.py:PRECHECKS`; ADR-110 section 3).
 
 A query whose task owner did not release a debug sign-in to the session's workgroup, or that someone else than the
 task owner instructed, is rejected before it is registered as accepted (`access.signin_for`: `rights_denied`,

@@ -1,4 +1,4 @@
-"""U-GST-dfx_debug (ADR-102 section 5): the MCP tool `dfx_debug` is `request_operation` of the type `dfx.debug` with
+"""U-GST-dfx_debug (ADR-110 section 5): the MCP tool `dfx_debug` is `request_operation` of the type `dfx.debug` with
 the query DTO of the dfx-debug CLI as its arguments - checked against the operation's parameter schema, journaled as
 `operation.request` for the runner, answered with the operation's outcome; it offers no write."""
 

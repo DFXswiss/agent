@@ -316,7 +316,7 @@ SPEC_TOOLS = {
     "browser_tabs": ("action index url snapshot", BROWSER_ANSWER),
     "browser_download": ("target url path snapshot", BROWSER_ANSWER),
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
-    # ADR-102 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
+    # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
     "dfx_debug": ("table select where groupBy orderBy limit offset", "operation_id status result error duplicate_of"),
 }
 BROWSER_TOOLS = frozenset(tool for tool in SPEC_TOOLS if tool.startswith("browser_"))
@@ -808,7 +808,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    # ADR-102 section 4 (contracts/changes/DBG-01.md)
+    # ADR-110 section 4 (contracts/changes/DBG-01.md)
     "dfx.debug": (
         "table select where groupBy orderBy limit offset",
         "table keys rows rows_total truncated",

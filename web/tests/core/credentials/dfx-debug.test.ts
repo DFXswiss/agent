@@ -1,4 +1,4 @@
-// U-WEB-credentials-dfx-debug (DBG-01, ADR-102 section 2): the DFX debug sign-in is a credential kind of its own;
+// U-WEB-credentials-dfx-debug (DBG-01, ADR-110 section 2): the DFX debug sign-in is a credential kind of its own;
 // the web checks its body exactly as contracts/credentials/dfx_debug.json allows and shows only the API URL and the
 // released workgroups, never the wallet address or the signature.
 import { describe, expect, it } from 'vitest';

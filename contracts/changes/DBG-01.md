@@ -1,6 +1,6 @@
 # DBG-01 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-102 (sessions query the DFX debug endpoint through the platform).
+ADR-027 section 3 (additive). Decision: ADR-110 (sessions query the DFX debug endpoint through the platform).
 
 ## Credential body (`credentials/dfx_debug.json`)
 New kind `dfx_debug` (`common.json` `credential_kind`), one record per user: `address`, `signature`, `api_url`
@@ -23,4 +23,4 @@ Outbox action `dfx.read` (detail `{operation_id, owner_id, table, filter, rows, 
 columns and operators, never a value).
 
 ## Guest
-Version 0.8.0: the contracts the guest bundles change (the tool `dfx_debug`, the operation result).
+Version 0.13.0: the contracts the guest bundles change (the tool `dfx_debug`, the operation result).

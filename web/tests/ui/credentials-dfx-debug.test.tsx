@@ -1,4 +1,4 @@
-// U-WEB-credentials-dfx-debug (DBG-01, ADR-102 section 2): the settings section "Credentials" lists the DFX debug
+// U-WEB-credentials-dfx-debug (DBG-01, ADR-110 section 2): the settings section "Credentials" lists the DFX debug
 // sign-in with its API URL and the number of released workgroups, never the wallet address or the signature.
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +15,7 @@ const BODY = {
 };
 
 describe('credentials list', () => {
-  it('lists the DFX debug sign-in with its API URL and release (ADR-102)', async () => {
+  it('lists the DFX debug sign-in with its API URL and release (ADR-110)', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     t.client.on('GET /v1/me/credentials/dfx_debug', () => {

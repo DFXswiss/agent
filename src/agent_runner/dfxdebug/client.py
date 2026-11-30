@@ -1,4 +1,4 @@
-"""The two requests of `dfx.debug` at the DFX API (ADR-102 section 4; the flow of the dfx-debug CLI).
+"""The two requests of `dfx.debug` at the DFX API (ADR-110 section 4; the flow of the dfx-debug CLI).
 
 1. `POST {api_url}/auth/signIn` `{address, signature}` -> `{accessToken}`: the sign-in of the wallet with the Debug
    role. The token lives only in this function's frame for the one query and is never stored, logged or returned.

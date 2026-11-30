@@ -154,7 +154,7 @@ WALLET_RE = re.compile(r"[!-~]{1,256}")
 
 
 def valid_dfx_debug(body: dict[str, Any]) -> bool:
-    """A body of `contracts/credentials/dfx_debug.json` (ADR-102 section 2): the debug sign-in and its release."""
+    """A body of `contracts/credentials/dfx_debug.json` (ADR-110 section 2): the debug sign-in and its release."""
     return (
         DFX_DEBUG_FIELDS <= set(body) <= DFX_DEBUG_FIELDS | {"use"}
         and _text(body["address"], WALLET_RE)

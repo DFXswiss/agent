@@ -3739,7 +3739,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "dfx_debug result: the outcome of the operation dfx.debug (03-api.md sections 8.1 and 9, ADR-102 section 5)"
+      "description": "dfx_debug result: the outcome of the operation dfx.debug (03-api.md sections 8.1 and 9, ADR-110 section 5)"
     }
   }
 }

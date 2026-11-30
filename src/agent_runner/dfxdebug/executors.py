@@ -1,4 +1,4 @@
-"""Executor of `dfx.debug` (ADR-102 sections 4 to 6; 05-runner.md section 12.3; `<area>/executors.py:EXECUTORS`).
+"""Executor of `dfx.debug` (ADR-110 sections 4 to 6; 05-runner.md section 12.3; `<area>/executors.py:EXECUTORS`).
 
 The device queries the DFX API itself - no work VM, no slot: the task owner's released sign-in
 (`access.signin_for`, checked again at execution) opens on the device for this one query, the client signs in, keeps
@@ -16,7 +16,7 @@ the token in memory for the query only and sends the DTO unchanged (`client.quer
   ASCII, bounded, and with the address, the signature and every other secret of the sign-in removed.
 - **Audit** (section 6): every attempt writes `dfx.read` through the outbox (target the sign-in record) with the
   operation, the owner, the table, the filter summary (`dto.filter_summary`: columns and operators, never a value), the
-  number of rows answered and the outcome - never a result value, never the sign-in.
+  number of rows the endpoint answered (`rows_total`, also when the answer is truncated) and the outcome - never a result value, never the sign-in.
 """
 
 from __future__ import annotations
@@ -146,7 +146,7 @@ async def debug(ctx: OperationContext) -> dict[str, Any]:
     except OperationFailed as broken:
         outcome, failed = "upstream_error", broken
     else:
-        await _audit(ctx, sign_in, len(result["rows"]), "ok")
+        await _audit(ctx, sign_in, int(result["rows_total"]), "ok")
         return result
     await _audit(ctx, sign_in, 0, outcome)
     raise failed

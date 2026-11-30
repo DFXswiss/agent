@@ -1,4 +1,4 @@
-"""MCP tool ``dfx_debug`` (ADR-102 section 5; 03-api.md section 8.1).
+"""MCP tool ``dfx_debug`` (ADR-110 section 5; 03-api.md section 8.1).
 
 A shorthand of ``request_operation {type:"dfx.debug", params}``: the arguments are the query DTO of the dfx-debug CLI
 (``table``, ``select``, ``where``, ``groupBy``, ``orderBy``, ``limit``, ``offset``) and become the parameters of the
