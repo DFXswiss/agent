@@ -67,20 +67,22 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      used-up window makes it 0 %; 0 % also while the hub counts it as not usable for another reason (a limit), so never
      a full green bar for a subscription that cannot be used – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
      hub's release, "usable again 22:00 (in 3 h 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
-     3 h 5 min)"). Beside it the source and time of its measurement. The windows one by one (5 hours, week, week per
-     model; a token file its binding one), each with share left, bar and time to its reset, the binding one marked,
-     appear only under "detailed" and set back in smaller grey type below the figure; the card of the home page never
-     shows them. The provider's total "free" is the mean of these products over the usable and the not usable
+     3 h 5 min)"). The provider's total "free" is the mean of these products over the usable and the not usable
      subscriptions (2026-11-30: "und die gleiche logik gilt auch auf das total bei mehreren abos" – first the product
      per account, then the mean; never the product of the window totals: one account 5 hours 100 % and week 0 %, another
-     5 hours 0 % and week 100 % total 0 %, not 25 %). In the normal view the line shows only this value with "usable
-     now" and the next release; the time to the next reset and the totals per window only under "detailed"; one only to look at (use "measure only": no own sessions, no pool, no organization) is shown but
-     not counted. "usable now", "next release" and "least free first" follow the same figure (`accountFree`). The
+     5 hours 0 % and week 100 % total 0 %, not 25 %); one only to look at (use "measure only": no own sessions, no pool,
+     no organization) is shown but not counted.
+   - **Three levels** (2026-11-30, binding: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann
+     klick ich drauf und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d
+     aufschlüsselung"): (1) per provider one line – "10 subscriptions · net 30% free" with a bar, "usable now: x of y"
+     and the next release; (2) a click lists its subscriptions, one line each – name, "usable" or "not usable" and when,
+     a bar and "net x% free"; (3) a click on one shows its counted windows (5 hours and week; a token file its binding
+     one), each with share left, a thinner bar and its reset as time of day and time to it, and the source and age of
+     its measurement. The clicks replace the switch "detailed", which is removed; there are no totals per window. "usable now", "next release" and "least free first" follow the same figure (`accountFree`). The
      headline of the provider line above (the mean of the binding windows) is replaced by this mean. History: before, every account showed all its windows side by side, so an account with 5
      hours 100 % free, the week 0 % free and the week of a model 75 % free looked partly green while it could not be
      used; then the figure was the smallest window, so 5 hours 50 % and week 50 % read 50 % instead of 25 %.
-   - **Table.** Per subscription the one figure ("Free": share left and usable or not) and its time ("Reset"); under
-     "detailed" also every window's share left and reset, set back.
+   - **Table.** Per subscription the one figure ("Free": share left and usable or not) and its time ("Reset").
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
      measurement older than 60 minutes is marked old; the headline is old when one of the readings it counts is. Times
      to the reset read as the local dashboard's (`5 d 19 h`, `3 h 12 min`, `4 min`, `<1 min`, due); ages as
@@ -90,7 +92,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      the figures were the used share and each account showed one bar, its week, so an account with 5 hours at 100 % and
      the week at 13 % looked green and free while it could not be used. Both did not meet E-30 and were corrected.
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
-   KOR-68 stage 0), collapsed and opened per provider, with a link to the page `/subscriptions` (both switches, the
+   KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
    table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent

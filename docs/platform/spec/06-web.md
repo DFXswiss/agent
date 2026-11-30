@@ -306,23 +306,23 @@ The home of an organization shows where people are needed, across all workgroups
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the counters a
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
-  `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – per provider a
-  collapsible line with a bar and the share left of all its accounts together (the time to the next reset only under
-  "detailed"; never the product of the window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 % total 0 %), never its
-  fullest account (named as such: "all 9", with one account "1 account"): the mean of the one figure of each usable or
-  not usable subscription (below; a subscription only to look at – use "measure only" – is not counted), so a
-  subscription whose 5 hours or week are used up counts 0 %; unreadable subscriptions are left out and named with their
-  number ("1 not readable"); next to it "usable now: X of N" and,
-  when an account waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"); opened, every
-  account with the source and age of its reading and ONE figure (ADR-091 §3, 2026-11-30): "usable" or "not usable",
-  when it is usable again (not usable: the hub's release) or its tightest window resets (usable), as time of day and
-  "in x h y min", one bar and one share left – the product of the shares left of the counted windows (5 hours × week, a
-  week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable –, and the age of the provider's newest read. Only "detailed" adds, set back in smaller grey type, the 5-hour
-  window, the week and the week per model as totals and every window of every account (a token file its binding one),
-  each with share left, bar and time to its reset; the card never shows them. A total counts the accounts that have a reading of that window:
-  what is left is the mean of their shares left, every account weighted equally (an account without the window does
-  not count), the time the one to the next reset among them. Whether an account is usable, the window that binds it
-  ("binding") and the release of an exhausted one ("not usable now until 14:05 (in 1 h 30 min)") are the hub's, by
+  `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
+  (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
+  und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
+  1. per provider ONE line: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
+     the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
+     "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
+     total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
+     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)");
+  2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
+     usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
+     as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
+     (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable;
+  3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
+     binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
+     and age of its reading.
+  The clicks replace the former switch "detailed"; there are no totals per window. Whether an account is usable and
+  the release of an exhausted one ("usable again 14:05 (in 1 h 30 min)") are the hub's, by
   the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
   now" and the next release count them as that summary does (ADR-091 §3). Amber at 30 % left or less, red at 10 % or
   less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
@@ -332,10 +332,10 @@ The home of an organization shows where people are needed, across all workgroups
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same provider lines with "detailed" (opens all and adds the windows one by one; the user's own choices come back when it is
-  switched off) and "least free first" (providers by what is left of their headline), and a table with provider,
-  account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note, use,
-  listed (record or token file), plan, free (the one figure: share left, usable or not) and reset (its time), under "detailed" also per window, set back, measuring device, checked (time of the
+  `/subscriptions`: the same three levels with "least free first" (providers by their net free), and a table with
+  provider, account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note,
+  use, listed (record or token file), plan, free (the one figure: share left, usable or not) and reset (its time),
+  measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page

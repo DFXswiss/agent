@@ -392,7 +392,7 @@ export interface AccountFree {
   /** The hub's state: usable now. */
   readonly usable: boolean;
   /** Unix ms: not usable, when it is usable again (the hub's release: the reset of the used-up window); usable, the
-   *  next reset of its binding window (the tightest one); null when unknown. */
+   *  next reset of its counted window with the least left; null when unknown. */
   readonly at: number | null;
 }
 
@@ -400,17 +400,40 @@ export interface AccountFree {
  *  its binding one); a week per model limits only its model (ADR-081 section 2). */
 const counts = (window: string): boolean => WHOLE.has(window);
 
-/** The product of the shares left of the counted windows in percent (each `freePercent`, one value per window), null
- *  when the reading has none of them. */
-export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
+/** The windows that count, once each, ordered (5 hours, week, …): the factors of the figure and the breakdown of the
+ *  third level of the page (ADR-091 section 3). */
+export function countedWindows(windows: readonly QuotaWindow[]): QuotaWindow[] {
   const seen = new Set<string>();
-  let product: number | null = null;
-  for (const window of windows) {
-    if (!counts(window.window) || seen.has(window.window)) continue;
-    seen.add(window.window);
-    product = (product ?? 1) * (freePercent(window.usedPercent, window.resetsAt, now) / 100);
+  return orderedWindows(
+    windows.filter((window) => counts(window.window) && !seen.has(window.window) && seen.add(window.window)),
+  );
+}
+
+/** The product of the shares left of the counted windows in percent (each `freePercent`), null when the reading has
+ *  none of them. */
+export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
+  const counted = countedWindows(windows);
+  if (counted.length === 0) return null;
+  return (
+    counted.reduce((product, window) => product * (freePercent(window.usedPercent, window.resetsAt, now) / 100), 1) *
+    100
+  );
+}
+
+/** Unix ms of the reset of the counted window with the least left (on a tie the later reset: the one that binds
+ *  longer), null when it names none. */
+export function tightestReset(windows: readonly QuotaWindow[], now: number): number | null {
+  let found: { readonly free: number; readonly resetsAt: number | null } | null = null;
+  for (const window of countedWindows(windows)) {
+    const free = freePercent(window.usedPercent, window.resetsAt, now);
+    if (
+      found === null ||
+      free < found.free ||
+      (free === found.free && (window.resetsAt ?? -1) > (found.resetsAt ?? -1))
+    )
+      found = { free, resetsAt: window.resetsAt };
   }
-  return product === null ? null : product * 100;
+  return found?.resetsAt ?? null;
 }
 
 /**
@@ -419,7 +442,7 @@ export function windowProduct(windows: readonly QuotaWindow[], now: number): num
  * product of the shares left of the counted windows (`windowProduct`: 5 hours 50 % × week 50 % = 25 %), so a used-up
  * window makes it 0 %. Exhausted by the hub's state – a used-up window, a limit – it has 0 % and is usable again at the
  * hub's release; a state that counts as neither (a blocked token file) is not usable, 0 %, with no time. Usable, its
- * time is the reset of its binding window (`bindingFree`). Null without a reading, for an unreadable one, without the
+ * time is the reset of its tightest counted window (`tightestReset`). Null without a reading, for an unreadable one, without the
  * hub's state and without a counted window (unless the hub names it exhausted).
  */
 export function accountFree(row: SubscriptionRow, now: number): AccountFree | null {
@@ -429,7 +452,7 @@ export function accountFree(row: SubscriptionRow, now: number): AccountFree | nu
   const product = windowProduct(row.reading.windows, now);
   if (product === null) return null;
   return state === 'usable'
-    ? { freePercent: product, usable: true, at: bindingFree(row, now)?.resetsAt ?? null }
+    ? { freePercent: product, usable: true, at: tightestReset(row.reading.windows, now) }
     : { freePercent: 0, usable: false, at: null };
 }
 

@@ -14,6 +14,8 @@ import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   accountFree,
   ageParts,
+  countedWindows,
+  tightestReset,
   bindingFree,
   freeLevel,
   FULLEST,
@@ -764,12 +766,21 @@ describe('providers', () => {
       expect(accountFree(rowOf('n', 'claude', [w('seven_day', 10)]), NOW)).toBeNull();
       expect(accountFree({ ...free, reading: { ...free.reading!, unreadable: true } }, NOW)).toBeNull();
       expect(accountFree({ ...free, reading: { ...free.reading!, windows: [w('weekly:opus', 10)] } }, NOW)).toBeNull();
-      // usable without a binding window the reading shows: no time
+      // the time is the reset of the counted window with the least left – chosen here, whatever window the hub names
+      // (on a tie the later reset); without a known reset none
       expect(accountFree({ ...free, usage: { state: 'usable', binding: null, release: null } }, NOW)).toEqual({
         freePercent: 25,
         usable: true,
-        at: null,
+        at: later,
       });
+      expect(tightestReset([at('five_hour', 80, ten), at('seven_day', 10, later)], NOW)).toBe(ten);
+      expect(tightestReset([at('five_hour', 10, ten), at('seven_day', 80, later)], NOW)).toBe(later);
+      expect(tightestReset([w('five_hour', 10)], NOW)).toBeNull();
+      expect(tightestReset([w('weekly:opus', 10)], NOW)).toBeNull();
+      expect(countedWindows([w('weekly:opus', 1), w('seven_day', 2), w('five_hour', 3), w('five_hour', 4)])).toEqual([
+        w('five_hour', 3),
+        w('seven_day', 2),
+      ]);
       // the total and the order follow the one figure: 0 % and 25 % → 12.5 %, the next time the earliest
       const [first, second] = providerGroups([limited, free, { ...free, key: 'o', provider: 'openai' }], NOW, true);
       expect(first!.provider).toBe('claude');
