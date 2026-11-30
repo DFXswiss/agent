@@ -490,12 +490,12 @@
         },
         "github_org": {
           "type": "string",
-          "description": "the GitHub organisation or account of the task (ADR-100 section 4); empty clears it",
+          "description": "the GitHub organisation or account of the task (ADR-107 section 4); empty clears it",
           "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$"
         },
         "github_repo": {
           "type": "string",
-          "description": "the repository owner/name of the task (ADR-100 section 4); empty clears it",
+          "description": "the repository owner/name of the task (ADR-107 section 4); empty clears it",
           "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100})?$"
         }
       },
@@ -506,7 +506,7 @@
     },
     "body_topic_profile": {
       "type": "object",
-      "description": "A topic of the organization's captured tasks (ADR-100 section 3); header ref = the topic ID, the newest event of a ref wins.",
+      "description": "A topic of the organization's captured tasks (ADR-107 section 3); header ref = the topic ID, the newest event of a ref wins.",
       "properties": {
         "name": {
           "type": "string",

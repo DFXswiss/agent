@@ -2667,7 +2667,7 @@
       "response": "api/task-fields-put.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "KOR-75"
+      "owner": "KOR-77"
     },
     {
       "method": "GET",
@@ -2779,7 +2779,7 @@
       "response": "api/orgs-tasks-counts.response.json",
       "read_resource": "org.tasks.counts",
       "streaming": false,
-      "owner": "KOR-75"
+      "owner": "KOR-77"
     },
     {
       "method": "GET",

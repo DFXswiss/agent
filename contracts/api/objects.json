@@ -169,11 +169,11 @@
         },
         "status": {
           "$ref": "../common.json#/$defs/task_status",
-          "description": "the ticket status (ADR-100 section 1); absent from an older hub"
+          "description": "the ticket status (ADR-107 section 1); absent from an older hub"
         },
         "urgency": {
           "$ref": "../common.json#/$defs/task_urgency",
-          "description": "the urgency (ADR-100 section 1); absent from an older hub"
+          "description": "the urgency (ADR-107 section 1); absent from an older hub"
         },
         "assignee_id": {
           "anyOf": [
@@ -184,7 +184,7 @@
               "type": "null"
             }
           ],
-          "description": "the responsible user of the organization (ADR-100 section 1), null without one; absent from an older hub"
+          "description": "the responsible user of the organization (ADR-107 section 1), null without one; absent from an older hub"
         },
         "topic_id": {
           "anyOf": [
@@ -195,7 +195,7 @@
               "type": "null"
             }
           ],
-          "description": "the topic, the ref of a topic.profile event (ADR-100 section 3), null without one; absent from an older hub"
+          "description": "the topic, the ref of a topic.profile event (ADR-107 section 3), null without one; absent from an older hub"
         }
       },
       "required": [

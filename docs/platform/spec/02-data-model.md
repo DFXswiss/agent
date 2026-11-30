@@ -100,7 +100,7 @@ Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `
 indexes `session (wg_id, created_at DESC, id DESC)`, `operation (wg_id, created_at DESC, id DESC)` and `audit (wg_id,
 seq DESC) WHERE wg_id IS NOT NULL` for the session reads of one workgroup's usage, operations and audit.
 
-Captured tasks (KOR-75, [ADR-100](../adr/100-captured-tasks.md), migration `0040_captured_tasks`): `task.status` text
+Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), migration `0044_captured_tasks`): `task.status` text
 NOT NULL (`todo`, `inProgress`, `completed`; default `inProgress`), `task.urgency` text NOT NULL (`low`, `normal`,
 `high`, `urgent`; default `normal`), `task.assignee_id` uuid NULL (a user of the organization) and `task.topic_id` uuid
 NULL (the `ref` of a sealed `topic.profile` event of the organization) - IDs and codes only. Existing tasks are

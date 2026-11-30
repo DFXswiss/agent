@@ -283,7 +283,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("number", BI),  # KOR-52, migration 0037 (ADR-095)
         ("analysis", J),  # KOR-53, migration 0039 (ADR-097)
-        ("status", T),  # KOR-75, migration 0040 (ADR-100)
+        ("status", T),  # KOR-77, migration 0044 (ADR-107)
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
@@ -929,7 +929,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         " ORDER BY p.proname"
     ).fetchall()
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
-    # the ticket fields (KOR-75, migration 0040)
+    # the ticket fields (KOR-77, migration 0044)
     assert functions == [("refuse_change",), ("session_agent_path",), ("task_number",), ("task_status",)]
 
 
@@ -1016,7 +1016,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
-        ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-75, migration 0040 (ADR-100)
+        ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
     ],
@@ -1053,7 +1053,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("wg_access", "access", ["read", "write"]),
         ("scope_epoch", "scope", ["org", "wg", "cred"]),
         ("task", "state", ["scheduling", "starting", "working", "idle", "failed", "closed"]),
-        ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-75, migration 0040 (ADR-100)
+        ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
         ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
@@ -1129,7 +1129,7 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     definition = _check_values(owner, table, column)
     listed = re.findall(r"'([^']*)'::text", definition)
     assert set(values) <= set(listed)
-    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-100)
+    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107)
     tied = {"closed", "completed"} if table == "task" else set()
     assert set(listed) - set(values) <= {"session.state"} | tied
 
@@ -1158,7 +1158,7 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("user_settings", "model_access", "'auto'::text"),
         ("user_settings", "locale", "'en'::text"),
         ("session", "agent_kind", "'claude-code'::text"),
-        ("task", "status", "'inProgress'::text"),  # KOR-75: the previous hub code inserts agent tasks
+        ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),
     ],
 )

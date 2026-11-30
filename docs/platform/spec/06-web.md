@@ -523,7 +523,7 @@ list says "Searched the N most recent tasks." ("Searched X of N tasks." once the
 further" button that starts the next request of at most 10 pages. While a search is active, "Search further" replaces
 "Load more".
 
-**Captured tasks (KOR-75, [ADR-100](../adr/100-captured-tasks.md), E-41).** Beside the composer of §5.1 and in §5.1a,
+**Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), E-41).** Beside the composer of §5.1 and in §5.1a,
 "Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
@@ -533,7 +533,7 @@ search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/
 organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
 task without a main session "Start agent" (its first prompt: title, blank line, description; editable).
 
-**Task dashboard (KOR-75, [ADR-101](../adr/101-task-dashboard.md)).** §5.1a is the dashboard of every task the
+**Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
 offer the organization and the workgroups of all of them. On top the counters of the start page's three groups of
