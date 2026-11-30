@@ -63,13 +63,14 @@ def test_a_stopped_vm_below_the_minimum_is_not_restarted_for_a_session(harness: 
     }
 
 
-def test_without_a_new_vm_allowed_a_session_waits_instead_of_hanging_on_an_old_guest(harness: Harness) -> None:
+def test_without_room_for_a_new_vm_a_session_waits_instead_of_hanging_on_an_old_guest(harness: Harness) -> None:
     old_and_new(harness)
     harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5, guest="0.12.0")
 
     async def body(manager: VmManager) -> VmRow:
-        return await manager.ensure_vm(ORG, WG_A, new_allowed=False)
+        manager.env.disk_free_mib = lambda: 1024  # the device's admission refuses a new VM
+        return await manager.ensure_vm(ORG, WG_A)
 
     with pytest.raises(RunnerError) as raised:
         harness.run(body)

@@ -33,9 +33,10 @@ deletion took it; neither has a row, and the startup reconciliation deletes it b
 (`VmManager.reconcile`).
 
 `Pool` keeps `POOL_SIZE` (fixed 1 on every device, `agent_runner.config.POOL_SIZE`, ADR-009 addendum) neutral running
-clones: `refill()` (asynchronous, at most 2 clones in parallel, only
-while a slot is free, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, `POST
-/v1/assign`, row `assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden are deleted).
+clones: `refill()` (asynchronous, at most 2 clones in parallel, only while a slot is free, never on the hot path),
+`take(...)` (hot path: the oldest pool VM of the ready golden and of the current size, `POST /v1/assign`, row
+`assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than `VM_CPUS` /
+`VM_MEMORY_MIB` are deleted, so the pool follows the current size, HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
 sources, the `vm_state` sink, the log, the usage of other runner areas and the host facts of the capacity report), so
@@ -58,15 +59,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner.admission import Admission
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.vm import records
-from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute
+from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
+from agent_runner.vm.room import Room
 
 TOKEN_PARAM = "AGENT_GUEST_CONTROL_TOKEN"
 HEALTH_TIMEOUT_S = 30.0
@@ -130,6 +133,23 @@ def _unknown() -> int | None:
     return None
 
 
+async def _no_reclaim(_need_mib: int) -> int:
+    return 0
+
+
+async def _room_unmeasured(_row: VmRow) -> Room:
+    """Without a measuring collaborator (`vm.room.checker`, set by `vm.tasks`) a running VM has room."""
+    return Room(True)
+
+
+async def _idle_cpu() -> float:
+    return 0.0
+
+
+def _admission() -> Admission:
+    return Admission(cpu_load=_idle_cpu)
+
+
 def _token() -> str:
     return secrets.token_urlsafe(32)
 
@@ -144,12 +164,9 @@ class VmSettings:
     cpus: int
     memory_mib: int
     disk_gib: int
-    memory_reserve_mib: int
+    memory_reserve_mib: int | None
+    """The host reserve when set; None: the rule of every device (`capacity.host_reserve_mib`)."""
     vm_idle_seconds: int
-    sessions_per_vm: int = 16
-    """Occupying sessions per VM, 0 = no limit (ADR-075 section 1)."""
-    max_vms: int = 0
-    """Slots at most, 0 = the memory budget alone (ADR-075 section 1)."""
     pool_size: int = POOL_SIZE
     """`Config.pool_size`: the fixed `POOL_SIZE` (1, ADR-009 addendum), 0 only while an E2E test holds the pool empty
     (`TEST_POOL_EMPTY`, test mode). Unit tests also build settings with other values to isolate a scenario."""
@@ -163,9 +180,12 @@ class VmSettings:
             pool_size=config.pool_size,
             memory_reserve_mib=config.memory_reserve_mib,
             vm_idle_seconds=config.vm_idle_seconds,
-            sessions_per_vm=config.sessions_per_vm,
-            max_vms=config.max_vms,
         )
+
+    def current_size(self, row: VmRow) -> bool:
+        """True when the VM has the size of a new VM (HOT-32: a VM of an older size keeps its sessions, takes no new
+        one and stops when its last session ended; a pool VM of an older size is replaced)."""
+        return (row.cpus, row.memory_mib) == (self.cpus, self.memory_mib)
 
 
 @dataclass
@@ -195,6 +215,17 @@ class VmEnv:
     guards: dict[str, threading.Lock] = field(default_factory=dict)
     # VMs and memory of the other runner areas (`<area>/capacity.py:USAGE`, ADR-075 section 2).
     other_usage: Callable[[], Awaitable[Usage]] = _no_usage
+    reclaim: Callable[[int], Awaitable[int]] = _no_reclaim
+    """Ask the other areas to give back the MiB a workgroup VM needs (their `RECLAIM`, ADR-059 addendum 4)."""
+    session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
+    """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
+    placements: dict[str, int] = field(default_factory=dict)
+    """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
+    room_checks: dict[str, int] = field(default_factory=dict)
+    """Room checks of running VMs by result (`agent_runner_vm_room_checks_total{result}`, HOT-32)."""
+    admission: Admission = field(default_factory=_admission)
+    """The device's one admission (`agent_runner.admission`, shared with the work VMs): its transaction (`lock`, the
+    pool's slot lock), the order of the kinds (fewest active first), CPU; default: idle CPU."""
     # Host facts of the capacity report (None: unknown, the counter is left out).
     cpus: Callable[[], int | None] = _unknown
     disk_free_mib: Callable[[], int | None] = _unknown
@@ -310,7 +341,6 @@ class VmEnv:
             vm_memory_mib=self.settings.memory_mib,
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
-            max_vms=self.settings.max_vms,
             other=await self.other_usage(),
         )
 
@@ -475,8 +505,9 @@ class Pool:
         self._on_change = on_change
         self._reserved = reserved
         # Held from a capacity check to its claim (`filling` here, `VmManager.reserved` for clones and restarts): the
-        # check awaits the store, so without it two claimants could both take the last free slot.
-        self.slot_lock = asyncio.Lock()
+        # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
+        # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
+        self.slot_lock = env.admission.lock
 
     async def missing(self, golden: GoldenRef | None) -> int:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""
@@ -485,14 +516,23 @@ class Pool:
         ready = len(await records.live(self.env.db, "pool"))
         wanted = self.env.settings.pool_size - ready - self.filling
         capacity = await self.env.capacity(self.filling + self._reserved())
-        return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, capacity.slots_free), 0)
+        # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
+        # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
+        waiting = sum(ticket.memory_mib for ticket in self.env.admission.live())
+        room = capacity.slots_free_now - -(-waiting // vm_footprint_mib(self.env.settings.memory_mib))
+        return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
 
     async def purge(self, golden: GoldenRef | None) -> int:
-        """Delete pool VMs of another golden (all when there is none or the pool is disabled)."""
+        """Delete pool VMs of another golden or of another size than a new VM (all when there is no golden or the pool
+        is disabled); a pool VM is free by definition, the claim (`expect`) never takes one a session just took."""
         removed = 0
+        settings = self.env.settings
         for row in await records.live(self.env.db, "pool"):
-            outdated = golden is None or row.golden_version != golden.version or self.env.settings.pool_size == 0
-            if outdated and await self.env.delete(row, expect=("pool",)) is not None:
+            outdated = golden is None or row.golden_version != golden.version or settings.pool_size == 0
+            resized = not settings.current_size(row)
+            if (outdated or resized) and await self.env.delete(row, expect=("pool",)) is not None:
+                if resized:
+                    self.env.log("vm.pool_resized", {"vm_id": row.id, "cpus": row.cpus, "memory_mib": row.memory_mib})
                 removed += 1
         return removed
 
@@ -554,13 +594,15 @@ class Pool:
         return row
 
     async def take(self, golden: GoldenRef, org_id: str, wg_id: str) -> VmRow | None:
-        """Hot path: assign the oldest pool VM of `golden` to the workgroup; None when the pool is empty.
+        """Hot path: assign the oldest pool VM of `golden` and of the current size to the workgroup; None when the pool
+        has none.
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried.
         """
         env = self.env
         while True:
-            row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now())
+            size = (env.settings.cpus, env.settings.memory_mib)
+            row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size)
             if row is None:
                 return None
             try:

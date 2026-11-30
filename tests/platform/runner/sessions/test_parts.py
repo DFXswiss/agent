@@ -112,16 +112,14 @@ def test_desired_sessions_are_parsed() -> None:
     assert desired_module.desired_sessions({"sessions": [wire(item)]}) == [item]
     child = desired(2, depth=1, parent_session_id=session_id(1))
     assert desired_module.parse(wire(child)) == child
-    # ADR-075: the previous session, the preferred VM and whether the runner may create a VM
-    placed = replace(desired(3), resume_from=session_id(1), vm_id_pref="vm-0000abcd", vm_new_allowed=False)
+    # ADR-075: the previous session and the preferred VM
+    placed = replace(desired(3), resume_from=session_id(1), vm_id_pref="vm-0000abcd")
     assert desired_module.parse(wire(placed)) == placed
-    older = {
-        key: value
-        for key, value in wire(desired(4)).items()
-        if key not in ("vm_id_pref", "vm_new_allowed", "vm_dedicated")
-    }
+    # an older hub's `vm_new_allowed` is read past: no fixed number of VMs per workgroup (ADR-075 addendum 2)
+    assert desired_module.parse({**wire(placed), "vm_new_allowed": False}) == placed
+    older = {key: value for key, value in wire(desired(4)).items() if key not in ("vm_id_pref", "vm_dedicated")}
     parsed = desired_module.parse({**older, "resume_from": None})
-    assert (parsed.resume_from, parsed.vm_id_pref, parsed.vm_new_allowed) == (None, None, True)
+    assert (parsed.resume_from, parsed.vm_id_pref) == (None, None)
     # ADR-111: a session of a test workgroup (absent: an ordinary one)
     tested = replace(desired(5), vm_dedicated=True)
     assert desired_module.parse(wire(tested)) == tested
@@ -144,7 +142,6 @@ def test_desired_sessions_are_parsed() -> None:
         {"resume_from": "x"},
         {"vm_id_pref": "vm-1"},
         {"vm_id_pref": 5},
-        {"vm_new_allowed": "yes"},
         {"vm_dedicated": 1},
     ],
 )

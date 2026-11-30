@@ -28,7 +28,7 @@ deleted after the task. Without the mark nothing changes.
 The mark answers the same question as the workgroup's default device and VM (ADR-075 section 6): *where do the tasks
 of this workgroup run*. It therefore goes the same way, and nothing new is invented:
 
-- **Hub:** table `hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at)` (migration 0047; a table of its own because
+- **Hub:** table `hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at)` (migration 0048; a table of its own because
   `wg_placement` exists only while a device is chosen, and `hub.wg` is a projection of the membership log). It is set
   with the existing `PUT /v1/workgroups/{wg}/placement` (optional `vm_per_task`; absent: unchanged), read with
   `GET …/placement` and `GET /v1/workgroups/{wg}`, audited with the default as `wg.placement` (`vm_per_task` in the
@@ -37,12 +37,12 @@ of this workgroup run*. It therefore goes the same way, and nothing new is inven
   mark the sessions - and the mark is placement data, not content), a per-task flag (a test workgroup is a property
   of the workgroup; a person creating a task should not have to remember it).
 - **Device state:** every session of a test workgroup carries `vm_dedicated: true`; it gets no `vm_id_pref` (a chosen
-  VM would be shared) and no `vm_new_allowed: false` (its VM is new by definition and lives only as long as the task,
-  so the workgroup's VM limit of ADR-075 does not apply to it).
+  VM would be shared). Its fresh VM goes through the device's admission like every new workgroup VM (05-runner.md
+  section 3.8), but not through the room check of a shared VM (section 3.3.1): it never takes a running VM.
 - **Runner:** `VmManager.ensure_vm(dedicated=<task>)` takes a VM of `prefer` that was made for the same task (the
   parent's VM for a subagent, the session's own for a resume) when its guest is supported, else a fresh VM of the
   newest golden - from the warm pool or a clone - and records the task on it (`runner.vm.dedicated_task_id`,
-  migration 0042). No other session ever chooses such a VM, and the golden switch never touches it (it goes with its
+  migration 0043). No other session ever chooses such a VM, and the golden switch never touches it (it goes with its
   task). The pool task deletes it (`dedicated_pass`) once no session on it lives any more - the hub stops the
   sessions of a closed task, so this is the task's end - and it was not used for 5 minutes (a resume names its new VM
   on the session row only once the guest took it); a running one first gets its final checkpoints.

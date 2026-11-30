@@ -16,6 +16,8 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
+    runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
+        cpu_load_pct=… cpu_load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
@@ -40,12 +42,13 @@ from __future__ import annotations
 
 import argparse
 import functools
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import psycopg
 
-from agent_runner import service
+from agent_runner import admission, service
 from agent_runner.config import Config
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
@@ -54,6 +57,8 @@ from agent_runner.sessions.records import FINAL
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
+from agent_runner.workvm import accounts
+from agent_runner.workvm.records import SLOT_STATES
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -75,6 +80,31 @@ def default_options() -> checks.DoctorOptions:
     return checks.DoctorOptions()
 
 
+WORKVM_SLOTS = (
+    "SELECT (SELECT count(*) FROM (SELECT slot FROM runner.workvm WHERE state = ANY(%s)"
+    " UNION SELECT slot FROM runner.workvm_pool) AS held),"
+    " (SELECT count(*) FROM runner.workvm WHERE state = 'stopped'),"
+    " (SELECT count(*) FROM runner.workvm_wait WHERE kind = 'work'),"
+    " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint FROM runner.workvm_wait WHERE kind = 'work'),"
+    " (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s))"
+    " + (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm_pool),"
+    " (SELECT COALESCE(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
+    " + (SELECT count(*) FROM runner.workvm_pool) * 50"
+)
+"""Work VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
+seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 addendum 4, `workvm.records`)."""
+ADMISSION = (
+    "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
+    " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s)) ELSE 0 END),"
+    " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"
+    " FROM unnest(%s::text[]) AS k(kind)"
+)
+"""Per kind of the device's admission (05-runner.md section 3.8): the active instances (workgroup VMs that hold a slot,
+work VMs that are not stopped; CI is not built) and the waiting requests (the mirror `runner.workvm_wait`)."""
+ACTIVE_VM_STATES = ["assigning", "running", "stopping"]
+ACTIVE_WORKVM_STATES = ["starting", "running", "stopping", "deleting"]
+
+
 def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
     empty: dict[str, Any] = {
         "state": {},
@@ -84,6 +114,8 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
         "keys": 0,
         "vms": [],
         "sessions": [],
+        "workvm": None,
+        "kinds": [],
         "goldens": [],
     }
     if dsn is None:
@@ -109,11 +141,15 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
                 " ORDER BY created_at, id",
                 (sorted(FINAL),),
             ).fetchall()
+            states = list(SLOT_STATES)
+            slots = conn.execute(WORKVM_SLOTS, (states, states)).fetchone()
+            kinds = conn.execute(ADMISSION, (ACTIVE_VM_STATES, ACTIVE_WORKVM_STATES, list(admission.KINDS))).fetchall()
             goldens = guest_stand.golden_uses(conn, lima)
     except psycopg.Error:
         raise RunnerError("store_unavailable") from None
     assert row is not None
     assert counts is not None
+    assert slots is not None
     return {
         "state": state,
         "last": int(row[0]),
@@ -122,6 +158,8 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
         "keys": int(counts[1]),
         "vms": vms,
         "sessions": sessions,
+        "workvm": tuple(int(value) for value in slots),
+        "kinds": [(str(kind), int(active), int(waiting)) for kind, active, waiting in kinds],
         "goldens": goldens,
     }
 
@@ -181,8 +219,10 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         )
     _golden_facts(out, found["goldens"])
     slots = [(str(vm[2]), int(vm[5])) for vm in found["vms"]]
+    physical = capacity_module.physical_memory_mib()
+    held = capacity_module.SLOT_STATES
     capacity = capacity_module.compute(
-        physical_mib=capacity_module.physical_memory_mib(),
+        physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,
         vm_memory_mib=config.vm_memory_mib,
         vms=slots,
@@ -199,6 +239,11 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             "capacity_low": capacity.capacity_low,
         },
     )
+    if found["workvm"] is not None:
+        workgroup = sum(capacity_module.vm_footprint_mib(memory) for state, memory in slots if state in held)
+        _workvm_fact(out, config, found["workvm"], physical, workgroup)
+    for kind, active, waiting in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
+        out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting})
     return EXIT_OK
 
 
@@ -236,6 +281,30 @@ def _golden_facts(out: Any, goldens: list[guest_stand.GoldenUse]) -> None:
     )
 
 
+def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: int, workgroup_mib: int) -> None:
+    """`runner.status.workvm`: the slots and what the device's admission sees free (ADR-059 addendum 4, 05 §3.8)."""
+    held, stopped, waiting, oldest, work_mib, disk_gib = counts
+    total = accounts.slot_count(physical, config.memory_reserve_mib)
+    work = work_mib + held * capacity_module.VM_HOST_MIB  # every work VM and pool entry with its host share
+    room = physical - capacity_module.host_reserve_mib(config.memory_reserve_mib) - workgroup_mib - work
+    out.fact(
+        "status.workvm",
+        {
+            "slots": total,
+            "held": held,
+            "free": max(0, total - held),
+            "stopped": stopped,
+            "waiting": waiting,
+            "oldest_wait_s": oldest,
+            "memory_free_mib": max(0, room),
+            "cpu_load_pct": round(capacity_module.cpu_load_per_core() * 100),
+            "cpu_load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
+            "disk_used_gib": disk_gib,
+            "disk_quota_gib": config.workvm_disk_quota_gib or "none",
+        },
+    )
+
+
 def _clear(config: Config, ctx: Any, name: str) -> int:
     if not checks.clearable(name):
         raise RunnerError("marker_invalid")
@@ -257,6 +326,19 @@ def _report(ctx: Any, found: list[checks.Check]) -> int:
     overall = checks.FAIL if checks.FAIL in results else checks.WARN if checks.WARN in results else checks.OK
     ctx.out.fact("doctor", {"result": overall})
     return EXIT_FAILURE if overall == checks.FAIL else EXIT_OK
+
+
+def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, int]]], bool] | None = None) -> int:
+    """The work VM slots of this device for the volume check: as many as the RAM holds (`accounts.slot_count`, at
+    least 1, no setting, ADR-059 addendum 4) once the slot accounts are installed (`agent-runner workvm install`),
+    else 0; in self mode the RAM alone."""
+    count = accounts.slot_count(capacity_module.physical_memory_mib(), config.memory_reserve_mib)
+    if config.workvm_slots_self:
+        return count
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the daemon's area, only here
+
+    probe = workvm_service.installed if installed is None else installed
+    return count if probe(accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)) else 0
 
 
 def daemon_path(config: Config, ctx: Any) -> str:
@@ -296,7 +378,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_subscriptions(config),
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
-        checks.check_workvm_volume(config, options.volume, options.fstab),
+        checks.check_workvm_volume(config, workvm_slots(config), options.volume, options.fstab),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

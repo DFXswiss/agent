@@ -75,7 +75,7 @@ def test_a_missing_instance_is_deleted_once_and_rebuilt_from_the_newest_golden(h
 
 def test_a_rebuild_waits_for_a_golden_and_a_free_slot(harness: Harness) -> None:
     old = running_vm(harness)
-    harness.physical_mib = 32768 + 2 * 8192  # two slots
+    harness.physical_mib = 32768 + 2 * 8400  # two slots (each VM with its host share)
     harness.run(lambda manager: manager.ensure_vm(ORG, WG_B))  # takes the other one
     lose(harness, old)
 

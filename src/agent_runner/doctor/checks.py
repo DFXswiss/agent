@@ -417,9 +417,11 @@ def check_test_mode(test_mode: bool) -> Check:
 
 
 def check_workvm_volume(
-    config: Config, find: Callable[[], volume.Volume | None], fstab: Callable[[], str | None]
+    config: Config, slots: int, find: Callable[[], volume.Volume | None], fstab: Callable[[], str | None]
 ) -> Check:
-    if config.workvm_slots == 0:
+    """The volume of the slot homes (HOT-25); `off` on a device whose RAM holds no work VM slot (`accounts.slot_count`:
+    the RAM decides, there is no slot setting, ADR-059 addendum 4)."""
+    if slots == 0:
         return Check("workvm_volume", OK, "off")
     if config.workvm_slots_self:
         return Check("workvm_volume", OK, "self")
