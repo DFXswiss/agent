@@ -24,6 +24,7 @@ export const REQUEST_KINDS = [
   'credential.check',
   'mailbox.check',
   'github.pull_status',
+  'vnc.open',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -44,6 +45,7 @@ export const FAILURE_CODES = [
   'flow_unavailable',
   'github_not_connected',
   'forbidden',
+  'no_screen',
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 /** Client code of a request the hub failed (device no longer eligible, or replaced by a newer one of its kind). */
@@ -270,6 +272,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
         (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
       );
+    case 'vnc.open':
+      // the agent tool opens the remote screen (ADR-106); the browser sends no such request
+      return false;
   }
 }
 
@@ -374,6 +379,9 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
       case 'github.pull_status':
         return registered.get(kind)?.response(body) ?? false;
+      case 'vnc.open':
+        // only its failure is shown (the agent tool reads the rest)
+        return false;
     }
   })();
   return ok ? (body as ResponseBody) : null;

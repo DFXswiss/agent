@@ -44,12 +44,29 @@ async function loginPage(options: { slot?: boolean; prf?: boolean; path?: string
   return { ...harness, user: user! };
 }
 
+/**
+ * Waits until the settings page has finished the loads it starts (recovery code, GitHub, credentials, subscriptions):
+ * a load that ends after the test file would set state once its DOM is gone (`window is not defined`).
+ */
+async function settingsLoaded() {
+  await waitFor(
+    () => {
+      expect(screen.getByTestId('passkeys.recovery')).not.toHaveAttribute('data-status', 'loading');
+      for (const id of ['github.loading', 'credentials.loading', 'submanage.loading']) {
+        expect(screen.queryByTestId(id)).toBeNull();
+      }
+    },
+    { timeout: 5000 },
+  );
+}
+
 describe('LoginScreen', () => {
   it('unlocks with PRF and goes to the local next target', async () => {
     const { router, user } = await loginPage({ path: `/login?next=${encodeURIComponent('/settings')}` });
     fireEvent.click(screen.getByTestId('login.submit'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
     expect(user.org).toBeTruthy();
+    await settingsLoaded();
   });
 
   it('ignores a foreign next target and starts at the last org', async () => {
@@ -164,5 +181,6 @@ describe('LoginScreen', () => {
       await made.app.unlock(registration.identity);
     });
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/settings'));
+    await settingsLoaded();
   });
 });

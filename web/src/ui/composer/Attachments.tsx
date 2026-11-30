@@ -17,6 +17,7 @@ import {
 import { uuid7 } from '../../core/encoding/ids';
 import type { TasksContext } from '../../core/tasks/pull';
 import { useI18n } from '../i18n';
+import '../../core/i18n/lazy/attach';
 
 /** A chosen file and, once uploaded, its reference with the workgroup it was uploaded to. */
 export interface Attached {
