@@ -2304,6 +2304,16 @@
               "type": "null"
             }
           ]
+        },
+        "fable_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_fable_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2317,7 +2327,43 @@
         "reading"
       ],
       "additionalProperties": false,
-      "description": "a subscription of the caller with its newest reading (null before the first one) and the state the hub derives from it (null without a reading)"
+      "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+    },
+    "subscription_fable_state": {
+      "type": "object",
+      "properties": {
+        "usable": {
+          "type": "boolean"
+        },
+        "binding": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(five_hour|seven_day|weekly:[ -~]{1,64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "usable",
+        "binding",
+        "release"
+      ],
+      "additionalProperties": false,
+      "description": "the state of a subscription for using Fable only (ADR-091 section 3a): the rule of subscription_state over the 5 hours, the week and the week of Fable (a week per model whose model names Fable), the week of Fable binding on a tie"
     },
     "subscription_state": {
       "type": "object",

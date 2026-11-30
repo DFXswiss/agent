@@ -296,6 +296,29 @@ Prompts and answers are encrypted on this computer; the hub never sees them. A t
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
 
+**Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
+at", capture it and start it later:
+
+```sh
+agent-platform task capture --wg <wg_id> --title "Look at topic xy" --assignee me --urgency high
+# more fields: --description - (stdin), --topic <topic_id> or --new-topic "Payments", --github-org, --repo owner/name
+agent-platform task list --wg <wg_id> --status todo [--assignee me] [--topic <id>|none] [--repo <owner/name>]
+agent-platform task edit --task <task_id> --status completed
+# or --urgency, --assignee <id>|me|none, --topic <id>|none, --title, --description, --github-org, --repo ('' clears)
+agent-platform task start --task <task_id>
+# the agent starts with the title and description as its first prompt (--text replaces them)
+agent-platform topic list --org <org_id>
+agent-platform topic create --org <org_id> --name "Payments"
+agent-platform task overview --status todo --urgency high --order urgency
+agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
+# the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
+# and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+```
+
+Status is `todo` (captured), `inProgress` (an agent was started, or set by hand) or `completed` (the task is closed;
+`completed` closes it, `todo`/`inProgress` reopen it without an agent). Title, description, organisation, repository
+and topic names are encrypted here; the hub sees only status, urgency, the person's ID and the topic's ID.
+
 **Your user's own Mac as an execution device** (optional; DFX devices are the default). When your user wants this
 Mac to run their tasks, connect it – your user never needs a terminal for it (ADR-074):
 
@@ -336,7 +359,7 @@ the text from stdin. Ids are the `*_id` values other commands return.
 **Tasks and sessions**
 
 ```sh
-agent-platform task overview --org <org_id> [--state working] [--mine] [--search "deploy"]   # all workgroups
+agent-platform task overview [--org <org_id>] [--state working] [--mine] [--search "deploy"] # all orgs, dashboard
 agent-platform task close --task <task_id>
 agent-platform task operations --task <task_id> [--operation <operation_id>]                 # pushes, PRs, results
 agent-platform task charges --task <task_id>                    # its costs per session (tokens, VM runtime), total
@@ -620,6 +643,41 @@ for a sign-in mail and read its link:
 The answer is `{mailbox, messages: [{id, folder, from, to, subject, date, size, text, links}], waited_seconds,
 timed_out}`; the sign-in link is in `messages[0].links`.
 
+**DFX debug endpoint**
+
+```sh
+printf '%s' "$SIGNATURE" | agent-platform credentials set-dfx-debug --address <wallet address> --api-url https://api.example.com/v1 --release <wg_id>
+agent-platform credentials release-dfx-debug --wg <wg_id>        # only the release changes; --none: no workgroup
+```
+
+The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
+the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
+API's base URL with its version (`https` only). The record is sealed under your user's credential key like every credential: the hub, the
+sessions and the VMs never see address, signature or token. `--release` (repeatable, workgroup IDs) releases it; a new
+signature without `--release` keeps the release. Only sessions of your user's own tasks in a released workgroup use it,
+and only for a turn your user instructed; `credentials list` shows the API URL and the released workgroups.
+
+**Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
+arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,
+`select`, `where`, `groupBy`, `orderBy`, `limit` (required, 1-10000), `offset`; the endpoint's allowlist decides tables
+and columns (personal data are masked or left out). The device signs in, keeps the token only for the query and answers
+`{table, keys, rows, rows_total, truncated}`. It only reads: there is no `poll` or any other write. A column outside
+the allowlist is `params_invalid` with the endpoint's message; reading sensitive data of more persons per day than the
+endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (process `SupportDebug`) is
+`upstream_error`. Every query is audited as `dfx.read` (table, filter columns and operators, row count; no value).
+
+```json
+{
+  "type": "dfx.debug",
+  "params": {
+    "table": "buy_crypto",
+    "select": [{ "kind": "aggregate", "column": "id", "aggregate": "count", "as": "n" }],
+    "where": { "kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass" },
+    "limit": 1
+  }
+}
+```
+
 **Account**
 
 ```sh
@@ -638,6 +696,9 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens the screen by VNC for the user by itself
+agent-platform vnc --login <request_id>   # the user takes the screen of a check for humans over (Screen Sharing on macOS; never a model)
+agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 agent-platform subscriptions login --id <subscription_id>        # log it in again ("not_logged_in", refused token)
