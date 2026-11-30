@@ -8,6 +8,10 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `vz`: ok when `limactl info` lists the `vz` VM type; fail `vz_unavailable`.
 - `postgresql`: ok when the runner store answers (value `auth=trust_loopback`, 05 section 1.4); warn `store_missing`
   before the first `run`/`enroll`; fail `store_unavailable`.
+- `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
+  ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
+  `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.OUTBOX_WRITERS` or more of them wait for the
+  outbox lock; value `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
 - `golden`: ok with a `ready` golden image; fail `no_golden`.
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
@@ -83,6 +87,7 @@ from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
+from agent_runner.store import pool as store_pool
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.vm import golden as golden_module
 from agent_runner.vm import lima as lima_module
@@ -153,6 +158,8 @@ class StoreFacts:
     reachable: bool = False
     golden: str | None = None
     state: dict[str, str] = field(default_factory=dict)
+    connections: dict[str, tuple[int, int]] = field(default_factory=dict)
+    """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
 
 
 def check_os(platform: str) -> Check:
@@ -194,9 +201,18 @@ def read_store(dsn: str | None) -> StoreFacts:
                 " DESC LIMIT 1"
             ).fetchone()
             state = {str(key): str(value) for key, value in conn.execute("SELECT key, value FROM runner.sync_state")}
+            connections = {
+                str(name): (int(busy), int(waits))
+                for name, busy, waits in conn.execute(
+                    "SELECT application_name, count(*) FILTER (WHERE state <> 'idle'),"
+                    " count(*) FILTER (WHERE wait_event_type = 'Lock' AND wait_event = 'advisory')"
+                    " FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                    " GROUP BY application_name"
+                )
+            }
     except psycopg.Error:
         return StoreFacts()
-    return StoreFacts(reachable=True, golden=None if row is None else str(row[0]), state=state)
+    return StoreFacts(reachable=True, golden=None if row is None else str(row[0]), state=state, connections=connections)
 
 
 def check_store(facts: StoreFacts) -> Check:
@@ -205,6 +221,22 @@ def check_store(facts: StoreFacts) -> Check:
     if not facts.reachable:
         return Check("postgresql", FAIL, "store_unavailable")
     return Check("postgresql", OK, "reachable", "auth=trust_loopback")
+
+
+def check_store_connections(facts: StoreFacts) -> Check:
+    """The daemon's store connections (HOT-40): its pools are full (`saturated`) or more connections than the
+    outbox writers' turns wait for the outbox lock (`outbox_lock_waits`); value `busy=<n>/<size>,lock_waits=<n>`."""
+    if not facts.reachable:
+        return Check("store_connections", WARN, "unknown")
+    sizes = facts.state.get(store_pool.SIZE_KEY, "").split()
+    size = int(sizes[0]) if sizes and sizes[0].isdigit() else None
+    busy, waits = facts.connections.get(store_pool.NAME, (0, 0))
+    value = f"busy={busy}/{size if size is not None else '-'},lock_waits={waits}"
+    if size is not None and busy >= size:
+        return Check("store_connections", WARN, "saturated", value)
+    if waits >= store_pool.OUTBOX_WRITERS:
+        return Check("store_connections", WARN, "outbox_lock_waits", value)
+    return Check("store_connections", OK, "free", value)
 
 
 def check_golden(facts: StoreFacts) -> Check:

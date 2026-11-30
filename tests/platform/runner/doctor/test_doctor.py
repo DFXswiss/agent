@@ -176,13 +176,14 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert (code, err) == (0, "")
     found = check_map(out)
     assert list(found) == [
-        "os", "lima", "vz", "postgresql", "golden", "landlock", "login_cli", "hub", "clock", "textfile",
-        "operator_subscriptions", "operator_github", "test_mode", "workvm_volume", "sync",
+        "os", "lima", "vz", "postgresql", "store_connections", "golden", "landlock", "login_cli", "hub", "clock",
+        "textfile", "operator_subscriptions", "operator_github", "test_mode", "workvm_volume", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
     assert found["vz"] == [("ok", "available", None)]
     assert found["postgresql"] == [("ok", "reachable", "auth=trust_loopback")]
+    assert found["store_connections"] == [("ok", "free", "busy=0/-,lock_waits=0")]
     assert found["golden"] == [("ok", "ready", "g1")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]

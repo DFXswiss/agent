@@ -31,6 +31,10 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`).
+
+The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
+`agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
+`agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`.
 """
 
 from __future__ import annotations
@@ -192,6 +196,24 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
     return [held, waiting, stopped, memory, cpu, disk, active, queued]
 
 
+def _store(snapshot: Snapshot) -> list[Metric]:
+    """The daemon's store connections per pool (HOT-40): in use, idle, requests waiting, size, timeouts."""
+    used = _gauge("agent_runner_store_connections", "Store connections of the daemon by pool and state.")
+    size = _gauge("agent_runner_store_connections_max", "Largest number of store connections of the pool.")
+    waiting = _gauge("agent_runner_store_connection_requests_waiting", "Requests waiting for a store connection.")
+    timeouts = Metric(
+        "agent_runner_store_connection_timeouts_total", "counter", "Requests that got no store connection in time."
+    )
+    for found in snapshot.store:
+        pool: Labels = (("pool", found.name),)
+        used.add((*pool, ("state", "in_use")), found.in_use)
+        used.add((*pool, ("state", "idle")), found.idle)
+        size.add(pool, found.size)
+        waiting.add(pool, found.waiting)
+        timeouts.add(pool, found.timeouts)
+    return [used, size, waiting, timeouts]
+
+
 def _vms(snapshot: Snapshot) -> list[Metric]:
     gauges = {
         "probe_ok": _gauge("agent_runner_vm_probe_ok", "1 when the guest of a VM that should run answered."),
@@ -267,7 +289,13 @@ def _operator(summary: Summary) -> list[Metric]:
 def metrics_of(
     snapshot: Snapshot, spend: Mapping[str, float] | None = None, operator: Summary | None = None
 ) -> list[Metric]:
-    """Every metric of 08-monitoring.md section 3 for `snapshot` (device, work VM slots, VMs, sessions in that order),
-    then the operator's subscriptions when they are configured."""
-    found = [*_device(snapshot, spend), *_workvm_slots(snapshot), *_vms(snapshot), *_sessions(snapshot)]
+    """Every metric of 08-monitoring.md section 3 for `snapshot` (device, store connections, work VM slots, VMs,
+    sessions in that order), then the operator's subscriptions when they are configured."""
+    found = [
+        *_device(snapshot, spend),
+        *_store(snapshot),
+        *_workvm_slots(snapshot),
+        *_vms(snapshot),
+        *_sessions(snapshot),
+    ]
     return found if operator is None else [*found, *_operator(operator)]

@@ -10,6 +10,7 @@ from datetime import datetime
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
+from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
 
@@ -75,3 +76,5 @@ class Snapshot:
     """The work VMs of the device (KOR-29, `agent_runner.metrics.workvm`)."""
     workvm_slots: SlotState | None = None
     """The work VM slots (ADR-059 addendum 4); None on a device without work VMs."""
+    store: tuple[PoolStats, ...] = ()
+    """The daemon's store connections per pool (HOT-40, `store.pool.stats`)."""

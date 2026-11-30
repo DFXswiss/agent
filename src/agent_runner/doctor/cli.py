@@ -319,6 +319,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         facts = checks.StoreFacts()
     found += [
         checks.check_store(facts),
+        checks.check_store_connections(facts),
         checks.check_golden(facts),
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),

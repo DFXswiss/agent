@@ -90,6 +90,7 @@ from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import FINAL, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
+from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents import results, store
 from agent_runner.subagents.extensions import (
@@ -573,7 +574,9 @@ class Subagents:
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
-                    reach, profile = await profile_check.read_profile(self.env.db, session.id, session.parent_id)
+                    reach, profile = await profile_check.read_profile(
+                        reader(self.env.db), session.id, session.parent_id
+                    )
                     call = QueryCall(self.env.context, session, tool_name, arguments, actor_id, reach, profile)
                     refused = profile_check.read_refusal(reach, tool_name, arguments)
                     outcome = refused if refused is not None else await self.tools[tool_name](call)
