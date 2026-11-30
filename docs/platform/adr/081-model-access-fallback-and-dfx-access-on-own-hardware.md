@@ -158,6 +158,15 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   a summary (`usable`, `exhausted`, `next_release`). "Not readable" is shown honestly with the last observed limit
   time. The web shows it in the organization settings ("Modellzugang und Kontingente") and as a counter in the
   situation view; the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).
+- One rule per subscription (`agent_hub.models.quotas`, corrected 2026-11-26 with ADR-091 §3): its **binding window** is
+  the window of the whole subscription with the highest use – a window whose reset has passed counts 0, the week on a
+  tie (an operator subscription's `used_percent`/`resets_at` are those of it); it is **exhausted** by the rule of §2
+  (until the latest reset of its full windows, or by its latest limit). `GET /v1/me/subscriptions` names the same state
+  for every subscription record of the caller (`state {usable, binding, release}`), always over the windows its
+  reading shows (for the own subscription those of the newest measuring device, with its latest limit), so the page "My
+  subscriptions" and its card count "usable now" and the next release by the rule of this summary. Shares are shown as
+  what is left (100 % less the used share; a window whose reset has passed is free again) in the settings sections and
+  on that page alike.
 - The runner sends the new fields and items only to a hub whose device state carries `model_fallback: {api: 1}`;
   the causes `renewed` and `model_unavailable` of `session.model_switched` (§4 points 7 and 8) only with `api: 2` or
   later (HOT-26).
