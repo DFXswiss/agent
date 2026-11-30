@@ -118,7 +118,7 @@ def test_pool_drain_deletes_the_reported_pool_vms_and_sets_the_size(
         assert call(ctx, "POST", "/pool/drain", body)[0] == 400
     listing = "runner.pool.vm vm_id=vm-1 lima_name=wp-t-e2e-r1-arp-1 golden_version=g created_at=t instance=Running\n"
     listing += "runner.pool.vm vm_id=vm-2 lima_name=foreign-arp-2 golden_version=g created_at=t instance=Running\n"
-    before = {"rc": 0, "stdout": listing + "runner.pool size=1 ready=2 golden=g refill=full\n", "stderr": ""}
+    before = {"rc": 0, "stdout": listing + "runner.pool size=1 ready=1 golden=g refill=full\n", "stderr": ""}
     node.runs["pool status"] = before
     # The restarted daemon's reconciliation removes the deleted rows; the foreign VM is not a pool VM of the run.
     after = {"rc": 0, "stdout": "runner.pool size=0 ready=0 golden=g refill=disabled\n", "stderr": ""}
