@@ -12,7 +12,7 @@ the VM keeps its disk for the analysis and gets no session any more.
 - `enums/attention.json`: reason `vm_set_aside` in the category `blocked` (a task whose main session failed with
   `vm_set_aside`; "Try again" is offered, the next attempt makes the replacement again).
 
-Guest version 0.13.0: the contracts the guest bundles change (its journal record `failed` names the reason through
+Guest version 0.14.0 (0.13.0 is DBG-01): the contracts the guest bundles change (its journal record `failed` names the reason through
 `common.json#/$defs/session_failure_reason`). The guest itself never writes `vm_set_aside`, so an older guest is not
 affected; the version only records the new digest (HOT-23). The golden changes anyway: the boot hardening's sudoers
 rule allows the Lima user the two reads Lima's host agent runs at every start (05-runner.md section 3.3).

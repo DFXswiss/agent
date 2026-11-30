@@ -13,7 +13,13 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAboveKeyboard } from '../../responsive/keyboard';
 import { useAppEnv } from '../../shell/context';
-import { AttachButton, attachHandlers, AttachmentList, useAttachments } from '../../composer/Attachments';
+import {
+  AttachButton,
+  attachHandlers,
+  AttachmentList,
+  type Attachments,
+  useAttachments,
+} from '../../composer/Attachments';
 
 /** Session states in which a session can still be stopped. */
 const ENDED = new Set(['stopping', 'stopped', 'failed']);
@@ -22,6 +28,11 @@ export interface Composer {
   readonly text: string;
   readonly setText: (text: string) => void;
   readonly online: boolean;
+  /** A prompt is being sent (its files uploaded first). */
+  readonly sending: boolean;
+  /** The files and images that go with the next prompt, and the drop and paste handlers that add to them. */
+  readonly attachments: Attachments;
+  readonly handlers: ReturnType<typeof attachHandlers>;
   /** Sending is not possible now (sending, offline or nothing to send). */
   readonly disabled: boolean;
   readonly failure: { readonly key: string; readonly code: string } | null;
@@ -73,6 +84,9 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     text,
     setText,
     online,
+    sending,
+    attachments,
+    handlers,
     disabled,
     failure,
     working: main?.row.state === 'working',
@@ -85,7 +99,8 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
 export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly main: SessionEntry | null }) {
   const { t, error } = useI18n();
   const composer = useComposer(task, main);
-  const { text, setText, online, disabled, failure, working, alive, send, control } = composer;
+  const { text, setText, online, sending, attachments, handlers, disabled, failure, working, alive, send, control } =
+    composer;
   const label = useId();
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

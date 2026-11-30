@@ -26,6 +26,7 @@ import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
 import { ClaudeInput, RULE_COLOR } from './ClaudeInput';
 import { TerminalStart } from './TerminalStart';
+import '../../../core/i18n/lazy/terminal';
 
 const TerminalView = lazy(() => import('../../terminal/TerminalView'));
 
