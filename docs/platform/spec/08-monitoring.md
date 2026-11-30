@@ -62,8 +62,10 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10) | gauge | – |
 | `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready` | gauge | – |
 | `agent_runner_device_capacity_low` | gauge (1 when free slots < 10 %) | – |
+| `agent_runner_device_vms_broken` | gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3) | – |
 | `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total` | counter | – |
 | `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053) | counter | – |
+| `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned on demand instead of taken from the warm pool), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check; the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7) | counter | – |
 | `agent_runner_device_model_spend_usd` (platform key, daily) | gauge | `window` |
 | `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `exhausted`, `blocked`, `deferred`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052, `exhausted` ADR-081) | gauge | `state` |
 | `agent_runner_operator_subscription_sessions` (sessions bound to a token file) | gauge | `file` (file name without `.token`, chosen by the operator) |
@@ -113,6 +115,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-session-oom` | `increase(agent_runner_session_oom_kills_total[15m]) > 0` | 0m |
 | `agent-runner-sync-fatal` | `agent_runner_device_sync_fatal == 1` | 0m |
 | `agent-runner-hub-disconnected` | `agent_runner_device_hub_connected == 0` | 10m |
+| `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
 
 Runner alerts outside the textfile: `runner.alert <name>` log lines, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),

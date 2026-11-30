@@ -11,6 +11,9 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).
 
+A VM set aside after a failed restart (`runner.vm_broken`, HOT-34) is never visited: it keeps its disk for the
+analysis, and its paused sessions move with their next prompt (`vm.lifecycle`).
+
 `GoldenSwitch.run_pass()` (task `vm-pool`, after every refill) visits the outdated VMs - the ones a member asked for
 (`request`, from the desired state's `vm_switch`, section 5) first, then by VM ID - each under its workgroup's lock, so
 no session start chooses the VM meanwhile:
@@ -187,7 +190,10 @@ class GoldenSwitch:
             self.requested = await records.switch_requests(env.db)
             self._loaded = True
         golden = await records.ready_golden(env.db)
-        rows = [row for row in await records.live(env.db, *SWITCH_STATES) if row.wg_id is not None]
+        aside = {item.vm_id for item in await records.broken(env.db)}
+        # a VM set aside after a failed restart keeps its disk for the analysis: never started or deleted here (HOT-34)
+        candidates = await records.live(env.db, *SWITCH_STATES)
+        rows = [row for row in candidates if row.wg_id is not None and row.id not in aside]
         order = {vm_id: index for index, vm_id in enumerate(self.requested)}
         rows.sort(key=lambda row: (order.get(row.id, len(order)), row.id))
         switched: list[str] = []

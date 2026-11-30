@@ -5,7 +5,8 @@
   Failures are injected per operation (`fail`).
 - `FakeVms` stands in for `VmManager`: `ensure_vm` takes the first preferred live VM of the workgroup, else reuses
   its first `runner.vm` row, else inserts one (golden `g1`, Claude Code 2.1.330), books it for the session, records
-  the call (`calls`) or raises the configured `RunnerError`.
+  the call (`calls`) or raises the configured `RunnerError`; like the manager it never takes a VM set aside after a
+  failed restart (`runner.vm_broken`, HOT-34).
 - `Kit` (from `kit(env)`) runs the RUN-03 reconcile steps 1-3 once against the rig's hub, so the verified logs and
   the workgroup and org keys of org `a` are in the store, and builds a `SessionEnv` with the rig's real sync runtime
   (outbox, sealer, pusher against the contract-checking fake hub).
@@ -198,7 +199,8 @@ class FakeVms:
         return row
 
     async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str]) -> VmRow:
-        rows = await vm_records.of_workgroup(self.db, wg_id)
+        aside = {item.vm_id for item in await vm_records.broken(self.db)}
+        rows = [row for row in await vm_records.of_workgroup(self.db, wg_id) if row.id not in aside]
         preferred = [row for vm_id in prefer for row in rows if row.id == vm_id]
         if preferred or rows:
             return await vm_records.update(self.db, (preferred or rows)[0].id, state="running")

@@ -18,11 +18,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import platform
 import re
 import shutil
 import socket
 import subprocess
-import sys
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -54,7 +54,9 @@ pytestmark = pytest.mark.timeout(1200)
 
 def real_limactl() -> str:
     limactl = shutil.which("limactl")
-    if sys.platform != "darwin" or limactl is None:
+    # `platform.system()`, not `sys.platform`: mypy narrows the latter to the platform it checks on (Linux in CI)
+    # and would call the rest of this function unreachable
+    if platform.system() != "Darwin" or limactl is None:
         pytest.skip("no limactl on macOS here; the test devices run the work image path with real Lima")
     version = subprocess.run([limactl, "--version"], check=True, capture_output=True, text=True).stdout.split()[-1]
     if tuple(int(part) for part in version.split(".")[:2]) < (2, 3):

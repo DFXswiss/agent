@@ -13,6 +13,9 @@ attempts (`attempt`, `put_attempt`, `forget_attempt(s)`, `prune_attempts`: `runn
 requests by hand it took over (`switch_requests`, `take_requests`, `request_time`: `runner.golden_switch_request`)
 across restarts; `mark_reported` and `hold_reported`: which holds a hub showed, since when (HOT-24).
 
+`runner.vm_broken` names the VMs whose restart failed (HOT-34): `mark_broken` sets one aside, `broken` lists the live
+ones (a VM the reconciliation marked `deleted` no longer counts).
+
 The control token itself is kept in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600, directory 0700, written once and
 atomically) and in memory; `TokenStore.read` refuses a file whose hash differs from the row (`vm_token_invalid`).
 
@@ -415,6 +418,36 @@ async def mark_reported(db: Any, vm_id: str, keys: Sequence[tuple[str, str]], at
             " AND (reason, session_key) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
             (at, vm_id, [key[0] for key in keys], [key[1] for key in keys]),
         )
+
+
+@dataclass(frozen=True)
+class BrokenVm:
+    """A VM set aside after a failed restart (HOT-34)."""
+
+    vm_id: str
+    wg_id: str | None
+    code: str
+    marked_at: datetime
+
+
+async def mark_broken(db: Any, vm_id: str, code: str, at: datetime) -> bool:
+    """Set the VM aside; True when it was not set aside before (the first time counts)."""
+    async with db.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO runner.vm_broken (vm_id, code, marked_at) VALUES (%s, %s, %s) ON CONFLICT (vm_id) DO NOTHING",
+            (vm_id, code, at),
+        )
+        return bool(cur.rowcount == 1)
+
+
+async def broken(db: Any) -> list[BrokenVm]:
+    """The live VMs set aside after a failed restart, oldest first."""
+    rows = await _rows(
+        db,
+        "SELECT b.vm_id, v.wg_id::text AS wg_id, b.code, b.marked_at FROM runner.vm_broken b"
+        " JOIN runner.vm v ON v.id = b.vm_id WHERE v.state <> 'deleted' ORDER BY b.marked_at, b.vm_id",
+    )
+    return [BrokenVm(**row) for row in rows]
 
 
 async def switched_to(db: Any, old_vm_id: str) -> str | None:

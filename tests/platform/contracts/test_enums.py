@@ -94,6 +94,8 @@ SPEC_SESSION_FAILURES = (
     " model_quota_exhausted"
     # ADR-087 section 3 (contracts/changes/KOR-58.md): the hub moved the session off a failed device
     " device_failed"
+    # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
+    " vm_set_aside"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -108,6 +110,7 @@ SPEC_OUTBOX_AUDIT = (
     " runner.operator_github_users"  # ADR-078 section 7 (contracts/changes/KOR-47.md)
     " session.model_switched"  # ADR-081 section 5 (contracts/changes/KOR-50.md)
     " mail.read"  # ADR-099 section 7 (contracts/changes/KOR-74.md)
+    " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -183,8 +186,12 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
+HOT28_AUDIT = "session.continued"
+"""ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
+# ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
+ADR106_AUDIT = "vnc.connect vnc.close"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
@@ -195,7 +202,8 @@ SPEC_ATTENTION = {
         "since_desc",
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
-        " limit_reached",  # ADR-088
+        " limit_reached"  # ADR-088
+        " vm_set_aside",  # HOT-34
     ),
     "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
     "done": ("since_desc", "idle closed"),
@@ -318,7 +326,8 @@ def test_audit_actions(index: dict[str, Any]) -> None:
     expected = set(SPEC_AUDIT_FIXED.split()) | set(DECIDED_AUDIT.split()) | set(KOR31_AUDIT.split())
     expected |= set(KOR47_AUDIT.split()) | set(KOR50_AUDIT.split()) | set(KOR48_AUDIT.split())
     expected |= set(KOR58_AUDIT.split()) | set(KOR51_AUDIT.split()) | set(KOR56_AUDIT.split())
-    expected |= set(KOR74_AUDIT.split()) | set(KOR76_AUDIT.split())
+    expected |= set(KOR74_AUDIT.split()) | set(HOT28_AUDIT.split()) | set(KOR76_AUDIT.split())
+    expected |= set(ADR106_AUDIT.split())
     for prefix, values in SPEC_AUDIT_PATTERNS.items():
         expected |= {f"{prefix}.{value}" for value in values.split()}
     expected |= {f"read.{e['read_resource']}" for e in index["endpoints"] if e["read_resource"]}

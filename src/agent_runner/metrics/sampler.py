@@ -160,6 +160,7 @@ class Sampler:
             counters=counters.device_values(context, self.sink.dropped),
             held=int(held[0]),
             held_scopes=int(held[1]),
+            vms_broken=len(await manager.broken()),
         )
         workvms = await workvm.entries(context, self.tools, at, self.line)
         return Snapshot(wall=wall, at=at, device=summary, vms=vms, sessions=tuple(entries), workvms=workvms)

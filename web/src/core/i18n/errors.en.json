@@ -714,6 +714,11 @@
     "body": "This item was changed meanwhile.",
     "action": "Reload and apply your change again."
   },
+  "vm_set_aside": {
+    "title": "Workgroup VM set aside",
+    "body": "The virtual machine of this workgroup would not start again and was set aside for the operator; a new one could not be made yet.",
+    "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
+  },
   "vm_start_failed": {
     "title": "VM did not start",
     "body": "The virtual machine for this workgroup could not be started.",

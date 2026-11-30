@@ -714,6 +714,11 @@
     "body": "Dieser Eintrag wurde inzwischen geändert.",
     "action": "Lade neu und wende deine Änderung noch einmal an."
   },
+  "vm_set_aside": {
+    "title": "VM der Workgroup ausgesondert",
+    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für den Betreiber beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
+    "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
+  },
   "vm_start_failed": {
     "title": "VM nicht gestartet",
     "body": "Die virtuelle Maschine dieser Workgroup konnte nicht gestartet werden.",

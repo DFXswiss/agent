@@ -305,7 +305,8 @@
         "unassigned",
         "hook_unavailable",
         "model_quota_exhausted",
-        "device_failed"
+        "device_failed",
+        "vm_set_aside"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -549,7 +550,8 @@
         "claude.login",
         "credential.check",
         "mailbox.check",
-        "github.pull_status"
+        "github.pull_status",
+        "vnc.open"
       ]
     },
     "request_state": {

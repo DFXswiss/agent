@@ -339,6 +339,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
+                        "vnc.open",
                     ],
                 }
             ],
@@ -357,6 +358,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
+                        "vnc.open",
                     ],
                 }
             ],
@@ -375,6 +377,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
+                        "vnc.open",
                     ],
                 }
             ],
@@ -393,6 +396,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
+                        "vnc.open",
                     ],
                 }
             ],
@@ -411,6 +415,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "credential.check",
                         "mailbox.check",
                         "github.pull_status",
+                        "vnc.open",
                     ],
                 }
             ],
@@ -1810,6 +1815,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["chunks", "size", "pruned"],
     },
+    "session.continued": {
+        "properties": {
+            "cause": [{"type": "string", "enum": ["credit", "model"]}],
+            "prompt_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "triggered_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["cause", "prompt_id", "triggered_by"],
+    },
     "session.control": {
         "properties": {"action": [{"type": "string", "enum": ["interrupt", "stop", "suspend"]}]},
         "required": ["action"],
@@ -1839,6 +1857,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "hook_unavailable",
                         "model_quota_exhausted",
                         "device_failed",
+                        "vm_set_aside",
                     ],
                 }
             ],
@@ -1875,7 +1894,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_access": [{"type": "string", "enum": ["subscription", "api_key", "platform", "operator"]}],
             "from_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
             "to_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
-            "cause": [{"type": "string", "enum": ["exhausted", "unusable", "released"]}],
+            "cause": [
+                {"type": "string", "enum": ["exhausted", "unusable", "released", "renewed", "model_unavailable"]}
+            ],
             "until": [
                 {
                     "type": "string",
@@ -2082,6 +2103,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["vm_id", "device_id", "requested"],
     },
+    "vnc.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "vnc.connect": {"properties": {}, "required": []},
     "wg.placement": {
         "properties": {
             "device_id": [
