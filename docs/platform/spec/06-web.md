@@ -797,6 +797,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
+- **Review verdict.** "Review passed on …" / "Review rejected on …" with the short head from the newest succeeded
+  `review.verdict` of the task on that pull request (repository and number of the device's result,
+  `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
+  commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -1316,8 +1320,7 @@ Work sidebar with medium neutral links and an active entry in `blue-800` on `blu
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
-VM or session start indicator prohibited by principle 5. The local dashboard in `src/agent_cli/static/` uses the same
-DFX Work design.
+VM or session start indicator prohibited by principle 5.
 
 ### 12.4 Lists and time
 

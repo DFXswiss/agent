@@ -1,5 +1,4 @@
-// DFX Work design from the local dashboard (`src/agent_cli/static/design/brand.css`). Classes in `src/` keep
-// their Tailwind names on purpose. Mobile-first breakpoints come from 06-web.md section 12.1.
+// DFX Work design (06-web.md section 12.3a). Classes in `src/` keep their Tailwind names on purpose. Mobile-first breakpoints come from 06-web.md section 12.1.
 import type { Config } from 'tailwindcss';
 
 export default {

@@ -1,5 +1,4 @@
-// The provider rows of "My subscriptions" (rule E-30, KOR-68, ADR-091 section 3, after the page "Subscriptions" of the
-// local dashboard). Everything shows what is LEFT ("free"), coloured by it. Per provider a line with the time to the
+// The provider rows of "My subscriptions" (rule E-30, KOR-68, ADR-091 section 3). Everything shows what is LEFT ("free"), coloured by it. Per provider a line with the time to the
 // reset, a bar and the share left of all its accounts together ("all 9", `providerGroups`: the mean of what each
 // account has left in the binding window the hub names, the next reset of those windows – never the fullest account;
 // unreadable ones counted apart), how many accounts are usable now and the next release; opened, the 5-hour window,

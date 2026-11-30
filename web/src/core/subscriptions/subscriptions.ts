@@ -515,7 +515,7 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>
   freePercent <= 10 ? 'low' : freePercent <= 30 ? 'warn' : 'ok';
-/** The time until `at` as the local dashboard writes it: days and hours, hours and minutes, minutes, below a
+/** The time until `at`: days and hours, hours and minutes, minutes, below a
  *  minute, or due. */
 export function untilParts(
   at: number,

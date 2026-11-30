@@ -1,5 +1,4 @@
-// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68, after the page "Subscriptions" of the local
-// dashboard): the provider rows – "detailed" opens all of them, "least free first" puts the provider with the least
+// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): the provider rows – "detailed" opens all of them, "least free first" puts the provider with the least
 // left in its headline (the mean of what its accounts have left in their binding windows) first – and below the table
 // of every subscription: provider, account, name, status, note, use, listed, plan, free (the share left per window),
 // reset, device, checked, changed. Only the user reads it (the data are the user's own, `loadSubscriptions`).
