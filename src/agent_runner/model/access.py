@@ -10,7 +10,9 @@ fallback) and takes the first access this device can serve that is not used up (
   (`credentials.cache.opened`: cached record, else fetched on demand; verified, decrypted for this call only). A
   missing record skips the step; a record this device cannot open (no `CK`), a malformed body or a hub/transport
   failure while fetching makes it unusable for now (`owner_status`). The owner's own subscription is skipped while
-  `own:<owner_id>` is used up;
+  `own:<owner_id>` is used up, and counts as missing while the hub lists the owner in `subscriptions.duplicates`
+  (`duplicate`, HOT-39: the account is already a subscription of one of the owner's organizations, which serves the
+  owner's sessions from the pool; the copy would spend the same quota twice and first);
 - operator subscription (`model.operator`, KOR-23, ADR-052): a session of an organization the verified platform log
   (or `OPERATOR_SUBSCRIPTION_ORGS`) grants the pool takes a usable file that is not used up, the one with the most
   room first (`operator.Pool.choose`). It is reported as `subscription` like the owner's own; the session is bound to
@@ -457,6 +459,14 @@ def refusal(env: Any, desired: Desired, found: Walk) -> tuple[str, str] | None:
     return "model_not_allowed", f"No model access that serves the model {model} is available on this device."
 
 
+def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
+    """The hub lists the owner in `subscriptions.duplicates` of the desired state: the owner's own subscription is an
+    account that already is a subscription of one of the owner's organizations (HOT-39, ADR-081 section 8)."""
+    section = None if state is None else state.get("subscriptions")
+    listed = section.get("duplicates") if isinstance(section, Mapping) else None
+    return isinstance(listed, list) and owner in listed
+
+
 async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
@@ -484,6 +494,8 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     for step in plan(kinds):
         fits = serves(env, desired, step)
         if step not in DFX_STEPS:
+            if step == "subscription" and duplicate(env.desired, desired.owner_id):
+                continue  # the account is an organization's subscription already (HOT-39): it serves from the pool
             status = await owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[step])
             if status == MISSING:
                 continue

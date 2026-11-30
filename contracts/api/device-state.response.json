@@ -520,7 +520,16 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103)"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8)"
+            },
+            "duplicates": {
+              "type": "array",
+              "description": "HOT-39, ADR-081 section 8: owners this device may serve whose own subscription (the primary record) is an account that already is a subscription of one of their organizations; the runner skips that own subscription in the selection",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 10000
             },
             "shared": {
               "type": "array",

@@ -1,0 +1,13 @@
+{
+  "owner_id": "0193000a-0000-7000-8000-00000000000a",
+  "windows": [
+    {
+      "window": "five_hour",
+      "used_percent": 42.5,
+      "resets_at": null,
+      "severity": null
+    }
+  ],
+  "fetched_at": "2026-11-30T12:00:00.000Z",
+  "account_ref": "3F0C8B1E5D7A9264C1E0F2B3A4D5C6E7F8091A2B3C4D5E6F7A8B9C0D1E2F3A4B"
+}

@@ -588,6 +588,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
         ("device_id", U),
     ],
+    # the Claude account behind each subscription record (HOT-39, migration 0047, ADR-081 section 8)
+    "subscription_account": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("account_ref", T),
+        ("seen_at", TS),
+        ("source", T),
+    ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
         ("owner_id", U),
@@ -1021,6 +1029,8 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
         ("subscription_quota", "(owner_id)"),
+        ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
+        ("subscription_account", "(owner_id)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040

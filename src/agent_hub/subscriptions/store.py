@@ -16,8 +16,9 @@ and delete it. Further records are created without the mark and never get it.
   usable now, the window that binds it and the release of an exhausted one - the rule of the summary of `GET
   /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`, ADR-081 section 6), always over the windows the reading shows
   (for the primary record those of the newest measuring device, never a stale row of another device, plus its latest
-  limit); `null` without a reading. `reading_of(...)`: that reading of one record (also of another owner's record,
-  for the usage overview of ADR-103).
+  limit); `null` without a reading. `duplicate` marks the primary record whose account is already a subscription of
+  one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other record.
+  `reading_of(...)`: that reading of one record (also of another owner's record, for the usage overview of ADR-103).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`).
 - `store_reading(connection, ...)`: the `quota` item of a further subscription (`agent_hub.usage.outbox`): kept when
@@ -47,6 +48,7 @@ from agent_hub.credentials.records import (
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.models.quotas import own_usage, subscription_usage
+from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -146,6 +148,7 @@ def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool)
 def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
     """`GET /v1/me/subscriptions` (module docstring)."""
     readings = _further_readings(connection, "owner_id = %s", user)
+    duplicate = bool(duplicate_owners(connection, [user]))
     found = []
     for identity in owner_records(connection, user):
         if identity.primary:
@@ -154,7 +157,8 @@ def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str
         else:
             reading = readings.get(identity.id)
             state = None if reading is None else subscription_usage(reading["windows"], now)
-        found.append({**subscription_meta(identity), "reading": reading, "state": state})
+        row = {**subscription_meta(identity), "reading": reading, "state": state}
+        found.append({**row, "duplicate": duplicate and identity.primary})
     return found
 
 

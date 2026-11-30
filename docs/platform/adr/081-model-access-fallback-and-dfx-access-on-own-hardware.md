@@ -3,7 +3,8 @@
 Status: Accepted (2026-11-24, after a review of the draft with fresh context). Amends ADR-010 (selection), ADR-052 §4, §6 and Consequences (operator subscriptions:
 exhaustion moves running sessions, blocks survive a restart, the operator's subscriptions are polled), ADR-062 §1 and
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
-attention reasons).
+attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
+subscription.
 
 ## Context
 - Rule [E-02](../KONZEPT.md#e-02): the platform grows with devices **and model accesses** and reports clearly when
@@ -229,6 +230,36 @@ operator needs one of an organization account.)
 - **Operator subscriptions stay on platform devices** (open question F2; ADR-052 §2): no token of the operator's pool
   ever reaches an org device.
 
+### 8. No own subscription of an organization's account (HOT-39, amended 2026-11-30)
+An own subscription comes first in the order (§3). When the Claude account behind it is already a subscription of one
+of the owner's organizations (ADR-090 §3), the copy spends the same quota twice and before the organization's sessions
+do: one local `claude sync` emptied the shared five-hour window in 30 minutes and the organization's sessions stood
+still. The hub never sees a token, so whoever holds one names its account:
+- **Account reference**: the provider's profile endpoint (`GET …/api/oauth/profile`, the headers of the usage endpoint)
+  names the account of an OAuth token; `account_ref` = hex SHA-256 of `claude-account:` and the lower-case account
+  UUID. Two records of one account have the same reference; the reference reveals neither the account ID nor the
+  address. `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
+  named none, so a late reading of a replaced token cannot name the old account again).
+- **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
+  mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
+- **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
+  the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
+  write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`) is stored without
+  a reference, any other failure stores nothing (`claude_account_unreadable`). `claude watch` reports a refusal once and
+  then sends neither that token nor that account again until Claude Code is signed in with another account - no
+  error loop, also under the service's restart policy; `claude service install` syncs once first and installs nothing
+  for such an account.
+- **Recognised at the next measurement**: the measuring device reads the profile once per record version after a
+  successful reading (`quota.account_ref`, towards a hub with `subscriptions.api >= 3`), for the primary and every
+  further subscription. A copy stored before this rule, by an older tool or by a client that sends no reference is
+  thereby recognised within one poll interval (900 s).
+- **Skipped and marked**: the device state lists such owners in `subscriptions.duplicates`; `model.access` treats their
+  own subscription as missing, so their sessions take the organization's subscription from the pool (§1: the owner
+  then belongs to `own` only through an own API key). A running session stays on its access until its next start or
+  resume (§4 point 5). `GET /v1/me/subscriptions` marks the record `duplicate: true`; `agent-platform subscriptions
+  list` shows it with `remove` as its next step. Nothing is deleted by the platform: the owner removes the copy.
+- An own subscription of an account that is no organization's subscription is stored and used as before.
+
 ## Consequences
 - New runner tables `runner.access_limit`, `runner.model_pause`, `runner.dfx_key`; new hub
   tables `hub.quota_limit`, `hub.operator_quota`, `hub.dfx_key`, columns for the session wait, the task's consent and
@@ -244,6 +275,12 @@ operator needs one of an organization account.)
   against the device's enrolment).
 - Each device learns an exhaustion itself (one provider check at its first `429`); the limits are not shared through
   the hub.
+- §8: hub migration 0047 (`hub.subscription_account`), the error `subscription_duplicate_account`, the request field
+  `account_ref`, the outbox field `quota.account_ref`, `subscriptions.api: 3` with `duplicates`, `duplicate` in the
+  list; all additive (an older runner sends no reference, an older tool none either - then only the measurement finds
+  the copy). One more provider request per record version on the measuring device and per tool write. Residual risk:
+  the reference is chosen by its sender; a user can only hide or claim the account of their own record, and the
+  measurement of the device, which holds the token, names it again.
 
 ## Alternatives considered
 Moving rate-limited sessions on every `429` (drains every window in turn, ADR-052 §6); a fixed waiting time after a

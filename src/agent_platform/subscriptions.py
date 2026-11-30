@@ -16,7 +16,9 @@ measure only). The token is created on the device and never printed here.
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in, must log in again or is not readable, `next` with the command that
-  logs it in.
+  logs it in. An own subscription whose account is already a subscription of one of the user's organizations (the
+  hub's `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it;
+  the selection skips it meanwhile.
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to a device that announced the feature `subscriptions` (online
   first; `no_device` with `reason: device_outdated` when only older devices are there); the answer is the
@@ -323,6 +325,9 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
     )
     if status != "logged_in" and not meta["primary"]:
         entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
+    if meta.get("duplicate") is True:
+        # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
+        entry.update(duplicate=True, next=f"agent-platform subscriptions remove --id {meta['id']}")
     if status == "not_readable":
         entry["since"] = reading["fetched_at"] if isinstance(reading, dict) else None
     return entry
