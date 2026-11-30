@@ -9,7 +9,11 @@ Design: [ADR-092](../adr/092-full-subscription-login-and-renewal-on-the-device.m
    hands to `BROWSER` redirects to `localhost`; the link of the code page is the one on the screen (also an OSC 8
    hyperlink). The capture helper stays (so the device never opens a browser), its URL is ignored for the full login.
 3. **Keychain refused by a private `security`.** The program reaches the keychain only through `security` in `PATH`
-   (probe: every lookup went to the private script). A refusing script first in `PATH` leaves the plaintext store;
+   (probe: every lookup went to the private script). The keychain is never written: the private script answers
+   lookups and deletes with 44 (not found), refuses everything else with 1 and writes nothing.
+   Measured with 2.1.330 on 2026-11-30 past the code input: a failed lookup stops the program
+   ("Couldn't save your login …", exit 1); not found (44) for lookup and delete plus a refused write keeps the
+   plaintext store;
    a missing store after the program ended is `token_invalid` – nothing is read from anywhere else.
 4. **`scope_missing` is reused** (the closed list already had it for GitHub); no new failure code.
 5. **Renewal through the token endpoint, not the program.** The program has no command that renews without a
