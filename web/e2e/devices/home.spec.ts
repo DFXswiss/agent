@@ -39,6 +39,9 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
   // the second task needs no assignment
   await page.getByTestId('shell.nav.home').click();
+  // the task runs: the overview counts it under "Running", whose list shows it
+  await expect(page.getByTestId('overview.count.working')).toHaveAttribute('data-count', '1');
+  await page.getByTestId('overview.count.working').click();
   await expect(page.getByTestId('attention.item')).toHaveCount(1);
   await expect(page.getByTestId('attention.item').getByTestId('tasks.row.title')).toHaveText('What is 2+2?');
   // with a task the suggestions wait behind their toggle
