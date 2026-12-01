@@ -701,6 +701,102 @@
               "type": "null"
             }
           ]
+        },
+        "mem_total_bytes": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm): MemTotal inside the guest",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_available_bytes": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm): MemAvailable inside the guest",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_some_avg10": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm): avg10 of the some line of /proc/pressure/memory as a ratio (percent / 100)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_full_avg10": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm): avg10 of the full line of /proc/pressure/memory as a ratio (percent / 100)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_some_total_usec": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm; counter): cumulative stall time of the some line in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_full_total_usec": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm; counter): cumulative stall time of the full line in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oom_kills_total": {
+          "description": "MEMORY-HEALTH (optional; vm and workvm; counter): oom_kill of /proc/vmstat, the kernel's OOM kills since the VM booted (a restart of the VM resets it)",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MEMORY-HEALTH (optional, vm and workvm): ok = measured inside the guest; unavailable = the guest did not answer in time or sent no memory health, every memory value is then null; null for the other entity kinds"
         }
       },
       "required": [
@@ -735,6 +831,108 @@
         }
       },
       "required": [
+        "samples"
+      ],
+      "additionalProperties": false
+    },
+    "job_memory_point": {
+      "type": "array",
+      "description": "one point of a job's memory timeline: [offset_ms since the job started, job_bytes (memory.current of the job's cgroup), available_bytes (MemAvailable of the VM), psi_some_avg10, psi_full_avg10 (ratios)]; job_bytes null = a missed point (never filled in)",
+      "items": {
+        "anyOf": [
+          {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "minItems": 5,
+      "maxItems": 5
+    },
+    "body_job_memory": {
+      "type": "object",
+      "description": "the memory timeline of one ended job of a work VM (MEMORY-HEALTH, 08-monitoring.md section 4.1): sampled inside the VM every interval_ms from start to end by the job helper; step_ms > interval_ms when a long timeline was folded (two points merged into the larger job bytes, the smaller available bytes, the larger pressure); peak_bytes = memory.peak and oom_kills = memory.events oom_kill of the job's cgroup (null when the kernel does not offer them); run_id names the test run a job belongs to",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^j-[0-9a-f]{12}$"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tr-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workvm_id": {
+          "$ref": "../common.json#/$defs/workvm_id"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
+        },
+        "step_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "peak_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oom_kills": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/job_memory_point"
+          },
+          "maxItems": 4320
+        }
+      },
+      "required": [
+        "job_id",
+        "run_id",
+        "workvm_id",
+        "session_id",
+        "started_at",
+        "ended_at",
+        "interval_ms",
+        "step_ms",
+        "peak_bytes",
+        "oom_kills",
         "samples"
       ],
       "additionalProperties": false
@@ -3543,6 +3741,27 @@
             },
             "body": {
               "$ref": "#/$defs/body_session_wait"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "job_memory"
+            },
+            "body": {
+              "$ref": "#/$defs/body_job_memory"
             }
           },
           "required": [

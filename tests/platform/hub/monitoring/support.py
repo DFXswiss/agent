@@ -33,6 +33,17 @@ SAMPLE_COLUMNS = (
     "free_vm_slots",
     "free_mem_bytes",
 )
+MEMORY_COLUMNS = (
+    "mem_total_bytes",
+    "mem_available_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_total_usec",
+    "mem_psi_full_total_usec",
+    "oom_kills_total",
+    "mem_probe",
+)
+"""The memory health of a VM sample (MEMORY-HEALTH); stored only when a test names it (else NULL)."""
 
 
 def values(**overrides: Any) -> dict[str, Any]:
@@ -68,8 +79,9 @@ def insert_sample(
 ) -> None:
     """One raw sample (with `received_at` when given, else the column default; `session_id` for a work VM)."""
     row = values(**overrides)
-    columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS]
-    params: list[Any] = [kind, entity_id, ts, device_id, *(row[name] for name in SAMPLE_COLUMNS)]
+    memory = [name for name in MEMORY_COLUMNS if name in row]
+    columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS, *memory]
+    params: list[Any] = [kind, entity_id, ts, device_id, *(row[name] for name in (*SAMPLE_COLUMNS, *memory))]
     if received_at is not None:
         columns.append("received_at")
         params.append(received_at)

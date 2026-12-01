@@ -12,6 +12,7 @@ from agent_runner.crypto import runlog
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
+from .fakes.account_views import views
 from .fakes.runlogs import add_log, logs_of
 from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
@@ -118,6 +119,45 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
     locked = tool.run("test", "list", "--session", session)[1]
     assert (locked["runs"], locked["locked"]) == ([], 6)
+
+
+def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake, account: User) -> None:
+    """MEMORY-HEALTH: `test show` of an ended run carries its memory timeline from the hub with a summary; a running
+    run and a run the hub has no timeline of carry null."""
+    _wg, device, _task, session, place = setup(tool, hub, account)
+    log = add_log(hub, account, device, ref="tr-000000000001", output=b"collected 4 items\n", place=place)
+    device_event(hub, account, device, "test.run", final("tr-000000000001", log, started_at=at(60)), **place)
+    device_event(hub, account, device, "test.run", body("tr-000000000002", started_at=at(20)), **place)
+    device_event(hub, account, device, "test.run", final("tr-000000000003", log, started_at=at(10)), **place)
+    timeline = {
+        "job_id": "j-000000000001",
+        "run_id": "tr-000000000001",
+        "peak_bytes": 4096,
+        "oom_killed": True,
+        "samples": [[0, 1024, 8192, 0, 0], [5000, None, None, None, None], [10000, 4096, 512, 0.5, 0.25]],
+    }
+    views(hub).jobs["tr-000000000001"] = timeline
+    code, shown = tool.run("test", "show", "tr-000000000001", "--session", session)
+    assert code == 0, shown
+    assert shown["memory"] == {
+        **timeline,
+        "summary": {
+            "points": 3,
+            "missing": 1,
+            "max_job_bytes": 4096,
+            "min_available_bytes": 512,
+            "max_psi_some_avg10": 0.5,
+            "peak_bytes": 4096,
+            "oom_killed": True,
+        },
+    }
+    assert tool.run("test", "show", "tr-000000000002", "--session", session)[1]["memory"] is None  # still running
+    assert tool.run("test", "show", "tr-000000000003", "--session", session)[1]["memory"] is None  # no timeline
+    views(hub).jobs["tr-000000000001"] = {**timeline, "samples": [[0, 1]]}
+    refused = tool.run("test", "show", "tr-000000000001", "--session", session)[1]
+    assert refused["reason"] == "response_invalid"
+    hub.hooks[("GET", "/v1/monitoring/job")] = lambda _body, _request: (403, {"error": "forbidden"})
+    assert tool.run("test", "show", "tr-000000000001", "--session", session)[1]["hub_error"] == "forbidden"
 
 
 def test_place_refusals(tool: Tool, hub: HubFake, account: User) -> None:

@@ -11,7 +11,9 @@
 3. writes sink A (textfile, only with `AGENT_RUNNER_TEXTFILE_DIR`) and sink B (outbox, only when enrolled).
 
 VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
-`%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged
+`%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. Memory: measured inside the guest
+(`agent_runner.metrics.memory`, MEMORY-HEALTH) for every VM that must answer its probe; a VM that did not answer is
+`unavailable`, never the host's figure. A sink that fails is logged
 (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
 hub being reachable.
 """
@@ -28,6 +30,7 @@ from typing import Any
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
+from agent_runner.metrics.memory import MISSING
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
@@ -118,6 +121,7 @@ class Sampler:
             net_rx_bytes=host.net_rx_bytes if host is not None else None,
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
+            memory=(guest.memory if guest is not None else MISSING) if row.state in PROBED_STATES else None,
         )
 
     async def snapshot(self) -> Snapshot:

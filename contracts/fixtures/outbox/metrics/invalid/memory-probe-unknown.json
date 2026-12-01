@@ -1,0 +1,22 @@
+{
+  "samples": [
+    {
+      "entity_kind": "vm",
+      "entity_id": "vm-0a1b2c3d",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "cpu_ratio": null,
+      "mem_used_bytes": null,
+      "mem_limit_bytes": 8589934592,
+      "disk_used_bytes": null,
+      "disk_limit_bytes": null,
+      "net_rx_bytes": null,
+      "net_tx_bytes": null,
+      "uptime_seconds": null,
+      "reachable": false,
+      "state": "running",
+      "free_vm_slots": null,
+      "free_mem_bytes": null,
+      "mem_probe": "stale"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job selftest                 start, wait and kill a job; prints "ok"
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
+  workvm-job memory ID                the job's memory timeline as one JSON line (MEMORY-HEALTH, below)
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -34,6 +35,18 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
   git no ignore rules. The answer starts with `.workvm-pack.json` = `{files:[path], excluded:[path]}` (an excluded
   directory ends with `/`), then the files (`0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of content stop
   the helper with exit code 2.
+
+Memory timeline (MEMORY-HEALTH, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
+job samples, from the start of the command to its end, every `MEMORY_INTERVAL` seconds: the job's own memory
+(`memory.current` of its cgroup, the transient unit `workvm-job-ID.service` named in `/proc/self/cgroup`), the VM's
+`MemAvailable` and the memory pressure (PSI `some`/`full` avg10 as ratios). One JSON line per point in `memory.jsonl`
+of the job's directory, `t` = milliseconds since the job started. A point the sampler could not take in time (the VM
+was too busy to wake it) is written as `missing`, never filled in; a value it could not read is null. At the end it
+writes a last point (the exit) and the cgroup's `memory.peak` and `memory.events oom_kill` (a job killed by the OOM
+killer shows a count above 0). `memory ID` answers one JSON line `{interval_ms, step_ms, started_at, ended_at,
+peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_bytes, psi_some, psi_full]` (null values
+for a missed point), folded to at most `MEMORY_MAX_POINTS`; a job without a timeline (started by an older helper) is
+`{"error": "not_found"}`.
 """
 
 from __future__ import annotations
@@ -50,6 +63,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 ROOT = "/var/lib/workvm/jobs"
@@ -86,6 +100,18 @@ READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
 HEADER_TYPES = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME,
                 tarfile.GNUTYPE_LONGLINK)
+MEMORY_INTERVAL = 5.0
+"""Seconds between two memory samples of a job (MEMORY-HEALTH). Short enough to show when a test run needed how much
+RAM - a worker that starts, a build step that links - and long enough that the sampler costs the job nothing
+measurable: one sample reads four small files (about 50 microseconds of CPU every 5 s). Peaks between two samples are
+not lost: `memory.peak` of the job's cgroup keeps the exact peak."""
+MEMORY_FILE = "memory.jsonl"
+MEMORY_MAX_POINTS = 4320
+"""Points one `memory` answer holds at most: 6 hours at `MEMORY_INTERVAL`. A longer job is folded (`fold`): two
+neighbouring points become one with the larger job bytes, the smaller available bytes and the larger pressure, and the
+step doubles, so the timeline still covers the whole runtime and keeps every high-water mark."""
+PROC_ROOT = "/proc"
+CGROUP_ROOT = "/sys/fs/cgroup"
 
 
 def die(message: str) -> None:
@@ -223,6 +249,8 @@ def cmd_run(job_id: str) -> None:
             pass
 
     signal.signal(signal.SIGTERM, forward)
+    sampler = MemorySampler(directory)
+    sampler.start()
     timeout = spec.get("timeout") or 0
     timed_out = False
     try:
@@ -241,6 +269,7 @@ def cmd_run(job_id: str) -> None:
         state = "killed" if code != 0 else "exited"
     else:
         state = "exited"
+    sampler.finish()
     write_json(
         os.path.join(directory, "state.json"),
         {
@@ -335,6 +364,180 @@ def cmd_selftest() -> None:
         die("selftest: no output")
     cmd_kill(probe, "KILL")
     print("ok")
+
+
+# -- memory timeline (MEMORY-HEALTH) ----------------------------------------------------------------------------------
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path, encoding="ascii") as handle:
+            return handle.read()
+    except (OSError, ValueError):
+        return ""
+
+
+def read_count(path: str, key: str | None = None) -> int | None:
+    """A single number file (`memory.current`), or the value of `key` in a flat-keyed file (`memory.events`)."""
+    for line in read_text(path).splitlines():
+        parts = line.split()
+        if key is None and len(parts) == 1 and parts[0].isdigit():
+            return int(parts[0])
+        if key is not None and len(parts) == 2 and parts[0] == key and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
+def own_cgroup() -> str | None:
+    """The cgroup v2 directory of this process: the job's transient unit, wherever its slice puts it."""
+    for line in read_text(f"{PROC_ROOT}/self/cgroup").splitlines():
+        if line.startswith("0::/"):
+            return CGROUP_ROOT + line[3:].rstrip("/")
+    return None
+
+
+def available_bytes() -> int | None:
+    for line in read_text(f"{PROC_ROOT}/meminfo").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[0] == "MemAvailable:" and parts[1].isdigit() and parts[2] == "kB":
+            return int(parts[1]) * 1024
+    return None
+
+
+def pressure() -> tuple[float | None, float | None]:
+    """PSI `some` and `full` avg10 of the VM's memory as ratios (None without PSI)."""
+    found: dict[str, float] = {}
+    for line in read_text(f"{PROC_ROOT}/pressure/memory").splitlines():
+        kind, _, rest = line.partition(" ")
+        for item in rest.split():
+            key, _, value = item.partition("=")
+            if key == "avg10" and kind in ("some", "full"):
+                with contextlib.suppress(ValueError):
+                    share = float(value) / 100
+                    if 0 <= share <= 1:
+                        found[kind] = round(share, 6)
+    return found.get("some"), found.get("full")
+
+
+def memory_point(cgroup: str | None, offset_ms: int) -> dict:
+    some, full = pressure()
+    job = read_count(f"{cgroup}/memory.current") if cgroup else None
+    return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full}
+
+
+def append_line(path: str, value: dict) -> None:
+    """One line of the timeline; a write that fails (a full disk) loses that point, never the job."""
+    with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(value, separators=(",", ":")) + "\n")
+
+
+class MemorySampler:
+    """The sampler thread of one job's supervisor (module docstring): a point every `MEMORY_INTERVAL` seconds after
+    the start, a `missing` point for every slot it could not take in time, a last point and the cgroup's peak and OOM
+    kills at the end."""
+
+    def __init__(self, directory: str, clock=time.monotonic) -> None:
+        self.path = os.path.join(directory, MEMORY_FILE)
+        self.cgroup = own_cgroup()
+        self.clock = clock
+        self.begin = clock()
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="memory", daemon=True)
+
+    def offset(self) -> int:
+        return int((self.clock() - self.begin) * 1000)
+
+    def run(self) -> None:
+        taken = 0
+        while not self.done.wait(max(0.0, self.begin + (taken + 1) * MEMORY_INTERVAL - self.clock())):
+            slot = int((self.clock() - self.begin) // MEMORY_INTERVAL)
+            for missed in range(taken + 1, slot):
+                append_line(self.path, {"t": int(missed * MEMORY_INTERVAL * 1000), "missing": True})
+            append_line(self.path, memory_point(self.cgroup, self.offset()))
+            taken = max(slot, taken + 1)
+
+    def start(self) -> None:
+        append_line(self.path, memory_point(self.cgroup, 0))
+        self.thread.start()
+
+    def finish(self) -> None:
+        self.done.set()
+        self.thread.join()
+        append_line(self.path, memory_point(self.cgroup, self.offset()))
+        cgroup = self.cgroup
+        append_line(
+            self.path,
+            {
+                "end": self.offset(),
+                "peak": read_count(f"{cgroup}/memory.peak") if cgroup else None,
+                "oom_kills": read_count(f"{cgroup}/memory.events", "oom_kill") if cgroup else None,
+            },
+        )
+
+
+def worst(first, second, pick):
+    """The worse of two values of a folded point (None only when both are None)."""
+    values = [value for value in (first, second) if value is not None]
+    return pick(values) if values else None
+
+
+def fold(samples: list, step_ms: int) -> tuple[list, int]:
+    """At most `MEMORY_MAX_POINTS` points (module docstring): neighbours merged, the step doubled, until they fit."""
+    while len(samples) > MEMORY_MAX_POINTS:
+        merged = []
+        for index in range(0, len(samples), 2):
+            pair = samples[index : index + 2]
+            first, second = pair[0], pair[-1]
+            merged.append(
+                [
+                    first[0],
+                    worst(first[1], second[1], max),
+                    worst(first[2], second[2], min),
+                    worst(first[3], second[3], max),
+                    worst(first[4], second[4], max),
+                ]
+            )
+        samples, step_ms = merged, step_ms * 2
+    return samples, step_ms
+
+
+def memory_timeline(directory: str) -> dict | None:
+    """The `memory` answer of a job's directory (module docstring); None when the job has no timeline."""
+    lines = read_text(os.path.join(directory, MEMORY_FILE)).splitlines()
+    if not lines:
+        return None
+    samples: list = []
+    summary: dict = {}
+    for line in lines:
+        try:
+            point = json.loads(line)
+        except ValueError:
+            continue  # a line cut by a crash of the VM: the others still count
+        if not isinstance(point, dict):
+            continue
+        if "end" in point:
+            summary = point
+        elif point.get("missing") is True:
+            samples.append([point.get("t"), None, None, None, None])
+        else:
+            samples.append([point.get("t"), point.get("job"), point.get("avail"), point.get("some"), point.get("full")])
+    interval_ms = int(MEMORY_INTERVAL * 1000)
+    samples, step_ms = fold(samples, interval_ms)
+    state = state_of(directory)
+    return {
+        "interval_ms": interval_ms,
+        "step_ms": step_ms,
+        "started_at": state.get("started_at"),
+        "ended_at": state.get("ended_at"),
+        "peak_bytes": summary.get("peak"),
+        "oom_kills": summary.get("oom_kills"),
+        "samples": samples,
+    }
+
+
+def cmd_memory(job_id: str) -> None:
+    found = memory_timeline(job_dir(job_id))
+    print(json.dumps(found if found is not None else {"error": "not_found"}, separators=(",", ":")))
 
 
 # -- mirror (workvm_sync) ---------------------------------------------------------------------------------------------
@@ -732,9 +935,10 @@ def main(argv: list[str]) -> None:
         "apply": (cmd_apply, 1),
         "pack": (cmd_pack, 1),
         "packfile": (cmd_packfile, 2),
+        "memory": (cmd_memory, 1),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|apply|pack|packfile ...")
+        die("usage: workvm-job start|wait|kill|list|selftest|apply|pack|packfile|memory ...")
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

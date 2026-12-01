@@ -1,0 +1,146 @@
+"""Memory health measured inside every VM of the runner (MEMORY-HEALTH; 08-monitoring.md section 1).
+
+The host sees only what a VM costs the device: a Virtualization.framework guest never gives memory back to the host,
+so the host side of a VM that ran for a while shows about its full size however little its programs need. Whether a
+VM really runs at its memory limit shows only inside the guest:
+
+- `MemTotal` and `MemAvailable` of `/proc/meminfo` (`mem_total_bytes`, `mem_available_bytes`; `mem_used_bytes` is
+  their difference, so it never exceeds what the VM holds);
+- the memory pressure of `/proc/pressure/memory` (PSI): the `avg10` of the lines `some` and `full` as a ratio
+  (`mem_psi_some_avg10`, `mem_psi_full_avg10`) and their cumulative stall time in microseconds
+  (`mem_psi_some_total_usec`, `mem_psi_full_total_usec`, counters);
+- `oom_kill` of `/proc/vmstat` (`oom_kills_total`, the kernel's OOM kills since the VM booted: a counter that a
+  restart of the VM resets, read like the other counters).
+
+Session VMs (`runner.vm`, pool included) report the values in the guest's `GET /v1/metrics` (`from_guest`); work VMs
+(`runner.workvm`) have no guest agent: the runner reads the three files over the existing control channel of the work
+VM (`limactl shell`, the channel of the job helper) with one `cat` (`WORKVM_ARGV`, `parse_proc`), bounded by
+`PROBE_TIMEOUT_S`. Every value a guest sends is untrusted and checked (a count within `MAX_COUNT`, a ratio within 0..1).
+
+`Memory.probe` names the outcome of a sample: `ok` (MemTotal and MemAvailable measured; PSI and the OOM counter may
+still be null where the kernel does not offer them) or `unavailable` (the VM did not answer in time, refused, answered
+outside the format, or is an older guest without these values). An unavailable sample carries no value at all: never
+a 0 and never the value of an earlier round.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+MAX_COUNT = 2**53 - 1
+KIB = 1024
+PROBE_TIMEOUT_S = 5.0
+"""How long the runner waits for a work VM's answer; a busy VM that answers later is `unavailable` for that round
+(the next round asks again), so the sampling round never waits longer."""
+PROBE_LIMIT = 64 * 1024
+"""Output bytes of the work VM probe at most (the three files have a few KiB together)."""
+WORKVM_ARGV = ("cat", "/proc/meminfo", "/proc/pressure/memory", "/proc/vmstat")
+"""The work VM probe: world-readable files, no helper and no root; `cat` still prints the others when a kernel without
+PSI has no `/proc/pressure/memory` (its exit code is then 1)."""
+OK = "ok"
+UNAVAILABLE = "unavailable"
+PSI_LINES = ("some", "full")
+
+
+@dataclass(frozen=True)
+class Memory:
+    """One memory health sample of a VM (module docstring)."""
+
+    probe: str
+    used_bytes: int | None = None
+    total_bytes: int | None = None
+    available_bytes: int | None = None
+    psi_some_avg10: float | None = None
+    psi_full_avg10: float | None = None
+    psi_some_total_usec: int | None = None
+    psi_full_total_usec: int | None = None
+    oom_kills_total: int | None = None
+
+    def fields(self) -> dict[str, Any]:
+        """The values as fields of a `metric_sample` (`contracts/outbox/objects.json`)."""
+        return {
+            "mem_used_bytes": self.used_bytes,
+            "mem_total_bytes": self.total_bytes,
+            "mem_available_bytes": self.available_bytes,
+            "mem_psi_some_avg10": self.psi_some_avg10,
+            "mem_psi_full_avg10": self.psi_full_avg10,
+            "mem_psi_some_total_usec": self.psi_some_total_usec,
+            "mem_psi_full_total_usec": self.psi_full_total_usec,
+            "oom_kills_total": self.oom_kills_total,
+            "mem_probe": self.probe,
+        }
+
+
+MISSING = Memory(UNAVAILABLE)
+"""The sample of a VM that did not answer (no value at all)."""
+
+
+def count(value: object) -> int | None:
+    """A JSON integer within the contract's range, else None."""
+    return value if type(value) is int and 0 <= value <= MAX_COUNT else None
+
+
+def ratio(value: object) -> float | None:
+    """A finite number within 0..1, else None."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    return float(value) if 0 <= value <= 1 else None
+
+
+def measured(total: int | None, available: int | None, **values: Any) -> Memory:
+    """A sample from checked values; without both MemTotal and MemAvailable it is `unavailable`."""
+    if total is None or available is None:
+        return MISSING
+    return Memory(OK, used_bytes=max(total - available, 0), total_bytes=total, available_bytes=available, **values)
+
+
+def from_guest(vm: Mapping[str, Any] | None) -> Memory:
+    """The memory health of a session VM from the `vm` object of its guest's `GET /v1/metrics` (None: no answer)."""
+    if vm is None:
+        return MISSING
+    return measured(
+        count(vm.get("mem_total_bytes")),
+        count(vm.get("mem_available_bytes")),
+        psi_some_avg10=ratio(vm.get("mem_psi_some_avg10")),
+        psi_full_avg10=ratio(vm.get("mem_psi_full_avg10")),
+        psi_some_total_usec=count(vm.get("mem_psi_some_total_usec")),
+        psi_full_total_usec=count(vm.get("mem_psi_full_total_usec")),
+        oom_kills_total=count(vm.get("oom_kills_total")),
+    )
+
+
+def _digits(text: str) -> int | None:
+    return count(int(text)) if text.isdigit() and len(text) <= 16 else None
+
+
+def _psi(rest: str) -> tuple[float | None, int | None]:
+    """`avg10` (as a ratio) and `total` of one PSI line; both None unless both parse."""
+    fields = {key: value for key, _, value in (item.partition("=") for item in rest.split())}
+    try:
+        share = ratio(float(fields.get("avg10", "")) / 100)
+    except ValueError:
+        share = None
+    total = _digits(fields.get("total", ""))
+    return (share, total) if share is not None and total is not None else (None, None)
+
+
+def parse_proc(text: str) -> Memory:
+    """The memory health of a work VM from the output of `WORKVM_ARGV` (the three files one after the other)."""
+    found: dict[str, Any] = {}
+    meminfo: dict[str, int | None] = {}
+    for line in text.splitlines():
+        name, colon, rest = line.partition(":")
+        parts = rest.split()
+        if colon and name in ("MemTotal", "MemAvailable") and len(parts) == 2 and parts[1] == "kB":
+            value = _digits(parts[0])
+            meminfo[name] = None if value is None else count(value * KIB)
+            continue
+        kind, _, rest = line.partition(" ")
+        if kind in PSI_LINES:
+            found[f"psi_{kind}_avg10"], found[f"psi_{kind}_total_usec"] = _psi(rest)
+        elif kind == "oom_kill":
+            found["oom_kills_total"] = _digits(rest.strip())
+    return measured(meminfo.get("MemTotal"), meminfo.get("MemAvailable"), **found)

@@ -1309,6 +1309,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_key_issued",
                         "dfx_key_usage",
                         "session_wait",
+                        "job_memory",
                     ],
                 }
             ],
@@ -1549,6 +1550,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
+    "read.monitoring.job": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},

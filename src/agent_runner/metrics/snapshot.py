@@ -9,6 +9,7 @@ from datetime import datetime
 
 from agent_runner.github.quota import Sample
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.memory import Memory
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.sessions.gate import QueueState
@@ -67,6 +68,9 @@ class VmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     sessions: Mapping[str, int]
+    memory: Memory | None = None
+    """Memory health inside the guest (MEMORY-HEALTH): `unavailable` when a VM that must answer did not; None for a VM
+    that is not expected to run (stopping, stopped)."""
 
 
 @dataclass(frozen=True)

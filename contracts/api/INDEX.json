@@ -1397,6 +1397,24 @@
     },
     {
       "method": "GET",
+      "path": "/v1/monitoring/job",
+      "name": "monitoring-job",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member",
+        "wg:read"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-job.request.json",
+      "response": "api/monitoring-job.response.json",
+      "read_resource": "monitoring.job",
+      "streaming": false,
+      "owner": "MEMORY-HEALTH"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/audit",
       "name": "org-audit",
       "section": "4.11",

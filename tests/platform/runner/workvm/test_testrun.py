@@ -145,6 +145,51 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
 
 
+TIMELINE: dict[str, Any] = {
+    "interval_ms": 5000,
+    "step_ms": 5000,
+    "started_at": 1,
+    "ended_at": 2,
+    "peak_bytes": 4096,
+    "oom_kills": 1,
+    "samples": [[0, 1024, 8192, 0, 0], [5000, None, None, None, None], [10000, 4096, 512, 0.5, 0.25]],
+}
+
+
+def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: World) -> None:
+    """MEMORY-HEALTH: before its VM goes, the run's job timeline is read from the helper and reported with the run ID;
+    a job killed by the OOM killer keeps that fact (`oom_kills`)."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 137)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "pytest -q"}))
+
+    result = world.run(body)
+    (item,) = world.reported
+    assert item["run_id"] == result["run_id"]
+    assert (item["job_id"], item["workvm_id"], item["session_id"]) == (
+        next(iter(world.helper.jobs)),
+        vm_rows(world)[0]["id"],
+        SESSION,
+    )
+    assert (item["peak_bytes"], item["oom_kills"], item["samples"][1]) == (4096, 1, [5000, None, None, None, None])
+    assert ("memory" in {command for _vm, command in world.shell_calls}) is True
+
+
+def test_a_run_without_a_timeline_logs_why(world: World) -> None:
+    world.scripts["true"] = (b"", "exited", 0)
+    world.reported = []
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms).execute(ctx({"kind": "lint", "command": "true"}))
+
+    assert world.run(body)["state"] == "passed"
+    assert world.reported == []
+    assert any(line.endswith("reason=not_found") and "job_memory_missing" in line for line in world.logs)
+
+
 def test_a_passing_run_without_output_has_no_log(world: World) -> None:
     world.scripts["true"] = (b"", "exited", 0)
 

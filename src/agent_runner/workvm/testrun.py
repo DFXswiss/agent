@@ -33,6 +33,10 @@ or the capture fails, the run ends as before without log.
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner.
+
+Memory (MEMORY-HEALTH): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
+helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
+(`jobmemory.remember`); a run whose VM gives no timeline ends as before.
 """
 
 from __future__ import annotations
@@ -53,7 +57,7 @@ from typing import Any
 
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, sync
+from agent_runner.workvm import jobmemory, jobs, records, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     RUN_COMMAND_LIMIT,
@@ -348,6 +352,20 @@ class TestRuns:
                 self.store.log(f"runner.testrun capture_failed run_id={run.run_id} error={type(error).__name__}")
         return tail, log
 
+    async def _remember(self, vm: WorkVm, run: Run, job_id: str) -> None:
+        """The memory timeline of the run's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`)."""
+        await jobmemory.remember(
+            self.workvms.deps.shell_for(vm),
+            self.workvms.deps.report_memory,
+            self.store.log,
+            job_id=job_id,
+            run_id=run.run_id,
+            workvm_id=vm.id,
+            session_id=run.identity.session_id,
+            started_at=run.started_at,
+            ended_at=self.store.now(),
+        )
+
     async def _finish(self, vm: WorkVm, run: Run, outcome: Outcome, active: Active) -> None:
         """Keep the log, delete the VM, record the result (runs on every path, module docstring step 5)."""
         if outcome.state is None:
@@ -358,6 +376,7 @@ class TestRuns:
         try:
             if outcome.job_id is not None:
                 tail, log = await self._keep(vm, run, outcome, outcome.job_id)
+                await self._remember(vm, run, outcome.job_id)
         finally:
             await self.workvms.delete(vm, reason=reason or "run_ended")
         state = str(outcome.state)
@@ -446,7 +465,9 @@ class TestRuns:
                 await self.workvms.deps.shell_for(vm)(
                     jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096
                 )
-            return await self._keep(vm, run, outcome, job_id)
+            kept = await self._keep(vm, run, outcome, job_id)
+            await self._remember(vm, run, job_id)
+            return kept
         finally:
             await self.workvms.delete(vm, reason="restart")
 

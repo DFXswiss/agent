@@ -15,6 +15,7 @@
     "dfx_key_state",
     "dfx_key_issued",
     "dfx_key_usage",
-    "session_wait"
+    "session_wait",
+    "job_memory"
   ]
 }

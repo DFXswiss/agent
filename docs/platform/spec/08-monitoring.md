@@ -18,13 +18,28 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 | Metric (logical) | Device (physical Mac) | VM (Lima) | Session (sandbox unit) |
 |---|---|---|---|
 | CPU | `host_statistics` via `sysctl`/`top -l 1` parsing → used cores ratio | VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta | cgroup `cpu.stat usage_usec` delta |
-| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | VZ physical footprint (`ps rss`; high-water mark) + hostagent RSS; guest `mem_used/mem_total` | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
+| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | inside the guest (MEMORY-HEALTH): `/proc/meminfo` `MemTotal`/`MemAvailable` (`mem_used` = their difference), PSI `/proc/pressure/memory` (`some`/`full` avg10, stall time), `/proc/vmstat oom_kill`; the host's VZ physical footprint (`ps rss`; high-water mark) + hostagent RSS only in the textfile | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
 | Disk | `df -k` of the volume holding `$LIMA_HOME` | allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total | workspace bytes (scanner), cgroup `io.stat` read/write bytes |
 | Network | `netstat -ib` counters of active interfaces | `nettop -P -L 1 -p <hostagent pid>` bytes (usernet runs in hostagent), guest `/proc/net/dev` | cgroup socket counters are not available: per-session model traffic bytes from the gateway (`usage` records: request/response bytes) |
 | Runtime | `sysctl kern.boottime` | VZ process `etime`, guest `uptime` | session `created_at`/state durations |
 | Reachability | hub presence (heartbeat) | `GET /v1/health` over the control socket (`probe_ok`) | unit active + last hook/journal activity |
 | State | runner state, sync state | VM state (`02-data-model.md` §2.4) | session state (§2.4.1) |
 | Free capacity | `vm_slots_free/total`, free VM memory budget, pool ready | – | – |
+
+**Memory health of every VM (MEMORY-HEALTH; decision of the client 2026-12-01: "das muss zwingend gemessen und
+protokolliert werden").** The host's figure of a VM says what the VM costs the device, not what runs in it: a
+Virtualization.framework guest never gives memory back, so a VM that ran for a while shows about its full size (32-GiB
+work VMs used 3-7 GiB inside), and the VZ process' RSS can even exceed the VM's size (14.4 GB for an 8-GiB VM: the
+process' own memory beside the guest RAM). The runner therefore measures every VM it manages inside the guest, every
+round (15 s): workgroup VMs (`runner.vm`, the pool included) through the guest's `GET /v1/metrics` (fields
+`mem_available_bytes`, `mem_psi_*`, `oom_kills_total` of `vm_metrics`), work VMs (`runner.workvm`) with one `cat` of
+`/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` over their control channel (the shell of the job helper; no
+agent in the VM, ADR-059 addendum 5), bounded by 5 s and concurrent for all VMs. Each VM sample carries
+`mem_total_bytes`, `mem_available_bytes`, `mem_used_bytes` (= MemTotal - MemAvailable, so never above what the VM
+holds), `mem_psi_some_avg10`, `mem_psi_full_avg10` (ratios), `mem_psi_some_total_usec`, `mem_psi_full_total_usec`
+(counters), `oom_kills_total` (counter; a restart of the VM resets it, read like the other counters) and `mem_probe`:
+`ok`, or `unavailable` when the VM did not answer in time or sent no memory health - then every memory value is null,
+never 0 and never an older value (`agent_runner/metrics/memory.py`).
 
 VZ process lookup: `lsof -t <lima instance dir>/disk` (same user, no sudo), excluding the hostagent PID
 (Spike A `vm-metrics.sh`). Command parsing is stdlib `subprocess` with fixed argv, 5 s timeout; a failing probe
@@ -103,6 +118,25 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
   (`usage_counter`, `quota_snapshot`).
 
+### 4.1 Memory timeline of every job (MEMORY-HEALTH)
+
+Every job that runs in a work VM - a `test.run` (`runner.test_run`), a command of `workvm_exec`, a CI check - runs
+through the job helper `workvm-job` in its own cgroup (the transient unit `workvm-job-<id>.service`). Its supervisor
+samples, from the start of the command to its end, every `MEMORY_INTERVAL` = 5 s: the job's own memory
+(`memory.current` of that cgroup), the VM's `MemAvailable` and the memory pressure (PSI `some`/`full` avg10). 5 s
+shows the steps of a test run (a worker that starts, a build step that links) while one sample - four small files -
+costs the job nothing measurable; peaks between two samples are kept by the cgroup's `memory.peak`. A slot the sampler
+could not take in time (the VM too busy to wake it) is written as missing, never filled in; at the exit it writes a
+last point and the cgroup's `memory.peak` and `memory.events oom_kill` (a job the OOM killer hit shows a count above 0).
+A timeline longer than 6 hours is folded to at most 4320 points (two neighbours into the larger job bytes, the smaller
+available bytes and the larger pressure; the step doubles), so it still covers the whole runtime.
+
+The runner reads the finished timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
+`agent_runner/workvm/jobmemory.py`, never while the job runs), and sends it as the outbox item `job_memory`; the hub
+keeps it in `job_memory` for 90 days like the rollups. A job of an older work image has no timeline (logged as
+`runner.workvm job_memory_missing`). Read it with `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11),
+`agent-platform test memory <id>` and the timeline of the test run card in the web.
+
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 
 Delivered as a **prepared patch** for the infrastructure repository (created under `deploy/monitoring/patch/`,
@@ -164,6 +198,12 @@ A platform device is shared between orgs: other orgs' VMs and sessions are never
 API: `GET /v1/monitoring/overview`, `GET /v1/monitoring/series` (`03-api.md` §4.11), SSE `metrics` frames while the
 monitoring screen is open. Ranges offered: 15 min, 1 h, 6 h, 24 h (raw), 7 d, 30 d, 90 d (rollups). Values shown
 with units; stale data (> 60 s) is greyed with the age. Smartphone: one column, sparklines (`06-web.md`).
+
+Memory alerts (MEMORY-HEALTH): the overview gives every VM and work VM `memory_alerts`, which the monitoring screen
+shows as a badge on its row: `available_low` - MemAvailable below 10 % of MemTotal (`AVAILABLE_LOW_RATIO`),
+`pressure` - PSI some avg10 above 1 % (`PRESSURE_SOME_RATIO`), `oom_kill` - a new OOM kill within the last 15 minutes
+(`OOM_WINDOW`, a counter that fell after a restart counts its new value); thresholds in
+`agent_hub/monitoring/read.py`. The VM's charts include the memory health series.
 
 ### 6.1 UI health of the web clients (early warning, ADR-086 §5, KOR-35)
 

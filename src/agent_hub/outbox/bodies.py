@@ -40,6 +40,7 @@ ITEM_KINDS = (
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "job_memory",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -132,6 +133,7 @@ ItemKind = Literal[
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "job_memory",
 ]
 Time = Annotated[
     str,
@@ -148,6 +150,7 @@ Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
 Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
+Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 ModelAccess = Literal["subscription", "api_key", "platform"]
 OperationErrorCode = Literal[
     "unknown_type",
@@ -555,6 +558,15 @@ class MetricSample(Strict):
     state: StateText
     free_vm_slots: Int4Count | None
     free_mem_bytes: Count | None
+    # MEMORY-HEALTH: optional (an older runner sends none of them), measured inside the guest of a VM or work VM
+    mem_total_bytes: Count | None = None
+    mem_available_bytes: Count | None = None
+    mem_psi_some_avg10: Ratio | None = None
+    mem_psi_full_avg10: Ratio | None = None
+    mem_psi_some_total_usec: Count | None = None
+    mem_psi_full_total_usec: Count | None = None
+    oom_kills_total: Count | None = None
+    mem_probe: Literal["ok", "unavailable"] | None = None
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:
@@ -571,6 +583,48 @@ class MetricsBody(Strict):
     """`metrics`: 1 to 1000 samples."""
 
     samples: list[MetricSample] = Field(min_length=1, max_length=1000)
+
+
+JOB_MEMORY_POINTS = 4320
+JobMemoryPoint = Annotated[list[int | float | None], Field(min_length=5, max_length=5)]
+"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10]`; `job_bytes` null: a missed point. The
+model checks each position (`_point_ok`): a count, two counts or null, two ratios or null."""
+
+
+def _point_ok(point: list[int | float | None]) -> bool:
+    offset, job, available, some, full = point
+    counts_ok = all(
+        value is None or (type(value) is int and 0 <= value <= MAX_SAFE_INTEGER) for value in (job, available)
+    )
+    ratios_ok = all(value is None or (type(value) is not bool and 0 <= value <= 1) for value in (some, full))
+    return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and ratios_ok
+
+
+class JobMemoryBody(Strict):
+    """`job_memory` (MEMORY-HEALTH): the memory timeline of one ended job of a work VM, offsets rising."""
+
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")]
+    run_id: Annotated[str, StringConstraints(pattern=r"^tr-[0-9a-f]{12}$")] | None
+    workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")]
+    session_id: Uuid7
+    started_at: Time
+    ended_at: Time
+    interval_ms: Annotated[int, Field(ge=1, le=3_600_000)]
+    step_ms: Int4Positive
+    peak_bytes: Count | None
+    oom_kills: Count | None
+    samples: list[JobMemoryPoint] = Field(max_length=JOB_MEMORY_POINTS)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> JobMemoryBody:
+        if self.step_ms < self.interval_ms or self.ended_at < self.started_at:
+            raise ValueError("the step is shorter than the interval or the job ends before it starts")
+        if not all(_point_ok(point) for point in self.samples):
+            raise ValueError("a point breaks its format")
+        offsets = [point[0] for point in self.samples]
+        if offsets != sorted(offsets):  # type: ignore[type-var] - every offset is an int (checked above)
+            raise ValueError("the offsets of the points do not rise")
+        return self
 
 
 class WrapBody(Strict):
@@ -801,6 +855,7 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_issued": DfxKeyIssuedBody,
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
+    "job_memory": JobMemoryBody,
 }
 
 

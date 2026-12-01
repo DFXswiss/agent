@@ -1,0 +1,222 @@
+"""The memory timeline of the job helper of the work VM (MEMORY-HEALTH; `images/workvm/files/usr/local/sbin/workvm-job`,
+08-monitoring.md section 4.1). The helper is plain python3 stdlib; it is imported from its file like in
+`test_workvm_job.py`, with `/proc` and the cgroup tree pointed at fixture directories and a hand-driven clock.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.platform.images.test_workvm_job import load_helper
+
+MEMINFO = "MemTotal:        8132508 kB\nMemFree:         6012340 kB\nMemAvailable:    7516304 kB\n"
+PSI = "some avg10=1.25 avg60=0.40 avg300=0.08 total=123456\nfull avg10=0.50 avg60=0.10 avg300=0.02 total=4567\n"
+UNIT = "/workvm-jobs.slice/workvm-job-j-0a1b2c3d4e5f.service"
+
+
+@pytest.fixture
+def helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    module = load_helper()
+    proc, cgroup = tmp_path / "proc", tmp_path / "cgroup"
+    (proc / "self").mkdir(parents=True)
+    (proc / "pressure").mkdir()
+    (proc / "meminfo").write_text(MEMINFO, encoding="ascii")
+    (proc / "pressure" / "memory").write_text(PSI, encoding="ascii")
+    (proc / "self" / "cgroup").write_text(f"0::{UNIT}\n", encoding="ascii")
+    unit = cgroup / UNIT.lstrip("/")
+    unit.mkdir(parents=True)
+    (unit / "memory.current").write_text("1048576\n", encoding="ascii")
+    (unit / "memory.peak").write_text("3221225472\n", encoding="ascii")
+    (unit / "memory.events").write_text("low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\n", encoding="ascii")
+    monkeypatch.setattr(module, "PROC_ROOT", str(proc))
+    monkeypatch.setattr(module, "CGROUP_ROOT", str(cgroup))
+    monkeypatch.setattr(module, "ROOT", str(tmp_path / "jobs"))
+    return module
+
+
+def unit_dir(helper: Any) -> Path:
+    return Path(helper.CGROUP_ROOT) / UNIT.lstrip("/")
+
+
+def test_readers(helper: Any, tmp_path: Path) -> None:
+    assert helper.own_cgroup() == helper.CGROUP_ROOT + UNIT
+    assert helper.available_bytes() == 7516304 * 1024
+    assert helper.pressure() == (0.0125, 0.005)
+    assert helper.read_count(str(unit_dir(helper) / "memory.current")) == 1048576
+    assert helper.read_count(str(unit_dir(helper) / "memory.events"), "oom_kill") == 1
+    assert helper.read_count(str(unit_dir(helper) / "memory.events"), "missing") is None
+    assert helper.read_count(str(tmp_path / "nothing")) is None
+    (tmp_path / "binary").write_bytes(b"\xff\xfe")
+    assert helper.read_count(str(tmp_path / "binary")) is None
+
+
+def test_readers_without_the_sources(helper: Any) -> None:
+    proc = Path(helper.PROC_ROOT)
+    (proc / "self" / "cgroup").write_text("1:name=systemd:/x\n0::/\n", encoding="ascii")
+    assert helper.own_cgroup() == helper.CGROUP_ROOT  # the root cgroup (a helper run outside a unit)
+    (proc / "self" / "cgroup").write_text("1:name=systemd:/x\n", encoding="ascii")
+    assert helper.own_cgroup() is None
+    (proc / "meminfo").write_text("MemTotal: 1 kB\nMemAvailable: x kB\n", encoding="ascii")
+    assert helper.available_bytes() is None
+    (proc / "pressure" / "memory").write_text(
+        "some avg10=x total=1\nfull avg10=101 total=1\ncpu avg10=1 total=1\nsome total=1\n", encoding="ascii"
+    )
+    assert helper.pressure() == (None, None)
+    assert helper.memory_point(None, 7) == {"t": 7, "job": None, "avail": None, "some": None, "full": None}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def lines(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_the_sampler_writes_a_point_per_slot_the_missed_ones_and_the_end(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "job"
+    directory.mkdir()
+    clock = Clock()
+    sampler = helper.MemorySampler(str(directory), clock=clock)
+    woken: list[float] = []
+    steps = iter([5.0, 15.2, 0.0])  # on time, two slots late, then the job ends
+
+    def wait(timeout: float | None = None) -> bool:
+        woken.append(round(timeout or 0.0, 3))
+        step = next(steps)
+        if step == 0.0:
+            return True
+        clock.now += step
+        return False
+
+    monkeypatch.setattr(sampler.done, "wait", wait)
+    sampler.run()
+    sampler.thread = threading.Thread(target=lambda: None)  # `run` ran in the test's thread
+    sampler.thread.start()
+    clock.now += 1.3
+    sampler.finish()
+    found = lines(directory / helper.MEMORY_FILE)
+    assert found == [
+        {"t": 5000, "job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005},
+        {"t": 10000, "missing": True},
+        {"t": 15000, "missing": True},
+        {"t": 20200, "job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005},
+        {"t": 21500, "job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005},
+        {"end": 21500, "peak": 3221225472, "oom_kills": 1},
+    ]
+    assert woken == [5.0, 5.0, 4.8]
+
+
+def test_the_sampler_thread_starts_with_a_first_point_and_stops(helper: Any, tmp_path: Path) -> None:
+    directory = tmp_path / "job"
+    directory.mkdir()
+    sampler = helper.MemorySampler(str(directory))
+    sampler.start()
+    sampler.finish()
+    found = lines(directory / helper.MEMORY_FILE)
+    assert found[0]["t"] == 0 and found[0]["job"] == 1048576
+    assert found[-1]["peak"] == 3221225472
+    assert not sampler.thread.is_alive()
+
+
+def test_a_job_outside_a_cgroup_has_no_job_bytes_peak_or_kills(helper: Any, tmp_path: Path) -> None:
+    (Path(helper.PROC_ROOT) / "self" / "cgroup").write_text("", encoding="ascii")
+    directory = tmp_path / "job"
+    directory.mkdir()
+    sampler = helper.MemorySampler(str(directory))
+    sampler.done.set()
+    sampler.thread = threading.Thread(target=lambda: None)
+    sampler.thread.start()
+    sampler.finish()
+    last = lines(directory / helper.MEMORY_FILE)[-1]
+    assert (last["peak"], last["oom_kills"]) == (None, None)
+
+
+def test_a_write_that_fails_loses_the_point_not_the_job(helper: Any, tmp_path: Path) -> None:
+    helper.append_line(str(tmp_path / "missing-dir" / "memory.jsonl"), {"t": 0})
+
+
+def test_fold_keeps_the_worst_values_and_doubles_the_step(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(helper, "MEMORY_MAX_POINTS", 2)
+    samples = [
+        [0, 10, 100, 0.1, 0.0],
+        [5000, 30, 50, None, 0.2],
+        [10000, None, None, None, None],
+        [15000, None, None, None, None],
+        [20000, 5, 70, 0.3, None],
+    ]
+    folded, step = helper.fold(samples, 5000)
+    assert step == 20000
+    assert folded == [[0, 30, 50, 0.1, 0.2], [20000, 5, 70, 0.3, None]]
+    assert helper.fold(samples[:2], 5000) == (samples[:2], 5000)
+
+
+def write_job(helper: Any, job_id: str, memory: str | None, state: dict[str, Any]) -> Path:
+    directory = Path(helper.ROOT) / job_id
+    directory.mkdir(parents=True)
+    (directory / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    if memory is not None:
+        (directory / helper.MEMORY_FILE).write_text(memory, encoding="utf-8")
+    return directory
+
+
+def test_memory_timeline_of_a_finished_job(helper: Any) -> None:
+    memory = "\n".join(
+        [
+            '{"t": 0, "job": 1, "avail": 2, "some": 0.0, "full": 0.0}',
+            '{"t": 5000, "missing": true}',
+            '{"t": 5100, "job": 3',  # cut by a crash of the VM
+            "[1, 2]",
+            '{"t": 7000, "job": 4, "avail": 5, "some": 0.5, "full": 0.25}',
+            '{"end": 7000, "peak": 9, "oom_kills": 0}',
+        ]
+    )
+    directory = write_job(helper, "j-0a1b2c3d4e5f", memory, {"state": "exited", "started_at": 10, "ended_at": 17})
+    assert helper.memory_timeline(str(directory)) == {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 10,
+        "ended_at": 17,
+        "peak_bytes": 9,
+        "oom_kills": 0,
+        "samples": [[0, 1, 2, 0.0, 0.0], [5000, None, None, None, None], [7000, 4, 5, 0.5, 0.25]],
+    }
+
+
+def test_memory_timeline_of_a_running_job_and_of_a_job_without_one(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(helper, "unit_active", lambda _job_id: True)
+    running = write_job(helper, "j-0a1b2c3d4e5f", '{"t": 0, "job": 1, "avail": 2, "some": null, "full": null}\n', {
+        "state": "running",
+        "started_at": 10,
+    })
+    found = helper.memory_timeline(str(running))
+    assert (found["ended_at"], found["peak_bytes"], found["samples"]) == (None, None, [[0, 1, 2, None, None]])
+    older = write_job(helper, "j-0a1b2c3d4e5e", None, {"state": "exited", "started_at": 1, "ended_at": 2})
+    assert helper.memory_timeline(str(older)) is None
+
+
+class Stdout(io.StringIO):
+    pass
+
+
+def test_cmd_memory_and_main(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_job(helper, "j-0a1b2c3d4e5f", '{"end": 0, "peak": null, "oom_kills": null}\n', {"state": "exited"})
+    out = Stdout()
+    monkeypatch.setattr(helper.sys, "stdout", out)
+    helper.main(["memory", "j-0a1b2c3d4e5f"])
+    helper.main(["memory", "j-0a1b2c3d4e5e"])
+    first, second = out.getvalue().splitlines()
+    assert json.loads(first)["samples"] == []
+    assert json.loads(second) == {"error": "not_found"}

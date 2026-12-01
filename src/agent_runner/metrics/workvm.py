@@ -3,8 +3,12 @@
 Every work VM in state `starting` or `running` (`runner.workvm`) is one entry per sampling round, attributed to the
 session it belongs to: its own session (scope `session`), else the session that requested the task VM. The values come
 from the same host probes as the workgroup VMs (`agent_runner.metrics.vm.host_values`: VZ `%cpu` and RSS, disk file
-blocks, hostagent bytes) over the instances of each slot's Lima home (`limactl list` through the slot's command). The
-runner measures only from outside: nothing runs in the work VM for the monitoring (ADR-059 addendum 1).
+blocks, hostagent bytes) over the instances of each slot's Lima home (`limactl list` through the slot's command).
+Nothing is installed or kept running in the work VM for the monitoring (ADR-059 addendum 1): its memory health
+(MEMORY-HEALTH, `agent_runner.metrics.memory`) is one `cat` of three world-readable `/proc` files per round over the
+VM's control channel (`guest_memory`, the shell of the job helper), concurrently for all running work VMs and bounded
+by `memory.PROBE_TIMEOUT_S`, so a busy VM costs the round at most that long and is `unavailable` for it. This is the
+only memory figure of a work VM: `mem_used_bytes` is MemTotal - MemAvailable inside the VM.
 
 With slot accounts the runner may not be able to read a slot's Lima home or its processes (homes are 0700, `lsof` sees
 only the runner's own processes); the probes then answer None and the entry still carries the configured memory and
@@ -30,10 +34,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from agent_runner.metrics import vm
+from agent_runner.errors import RunnerError
+from agent_runner.metrics import memory, vm
+from agent_runner.metrics.memory import MISSING, Memory
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
+from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
@@ -56,6 +63,8 @@ class WorkvmEntry:
     uptime_seconds: int
     net_rx_bytes: int | None
     net_tx_bytes: int | None
+    memory: Memory | None = None
+    """Memory health inside the work VM (`guest_memory`, MEMORY-HEALTH) for a running work VM; None while it starts."""
 
 
 async def slots(context: Any) -> SlotState | None:
@@ -115,8 +124,13 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
         return []
 
     slots = sorted({row.slot for row in rows})
-    for listed in await asyncio.gather(*(listing(slot) for slot in slots)):
+    listings, measured = await asyncio.gather(
+        asyncio.gather(*(listing(slot) for slot in slots)),
+        asyncio.gather(*(guest_memory(workvms.deps.shell_for(row)) for row in rows if row.state == "running")),
+    )
+    for listed in listings:
         instances.update((instance.name, instance) for instance in listed)
+    health = dict(zip((row.id for row in rows if row.state == "running"), measured, strict=True))
     known = {row.lima_name for row in rows}
     host = await vm.host_values(tools, [instance for name, instance in instances.items() if name in known])
     found = []
@@ -136,6 +150,20 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
                 uptime_seconds=runtime,
                 net_rx_bytes=None if values is None else values.net_rx_bytes,
                 net_tx_bytes=None if values is None else values.net_tx_bytes,
+                memory=health.get(row.id),
             )
         )
     return tuple(found)
+
+
+async def guest_memory(shell: Shell) -> Memory:
+    """The memory health inside a running work VM (`agent_runner.metrics.memory`): one `cat` over the VM's control
+    channel within `PROBE_TIMEOUT_S`; no answer in time, a refusal or an answer outside the format is `unavailable`."""
+    try:
+        result = await shell(memory.WORKVM_ARGV, stdin=None, timeout=memory.PROBE_TIMEOUT_S, limit=memory.PROBE_LIMIT)
+    except (OSError, RunnerError):
+        return MISSING
+    # `cat` exits 1 when a kernel without PSI has no /proc/pressure/memory; the other files still count
+    if result.returncode not in (0, 1) or result.truncated:
+        return MISSING
+    return memory.parse_proc(result.stdout.decode("ascii", errors="replace"))

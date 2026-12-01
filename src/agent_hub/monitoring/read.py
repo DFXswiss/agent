@@ -29,6 +29,19 @@ weighted by their sample count); counters (`net_rx_bytes`, `net_tx_bytes`), `upt
 take the newest value in the bucket. The rights are those of the overview for the entity: a device of an org the
 caller is a member of, a VM or session of a workgroup the caller reads, a work VM whose session (of its newest sample)
 is of a workgroup the caller reads; anything else is `404 not_found`.
+
+**Memory alerts** (MEMORY-HEALTH, `memory_alerts`): in the overview every VM and work VM carries the list of its memory
+alerts, empty when nothing is flagged: `available_low` (MemAvailable below `AVAILABLE_LOW_RATIO` of MemTotal),
+`pressure` (PSI some avg10 above `PRESSURE_SOME_RATIO`), both from its newest sample when that was measured, and
+`oom_kill` (a new OOM kill within `OOM_WINDOW`). The samples carry the measured values themselves (`mem_*`,
+`oom_kills_total`, `mem_probe`).
+
+**Job memory** (MEMORY-HEALTH, `GET /v1/monitoring/job?id=`): the memory timeline of one ended job of a work VM
+(`hub.job_memory`) by its job ID (`j-...`) or the test run it belongs to (`tr-...`): times, `interval_ms`, `step_ms`,
+`peak_bytes`, `oom_kills` with `oom_killed` (true when the kernel killed a process of the job for memory, null when the
+VM could not say), the session's task and workgroup, and `samples` (`[offset_ms, job_bytes, available_bytes,
+psi_some_avg10, psi_full_avg10]`, null values for a missed point). The rights are those of the session's workgroup
+(`wg:read`), like a session's series; anything else is `404 not_found`.
 """
 
 from __future__ import annotations
@@ -71,7 +84,30 @@ SAMPLE_COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
+    "mem_total_bytes",
+    "mem_available_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_total_usec",
+    "mem_psi_full_total_usec",
+    "oom_kills_total",
+    "mem_probe",
 )
+RATIOS = frozenset({"cpu_ratio", "mem_psi_some_avg10", "mem_psi_full_avg10"})
+AVAILABLE_LOW_RATIO = 0.10
+"""Memory alert `available_low` (MEMORY-HEALTH): MemAvailable below 10 % of MemTotal inside the guest. Below that the
+kernel reclaims the page cache hard and the next allocation peak can end in the OOM killer; on 2026-12-01 a session VM
+at 14 % was one step away from it, so 10 % is the line where a VM needs action, not just attention."""
+PRESSURE_SOME_RATIO = 0.01
+"""Memory alert `pressure`: PSI `some` avg10 above 1 % - at least one task of the VM waited for memory for more than
+0.1 s of the last 10 s. A healthy VM shows 0; a value above 1 % means its programs are already slowed by reclaim."""
+OOM_WINDOW = timedelta(minutes=15)
+"""Memory alert `oom_kill`: the kernel killed a process of the VM for memory within the last 15 minutes (the window of
+the session rule `agent-runner-session-oom`, 08-monitoring.md section 5). A counter that fell (the VM restarted)
+counts its new value as new kills, as Prometheus' `increase` does."""
+OOM_MARGIN = timedelta(minutes=1)
+"""How far before the window the previous count is read, so the first sample in the window has one to compare with."""
+MEMORY_KINDS = ("vm", "workvm")
 USAGE_COLUMNS = (
     "requests",
     "input_tokens",
@@ -86,11 +122,25 @@ USAGE_COLUMNS = (
     "last_provider",
     "updated_at",
 )
-METRICS = frozenset(name for name in SAMPLE_COLUMNS if name != "state")
+METRICS = frozenset(name for name in SAMPLE_COLUMNS if name not in ("state", "mem_probe"))
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 _VM_ID_RE = re.compile(r"vm-[0-9a-f]{8}")
 _WORKVM_ID_RE = re.compile(r"wvm-[0-9a-f]{8}")
 _STEP_RE = re.compile(r"[1-9][0-9]{1,6}")
+_JOB_RE = re.compile(r"(?:j|tr)-[0-9a-f]{12}")
+JOB_COLUMNS = (
+    "job_id",
+    "run_id",
+    "workvm_id",
+    "session_id",
+    "started_at",
+    "ended_at",
+    "interval_ms",
+    "step_ms",
+    "peak_bytes",
+    "oom_kills",
+    "samples",
+)
 
 
 # --- samples ---
@@ -100,7 +150,35 @@ def sample_json(ts: datetime, values: Sequence[Any]) -> dict[str, Any]:
     """A stored sample (`ts` and the values of `SAMPLE_COLUMNS`) as `objects.json#/$defs/metric_sample`."""
     found: dict[str, Any] = {"ts": format_time(ts)}
     for name, value in zip(SAMPLE_COLUMNS, values, strict=True):
-        found[name] = float(value) if name == "cpu_ratio" and value is not None else value
+        found[name] = float(value) if name in RATIOS and value is not None else value
+    return found
+
+
+def memory_alerts(
+    connection: Connection, kind: str, latest: Mapping[str, dict[str, Any] | None], now: datetime
+) -> dict[str, list[str]]:
+    """The memory alerts of the VMs or work VMs `latest` names (MEMORY-HEALTH): `available_low` and `pressure` from the
+    newest sample when it was measured (`mem_probe` `ok`), `oom_kill` from the OOM counts within `OOM_WINDOW`
+    (thresholds in the constants above). Every entity gets a list; an empty list flags nothing."""
+    found: dict[str, list[str]] = {entity_id: [] for entity_id in latest}
+    for entity_id, sample in latest.items():
+        if sample is None or sample.get("mem_probe") != "ok":
+            continue
+        total, available = sample["mem_total_bytes"], sample["mem_available_bytes"]
+        if total and available is not None and available < total * AVAILABLE_LOW_RATIO:
+            found[entity_id].append("available_low")
+        some = sample["mem_psi_some_avg10"]
+        if some is not None and some > PRESSURE_SOME_RATIO:
+            found[entity_id].append("pressure")
+    rows = connection.execute(
+        "SELECT DISTINCT entity_id FROM (SELECT entity_id, ts, oom_kills_total AS kills,"
+        " lag(oom_kills_total) OVER (PARTITION BY entity_id ORDER BY ts) AS before FROM hub.metric_sample"
+        " WHERE entity_kind = %s AND entity_id = ANY(%s::text[]) AND ts > %s AND oom_kills_total IS NOT NULL) s"
+        " WHERE ts > %s AND before IS NOT NULL AND (kills > before OR (kills < before AND kills > 0))",
+        (kind, sorted(found), now - OOM_WINDOW - OOM_MARGIN, now - OOM_WINDOW),
+    ).fetchall()
+    for (entity_id,) in rows:
+        found[str(entity_id)].append("oom_kill")
     return found
 
 
@@ -213,6 +291,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
     workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
     usage = usage_rows(connection, (session[0] for session in view.sessions))
+    vm_alerts = memory_alerts(connection, "vm", {vm[0]: vm_latest.get(vm[0]) for vm in view.vms}, now)
+    workvm_alerts = memory_alerts(connection, "workvm", {item[0]: workvm_latest[item[0]] for item in view.workvms}, now)
     devices = []
     for item in view.devices:
         latest = device_latest.get(item["device_id"])
@@ -238,6 +318,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": state,
                 "latest": latest,
                 "stale": is_stale(latest, now),
+                "memory_alerts": vm_alerts[vm_id],
             }
         )
     sessions = []
@@ -269,6 +350,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": latest["state"],
                 "latest": latest,
                 "stale": is_stale(latest, now),
+                "memory_alerts": workvm_alerts[workvm_id],
             }
         )
     return {
@@ -377,6 +459,45 @@ def entity_wg(connection: Connection, kind: str, entity_id: str) -> UUID | None:
         table = "hub.vm" if kind == "vm" else "hub.session"
         found = connection.execute(f"SELECT wg_id FROM {table} WHERE id = %s", (entity_id,)).fetchone()
     return None if found is None or found[0] is None else UUID(str(found[0]))
+
+
+def parse_job(params: Mapping[str, str | None]) -> str:
+    """The job of `GET /v1/monitoring/job`: a job ID (`j-...`) or a test run ID (`tr-...`)."""
+    found = params.get("id")
+    if found is None or _JOB_RE.fullmatch(found) is None:
+        raise _invalid("/id")
+    return found
+
+
+def job_memory(connection: Connection, user: UUID, ident: str) -> dict[str, Any]:
+    """`GET /v1/monitoring/job` (module docstring): the memory timeline of a job or test run whose session is of a
+    workgroup the user reads (the newest when a job ID came from two devices); anything else is `404 not_found`."""
+    column = "run_id" if ident.startswith("tr-") else "job_id"
+    row = connection.execute(
+        f"SELECT {', '.join(f'm.{name}' for name in JOB_COLUMNS)}, s.task_id, s.wg_id FROM hub.job_memory m"
+        f" JOIN hub.session s ON s.id = m.session_id WHERE m.{column} = %s ORDER BY m.ended_at DESC LIMIT 1",
+        (ident,),
+    ).fetchone()
+    if row is None or wg_access(connection, UUID(str(row[-1])), user) is None:
+        raise HubError("not_found")
+    found = dict(zip(JOB_COLUMNS, row, strict=False))
+    kills = found["oom_kills"]
+    return {
+        "job_id": found["job_id"],
+        "run_id": found["run_id"],
+        "workvm_id": found["workvm_id"],
+        "session_id": str(found["session_id"]),
+        "task_id": str(row[-2]),
+        "wg_id": str(row[-1]),
+        "started_at": format_time(found["started_at"]),
+        "ended_at": format_time(found["ended_at"]),
+        "interval_ms": found["interval_ms"],
+        "step_ms": found["step_ms"],
+        "peak_bytes": found["peak_bytes"],
+        "oom_kills": kills,
+        "oom_killed": None if kills is None else kills > 0,
+        "samples": found["samples"],
+    }
 
 
 def _aggregate(metric: str, rollup: bool) -> str:

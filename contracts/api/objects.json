@@ -1108,6 +1108,19 @@
       ],
       "additionalProperties": false
     },
+    "memory_alerts": {
+      "type": "array",
+      "description": "MEMORY-HEALTH (optional, an older hub omits it): the memory alerts of a VM or work VM, empty when nothing is flagged: available_low = MemAvailable below 10 % of MemTotal, pressure = PSI some avg10 above 1 %, oom_kill = a new OOM kill within the last 15 minutes (08-monitoring.md section 6)",
+      "items": {
+        "type": "string",
+        "enum": [
+          "available_low",
+          "pressure",
+          "oom_kill"
+        ]
+      },
+      "maxItems": 3
+    },
     "metric_sample": {
       "type": "object",
       "description": "latest metric sample of one entity (02-data-model.md section 2.8)",
@@ -1217,6 +1230,102 @@
           "anyOf": [
             {
               "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_total_bytes": {
+          "description": "MEMORY-HEALTH (an older hub omits the memory health): MemTotal inside the guest of a VM or work VM",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_available_bytes": {
+          "description": "MEMORY-HEALTH: MemAvailable inside the guest",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_some_avg10": {
+          "description": "MEMORY-HEALTH: PSI some avg10 of the guest's memory as a ratio",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_full_avg10": {
+          "description": "MEMORY-HEALTH: PSI full avg10 of the guest's memory as a ratio",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_some_total_usec": {
+          "description": "MEMORY-HEALTH (counter): stall time of the PSI some line in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_full_total_usec": {
+          "description": "MEMORY-HEALTH (counter): stall time of the PSI full line in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oom_kills_total": {
+          "description": "MEMORY-HEALTH (counter): the guest kernel's OOM kills since the VM booted",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_probe": {
+          "description": "MEMORY-HEALTH: ok = measured inside the guest, unavailable = the guest did not answer in time (no memory value), null = not a VM or a sample without memory health",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
             },
             {
               "type": "null"

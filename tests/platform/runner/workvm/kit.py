@@ -256,6 +256,9 @@ class FakeHelper:
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
             return ShellResult(0, b"{}", False)
+        if command == "memory":
+            answer = self.world.timelines.get(args[0], self.world.timelines.get("*", {"error": "not_found"}))
+            return ShellResult(0, json.dumps(answer).encode() + b"\n", False)
         if command == "apply":
             assert isinstance(stdin, Path)
             self.applied.append((args[0], stdin.read_bytes()))
@@ -418,7 +421,22 @@ class World:
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
     """VM paths `workvm-job packfile` brought out of a VM."""
+    timelines: dict[str, Any] = field(default_factory=dict)
+    """`workvm-job memory ID` answers per job, `*` for every job (MEMORY-HEALTH); else `not_found`."""
+    reported: list[dict[str, Any]] | None = None
+    """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     helper: FakeHelper = field(init=False)
+
+    @property
+    def report_memory(self) -> Any:
+        reported = self.reported
+        if reported is None:
+            return None
+
+        async def report(body: dict[str, Any]) -> None:
+            reported.append(body)
+
+        return report
     browser: FakeBrowser = field(init=False)
 
     def __post_init__(self) -> None:
@@ -489,4 +507,5 @@ class World:
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
             capture=world.capture,
+            report_memory=world.report_memory,
         )

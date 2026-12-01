@@ -52,6 +52,9 @@
 - **logs**: a job whose output is longer than its event keeps (`RUN_OUTPUT_LIMIT`) is captured as an encrypted log
   object in the background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its
   VM waits for the capture (at most `CAPTURE_TIMEOUT`).
+- **memory timeline** (MEMORY-HEALTH): every job that ends - also one that is `lost` at teardown - sends the memory
+  timeline its job helper sampled in the VM to the hub in the background (`jobmemory.remember`, injected
+  `report_memory`); the teardown waits for it like for a log capture.
 - **credit**: on a platform device an exhausted organization gets no new VM (`credit_exhausted`).
 - **lease** (ADR-087 section 4): `workvm_exec` and `workvm_browse` (and the implicit VM they start) reach the internet
   without a hub registration; they are refused `unavailable` (`NO_LEASE`) while the runner has not reached the hub for
@@ -92,7 +95,7 @@ from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import START_ANSWER, current_guest
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, jobs, records, sync
+from agent_runner.workvm import firewall, jobmemory, jobs, records, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 
@@ -294,6 +297,8 @@ class Deps:
     """The organization's credit is used up on this (platform) device (`billing.state.exhausted`)."""
     capture: Callable[[WorkVm, Identity, str, int], Awaitable[dict[str, Any] | None]] | None = None
     """Stores the output of a final job (`vm, identity, job_id, output_bytes`) as a log; returns its `log_ref`."""
+    report_memory: jobmemory.Report | None = None
+    """Hands the memory timeline of an ended job to the hub (outbox item `job_memory`, MEMORY-HEALTH); default: none."""
     hub_lease: Callable[[], bool] = field(default_factory=lambda: _always)
     """The runner's lease of the tools with internet egress (`sync.lease.held`, ADR-087 section 4)."""
     admission: Admission = field(default_factory=lambda: Admission(cpu_load=_idle_cpu))
@@ -1129,12 +1134,38 @@ class WorkVms:
             return
         if final:
             del self.runs[job_id]
+            self._remember(run, job_id)
             if view.output_bytes > RUN_OUTPUT_LIMIT and self.deps.capture is not None:
                 task = asyncio.ensure_future(self._captured(run, job_id, view, state))
                 self.captures.setdefault(run.workvm_id, set()).add(task)
                 task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
                 return
         await self._write_run(run, job_id, view, state=state, final=final)
+
+    def _remember(self, run: Run, job_id: str) -> None:
+        """Send the memory timeline of the ended job to the hub in the background (MEMORY-HEALTH, `jobmemory`); the
+        teardown of its VM waits for it like for a log capture."""
+        if self.deps.report_memory is None:
+            return
+        task = asyncio.ensure_future(self._remembered(run, job_id))
+        self.captures.setdefault(run.workvm_id, set()).add(task)
+        task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
+
+    async def _remembered(self, run: Run, job_id: str) -> None:
+        vm = await records.get(self.deps.db, run.workvm_id)
+        if vm is None:
+            return
+        await jobmemory.remember(
+            self.deps.shell_for(vm),
+            self.deps.report_memory,
+            self.deps.log,
+            job_id=job_id,
+            run_id=None,
+            workvm_id=vm.id,
+            session_id=run.identity.session_id,
+            started_at=run.started_at,
+            ended_at=self.deps.now(),
+        )
 
     async def _captured(self, run: Run, job_id: str, view: JobView, state: str | None) -> None:
         log: dict[str, Any] | None = None

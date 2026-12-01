@@ -60,7 +60,15 @@ METRICS = (
     "disk_limit_bytes",
     "net_rx_bytes",
     "net_tx_bytes",
+    "mem_total_bytes",
+    "mem_available_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_total_usec",
+    "mem_psi_full_total_usec",
+    "oom_kills_total",
 )
+"""The series `monitoring --metric` reads; the memory health of a VM or work VM (MEMORY-HEALTH) from the guest."""
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 ENTITY_ID_RES = {"vm": re.compile(r"vm-[0-9a-f]{8}"), "workvm": re.compile(r"wvm-[0-9a-f]{8}")}
 AGENT_ACTORS = ("main_agent", "subagent")

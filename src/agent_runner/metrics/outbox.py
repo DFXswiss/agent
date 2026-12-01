@@ -7,10 +7,15 @@
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
   free VM memory budget from the capacity.
-- vm: CPU (guest delta or VZ `%cpu`), host RSS / configured memory, disk file blocks / disk size, hostagent bytes,
-  VZ elapsed time; `reachable` = the guest answered; `state` = the VM state.
+- vm: CPU (guest delta or VZ `%cpu`), memory measured inside the guest / configured memory (MEMORY-HEALTH:
+  `mem_used_bytes` = MemTotal - MemAvailable, with `mem_total_bytes`, `mem_available_bytes`, the PSI fields,
+  `oom_kills_total` and `mem_probe`; `agent_runner.metrics.memory`), disk file blocks / disk size, hostagent bytes, VZ
+  elapsed time; `reachable` = the guest answered; `state` = the VM state. The host's RSS of the VM is not a sample
+  value: it is what the VM costs the device, not what runs in it, and it exceeds the VM's size (it stays in the
+  textfile, `agent_runner_vm_memory_bytes`).
 - workvm (KOR-29): like a VM, plus `session_id` (the session the work VM belongs to); `uptime_seconds` is the runtime
-  since the work VM was created; `reachable` true, `state` the work VM state.
+  since the work VM was created; `reachable` true, `state` the work VM state; memory measured inside the work VM over
+  its control channel.
 - session: cgroup CPU delta, `memory.current` / `memory.max`, workspace bytes (no limit), model response / request
   bytes as received / sent, seconds since created; `reachable` = the guest reported it; `state` = the session state.
 
@@ -32,6 +37,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_runner.metrics.memory import Memory
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import Snapshot
 from agent_runner.sync.runtime import SyncRuntime
@@ -64,9 +70,19 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "state": "active",
         "free_vm_slots": None,
         "free_mem_bytes": None,
+        **NO_MEMORY,
     }
     base.update(values)
     return base
+
+
+NO_MEMORY: Sample = {name: None for name in Memory("").fields() if name != "mem_used_bytes"}
+"""The memory health fields of an entity without them (device, session, a VM that is not expected to run)."""
+
+
+def _memory(found: Memory | None) -> Sample:
+    """The memory fields of a VM or work VM sample: measured inside the guest (MEMORY-HEALTH), else null."""
+    return {"mem_used_bytes": None, **NO_MEMORY} if found is None else found.fields()
 
 
 def _session(entry: SessionEntry, ts: str) -> Sample:
@@ -116,7 +132,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 vm.vm_id,
                 ts,
                 cpu_ratio=vm.cpu_ratio,
-                mem_used_bytes=vm.memory_bytes,
+                **_memory(vm.memory),
                 mem_limit_bytes=vm.memory_limit_bytes,
                 disk_used_bytes=vm.disk_used_bytes,
                 disk_limit_bytes=vm.disk_limit_bytes,
@@ -135,7 +151,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 ts,
                 session_id=entry.session_id,
                 cpu_ratio=entry.cpu_ratio,
-                mem_used_bytes=entry.memory_bytes,
+                **_memory(entry.memory),
                 mem_limit_bytes=entry.memory_limit_bytes,
                 disk_used_bytes=entry.disk_used_bytes,
                 disk_limit_bytes=entry.disk_limit_bytes,

@@ -1,0 +1,21 @@
+{
+  "description": "Endpoint added by MEMORY-HEALTH (08-monitoring.md section 4.1): the memory timeline of one job of a work VM or of a test run (03-api.md section 4.11).",
+  "rights": [
+    "org:member",
+    "wg:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/job",
+      "rights": [
+        "org:member",
+        "wg:read"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

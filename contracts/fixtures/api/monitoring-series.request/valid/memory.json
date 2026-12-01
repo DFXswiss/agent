@@ -1,0 +1,8 @@
+{
+  "entity_kind": "workvm",
+  "entity_id": "wvm-0a1b2c3d",
+  "metric": "mem_available_bytes",
+  "from": "2026-12-01T12:00:00.000Z",
+  "to": "2026-12-01T13:00:00.000Z",
+  "step": "15"
+}

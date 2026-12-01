@@ -81,6 +81,22 @@ change.
    the requesting session, so capacity grows with every added device; placement of a work VM on another device than
    its session is not part of this package (it would need the workspace mirror across devices).
 
+### Addendum 5 (2026-12-01): memory is measured inside every work VM (MEMORY-HEALTH)
+**Finding in operation (2026-12-01).** The runner reported per VM only the host's view (`mem_used_bytes` /
+`mem_limit_bytes`). A Virtualization.framework guest never gives memory back to the host, so a work VM that ran for a
+while showed its full size although its programs needed far less (32-GiB work VMs used 3-7 GiB inside); with slot
+accounts the host could not even read that figure (`mem_used_bytes` null). Measured by hand inside the guests, one
+session VM had 14 % `MemAvailable` left and another had already had an OOM kill; nothing on the platform showed it.
+
+**Decision of the client (2026-12-01, verbatim):** "das muss zwingend gemessen und protokolliert werden".
+
+**Consequence.** Addendum 1 stays: the session's activities in its VM are not watched - no destination logging, no
+scans, no agent. What is measured are resource figures of the VM and of the platform's own job helper, read from the
+kernel: every 15 s one `cat` of `/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` over the VM's control
+channel (`agent_runner/metrics/memory.py`), and for every job the memory of its cgroup sampled by the helper's
+supervisor every 5 s (`workvm-job`, "Memory timeline"). No command, output, file or address is read for this.
+Specification: 08-monitoring.md §1 and §4.1, 13-work-vm.md §5 and §10.
+
 ### Addendum 4 (2026-11-26): idle work VMs give their slot back
 **Finding in operation (2026-11-26).** The platform device allows 4 work VMs at a time (`WORKVM_SLOTS=4`). All 4 slots
 were assigned, but only 2 VMs computed; the other two held 5.0 and 2.8 GB at 0–1 % CPU. Sessions waited for a slot

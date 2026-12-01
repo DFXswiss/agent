@@ -1,0 +1,190 @@
+"""The memory timeline of every job of a work VM (MEMORY-HEALTH; 13-work-vm.md section 5, 08-monitoring.md section 4.1).
+
+The job helper's supervisor samples the job inside the VM from its start to its end (`workvm-job`, "Memory
+timeline"): every `MEMORY_INTERVAL` seconds the job's own memory (`memory.current` of its cgroup), the VM's
+`MemAvailable` and the memory pressure (PSI `some`/`full` avg10), a `missing` point for every slot it could not take in
+time, a last point at the exit, and the cgroup's `memory.peak` and `memory.events oom_kill`. Measuring costs the job
+nothing the runner does: the runner reads the finished timeline once, after the job ended (`workvm-job memory ID`,
+`fetch`), never while it runs.
+
+`remember` reads it and hands the outbox item `job_memory` to `report` (the hub keeps it with the monitoring data, 90
+days): the job (`job_id`), the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the session, start
+and end on the runner's clock, `interval_ms`, `step_ms` (larger than the interval when the helper folded a long
+timeline), `peak_bytes`, `oom_kills` and `samples` = `[offset_ms, job_bytes, available_bytes, psi_some_avg10,
+psi_full_avg10]` with null values for a missed point - never filled in, never 0. The VM's root is the session, so the
+answer is untrusted: anything outside that format (`parse`) is no timeline. A job of an older helper has none
+(`not_found`, or a usage error), and so has a job whose VM does not answer within `FETCH_TIMEOUT`; `remember` then
+logs the reason (`runner.workvm job_memory_missing job_id=<id> reason=<reason>`) and the job goes on as before: a
+missing timeline never fails a test run or a command.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from agent_runner.crypto.encoding import format_time
+from agent_runner.workvm.jobs import HELPER, JOB_ID_RE, Shell, ShellResult
+
+FETCH_TIMEOUT = 15.0
+"""How long the runner waits for the timeline of an ended job (its VM is idle by then; a VM that does not answer only
+delays its own teardown by this much)."""
+MAX_POINTS = 4320
+"""Points of one timeline at most (`MEMORY_MAX_POINTS` of the helper: 6 hours at 5 s, longer timelines folded)."""
+FETCH_LIMIT = 1024 * 1024
+"""Answer bytes at most: `MAX_POINTS` points of five numbers stay below 400 KiB."""
+MAX_COUNT = 2**53 - 1
+MAX_INTERVAL_MS = 3_600_000
+KEYS = frozenset({"interval_ms", "step_ms", "started_at", "ended_at", "peak_bytes", "oom_kills", "samples"})
+
+Point = tuple[int, int | None, int | None, float | None, float | None]
+Report = Callable[[dict[str, Any]], Awaitable[None]]
+"""Hands one outbox item `job_memory` to the hub (`service.py`: the runner's outbox)."""
+
+
+@dataclass(frozen=True)
+class Timeline:
+    """A checked `workvm-job memory` answer."""
+
+    interval_ms: int
+    step_ms: int
+    peak_bytes: int | None
+    oom_kills: int | None
+    samples: tuple[Point, ...]
+
+
+def memory_argv(job_id: str) -> list[str]:
+    if not JOB_ID_RE.fullmatch(job_id):
+        raise ValueError(job_id)
+    return ["sudo", "-n", HELPER, "memory", job_id]
+
+
+def _count(value: object) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or not 0 <= value <= MAX_COUNT:
+        raise ValueError("count")
+    return value
+
+
+def _ratio(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ValueError("ratio")
+    if not 0 <= value <= 1:
+        raise ValueError("ratio")
+    return float(value)
+
+
+def _point(item: object, after: int) -> Point:
+    if not isinstance(item, list) or len(item) != 5:
+        raise ValueError("point")
+    offset = _count(item[0])
+    if offset is None or offset < after:
+        raise ValueError("offset")
+    return (offset, _count(item[1]), _count(item[2]), _ratio(item[3]), _ratio(item[4]))
+
+
+def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return per reason there is no timeline
+    """The timeline of a `memory` answer, or the reason why there is none (`not_found`, `invalid`, `exit_<code>`)."""
+    if result.returncode != 0:
+        return f"exit_{result.returncode}"
+    if result.truncated:
+        return "invalid"
+    try:
+        answer = json.loads(result.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "invalid"
+    if answer == {"error": "not_found"}:
+        return "not_found"
+    if not isinstance(answer, dict) or set(answer) != KEYS:
+        return "invalid"
+    try:
+        interval, step = _count(answer["interval_ms"]), _count(answer["step_ms"])
+        if interval is None or step is None or not 1 <= interval <= MAX_INTERVAL_MS or step < interval:
+            raise ValueError("interval")
+        raw = answer["samples"]
+        if not isinstance(raw, list) or len(raw) > MAX_POINTS:
+            raise ValueError("samples")
+        points: list[Point] = []
+        for item in raw:
+            points.append(_point(item, points[-1][0] if points else 0))
+        return Timeline(interval, step, _count(answer["peak_bytes"]), _count(answer["oom_kills"]), tuple(points))
+    except ValueError:
+        return "invalid"
+
+
+async def fetch(shell: Shell, job_id: str) -> Timeline | str:
+    """The timeline of a job that ended (the VM still runs), or the reason why there is none."""
+    result = await shell(memory_argv(job_id), stdin=None, timeout=FETCH_TIMEOUT, limit=FETCH_LIMIT)
+    return parse(result)
+
+
+def item(
+    timeline: Timeline,
+    *,
+    job_id: str,
+    run_id: str | None,
+    workvm_id: str,
+    session_id: str,
+    started_at: datetime,
+    ended_at: datetime,
+) -> dict[str, Any]:
+    """The body of the outbox item `job_memory` (`contracts/outbox/objects.json#/$defs/body_job_memory`)."""
+    return {
+        "job_id": job_id,
+        "run_id": run_id,
+        "workvm_id": workvm_id,
+        "session_id": session_id,
+        "started_at": format_time(started_at),
+        "ended_at": format_time(max(ended_at, started_at)),
+        "interval_ms": timeline.interval_ms,
+        "step_ms": timeline.step_ms,
+        "peak_bytes": timeline.peak_bytes,
+        "oom_kills": timeline.oom_kills,
+        "samples": [list(point) for point in timeline.samples],
+    }
+
+
+async def remember(
+    shell: Shell,
+    report: Report | None,
+    log: Callable[[str], None],
+    *,
+    job_id: str,
+    run_id: str | None,
+    workvm_id: str,
+    session_id: str,
+    started_at: datetime,
+    ended_at: datetime,
+) -> Timeline | None:
+    """Read the ended job's timeline and hand it to `report` (module docstring); never raises."""
+    if report is None:
+        return None
+    try:
+        found = await fetch(shell, job_id)
+    except Exception as error:  # the VM went away or the shell failed: no timeline for this job
+        found = f"error_{type(error).__name__}"
+    if isinstance(found, str):
+        log(f"runner.workvm job_memory_missing job_id={job_id} reason={found}")
+        return None
+    body = item(
+        found,
+        job_id=job_id,
+        run_id=run_id,
+        workvm_id=workvm_id,
+        session_id=session_id,
+        started_at=started_at,
+        ended_at=ended_at,
+    )
+    try:
+        await report(body)
+    except Exception as error:  # the outbox could not take it: the log line keeps the fact
+        log(f"runner.workvm job_memory_failed job_id={job_id} error={type(error).__name__}")
+        return None
+    return found

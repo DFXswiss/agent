@@ -420,6 +420,14 @@ session puts there itself is its own business (addendum 1).
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
+- Memory health (MEMORY-HEALTH, ADR-059 addendum 5, 08-monitoring.md §1 and §4.1): the memory of a running work VM is
+  measured inside it every round (one `cat` of `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat` over its
+  control channel, 5 s at most; `unavailable` when it does not answer), so `mem_used_bytes` is MemTotal - MemAvailable
+  of the VM and the samples carry MemAvailable, PSI and OOM kills; the overview flags `memory_alerts`. The job helper
+  (`workvm-job`, section 5) samples every job's own memory, the VM's MemAvailable and PSI every 5 s from start to end
+  into `/var/lib/workvm/jobs/ID/memory.jsonl` and answers `workvm-job memory ID` with that timeline (peak and OOM kills
+  of the job's cgroup); the runner sends it to the hub after the job ended (outbox item `job_memory`), and the test run
+  card shows it as a timeline.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the

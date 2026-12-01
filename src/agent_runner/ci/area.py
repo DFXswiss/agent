@@ -47,7 +47,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records
+from agent_runner.workvm import jobmemory, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -445,13 +445,30 @@ class Area:
             except Exception as error:  # the status keeps the state; the log line keeps the fact
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
 
+    async def _remember(self, vm: WorkVm, found: Check, job_id: str) -> None:
+        """The memory timeline of the check's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`), under
+        the session that bears the check; it began `duration_ms` before now."""
+        ended = self.workvms.deps.now()
+        await jobmemory.remember(
+            self.workvms.deps.shell_for(vm),
+            self.workvms.deps.report_memory,
+            self.log,
+            job_id=job_id,
+            run_id=None,
+            workvm_id=vm.id,
+            session_id=found.owner.session_id,
+            started_at=ended - timedelta(milliseconds=found.duration_ms),
+            ended_at=ended,
+        )
+
     async def _finish(self, vm: WorkVm, found: Check) -> None:
-        """Keep the log, delete the VM (runs on every path, module docstring step 4)."""
+        """Keep the log and the memory timeline, delete the VM (runs on every path, module docstring step 4)."""
         if found.state not in FINAL:
             found.end("error", reason="vm_lost")  # the task was cancelled while the job ran
         try:
             if found.job_id is not None:
                 await self._keep(vm, found, found.job_id)
+                await self._remember(vm, found, found.job_id)
         finally:
             await self.workvms.delete(vm, reason="ci_ended")
             found.ended_at = self.clock()

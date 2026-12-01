@@ -5,16 +5,19 @@ section 3), `metric_rollup` one row per entity and 5-minute bucket for 90 days.
 A bucket starts at a multiple of 300 s since the epoch and holds the samples with `bucket <= ts < bucket + 300 s`.
 Per bucket the rollup keeps
 
-- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): the average and the maximum of the non-null
-  values (null when the bucket has none);
-- counters (`net_rx_bytes`, `net_tx_bytes`) and `uptime_seconds`: the value of the newest sample that has one;
+- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the memory health of MEMORY-HEALTH:
+  `mem_total_bytes`, `mem_available_bytes`, the PSI ratios): the average and the maximum of the non-null values (null
+  when the bucket has none);
+- counters (`net_rx_bytes`, `net_tx_bytes`, the PSI stall times, `oom_kills_total`) and `uptime_seconds`: the value of
+  the newest sample that has one;
 - `reachable`, `state` and `device_id`: the newest sample's value; `samples`: the number of samples.
 
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps) and rollups older than 90 days. Recomputing is
+short steps), rollups older than 90 days and the memory timelines of jobs that ended more than 90 days ago (the same
+retention, MEMORY-HEALTH). Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.
@@ -46,10 +49,21 @@ GAUGES = (
     "disk_limit_bytes",
     "free_vm_slots",
     "free_mem_bytes",
+    "mem_total_bytes",
+    "mem_available_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
 )
-LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds")
-# Integer gauges are stored rounded; the averages of `cpu_ratio` and `free_vm_slots` are `real` columns.
-_REAL_AVERAGES = frozenset({"cpu_ratio", "free_vm_slots"})
+LAST_VALUES = (
+    "net_rx_bytes",
+    "net_tx_bytes",
+    "uptime_seconds",
+    "mem_psi_some_total_usec",
+    "mem_psi_full_total_usec",
+    "oom_kills_total",
+)
+# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots` and the PSI ratios are `real`.
+_REAL_AVERAGES = frozenset({"cpu_ratio", "free_vm_slots", "mem_psi_some_avg10", "mem_psi_full_avg10"})
 
 
 def bucket_start(moment: datetime) -> datetime:
@@ -98,6 +112,8 @@ class RollupPass:
     rolled_up: int
     samples_pruned: int
     rollups_pruned: int
+    jobs_pruned: int = 0
+    """Job memory timelines (`hub.job_memory`, MEMORY-HEALTH) of jobs that ended more than 90 days ago."""
 
 
 def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
@@ -126,4 +142,7 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         samples = prune_samples(connection, complete, PRUNE_BATCH)
         rollups = connection.execute("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - ROLLUP_RETENTION,)).rowcount
-    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups)
+        jobs = connection.execute(
+            "DELETE FROM hub.job_memory WHERE ended_at < %s", (now - ROLLUP_RETENTION,)
+        ).rowcount
+    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups, jobs_pruned=jobs)

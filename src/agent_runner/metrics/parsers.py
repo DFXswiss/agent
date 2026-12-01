@@ -28,6 +28,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.metrics import memory
+from agent_runner.metrics.memory import MISSING, Memory
+
 MAX_COUNT = 2**53 - 1
 KIB = 1024
 _BOOTTIME_RE = re.compile(r"\{\s*sec\s*=\s*(\d+),\s*usec\s*=\s*\d+\s*\}")
@@ -66,6 +69,10 @@ VM_FIELDS = (
     "net_tx_bytes",
     "uptime_seconds",
 )
+VM_MEMORY_COUNTS = ("mem_available_bytes", "mem_psi_some_total_usec", "mem_psi_full_total_usec", "oom_kills_total")
+VM_MEMORY_RATIOS = ("mem_psi_some_avg10", "mem_psi_full_avg10")
+"""The optional memory health of the guest's `vm` object (MEMORY-HEALTH): an older guest sends none of them, a value
+outside the contract refuses the whole answer like any other."""
 SESSION_COUNTS = (
     "cpu_usage_usec",
     "mem_current_bytes",
@@ -244,6 +251,8 @@ class GuestMetrics:
     vm: Mapping[str, int]
     load1: float
     sessions: tuple[GuestSession, ...]
+    memory: Memory = MISSING
+    """The VM's memory health (MEMORY-HEALTH); `unavailable` from a guest that does not send it."""
 
 
 def _count(value: object) -> int:
@@ -277,7 +286,15 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
     parsed = tuple(_session(item) for item in sessions)
     if len({item.session_id for item in parsed}) != len(parsed):
         raise ProbeError("guest")
-    return GuestMetrics({name: _count(vm.get(name)) for name in VM_FIELDS}, float(load), parsed)
+    for name in VM_MEMORY_COUNTS:
+        if name in vm:
+            _count(vm[name])
+    for name in VM_MEMORY_RATIOS:
+        if name in vm and memory.ratio(vm[name]) is None:
+            raise ProbeError("guest")
+    return GuestMetrics(
+        {name: _count(vm.get(name)) for name in VM_FIELDS}, float(load), parsed, memory=memory.from_guest(vm)
+    )
 
 
 def pids_text(pids: Sequence[int]) -> str:

@@ -6,7 +6,9 @@ the runs of the work VM panel and its log viewer).
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
   running one), newest start first, without their `tail`. The events are the task's `test.run` events of the
   workgroup scope, opened and verified like the chat; an event of another task the hub slips in is left out;
-- `test show RUN_ID`: one run with its `tail` and its log reference;
+- `test show RUN_ID`: one run with its `tail` and its log reference, and once it ended its memory timeline
+  (`memory`, MEMORY-HEALTH: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
+  pressure, with a summary of peak, missed points and OOM kill; null when the hub has none, `run_memory`);
 - `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task
   (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12). The manifest must
   verify with the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
@@ -169,7 +171,9 @@ def run_show(account: Account, run: str, session: str | None, task: str | None) 
     pair = found.items.get(run)
     if pair is None:
         raise PlatformError("not_found", run_id=run)
-    return {"task_id": found.task, "run": _row(*pair, tuple(RUN_SHAPE)), **_counts(found)}
+    row = _row(*pair, tuple(RUN_SHAPE))
+    memory = run_memory(account, run) if row["state"] != "running" else None
+    return {"task_id": found.task, "run": row, "memory": memory, **_counts(found)}
 
 
 # --- the log ---
@@ -338,6 +342,42 @@ def _write(account: Account, log: Log, output: str) -> dict[str, Any]:
         os.unlink(output)
         raise
     return {"output": output, "written_bytes": written}
+
+
+# --- the memory timeline (MEMORY-HEALTH) ---
+
+
+def _numbers(points: list[list[Any]], index: int) -> list[float]:
+    return [point[index] for point in points if isinstance(point[index], int | float)]
+
+
+def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
+    """The memory timeline of a test run (`tr-…`): `GET /v1/monitoring/job` as the hub keeps it (MEMORY-HEALTH), with a
+    summary - points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the
+    cgroup's peak and whether the OOM killer hit the job; None when the hub has none (a run of an older work image, a
+    run that has not ended, or a hub before MEMORY-HEALTH)."""
+    try:
+        answer = account.call("GET", f"/v1/monitoring/job?id={segment(ident)}")
+    except PlatformError as error:
+        if error.code == "hub_refused" and error.fields.get("hub_error") == "not_found":
+            return None
+        raise
+    samples = answer.get("samples")
+    if not isinstance(samples, list) or not all(isinstance(point, list) and len(point) == 5 for point in samples):
+        raise unverified("response_invalid")
+    job, available, pressure = _numbers(samples, 1), _numbers(samples, 2), _numbers(samples, 3)
+    return {
+        **answer,
+        "summary": {
+            "points": len(samples),
+            "missing": len(samples) - len(job),
+            "max_job_bytes": max(job, default=None),
+            "min_available_bytes": min(available, default=None),
+            "max_psi_some_avg10": max(pressure, default=None),
+            "peak_bytes": answer.get("peak_bytes"),
+            "oom_killed": answer.get("oom_killed"),
+        },
+    }
 
 
 # --- commands ---

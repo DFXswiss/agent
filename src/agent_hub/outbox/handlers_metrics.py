@@ -7,6 +7,8 @@ run on the device (`device:session`); a sample of a work VM ID whose newest samp
 dropped (a device cannot write into the series of a foreign work VM, and an ID that two devices happen to draw - 32
 random bits per device - costs only the samples of that work VM, never the whole item).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
+The memory health of a VM or work VM (MEMORY-HEALTH) is stored as it came; a sample of an older runner has none
+(NULL).
 Rollups and pruning belong to the monitoring area (HUB-16).
 """
 
@@ -29,6 +31,14 @@ COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
+    "mem_total_bytes",
+    "mem_available_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_total_usec",
+    "mem_psi_full_total_usec",
+    "oom_kills_total",
+    "mem_probe",
 )
 INSERT = (
     f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
