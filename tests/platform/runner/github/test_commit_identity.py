@@ -26,16 +26,28 @@ from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 from .run10_kit import R10, refused, run10, world
 
 SEED = bytes(range(32))
+BOT_SEED = bytes(range(32, 64))
 BOT_TOKEN = "double-bot-token"  # not a secret: the double only compares it
 WHEN = 1_800_000_000
 COMMIT = {"repo": REPO, "branch": "work", "message": "Change."}
 
 
 def seeded() -> dict[str, Any]:
-    """The RUN-10 world plus a company account `octo-bot` (103) and the signing key of `octo-user`."""
+    """The RUN-10 world plus a company account `octo-bot` (103) with its signing key and the signing key of
+    `octo-user`."""
     data = copy.deepcopy(world())
     data["users"][0]["ssh_signing_keys"] = [signing.public_line(SEED, "agent")]
-    data["users"].append({"login": "octo-bot", "id": 103, "name": None, "email": None, "tokens": [BOT_TOKEN]})
+    data["users"].append(
+        {
+            "login": "octo-bot",
+            "id": 103,
+            "name": None,
+            "email": None,
+            "tokens": [BOT_TOKEN],
+            "ssh_signing_keys": [signing.public_line(BOT_SEED, "agent")],
+        }
+    )
+    data["installations"][0]["users"].append("octo-bot")  # the company account reaches the repository too
     return data
 
 
@@ -78,33 +90,28 @@ def double_commit(github: GitHub, sha: str) -> Any:
     return found.objects.commit(sha)
 
 
-def test_author_committer_and_two_co_authors(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def bot_body(**extra: Any) -> dict[str, Any]:
+    """The body of the company account `octo-bot`."""
+    return identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, **extra)
+
+
+def test_own_account_with_two_co_authors(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
         kit = Kit(r)
-        await kit.key(ORG_A)
-        bot = kit.hub.add(identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN), owner=ORG_A, kind="org")
         await kit.legacy(BOB, "bob", identity_body(login="other-user", user_id=102, token=OTHER_TOKEN))
         sid = await r.session()
         await kit.prompts(sid, BOB, ALICE)  # alice instructed last: she acts
         await kit.checkout(sid)
         kit.change(sid)
-        params = {**COMMIT, "author": bot, "co_authors": [BOB, ALICE]}
-        op = await r.run(sid, "github.commit", params)
+        op = await r.run(sid, "github.commit", {**COMMIT, "co_authors": [BOB, ALICE]})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         made = double_commit(github, op.result["commit_sha"])
-        assert (made.author.name, made.author.email, made.author.time) == (
-            "octo-bot",
-            "103+octo-bot@users.noreply.github.com",
-            WHEN,
-        )
-        assert (made.committer.name, made.committer.email, made.committer.time) == (
-            "octo-user",
-            "101+octo-user@users.noreply.github.com",
-            WHEN,
-        )
+        person = ("octo-user", "101+octo-user@users.noreply.github.com", WHEN)
+        assert (made.author.name, made.author.email, made.author.time) == person
+        assert (made.committer.name, made.committer.email, made.committer.time) == person
         assert made.message == (
             "Change.\n\n"
             "Co-authored-by: other-user <102+other-user@users.noreply.github.com>\n"
@@ -114,9 +121,59 @@ def test_author_committer_and_two_co_authors(store_dsn: str, start_github: Any, 
         registration = r.ok.hub.requests[-1]
         assert registration["triggered_by"] == ALICE
         assert registration["github_identity"] == op.checked["data"]["github_identity"]  # type: ignore[index]
-        # the pre-check data keeps names and addresses, never a token or key
         assert TOKEN not in str(op.checked)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_company_account_commits_signs_names_the_person_and_opens_the_pull_request(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-113 section 3: the company account is author and committer, signs with its own key, the person who gave the
+    instruction is the first co-author (once), and the same account pushes and opens the pull request; the
+    registrations name the account and the person."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        await kit.legacy(BOB, "bob", identity_body(login="other-user", user_id=102, token=OTHER_TOKEN))
+        sid = await r.session()
+        await kit.prompts(sid, BOB, ALICE)  # alice instructed last: she acts
+        await kit.checkout(sid)
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": bot, "co_authors": [BOB, ALICE]})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        sha = op.result["commit_sha"]
+        made = double_commit(github, sha)
+        company = signing.Person("octo-bot", "103+octo-bot@users.noreply.github.com", WHEN)
+        assert (made.author.name, made.author.email) == (company.name, company.email)
+        assert (made.committer.name, made.committer.email) == (company.name, company.email)
+        message = (
+            "Change.\n\n"
+            "Co-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n"
+            "Co-authored-by: other-user <102+other-user@users.noreply.github.com>\n"
+        )
+        assert made.message == message
+        text = signing.commit_text(made.tree, list(made.parents), company, company, message)
+        assert signing.signed_commit_id(text, made.signature) == sha
+        verification = github.double.world.repo("octo-org", "hello").verification(sha)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        registration = r.ok.hub.requests[-1]
+        assert (registration["github_identity"], registration["triggered_by"]) == (bot, ALICE)
         assert BOT_TOKEN not in str(op.checked)
+        push = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": bot}
+        pushed = await r.run(sid, "github.push", push)
+        assert pushed.state == "succeeded", pushed.answer
+        pull = {"repo": REPO, "head": "work", "base": "main", "title": "Change", "github_identity": bot}
+        opened = await r.run(sid, "github.create_pull_request", pull)
+        assert opened.state == "succeeded", opened.answer
+        assert opened.result is not None
+        found: Any = github.double.world.repo("octo-org", "hello")
+        assert found.pulls[opened.result["number"]].user == "octo-bot"
+        assert (r.ok.hub.requests[-1]["github_identity"], r.ok.hub.requests[-1]["triggered_by"]) == (bot, ALICE)
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -165,24 +222,48 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
         no_key = kit.hub.add(identity_body(), owner=ORG_A, kind="org", epoch=7)
         by_member = kit.hub.add(identity_body(), owner=ORG_A, kind="org", author="bob")
         kit.hub.refusals[pid("hidden")] = (403, {"error": "forbidden"})
+        keyed_bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        plain_bot = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        await kit.key(ALICE)
+        second = kit.hub.add(identity_body(token=TOKEN), owner=ALICE)
         sid = await r.session()
         await kit.prompts(sid, BOB, ALICE)
         await kit.checkout(sid)
         kit.change(sid)
-        cases: list[tuple[dict[str, Any], str]] = [
-            ({"author": bobs}, "identity_forbidden"),  # another person's personal account
-            ({"committer": pid("hidden")}, "identity_forbidden"),
-            ({"committer": pid("gone")}, "identity_unavailable"),
-            ({"author": by_member}, "identity_unavailable"),
-            ({"author": no_login}, "identity_unavailable"),
-            ({"committer": no_key}, "identity_unavailable"),
-            ({"co_authors": [pid("zed")]}, "identity_forbidden"),  # never instructed the task
-            ({"co_authors": [BOB]}, "identity_unavailable"),  # instructed, but has no own primary identity here
-            ({"signing": "key"}, "identity_unavailable"),  # the committer holds no key
+        cases: list[tuple[dict[str, Any], str, str | None]] = [
+            ({"author": bobs}, "identity_forbidden", None),  # another person's personal account
+            ({"committer": pid("hidden")}, "identity_forbidden", None),
+            ({"committer": pid("gone")}, "identity_unavailable", None),
+            ({"author": by_member}, "identity_unavailable", None),
+            ({"author": no_login}, "identity_unavailable", None),
+            ({"committer": no_key}, "identity_unavailable", None),
+            ({"co_authors": [pid("zed")]}, "identity_forbidden", None),  # never instructed the task
+            ({"co_authors": [BOB]}, "identity_unavailable", commit.NO_COAUTHOR),  # no own primary identity here
+            ({"signing": "key"}, "identity_unavailable", commit.NO_KEY),  # the committer holds no key
+            # a company account (ADR-113 section 3): author and committer the same record, always signed
+            ({"github_identity": keyed_bot, "author": second}, "identity_forbidden", commit.COMPANY_SAME),
+            ({"author": keyed_bot}, "identity_forbidden", commit.COMPANY_SAME),
+            ({"github_identity": keyed_bot, "signing": "none"}, "identity_forbidden", commit.COMPANY_SIGNED),
+            ({"github_identity": plain_bot}, "identity_unavailable", commit.COMPANY_NO_KEY),
+            ({"github_identity": keyed_bot, "co_authors": [BOB]}, "identity_unavailable", commit.NO_COAUTHOR),
         ]
-        for extra, code in cases:
+        for extra, code, message in cases:
             op = await r.run(sid, "github.commit", {**COMMIT, **extra})
             assert refused(op) == code, extra
+            if message is not None:
+                assert op.answer is not None
+                assert op.answer["error"]["message"] == message, extra
+        # the person who gave the instruction has no own GitHub account: a company commit cannot name that person
+        other = await r.ok.session(2, actor=BOB)  # bob gave the instruction of this turn
+        for seq, author in ((3, ALICE), (4, BOB)):
+            await deliver(kit.env.pool, author, seq, task_id=TASK, session_id=other)
+        checked_out = await r.run(other, "github.checkout", {"repo": REPO, "github_identity": keyed_bot})
+        assert checked_out.state == "succeeded", checked_out.answer  # bob acts, with the company account
+        kit.change(other)
+        op = await r.run(other, "github.commit", {**COMMIT, "github_identity": keyed_bot})
+        assert refused(op) == "identity_unavailable"
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == commit.COMPANY_NO_PERSON
         # free text is refused by the formal checks; a trailer in the message too
         op = await r.run(sid, "github.commit", {**COMMIT, "author": "Octo <octo@example.com>"})
         assert refused(op) == "params_invalid"

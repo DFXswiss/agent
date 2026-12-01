@@ -16,9 +16,10 @@ After the commit: the event announcement, the hint `session.start`, the `task`/`
 Idempotency over `task_id`: the same request again (same workgroup, owner, GitHub identity, byte-identical events and,
 when the request names one, the same stored `placement`; without one the stored workgroup default is not compared)
 answers the current state of the task with `replayed: true`; anything else under a known `task_id` is
-`409 id_conflict`. An optional `github_identity` (ADR-078 section 3) must be usable by the caller (`403
-identity_forbidden`, `agent_hub.github.identities`) and passes the feature gate of the org (`409 peer_outdated`); it
-is stored as `task.github_identity`.
+`409 id_conflict`. An optional `github_identity` (ADR-078 section 3) must be usable by the caller for a task of the
+workgroup - an own record, or a company record of the workgroup's organization enabled for the workgroup and never in a
+private organization (ADR-113; `403 identity_forbidden`, `agent_hub.github.identities`) - and passes the feature gate
+of the org (`409 peer_outdated`); it is stored as `task.github_identity`.
 
 **`add_prompt`** (`POST /v1/tasks/{task}/prompts`, `task:write`): the `prompt` event (of the task, in its workgroup) is
 stored, then the task is locked. Follow-ups of one task are serialised before anything else (a per-task advisory lock,
@@ -291,9 +292,8 @@ def create_task(
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         if github_identity is not None:
-            identities.require_usable(connection, github_identity, user)
-            identities.require_feature(
-                connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
+            identities.require_choice(
+                connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
             )
         if checked is not None:
             analysis_request.require_features(

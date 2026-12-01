@@ -1,17 +1,22 @@
-// The GitHub identity of a new task (ADR-078 section 3): "Automatic" (the workgroup's or organization's default, else
-// the user's primary account, else the operator's) or one of the identities a task of the organization may choose –
-// the user's own accounts and the company accounts of the organization. Shown only when there is a choice.
+// The GitHub identity of a new task (ADR-078 section 3, ADR-113): "Automatic" (the workgroup's or organization's
+// default when it is enabled for the workgroup, else the user's primary account, else the operator's) or one of the
+// identities the task may choose – the user's own accounts and the company accounts of the organization enabled for
+// the workgroup. Shown only when there is a choice. In a private organization only the own accounts are offered and a
+// line says that GitHub actions always use the person's own account. With a company account chosen a line says what
+// that means: the company account commits and opens the pull request, the person is named as co-author.
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useIdentities, useIdentityText } from '../settings/sections/github/identities';
+import { useOrgView } from '../screens/tasks/hooks';
 
 export const AUTOMATIC = '';
 
 export function IdentityChoice({
   org,
+  wg,
   orgName,
   value,
   onChange,
@@ -19,6 +24,7 @@ export function IdentityChoice({
   testId,
 }: {
   readonly org: string;
+  readonly wg: string;
   readonly orgName: string | null;
   readonly value: string;
   readonly onChange: (value: string) => void;
@@ -29,10 +35,14 @@ export function IdentityChoice({
   const { t } = useI18n();
   const id = useId();
   const userId = useStore((state) => state.me.userId, app.store);
+  const { state: log } = useOrgView(org);
   const { state } = useIdentities();
   const text = useIdentityText(state.knownLogins, orgName);
-  const usable = usableIdentities(state.identities, userId, org);
+  // an organization whose log is not verified yet offers nothing but the own accounts
+  const isPrivate = log === null || log.private;
+  const usable = usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
   if (usable.length === 0) return null;
+  const company = usable.some((item) => item.id === value && item.status === 'company');
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm">
@@ -53,6 +63,16 @@ export function IdentityChoice({
           </option>
         ))}
       </select>
+      {isPrivate && (
+        <p className="text-xs text-gray-600" data-testid={`${testId}.private`}>
+          {t('identities.task.private')}
+        </p>
+      )}
+      {company && (
+        <p className="text-xs text-gray-600" data-testid={`${testId}.company`}>
+          {t('identities.task.company')}
+        </p>
+      )}
     </div>
   );
 }

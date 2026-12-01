@@ -101,9 +101,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the GitHub accounts the user may use (own and company ones, each an explicit sign-in)',
   },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
-    count: 1,
+    count: 2,
     reason:
-      'company GitHub accounts of one org, each connected by an admin through a sign-in at GitHub (administrative set)',
+      'company GitHub accounts of one org, each connected by an admin through a sign-in at GitHub (administrative set),' +
+      ' and the checkboxes of the workgroups one of them is enabled for (ADR-113; the active workgroups of the org)',
   },
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
     count: 1,

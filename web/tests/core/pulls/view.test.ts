@@ -81,7 +81,10 @@ describe('displayOf', () => {
       title: 'Fix it',
       headRef: 'feature',
       url: 'https://github.com/Org/Repo/pull/4',
+      openedBy: null,
     });
+    expect(displayOf(REF, ready({ opened_by: 'acme-bot' }))).toMatchObject({ openedBy: 'acme-bot' });
+    expect(displayOf(REF, ready({ opened_by: null }))).toMatchObject({ openedBy: null });
   });
 
   it('takes the conflict from mergeable alone and shows closed and merged pull requests by their state', () => {

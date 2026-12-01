@@ -35,6 +35,7 @@
   "conflict.checking": "Being checked",
   "conflict.clean": "No conflict",
   "github": "Open on GitHub",
+  "opened-by": "Opened by the GitHub account {login}",
   "fixed": "Conflicts fixed, branch updated (merge commit {commit}).",
   "fork": "\"Fix conflicts\" is not available for a pull request from a fork.",
   "connect": "Connect GitHub to read the state of this pull request.",

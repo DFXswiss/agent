@@ -60,6 +60,7 @@ FEATURES = (
     "vm.choice",
     "github.ways",
     "github.identities",
+    "github.enablement",
     "prompt.withdraw",
     "subscriptions",
     "agent.profiles",
@@ -79,7 +80,9 @@ hub creates an analysis task only while every device of the organization announc
 logins of different subscriptions side by side (slot), the record's own mailbox, `account`, `extended`, `click`,
 `relay` and `mailbox.check {subscription_id}` (ADR-100 section 7), so clients send those only to such a device;
 `vnc` - `vnc.open` and the root field `vnc` of `claude.login` with its response `needs_human` (ADR-106), so clients
-send them only to such a device."""
+send them only to such a device; `github.enablement` - company GitHub accounts act only in the workgroups they are
+enabled for and never in a private organization (ADR-113), so the hub stores an enablement only while every device of
+the organization announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

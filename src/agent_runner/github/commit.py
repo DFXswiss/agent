@@ -40,6 +40,14 @@ committer identity holds a signing key, else `none`; `key` without one is `ident
 and committer as `{name: login, email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing
 choice and the committer identity (`signer`, to open its key at execution); never a token or key.
 
+**Commit of a company account** (ADR-113 section 3): when the author or the committer is a company record (owner an
+organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with that
+record's key (`signing:"none"` is `identity_forbidden`; a record without key `identity_unavailable`), and the acting
+user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
+not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity; without one
+`identity_unavailable`: the person connects an own account first). Further co-authors follow as above. The pull
+request of such a task is opened by the same company account (the acting identity of every `github.*` type).
+
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
 the parent tree, deletions (`sha: null`) first, then the files; GitHub's tree SHA must equal the local one
@@ -111,6 +119,15 @@ UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
 NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
 NO_KEY = "The committer identity holds no signing key."
+COMPANY_SAME = "A commit of a company account has that account as author and committer."
+COMPANY_SIGNED = "A commit of a company account is signed with the key of that account."
+COMPANY_NO_KEY = (
+    "The company account holds no signing key: an admin of the organization connects it again with a signing key."
+)
+COMPANY_NO_PERSON = (
+    "A commit of a company account names the person who gave the instruction as co-author: that person connects an"
+    " own GitHub account first."
+)
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
     " it, or check the repository out again to drop it."
@@ -282,8 +299,8 @@ async def _person(
             raise _unavailable() from None
         if found is None:
             raise _unavailable()
-        user, org = resolved.acting_user, request.session.org_id
-        if identity.usable(request.context, book, found.owner, found.owner_kind, user=user, org_id=org) is None:
+        user = resolved.acting_user
+        if await identity.usable_in(request.context, book, found, user=user, session=request.session) is None:
             raise identity.forbidden()
         data = {
             **data,
@@ -305,21 +322,40 @@ async def _person(
     return {"name": named[1], "email": signing.noreply(*named), "signing": key, "data": data}
 
 
+def _company(author: Mapping[str, Any], committer: Mapping[str, Any], choice: object) -> bool:
+    """Whether the commit is one of a company account (ADR-113 section 3), checked: author and committer are the same
+    company record and the commit is signed with its key; `CheckFailed` otherwise."""
+    kinds = (author["data"]["identity_kind"], committer["data"]["identity_kind"])
+    if identities.ORG not in kinds:
+        return False
+    if author["data"]["github_identity"] != committer["data"]["github_identity"]:
+        raise CheckFailed("identity_forbidden", message=COMPANY_SAME)
+    if choice == "none":
+        raise CheckFailed("identity_forbidden", message=COMPANY_SIGNED)
+    if not committer["signing"]:
+        raise _unavailable(COMPANY_NO_KEY)
+    return True
+
+
 async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     """Author, committer, co-authors and signing of the commit (module docstring); `CheckFailed` otherwise."""
     params, resolved = request.params, identity.current()
     book = await identity.loaded(request.context)
     committer = await _person(request, book, params.get("committer"), resolved)
     author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
+    company = _company(author, committer, params.get("signing"))
     async with store_session(request.context.pool) as conn:
         humans = await acting.instructors(conn, request.session.task_id)
+    named = list(params.get("co_authors", []))
+    if company:  # the person who gave the instruction first, once (ADR-113 section 3)
+        named = [resolved.acting_user, *(human for human in named if human != resolved.acting_user)]
     co_authors = []
-    for human in params.get("co_authors", []):
-        if human not in humans:
+    for human in named:
+        if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
         if found is None:
-            raise _unavailable(NO_COAUTHOR)
+            raise _unavailable(COMPANY_NO_PERSON if company and human == resolved.acting_user else NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
     choice = params.get("signing", "key" if committer["signing"] else "none")
     if choice == "key" and not committer["signing"]:

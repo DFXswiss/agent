@@ -128,4 +128,4 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     # removed with its defaults
     removed = run_ok(ada.tool, "github", "remove", "--identity", identity)
     assert (removed["status"], removed["owner_kind"]) == ("removed", "org")
-    assert run_ok(ada.tool, "github", "accounts") == {"ok": True, "identities": [], "defaults": []}
+    assert run_ok(ada.tool, "github", "accounts") == {"ok": True, "identities": [], "defaults": [], "enablement": []}

@@ -118,7 +118,7 @@ def company_refusal(tool: Tool, org: str) -> str:
 
 def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
-    assert tool.run("github", "accounts")[1] == {"ok": True, "identities": [], "defaults": []}
+    assert tool.run("github", "accounts")[1] == {"ok": True, "identities": [], "defaults": [], "enablement": []}
     main = primary(hub, account, {**BODY, "token": "ghu_minted"}, author=device)
     named = further(hub, account, {**BODY, "login": "octo-work", "name": "Octo Work", "signing_key": SIGNING_KEY})
     stale = further(hub, account, epoch=9)
@@ -209,9 +209,15 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         {**good, "defaults": [{**default, "scope": "team"}]},
         {**good, "defaults": [{**default, "set_at": None}]},
         {**good, "defaults": [5]},
+        {**good, "enablement": "x"},
+        {**good, "enablement": [{"identity_id": identity}]},
+        {**good, "enablement": [5]},
     ):
         hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer_body)
         assert tool.run("github", "accounts")[1]["reason"] == "response_invalid", answer_body
+    # a hub before ADR-113 sends no enablement
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve(good)
+    assert tool.run("github", "accounts")[1]["enablement"] is None
 
 
 # --- primary, remove ---
@@ -283,6 +289,19 @@ def test_defaults_and_task_identity(tool: Tool, hub: HubFake, account: User) -> 
     assert tool.run("github", "default", "set", "--wg", wg, "--identity", shared)[1]["scope"] == "wg"
     listed = tool.run("github", "accounts")[1]["defaults"]
     assert [(item["scope"], item["identity_id"]) for item in listed] == [("org", shared), ("wg", shared)]
+    # the workgroups of the company account (ADR-113): the complete list, sorted and without duplicates
+    assert tool.run("github", "enable", "--identity", shared, "--wg", wg, "--wg", wg)[1] == {
+        "ok": True,
+        "identity_id": shared,
+        "wg_ids": [wg],
+    }
+    assert tool.run("github", "accounts")[1]["enablement"] == [{"identity_id": shared, "wg_id": wg}]
+    assert tool.run("github", "enable", "--identity", shared, "--none")[1]["wg_ids"] == []
+    assert tool.run("github", "accounts")[1]["enablement"] == []
+    refused_enable = tool.run("github", "enable", "--identity", own, "--wg", wg)[1]
+    assert (refused_enable["hub_error"], refused_enable["status"]) == ("identity_forbidden", 403)
+    for argv in (("--identity", shared), ("--identity", shared, "--wg", "x"), ("--identity", "x", "--none")):
+        assert tool.run("github", "enable", *argv)[1]["error"] == "invalid_argument", argv
     assert tool.run("github", "default", "set", "--wg", wg, "--none")[1]["identity_id"] is None
     refused_own = tool.run("github", "default", "set", "--org", org, "--identity", own)[1]
     assert (refused_own["hub_error"], refused_own["status"]) == ("identity_forbidden", 403)

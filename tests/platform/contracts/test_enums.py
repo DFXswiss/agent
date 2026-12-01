@@ -205,6 +205,8 @@ KOR76_AUDIT = "auth.session_renew"
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
+ADR113_AUDIT = "github.enablement"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"

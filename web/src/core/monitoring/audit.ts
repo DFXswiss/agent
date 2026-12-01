@@ -65,6 +65,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'event.append',
   'event.append_batch',
   'github.default',
+  'github.enablement',
   'github.primary',
   'hook.denied',
   'invite.create',

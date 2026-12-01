@@ -35,6 +35,7 @@
   "conflict.checking": "Wird geprüft",
   "conflict.clean": "Kein Konflikt",
   "github": "Auf GitHub öffnen",
+  "opened-by": "Eröffnet vom GitHub-Konto {login}",
   "fixed": "Konflikte behoben, Branch aktualisiert (Merge-Commit {commit}).",
   "fork": "„Konflikte beheben“ ist für einen Pull Request aus einem Fork nicht verfügbar.",
   "connect": "Verbinde GitHub, um den Zustand dieses Pull Requests zu lesen.",

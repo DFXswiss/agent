@@ -10,6 +10,8 @@
 //   not available there (not supported, ADR-084 section 4);
 // - the link to GitHub: the device's `url` when it is https, else the pull request's address built from the repository
 //   and number (https only, never a link the session could choose);
+// - who opened it: the GitHub login of the account that opened the pull request (`opened_by`, ADR-113) – the person's
+//   own account or a company account – null when the device did not name one;
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`).
 import { httpsUrl } from '../operations/view';
@@ -30,6 +32,7 @@ export type PullDisplay =
       readonly title: string;
       readonly headRef: string;
       readonly url: string;
+      readonly openedBy: string | null;
     };
 
 /** The display of a pull request from its status (module comment). */
@@ -56,6 +59,7 @@ export function displayOf(ref: PullRef, status: PullStatus | null): PullDisplay 
     title: read.title,
     headRef: read.head_ref,
     url: httpsUrl(read.url) ?? pullUrl(ref),
+    openedBy: read.opened_by ?? null,
   };
 }
 

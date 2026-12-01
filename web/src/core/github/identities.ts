@@ -33,8 +33,11 @@
 // - `rewrapOwnIdentities` (job `github-rewrap`, and after a `CK` rotation): own non-primary records whose epoch is
 //   older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the user). Records the browser
 //   cannot open are left alone; a concurrent write (`version_conflict`, `epoch_stale`) waits for the next run.
-// - `usableIdentities` / `identityLogin`: the identities a task of an organization may choose (own accounts and the
-//   company accounts of that organization) and the login of an identity for the Operations tab.
+// - `setEnablement`: `PUT /v1/github-identities/{id}/workgroups`, the workgroups a company account is enabled for
+//   (ADR-113; admins of its organization).
+// - `usableIdentities` / `identityName`: the identities a task may choose (own accounts and the company accounts of
+//   its organization enabled for its workgroup; only own accounts in a private organization, ADR-113) and the name of
+//   an identity for the Operations tab.
 import { uuid7 } from '../encoding/ids';
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
@@ -103,9 +106,17 @@ export interface GithubDefault {
   readonly setAt: string;
 }
 
+/** A company record enabled for one workgroup of its organization (`github_enablement`, ADR-113). */
+export interface GithubEnablement {
+  readonly identityId: string;
+  readonly wgId: string;
+}
+
 export interface IdentityList {
   readonly identities: readonly IdentityMeta[];
   readonly defaults: readonly GithubDefault[];
+  /** Null from a hub before ADR-113 (every company account of the organization, as before). */
+  readonly enablement: readonly GithubEnablement[] | null;
 }
 
 function refuse(code: string): never {
@@ -135,6 +146,8 @@ const isDefault = (value: unknown): boolean =>
   isText(value.set_by) &&
   isText(value.set_at);
 
+const isEnablement = (value: unknown): boolean => isRecord(value) && isText(value.identity_id) && isText(value.wg_id);
+
 /** `GET /v1/me/github-identities`; a malformed answer is `unavailable`. */
 export async function listIdentities(context: RequestsContext): Promise<IdentityList> {
   const body = await context.client.request('GET', '/v1/me/github-identities');
@@ -143,7 +156,8 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
     !Array.isArray(body.identities) ||
     !body.identities.every(isMeta) ||
     !Array.isArray(body.defaults) ||
-    !body.defaults.every(isDefault)
+    !body.defaults.every(isDefault) ||
+    (body.enablement !== undefined && (!Array.isArray(body.enablement) || !body.enablement.every(isEnablement)))
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -165,6 +179,12 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
       setBy: item.set_by as string,
       setAt: item.set_at as string,
     })),
+    enablement: Array.isArray(body.enablement)
+      ? (body.enablement as Record<string, unknown>[]).map((item) => ({
+          identityId: item.identity_id as string,
+          wgId: item.wg_id as string,
+        }))
+      : null,
   };
 }
 
@@ -253,7 +273,8 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
       identities.push({ ...meta, status: 'unverifiable', code: openCode(error) });
     }
   }
-  if (context.store.generation === generation) setGithubIdentities(context.store, identities, list.defaults);
+  if (context.store.generation === generation)
+    setGithubIdentities(context.store, identities, list.defaults, list.enablement);
   return identities;
 }
 
@@ -282,6 +303,13 @@ export async function setGithubDefault(
 ): Promise<void> {
   await context.client.request('PUT', `/v1/github-defaults/${scope}/${encodeURIComponent(scopeId)}`, {
     body: { identity_id: identityId },
+  });
+}
+
+/** `PUT /v1/github-identities/{id}/workgroups`: the complete list of workgroups a company record is enabled for. */
+export async function setEnablement(context: RequestsContext, id: string, wgIds: readonly string[]): Promise<void> {
+  await context.client.request('PUT', `/v1/github-identities/${encodeURIComponent(id)}/workgroups`, {
+    body: { wg_ids: [...new Set(wgIds)].sort() },
   });
 }
 
@@ -490,16 +518,63 @@ export async function rewrapOwnIdentities(context: RequestsContext): Promise<num
 
 // --- views ---
 
-/** The identities a task of `org` may choose: own verified accounts, then the company accounts of `org`. */
+/** Where a task acts: its organization, whether that is a private one, and its workgroup. */
+export interface TaskScope {
+  readonly org: string;
+  readonly wg: string;
+  readonly private: boolean;
+}
+
+/** The company record is enabled for the workgroup (every record while the hub sends no enablement, ADR-113). */
+export const isEnabled = (enablement: readonly GithubEnablement[] | null, id: string, wg: string): boolean =>
+  enablement === null || enablement.some((item) => item.identityId === id && item.wgId === wg);
+
+/** The workgroups a company record is enabled for (null: not known, a hub before ADR-113). */
+export const enabledWorkgroups = (enablement: readonly GithubEnablement[] | null, id: string): string[] | null =>
+  enablement === null ? null : enablement.filter((item) => item.identityId === id).map((item) => item.wgId);
+
+/**
+ * The identities a task may choose (ADR-078 section 3, ADR-113): own verified accounts, then the company accounts of
+ * its organization enabled for its workgroup – none in a private organization, where every GitHub action uses the
+ * person's own account.
+ */
 export function usableIdentities(
   identities: readonly GithubIdentity[],
+  enablement: readonly GithubEnablement[] | null,
   userId: string | null,
-  org: string,
+  scope: TaskScope,
 ): (VerifiedIdentity | CompanyIdentity)[] {
   return [
     ...identities.filter((item): item is VerifiedIdentity => item.status === 'verified' && item.ownerId === userId),
-    ...identities.filter((item): item is CompanyIdentity => item.status === 'company' && item.ownerId === org),
+    ...identities.filter(
+      (item): item is CompanyIdentity =>
+        !scope.private &&
+        item.status === 'company' &&
+        item.ownerId === scope.org &&
+        isEnabled(enablement, item.id, scope.wg),
+    ),
   ];
+}
+
+/**
+ * The company record "Automatic" acts with in a task (ADR-078 section 3, ADR-113): the workgroup's default, else the
+ * organization's, each only when it is enabled for the workgroup; null – the person's own account – in a private
+ * organization or without such a default.
+ */
+export function automaticIdentity(
+  defaults: readonly GithubDefault[],
+  enablement: readonly GithubEnablement[] | null,
+  scope: TaskScope,
+): string | null {
+  if (scope.private) return null;
+  for (const [kind, id] of [
+    ['wg', scope.wg],
+    ['org', scope.org],
+  ] as const) {
+    const found = defaults.find((item) => item.scope === kind && item.scopeId === id);
+    if (found !== undefined && isEnabled(enablement, found.identityId, scope.wg)) return found.identityId;
+  }
+  return null;
 }
 
 /** How an identity reads in a task (Operations tab, task header). */

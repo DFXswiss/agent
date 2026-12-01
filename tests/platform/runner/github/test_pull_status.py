@@ -52,8 +52,9 @@ Body = Callable[[Env, IdentityHub], Awaitable[None]]
 
 def world() -> World:
     """`world_with_users` (alice founds org `a`, bob reads workgroup one, the device serves the default workgroup)
-    plus workgroup two (nobody but the admin alice reads it) and the device assigned to workgroups one and two."""
-    found = world_with_users()
+    plus workgroup two (nobody but the admin alice reads it) and the device assigned to workgroups one and two; org `a`
+    is a team organization, so its company accounts may act (ADR-113)."""
+    found = world_with_users(private=False)
     log = found.orgs[ORG_A].log
     log.add("wg_create", "alice", wg=WG_TWO, epoch=1)
     log.add("device_assign", "alice", device=pid(DEVICE), wg=WG_ONE, platform_seq=CERT_SEQ)
@@ -229,6 +230,7 @@ def test_a_writer_reads_with_the_resolved_identity_a_reader_with_the_own_primary
             "base_ref": "main",
             "url": "https://github.example/octo-org/hello/pull/1",
             "updated_at": pull["updated_at"],
+            "opened_by": "octo-user",  # the account that opened it (ADR-113)
         }
         assert env.clock.sleeps[-1:] == [1.0]  # the first read was null: read again after 1 s
         # bob only reads workgroup one: his own primary record (which does not reach the repository), never the
@@ -394,6 +396,16 @@ PULL = {
 def test_the_fields_of_an_answer() -> None:
     state = pull_status._state(dict(PULL))
     assert (len(state["title"]), state["head_repo"], state["merged"], state["mergeable"]) == (1024, None, True, None)
+    assert state["opened_by"] is None  # GitHub named no user
+    # who opened it (ADR-113): a login of the contract, else none
+    for user, opener in (
+        ({"login": "acme-bot"}, "acme-bot"),
+        ({"login": "dependabot[bot]"}, "dependabot[bot]"),
+        ({"login": "not a login"}, None),
+        ({"login": 7}, None),
+        ("acme-bot", None),
+    ):
+        assert pull_status._state({**PULL, "user": user})["opened_by"] == opener, user
     for broken in (
         {"state": "merged"},
         {"base": {"ref": "-bad", "sha": "b" * 40}},
