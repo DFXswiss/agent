@@ -1,6 +1,6 @@
-// The responsive app header: brand and bell below `md` (plus Settings when no organization can provide More), all
-// discovered controls from `md` to `lg`, and the sign-in link while locked. From `lg` the unlocked shell uses the
-// sidebar instead.
+// The responsive app header: brand and bell below `md` (plus footer controls and Settings when no organization can
+// provide More), all discovered controls from `md` to `lg`, and the sign-in link while locked. From `lg` the unlocked
+// shell uses the sidebar instead.
 import { Link } from 'react-router-dom';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
@@ -23,7 +23,7 @@ export function Header({
   const footerItems = items.filter((item) => item.slot === 'footer');
   return (
     <header
-      className={`flex min-h-14 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 ${unlocked ? 'lg:hidden' : ''}`}
+      className={`dw-top-header flex min-h-14 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 ${unlocked ? 'lg:hidden' : ''}`}
       data-testid="shell.header"
     >
       <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">

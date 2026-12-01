@@ -4,6 +4,7 @@ import { formatCode, generateCode } from '../src/core/crypto/invite';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { cancelNext } from './helpers/cancel.ts';
+import { NARROW } from './helpers/layout-checks.ts';
 import { onboard, ORG_PATH } from './helpers/onboard.ts';
 import { platformInvite } from './helpers/platform.ts';
 
@@ -144,6 +145,46 @@ test('a failed organization creation is retried with the same request', async ({
   await expect(page).toHaveURL(ORG_PATH);
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);
+});
+
+test('organization creation stays reachable in the phone header after invitation setup fails', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize(NARROW);
+  await addAuthenticator(page);
+  let fail = true;
+  await page.route('**/v1/orgs', async (route) => {
+    if (fail) {
+      fail = false;
+      await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    } else {
+      await route.continue();
+    }
+  });
+  const invite = await platformInvite(baseURL!);
+  await page.goto(`/invite#${invite.code}`);
+  await page.getByTestId('invite.display-name').fill('Grace');
+  await page.getByTestId('invite.create-passkey').click();
+  await page.getByTestId('invite.unlock').click();
+  await expect(page.getByTestId('invite.accept-failed')).toBeVisible();
+
+  const header = page.getByTestId('shell.header');
+  const switcher = header.getByTestId('org-switcher');
+  await expect(switcher).toBeVisible();
+  await expect(page.getByTestId('shell.bottom.more')).toHaveCount(0);
+  await switcher.getByTestId('org-switcher.current').click();
+  const create = switcher.getByTestId('org-switcher.create.open');
+  await expect(create).toBeVisible();
+  await expect(create).toBeEnabled();
+  const box = await create.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(NARROW.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(NARROW.height);
+  await create.click();
+  await expect(page.getByTestId('org-switcher.create')).toBeVisible();
 });
 
 test('a passkey without PRF is refused with the hint; nothing remains and the same link works with another', async ({
