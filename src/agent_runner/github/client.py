@@ -21,28 +21,37 @@ Answers are classified into `GitHubError` with a closed `kind`:
 | `3xx`, any other status, a body that is not JSON or larger than the limit | `invalid_response` | no |
 
 A refusal for the primary limit whose reset is at most 60 s away is waited for once and the request repeated. A
-successful answer with `x-ratelimit-remaining: 0` closes the rate gate of the token's owner until the reset: the next
-request waits for it when it is at most 60 s away and fails `rate_limited` (retryable, `retry_after`) otherwise
-(05 section 12.1: "wait until reset (<= 60 s else retryable failure)"). Retries are the pipeline's (RUN-07, 03-api.md
-section 9: 3 attempts, 2 s, 8 s, 30 s, honouring `retry_after`); the client itself repeats a request only after a
-primary-limit wait.
+successful answer with `x-ratelimit-remaining: 0` closes the rate gate of the account for that resource (`core`,
+`graphql`, ...) until the reset: the next request of that resource waits for it when it is at most 60 s away and fails
+`rate_limited` (retryable, `retry_after`) otherwise (05 section 12.1: "wait until reset (<= 60 s else retryable
+failure)"). Every `rate_limited` failure writes the time until which the quota is used up into the running step's note
+(`quota.noted`): the pipeline holds the operation until then instead of failing it (HOT-52). Retries are the pipeline's
+(RUN-07, 03-api.md section 9); the client itself repeats a request only after a primary-limit wait.
+
+HOT-52: every answer updates the account's budget of its resource (`quota.Budget`: limit, remaining, reset), every
+request is counted by the daemon's meter (`quota.Meter`), and `GET` answers are kept in the daemon's response cache
+(`quota.ResponseCache`): an object named by its SHA is never asked again, anything else with an `ETag` is asked again
+with `If-None-Match`, whose `304` GitHub does not count.
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
-OAuth App), the GitHub App's URL name, the clocks and the rate gates per owner; tests may set `github_options`
-(`GitHubOptions`) on the context.
+OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
+may set `github_options` (`GitHubOptions`) on the context.
 """
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
+
+from agent_runner.github import quota
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 """A GitHub token as stored and sent: printable ASCII without spaces, at most 4096 characters."""
@@ -153,9 +162,29 @@ class GitHubResponse:
 
 @dataclass
 class RateGate:
-    """Wall-clock time until which the primary rate limit of one owner's token is exhausted."""
+    """The budgets of one account per resource (`quota.Budget`; `blocked_until`: the wall-clock time until which its
+    `core` quota is used up)."""
 
-    blocked_until: float = 0.0
+    budgets: dict[str, quota.Budget] = field(default_factory=dict)
+
+    def budget(self, resource: str) -> quota.Budget:
+        return self.budgets.setdefault(resource, quota.Budget())
+
+    @property
+    def blocked_until(self) -> float:
+        return self.budget("core").blocked_until
+
+    @blocked_until.setter
+    def blocked_until(self, value: float) -> None:
+        self.budget("core").blocked_until = value
+
+
+def resource_of(target: str) -> str:
+    """The quota a request counts against: GraphQL its own, search its own, everything else `core`."""
+    path = urlsplit(target).path
+    if path.endswith("/graphql"):
+        return "graphql"
+    return "search" if "/search/" in path else "core"
 
 
 @dataclass
@@ -180,12 +209,19 @@ class GitHubSettings:
     """The public client ID of the OAuth App whose device flow `github.connect` prefers (KOR-65); None: not set up."""
     app_slug: str | None = None
     """The URL name of the GitHub App (`<web>/apps/<slug>`), for the install link of a next step (KOR-65)."""
+    meter: quota.Meter = field(default_factory=quota.Meter)
+    cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
 
     def gate(self, owner: str) -> RateGate:
         return self.gates.setdefault(owner, RateGate())
 
+    def sample(self) -> quota.Sample:
+        """The quota's sample for the monitoring textfile (`quota.sample`)."""
+        return quota.sample(self.meter, {owner: gate.budgets for owner, gate in self.gates.items()})
+
     def client(self, token: str | None, owner: str | None = None) -> GitHubClient:
-        """A client for one use (close it with `aclose` or `async with`)."""
+        """A client for one use (close it with `aclose` or `async with`); `owner` names the account whose quota it
+        uses (`ops.client_of`: the GitHub account of the identity)."""
         made = GitHubClient(
             api_url=self.api_url,
             web_url=self.web_url,
@@ -194,6 +230,8 @@ class GitHubSettings:
             sleep=self.sleep,
             gate=self.gate(owner) if owner is not None else RateGate(),
             transport=self.transport,
+            meter=self.meter,
+            cache=self.cache,
         )
         made.oauth_client_id, made.app_slug = self.oauth_client_id, self.app_slug
         return made
@@ -284,10 +322,15 @@ class GitHubClient:
         gate: RateGate,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = TIMEOUT_S,
+        meter: quota.Meter | None = None,
+        cache: quota.ResponseCache | None = None,
     ) -> None:
         self.api_url = api_url.rstrip("/")
         self.web_url = web_url.rstrip("/")
         self._token = token
+        self._token_key = quota.token_key(token)
+        self.meter = meter if meter is not None else quota.Meter()
+        self.cache = cache if cache is not None else quota.ResponseCache()
         self.token_kind = token_kind(token)
         """The kind of the token (`token_kind`), kept after `aclose` for the next step of a refusal (KOR-65)."""
         self.source: str | None = None
@@ -300,6 +343,11 @@ class GitHubClient:
         self.sleep = sleep
         self.gate = gate
         self._client = httpx.AsyncClient(transport=transport, follow_redirects=False, timeout=timeout, trust_env=False)
+
+    @property
+    def cache_key(self) -> str:
+        """The digest that stands for the client's token in the caches (`quota.token_key`), never the token."""
+        return self._token_key
 
     async def aclose(self) -> None:
         self._token = None
@@ -317,22 +365,60 @@ class GitHubClient:
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
 
-    async def _gate_wait(self) -> None:
-        wait = self.gate.blocked_until - self.wall()
+    def low(self, resource: str = "core") -> bool:
+        """The account's budget of `resource` is below the reserve or used up (`quota.Budget.low`)."""
+        return self.gate.budget(resource).low(self.wall())
+
+    def _limited(self, wait: float, *, status: int | None = None) -> GitHubError:
+        """A retryable `rate_limited` failure, noted for the running step (`quota.noted`)."""
+        quota.noted(wait)
+        return GitHubError("rate_limited", status=status, retryable=True, retry_after=wait)
+
+    async def _gate_wait(self, resource: str = "core") -> None:
+        wait = self.gate.budget(resource).blocked_until - self.wall()
         if wait <= 0:
             return
         if wait > RATE_WAIT_MAX_S:
-            raise GitHubError("rate_limited", retryable=True, retry_after=wait)
+            raise self._limited(wait)
         await self.sleep(wait)
 
-    def _note_limit(self, headers: httpx.Headers) -> float | None:
-        """Close the gate on `x-ratelimit-remaining: 0`; the seconds until the reset (None when not exhausted)."""
-        if headers.get("x-ratelimit-remaining") != "0":
-            return None
+    def _note_limit(self, headers: httpx.Headers, resource: str = "core") -> float | None:
+        """Update the budget of the answer's resource; close its gate on `x-ratelimit-remaining: 0`. The seconds
+        until the reset (None when not exhausted)."""
+        named = headers.get("x-ratelimit-resource", "")
+        budget = self.gate.budget(named if named in quota.RESOURCES else resource)
+        limit, remaining = (
+            _header_number(headers, "x-ratelimit-limit"),
+            _header_number(headers, "x-ratelimit-remaining"),
+        )
         reset = _header_number(headers, "x-ratelimit-reset")
+        if limit is not None and remaining is not None:
+            budget.limit, budget.remaining = limit, remaining
+            budget.reset = None if reset is None else float(reset)
+        if remaining != 0:
+            return None
         until = float(reset) if reset is not None else self.wall() + DEFAULT_RETRY_AFTER_S
-        self.gate.blocked_until = max(self.gate.blocked_until, until)
+        budget.blocked_until = max(budget.blocked_until, until)
         return max(until - self.wall(), 0.0)
+
+    def _cache_key(
+        self, method: str, target: str, params: Mapping[str, str | int] | None
+    ) -> tuple[tuple[str, str] | None, bool]:
+        """The response cache's key of a `GET` with a token (None otherwise) and whether its answer never changes."""
+        if method != "GET" or self._token is None:
+            return None, False
+        query = urlencode(sorted((name, str(value)) for name, value in (params or {}).items()))
+        address = f"{target}?{query}" if query else target
+        path = urlsplit(target).path
+        base = urlsplit(self.api_url).path.rstrip("/")
+        relative = path.removeprefix(base) if base and path.startswith(base) else path
+        fixed = urlsplit(target).query == "" and quota.immutable(method, relative, params)
+        return (self._token_key, address), fixed
+
+    def _endpoint(self, method: str, target: str) -> str:
+        path = urlsplit(target).path
+        base = urlsplit(self.api_url).path.rstrip("/")
+        return quota.endpoint_of(method, path.removeprefix(base) if base and path.startswith(base) else path)
 
     async def _send(self, request: httpx.Request, limit: int) -> tuple[int, httpx.Headers, bytes]:
         try:
@@ -358,12 +444,10 @@ class GitHubClient:
             return GitHubError("server_error", status=status, retryable=True, message=message)
         if status in (403, 429):
             if exhausted is not None:
-                return GitHubError("rate_limited", status=status, retryable=True, retry_after=exhausted)
+                return self._limited(exhausted, status=status)
             if retry_after is not None or status == 429 or SECONDARY_TEXT in message.lower():
                 after = min(float(retry_after), RETRY_AFTER_MAX_S) if retry_after is not None else None
-                return GitHubError(
-                    "rate_limited", status=status, retryable=True, retry_after=after or DEFAULT_RETRY_AFTER_S
-                )
+                return self._limited(after or DEFAULT_RETRY_AFTER_S, status=status)
             header = headers.get("x-github-sso", "")
             sso = header.lower().startswith("required")
             link = sso_link(self.web_url, header) if sso else None
@@ -380,20 +464,38 @@ class GitHubClient:
         params: Mapping[str, str | int] | None = None,
         url: str | None = None,
     ) -> GitHubResponse:
-        """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host)."""
+        """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
+        is answered from the response cache where it can be (module docstring)."""
         target = url if url is not None else self.api_url + path
+        resource, endpoint = resource_of(target), self._endpoint(method, target)
+        key, fixed = self._cache_key(method, target, params)
+        cached = None if key is None else self.cache.get(key)
+        if cached is not None and cached.etag is None:
+            self.meter.count(endpoint, "cached")
+            return _from_cache(cached)
         waited = False
         while True:
-            await self._gate_wait()
+            await self._gate_wait(resource)
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
             headers = self._headers()
             if content is not None:
                 headers["Content-Type"] = "application/json"
+            if cached is not None and cached.etag is not None:
+                headers["If-None-Match"] = cached.etag
             request = self._client.build_request(method, target, headers=headers, params=params, content=content)
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
-            exhausted = self._note_limit(answer_headers)
+            exhausted = self._note_limit(answer_headers, resource)
+            if status == 304 and cached is not None:
+                self.meter.count(endpoint, "not_modified")
+                return _from_cache(cached)
+            self.meter.count(endpoint, "counted")
             if 200 <= status < 300:
-                return GitHubResponse(status, _parse(raw), answer_headers)
+                data = _parse(raw)
+                etag = answer_headers.get("etag")
+                if key is not None and (fixed or etag):
+                    entry = quota.Cached(status, raw, tuple(answer_headers.multi_items()), None if fixed else etag)
+                    self.cache.put(key, entry)
+                return GitHubResponse(status, data, answer_headers)
             if status in (403, 429) and exhausted is not None and exhausted <= RATE_WAIT_MAX_S and not waited:
                 waited = True
                 continue
@@ -459,15 +561,17 @@ class GitHubClient:
             raise self._refusal(status, answer_headers, None, None)
         return GitHubResponse(status, _parse(raw), answer_headers)
 
-    async def download(self, path: str, write: Callable[[bytes], None], *, max_bytes: int) -> int:
-        """Stream an API download (`GET path`) into `write`, following one redirect to the codeload host of the web
-        URL without the token; the number of bytes. More than `max_bytes` is `invalid_response`."""
+    async def download(self, path: str, write: Callable[[bytes], Awaitable[None] | None], *, max_bytes: int) -> int:
+        """Stream an API download (`GET path`) into `write` (a plain or an awaitable callable: a `bulkio.FileSink`
+        writes outside the event loop's thread, HOT-49), following one redirect to the codeload host of the web URL
+        without the token; the number of bytes. More than `max_bytes` is `invalid_response`."""
         await self._gate_wait()
         request = self._client.build_request("GET", self.api_url + path, headers=self._headers())
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self._note_limit(response.headers)
+                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                exhausted = self._note_limit(response.headers)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
                     if not codeload_allowed(self.web_url, location):
@@ -477,18 +581,25 @@ class GitHubClient:
                     response = await self._client.send(plain, stream=True)
                 if not 200 <= response.status_code < 300:
                     raw = await response.aread()
-                    raise self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), None)
+                    # a refusal for the primary limit is `rate_limited`, not `forbidden` (HOT-52)
+                    raise self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted)
                 total = 0
                 async for chunk in response.aiter_bytes():
                     total += len(chunk)
                     if total > max_bytes:
                         raise GitHubError("invalid_response", status=response.status_code)
-                    write(chunk)
+                    written = write(chunk)
+                    if inspect.isawaitable(written):
+                        await written
                 return total
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
+
+
+def _from_cache(cached: quota.Cached) -> GitHubResponse:
+    return GitHubResponse(cached.status, _parse(cached.raw), httpx.Headers(list(cached.headers)))
 
 
 def _safe(raw: bytes) -> object:

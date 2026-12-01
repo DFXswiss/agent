@@ -111,7 +111,7 @@ def successor(
         actor=HUB,
         effects=effects,
         reason=DEVICE_FAILED,
-        triggered_by=prompts.first_author(takes) if takes else triggered_by,
+        triggered_by=prompts.first_author(connection, takes) if takes else triggered_by,
     )
     connection.execute(
         "UPDATE hub.session SET failover_of = %s, restore_object = %s WHERE id = %s",

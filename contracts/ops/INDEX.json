@@ -159,6 +159,12 @@
       "dedupe": false
     },
     {
+      "type": "person.request",
+      "params": "ops/person.request.params.json",
+      "result": "ops/person.request.result.json",
+      "dedupe": false
+    },
+    {
       "type": "github.list_identities",
       "params": "ops/github.list_identities.params.json",
       "result": "ops/github.list_identities.result.json",
@@ -210,6 +216,12 @@
       "type": "dfx.debug",
       "params": "ops/dfx.debug.params.json",
       "result": "ops/dfx.debug.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "github.rebase",
+      "params": "ops/github.rebase.params.json",
+      "result": "ops/github.rebase.result.json",
       "dedupe": false
     }
   ]

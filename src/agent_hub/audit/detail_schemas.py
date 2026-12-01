@@ -292,7 +292,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                    "enum": [
+                        "github",
+                        "anthropic_api_key",
+                        "claude_subscription",
+                        "mailbox",
+                        "dfx_debug",
+                        "personal_rules",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -305,7 +312,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                    "enum": [
+                        "github",
+                        "anthropic_api_key",
+                        "claude_subscription",
+                        "mailbox",
+                        "dfx_debug",
+                        "personal_rules",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -1476,6 +1490,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -2121,6 +2136,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
+            "orchestrator": [{"type": "boolean", "enum": [True]}],
             "local": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],

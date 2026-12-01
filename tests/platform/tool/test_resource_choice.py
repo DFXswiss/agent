@@ -352,17 +352,22 @@ def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: Hu
     def record(category: str, reason: str, of: str = task) -> dict[str, object]:
         return {"task_id": of, "category": category, "reason": reason}
 
-    assert show(record("working", "working"))["agent"] == "working"
-    assert show(record("needs_decision", "question"))["agent"] == "waiting"
-    assert show(record("blocked", "session_failed"))["agent"] == "no_agent"
-    assert show(record("done", "idle"))["agent"] == "no_agent"
-    assert show(record("done", "closed"))["agent"] == "closed"
-    # no usable record: an unknown category, another task's record, none at all
-    assert show(record("sleeping", "idle"))["agent"] == "unknown"
-    assert show(record("working", "working", uuid7()))["agent"] == "unknown"
-    assert show("junk")["agent"] == "unknown"
-    assert show(None, main_session_id=None)["agent"] == "no_agent"
-    assert show(record("working", "working"), state="closed")["agent"] == "closed"
+    assert show(record("working", "working"))["agent_state"] == "working"
+    assert show(record("needs_decision", "question"))["agent_state"] == "waiting"
+    assert show(record("blocked", "session_failed"))["agent_state"] == "no_agent"
+    assert show(record("done", "idle"))["agent_state"] == "no_agent"
+    # no usable record: a `done/closed` one the reopened row has overtaken, an unknown category, another task's
+    # record, none at all
+    assert show(record("done", "closed"))["agent_state"] == "unknown"
+    assert show(record("sleeping", "idle"))["agent_state"] == "unknown"
+    assert show(record("working", "working", uuid7()))["agent_state"] == "unknown"
+    assert show("junk")["agent_state"] == "unknown"
+    assert show(record("done", "closed"), main_session_id=None)["agent_state"] == "no_agent"
+    assert show(None)["agent_state"] == "no_agent"
+    # only the row says closed; the task's name stays under `task.agent`
+    shown = show(record("working", "working"), state="closed")
+    assert shown["agent_state"] == "closed"
+    assert "agent" not in shown
     early, late = "2026-11-21T12:00:00.000Z", "2026-11-21T12:00:05.000Z"
     assert show(last_activity_at=early, state_at=late)["last_change"] == late
     assert show(last_activity_at=late, state_at=early)["last_change"] == late

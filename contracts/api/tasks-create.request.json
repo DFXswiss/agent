@@ -73,9 +73,13 @@
       "$ref": "../common.json#/$defs/uuid",
       "description": "the topic: the ref of a topic.profile event of the organization (ADR-107 section 3)"
     },
+    "orchestrator": {
+      "type": "boolean",
+      "description": "the user's hosted orchestrator (ADR-320 section 1): only in the user's private organization, one per user, with the built-in profile orchestrator; needs the prompt, never with analysis or local_session; default false"
+    },
     "local_session": {
       "type": "boolean",
-      "description": "a local session on the caller's own Mac (ADR-308): only the task.meta event and placement.device_id without vm_id; default false"
+      "description": "a local session on the caller's own Mac (ADR-308): only the task.meta event and placement.device_id without vm_id, never with orchestrator; default false"
     }
   },
   "required": [

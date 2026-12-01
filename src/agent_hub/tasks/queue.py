@@ -41,6 +41,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.store import acting_user
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import PROMPT_WITHDRAW, outdated_devices
@@ -178,7 +179,7 @@ def withdraw(context: HubContext, user: UUID, task_id: UUID, event_id: UUID) -> 
         ).fetchone()
         if author is None:
             raise HubError("not_found")
-        if author[0] != user:
+        if acting_user(connection, author[0]) != user:
             raise HubError("forbidden")
         event = str(event_id)
         before = connection.execute(

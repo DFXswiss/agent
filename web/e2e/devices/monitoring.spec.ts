@@ -3,7 +3,8 @@
 // for the long ranges. Device → VM → session with units and live `metrics` frames (requested only while the screen is
 // open), stale values greyed with their age, charts with legend, tooltip, range switch and data table (uPlot under the
 // hub CSP: the fixture fails on any violation), the capacity-low badge, the rights of another org on a shared platform
-// device, and the phone layout with sparklines.
+// device, the subpage of the entries not assigned to a listed device or VM with its link, and the phone layout with
+// sparklines.
 import { type Page, type Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
@@ -110,6 +111,8 @@ test('shows device, VM and session with units, live values, charts and the capac
     'href',
     `/o/${user.org}/t/${user.task}`,
   );
+  // every entry is assigned: no link to the subpage of the unassigned ones
+  await expect(page.getByTestId('monitoring.unassigned.link')).toHaveCount(0);
 
   // a new sample arrives live (the hub's frame job runs every 15 s)
   await seedSamples(user.device, [{ entity_kind: 'device', entity_id: user.device, cpu_ratio: 2.25 }]);
@@ -160,6 +163,57 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(item.getByTestId('monitoring.device.capacity-low')).toBeVisible();
   await expect(item.getByTestId('monitoring.device.online')).toHaveAttribute('data-online', 'false');
   await expect(page.getByTestId('monitoring.capacity-warning')).toContainText('1 device');
+});
+
+test('shows a session without a VM only on the subpage of the unassigned entries, reached through its link @R-7.1', async ({
+  page,
+  baseURL,
+}) => {
+  const urls = streams(page);
+  // a working session the hub has no VM for: not assigned to a listed device or VM
+  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const task = await sendPrompt(page, 'Waiting without a VM');
+  const main = await mainSession(task);
+  await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await seedSamples(user.device, [
+    { entity_kind: 'device', entity_id: user.device },
+    { entity_kind: 'session', entity_id: main.session_id, cpu_ratio: 0.25 },
+  ]);
+
+  // the monitoring page shows the device, not the session, and one link with the number of unassigned entries
+  await page.getByTestId('shell.nav.monitoring').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
+  await expect(device(page, user.device)).toBeVisible();
+  const link = page.getByTestId('monitoring.unassigned.link');
+  await expect(link).toHaveText('Not assigned (1)');
+  await device(page, user.device).getByTestId('monitoring.device.vms-toggle').click();
+  await expect(page.getByTestId('monitoring.device.no-vms')).toBeVisible();
+  await expect(page.getByTestId('monitoring.session')).toHaveCount(0);
+
+  // the subpage: exactly that session, with its values, live updates and charts
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring/unassigned$`));
+  await expect(page.getByTestId('monitoring.unassigned.title')).toHaveText(
+    'Sessions and VMs without a running VM or without a listed device',
+  );
+  await expect(page.getByTestId('monitoring.device')).toHaveCount(0);
+  await expect(page.getByTestId('monitoring.session')).toHaveCount(1);
+  const item = session(page, main.session_id);
+  await expect(item.getByTestId('monitoring.session.state')).toHaveText('Working');
+  await expect(item.getByTestId('monitoring.session.cpu')).toContainText('0.25 cores');
+  await expect(item.getByTestId('monitoring.session.task')).toHaveAttribute('href', `/o/${user.org}/t/${task}`);
+  await expect.poll(() => urls.at(-1) ?? '').toContain('monitoring=1');
+  await seedSamples(user.device, [{ entity_kind: 'session', entity_id: main.session_id, cpu_ratio: 0.75 }]);
+  await expect(item.getByTestId('monitoring.session.cpu')).toContainText('0.75 cores', { timeout: 40_000 });
+  await item.getByTestId('monitoring.session.charts-toggle').click();
+  const cpu = item.locator('[data-testid="monitoring.chart"][data-chart="cpu"]');
+  await expect(cpu.locator('canvas')).toBeVisible();
+  await expect(item.locator('[data-chart="disk"]')).toContainText('Workspace');
+
+  // back to the monitoring page
+  await page.getByTestId('monitoring.unassigned.back').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
+  await expect(page.getByTestId('monitoring.unassigned.link')).toHaveText('Not assigned (1)');
 });
 
 test('a member of another org sees the shared device but none of its VMs and sessions @R-7.6', async ({

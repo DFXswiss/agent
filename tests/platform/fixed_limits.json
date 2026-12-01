@@ -86,6 +86,7 @@
   },
   "src/agent_guest/harness.py": {
    "MAX_CONTEXT_CHARS": "size",
+   "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
    "runtime_max_sec": "time",
    "tasks_max": "resource"
@@ -690,6 +691,10 @@
    "MAX_PAGES": "external",
    "MESSAGE_LIMIT": "size"
   },
+  "src/agent_runner/github/archives.py": {
+   "ARCHIVE_LIMIT": "page",
+   "CONTENT_LIMITS": "size"
+  },
   "src/agent_runner/github/checkout.py": {
    "ARCHIVE_LIMIT": "page",
    "CONTENT_LIMITS": "size"
@@ -759,6 +764,9 @@
   },
   "src/agent_runner/github/repos.py": {
    "MAX_REPOSITORIES": "page"
+  },
+  "src/agent_runner/github/quota.py": {
+   "limit": "size"
   },
   "src/agent_runner/github/snapshot.py": {
    "MAX_EXPORT_BYTES": "size",
@@ -1020,6 +1028,10 @@
    "MAX_SLOTS": "rate",
    "MAX_WAITING": "time",
    "MISSING_LIMIT": "page"
+  },
+  "src/agent_runner/rules/session_request.py": {
+   "CONTEXT_MAX_CHARS": "size",
+   "RULES_MAX_CHARS": "size"
   },
   "src/agent_runner/session_api/journal.py": {
    "MAX_COUNT": "integer"

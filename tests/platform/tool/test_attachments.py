@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import attachments
+from agent_platform import attachments, tasks
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import attachment
 
@@ -102,7 +102,30 @@ def test_refusals_of_the_files(tool: Tool, hub: HubFake, account: User, store: S
     assert (many["error"], many["reason"]) == ("invalid_argument", "too_many_files")
     cancel = tool.run("task", "prompt", "--task", task, "--cancel", task, "--file", str(one))[1]
     assert cancel["error"] == "invalid_argument"
-    assert store.commits == {}
+    # a refused file after a good one: every file is sealed before anything is sent, so the good one is not left behind
+    mixed = tool.run(*prompt, "--file", str(one), "--file", str(empty))[1]
+    assert (mixed["error"], mixed["reason"], mixed["file"]) == ("invalid_argument", "size_exceeded", str(empty))
+    gone = tool.run(*prompt, "--file", str(one), "--file", str(tmp_path / "gone.txt"))[1]
+    assert (gone["error"], gone["reason"]) == ("invalid_argument", "file_unreadable")
+    assert (store.chunks, store.commits) == ({}, {})
+
+
+def test_a_prompt_refused_on_this_computer_sends_no_file(
+    tool: Tool, hub: HubFake, account: User, store: Store, *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The prompt is sealed before the files are uploaded: when sealing it is refused (here a rotation that is owed),
+    no chunk and no commit reach the hub."""
+    _code, created = tool.run("task", "create", "--wg", default_wg(hub, account), "--text", "x")
+    one = tmp_path / "one.txt"
+    one.write_bytes(b"1")
+
+    def refused(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise PlatformError("hub_refused", reason="rotation_pending")
+
+    monkeypatch.setattr(tasks, "_seal", refused)
+    answer = tool.run("task", "prompt", "--task", created["task_id"], "--text", "y", "--file", str(one))[1]
+    assert (answer["error"], answer["reason"]) == ("hub_refused", "rotation_pending")
+    assert (store.chunks, store.commits) == ({}, {})
 
 
 def test_refusals_of_a_saved_file(tool: Tool, hub: HubFake, account: User, store: Store, tmp_path: Path) -> None:
@@ -151,7 +174,7 @@ def test_without_the_workgroup_key(tmp_path: Path) -> None:
     file.write_bytes(b"a")
     account: Any = Keyless()
     with pytest.raises(PlatformError) as up:
-        attachments.upload(account, "org", "wg", [str(file)])
+        attachments.seal(account, "org", "wg", [str(file)])
     with pytest.raises(PlatformError) as down:
         attachments.download(account, ("org", "wg"), {"epoch": 1, "bytes": 1}, os.devnull)
     assert [error.value.fields["reason"] for error in (up, down)] == ["epoch_stale", "epoch_stale"]

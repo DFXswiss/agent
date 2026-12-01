@@ -16,6 +16,10 @@ alone, rule E-27, KOR-62) replaces its main orchestrator itself. Where the web c
 claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067); agents also have
 their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks every
 registered route against this rule.
+
+The one narrower agent is the hosted orchestrator's (ADR-320 section 3, the owner's decision of 2026-12-01: "der
+Orchestrator darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen."): its
+writes are limited to `ORCHESTRATION_WRITES`.
 """
 
 from __future__ import annotations
@@ -39,12 +43,36 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
 }
 
 
-def agent_allowed(method: str, path: str, auth: str, state: object) -> bool:
+ORCHESTRATION_WRITES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/v1/tasks"),
+        ("POST", "/v1/tasks/{task}/prompts"),
+        ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
+        ("POST", "/v1/tasks/{task}/close"),
+        ("POST", "/v1/sessions/{session}/control"),
+    }
+)
+"""The only writes of the hosted orchestrator's agent (ADR-320 section 3, the owner's decision of 2026-12-01: it
+captures tasks and manages other sessions, nothing else): create a task with its title and fields, prompt a task (an
+instruction, an answer, an approval, the resume or the new start of its session), withdraw its own waiting prompt,
+close a task, stop or interrupt a session. Its reads (`GET`) stay open: reading a task's state and messages needs the
+logs, keys and rows of its user. The agent's own routes (class `agent`) stay open as for every agent."""
+
+
+def orchestration_allowed(method: str, path: str, auth: str) -> bool:
+    """Whether the hosted orchestrator's agent may call `method path` (module docstring of `ORCHESTRATION_WRITES`)."""
+    return method == "GET" or auth == "agent" or (method, path) in ORCHESTRATION_WRITES
+
+
+def agent_allowed(method: str, path: str, auth: str, state: object, *, orchestrator: bool = False) -> bool:
     """Whether an agent in `state` may call the route `method path` (path template as declared) of the
-    authentication class `auth`. A `HEAD` is decided as the `GET` of the same route."""
+    authentication class `auth`; the agent of a hosted orchestrator (`orchestrator`) only the routes of
+    `orchestration_allowed`. A `HEAD` is decided as the `GET` of the same route."""
     method = "GET" if method == "HEAD" else method
     if (method, path) in CONFIRMED_ROUTES:
         return state in (CONFIRMED, ACTIVE)
     if state != ACTIVE or (method, path) in EXCEPTIONS:
+        return False
+    if orchestrator and not orchestration_allowed(method, path, auth):
         return False
     return auth in BROWSER_ADMITTED

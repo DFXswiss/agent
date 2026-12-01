@@ -1156,9 +1156,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01); nach E-46 auf Textprotokoll
   und Texteingabe umgestellt (LCL-02).
 
-<a id="e-48"></a>
+<a id="e-49"></a>
 
-### E-48 – Ein KI-Agent ist seinem Nutzer gleichgestellt
+### E-49 – Ein KI-Agent ist seinem Nutzer gleichgestellt
 
 - **Datum:** 2026-12-01
 - **Regel:** Ein KI-Agent, der für einen Nutzer handelt, ist diesem Nutzer gleichgestellt: Was der Nutzer auf der
@@ -1345,6 +1345,6 @@ Stand 2026-12-01. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions), D-1) |
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
-| [E-48](#e-48) Texteingabe lokaler Sessions | Die Texteingabe einer lokalen Session ([E-47](#e-47)) nimmt der Hub nur an, wenn das Ereignis die Kennung des Starters selbst trägt; ein Agent seines Starters mit eigener Identität wird mit `input_forbidden` abgewiesen, und das Agentenwerkzeug hat keinen Befehl für diese Eingabe außer auf dem Mac der Session | Paket noch nicht vergeben |
-| [E-48](#e-48) Verbrauch je Person | Der Verbrauch eines Turns wird einer Person nur zugeordnet, wenn ein Prompt der Aufgabe ihre Kennung als Autor trägt; Prompts eines Agenten mit eigener Identität tragen dessen Kennung, sein Verbrauch bleibt ohne Person statt bei seinem Nutzer | Paket noch nicht vergeben |
+| [E-49](#e-49) Texteingabe lokaler Sessions | Die Texteingabe einer lokalen Session ([E-47](#e-47)) nimmt der Hub nur an, wenn das Ereignis die Kennung des Starters selbst trägt; ein Agent seines Starters mit eigener Identität wird mit `input_forbidden` abgewiesen, und das Agentenwerkzeug hat keinen Befehl für diese Eingabe außer auf dem Mac der Session | Paket noch nicht vergeben |
+| [E-49](#e-49) Verbrauch je Person | Der Verbrauch eines Turns wird einer Person nur zugeordnet, wenn ein Prompt der Aufgabe ihre Kennung als Autor trägt; Prompts eines Agenten mit eigener Identität tragen dessen Kennung, sein Verbrauch bleibt ohne Person statt bei seinem Nutzer | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

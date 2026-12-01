@@ -7,6 +7,9 @@
 //   names none): right below it the list of exactly its tasks of this org, a windowed list paged by the hub
 //   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
 //   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
+// - The list of the tile "Needs a decision" starts with the user's subscriptions that need a login or a check for
+//   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
+//   they are no task); they stay until the hub no longer names the need.
 // - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
 //   (preselected with the default workgroup; only workgroups with `wg:write`) and the prompt field. The suggestion
 //   chips are shown while the organization has no task yet, otherwise behind "Suggestions". A user without write
@@ -20,6 +23,7 @@ import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
+import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -34,6 +38,8 @@ import { type GroupBy, Overview } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { QuotaCounter } from './QuotaCounter';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
+import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
+import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 export const shownTile = (value: string | null): Tile => (isTile(value) ? value : FIRST_TILE);
@@ -50,6 +56,8 @@ export function HomeScreen() {
     app.store,
   );
   const now = useNow(true, 30_000);
+  // loaded once for the card "My subscriptions" and for "Needs a decision"
+  const subscriptions = useSubscriptions();
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -82,6 +90,8 @@ export function HomeScreen() {
   const wgName = (id: string) =>
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
   const list = tileList(show, userId, now);
+  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
+  const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"
@@ -93,7 +103,7 @@ export function HomeScreen() {
   );
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="home.screen">
-      <Overview org={org} show={show} onShow={choose} by={by} onBy={group} />
+      <Overview org={org} show={show} onShow={choose} by={by} onBy={group} requests={requests} />
       {by === 'person' ? (
         <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
       ) : (
@@ -109,6 +119,10 @@ export function HomeScreen() {
           directory={directory}
           now={now}
           {...(show === 'done' && { extra: allTasks })}
+          {...(show === 'waiting' && {
+            lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
+            leading: requests,
+          })}
         />
       )}
       <section className="flex flex-col gap-2" data-testid="attention.compose">
@@ -157,7 +171,7 @@ export function HomeScreen() {
         )}
       </section>
       <QuotaCounter org={org} />
-      <SubscriptionsCard />
+      <SubscriptionsCard state={subscriptions} />
     </main>
   );
 }
