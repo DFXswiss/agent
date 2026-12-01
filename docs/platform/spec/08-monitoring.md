@@ -135,7 +135,9 @@ Runner alerts outside the textfile: `runner.alert <name>` log lines, some also o
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the
-runner took the hub's position, `05-runner.md` §2.3, HOT-25) and `outbox_discarded` (audit; ADR-047). No alert rule watches them yet; they are read in the audit log
+runner took the hub's position, `05-runner.md` §2.3, HOT-25), `outbox_discarded` (audit; ADR-047) and
+`loop_stalled seconds=<s> at=<frames>` (log line only; the daemon's event loop did not run for more than one second,
+once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49). No alert rule watches them yet; they are read in the audit log
 and the runner log.
 
 ## 6. Display in agent.dfx.swiss
