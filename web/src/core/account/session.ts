@@ -619,7 +619,6 @@ export class AppSession {
     this.#interval = null;
     this.#keep(false);
     this.#stopLive();
-    this.#watched.clear();
     this.#runner?.stop();
     this.#runner = null;
     this.#reader = null;

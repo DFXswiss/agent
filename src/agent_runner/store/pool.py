@@ -6,8 +6,11 @@
   daemon task plus `SESSION_CONNECTIONS` for the work of the sessions (journal pages, operations, reads, checkpoints).
   The size never exceeds what the server admits: `max_connections` less the reserved connections and
   `OUTSIDE_RESERVE` for the commands that open the store beside the daemon (`doctor`, `status`, migrations); a capped
-  size is reported (`runner.store pool_capped`). The pool grows on demand from `MIN_SIZE`, so a large size costs
-  nothing while the device is quiet.
+  size is reported (`runner.store pool_capped`). The pool grows on demand from `WARM_CONNECTIONS` (HOT-42: it grows
+  one connection at a time), so a large size costs little while the device is quiet.
+- **Waiting.** A request waits for a connection up to `WRITE_WAIT_S` (`READ_WAIT_S` on the read lane) before
+  `PoolTimeout` (HOT-42); a peak is a queue of the pool (`requests_waiting`), not a failure. Starts and resumes, the
+  work that came in peaks, are queued before they take store connections (`sessions.gate`).
 - **Read lane.** `READ_CONNECTIONS` of the size form a pool of their own (`reader(pool)`), for the reads that answer
   a session (`get_operation`, the other platform reads, the metrics). Writers never take them, so a read never waits
   behind a queue of writers.
@@ -21,6 +24,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,7 +40,15 @@ MAX_SIZE = 8
 OPEN_TIMEOUT_S = 10.0
 SESSION_CONNECTIONS = 32
 """Connections of the default size for the sessions' work, beside one per daemon task."""
-READ_CONNECTIONS = 4
+READ_CONNECTIONS = 8
+WARM_CONNECTIONS = 8
+"""Connections the daemon's writer pool keeps open while quiet (HOT-42): the pool grows one connection at a time,
+so a peak after a quiet hour or a restart no longer waits for the first dozen connections to be opened in a row."""
+WRITE_WAIT_S = 120.0
+"""How long a writer waits for a connection before `PoolTimeout` (HOT-42; the library's default is 30 s). A peak is
+worked off from the queue of the pool; only a store that stays unavailable for this long fails a step."""
+READ_WAIT_S = 20.0
+"""The same for the read lane: within the time a session waits for the answer of a read."""
 LOCK_WAITS_WARN = 4
 """Connections waiting for the outbox lock from which `runner doctor` warns."""
 OUTSIDE_RESERVE = 6
@@ -77,8 +90,10 @@ async def open_pool(
     max_size: int = MAX_SIZE,
     timeout: float = OPEN_TIMEOUT_S,
     name: str = NAME,
+    wait: float = WRITE_WAIT_S,
 ) -> StorePool:
-    """Open a pool and wait until `min_size` connections work; failure is `store_unavailable`."""
+    """Open a pool and wait until `min_size` connections work; failure is `store_unavailable`. `wait` is how long a
+    request waits for a connection (`PoolTimeout` after it)."""
     pool = StorePool(
         dsn,
         min_size=min_size,
@@ -86,6 +101,7 @@ async def open_pool(
         open=False,
         name=name,
         kwargs={"application_name": name},
+        timeout=wait,
     )
     try:
         await pool.open(wait=True, timeout=timeout)
@@ -123,9 +139,9 @@ async def open_store(dsn: str, wanted: int, *, log: Any, timeout: float = OPEN_T
     if total < wanted:
         log.write(f"runner.store pool_capped wanted={wanted} size={total} room={room}\n")
     write = total - READ_CONNECTIONS
-    pool = await open_pool(dsn, max_size=write, timeout=timeout)
+    pool = await open_pool(dsn, min_size=min(WARM_CONNECTIONS, write), max_size=write, timeout=timeout)
     try:
-        pool.reads = await open_pool(dsn, max_size=READ_CONNECTIONS, timeout=timeout, name=READ_NAME)
+        pool.reads = await open_pool(dsn, max_size=READ_CONNECTIONS, timeout=timeout, name=READ_NAME, wait=READ_WAIT_S)
         async with pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
@@ -137,6 +153,19 @@ async def open_store(dsn: str, wanted: int, *, log: Any, timeout: float = OPEN_T
         raise
     log.write(f"runner.store pool write={write} read={READ_CONNECTIONS}\n")
     return pool
+
+
+class Lent:
+    """A connection the caller holds, for code that takes a pool (`async with db.connection()`): it runs on that
+    connection instead of taking a second one while the first is held (HOT-42: a task that holds a connection and waits
+    for another can wait for ever when every connection is held that way)."""
+
+    def __init__(self, conn: Any) -> None:
+        self.conn = conn
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncIterator[Any]:
+        yield self.conn
 
 
 def reader(pool: Any) -> Any:

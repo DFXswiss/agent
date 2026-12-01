@@ -5,6 +5,7 @@ import { preparing, digits } from '../../core/tasks/countdown';
 import { useI18n } from '../i18n';
 import { Digits, Ring, StepRow } from './parts';
 import { useNow } from './useNow';
+import '../../core/i18n/lazy/countdown';
 
 export interface PreparingPanelProps {
   /** Browser time at which the send started. */

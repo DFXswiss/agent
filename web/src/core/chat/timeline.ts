@@ -32,6 +32,8 @@ import { foldWaiting, type WaitingCard } from '../github/waiting';
 /** The kinds of the chat's pull: everything a chat item may show – the text protocol of the task (KONZEPT E-46). */
 export const CHAT_KINDS = [
   'prompt',
+  // the text messages of the starter of a local session (ADR-308)
+  'session.input',
   'session.output',
   'session.tool',
   'session.file',

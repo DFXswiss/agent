@@ -180,46 +180,20 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
       session: { local_session: true, triggered_by: t.me.id, ...extra },
     });
 
-    it('lets its starter type text: a line and a carriage return as session.input, Esc interrupts', async () => {
+    it('shows its text protocol and no input here: the starter is led to the chat and the reopen command', async () => {
       const t = await taskWorld();
       await taskPage(t, local(t));
       await waitFor(() =>
         expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'true'),
       );
-      expect(screen.getByTestId('task.terminal.local-session')).toHaveTextContent(`agent-platform local open ${MAIN}`);
-      expect(screen.queryByTestId('chat.read-only')).toBeNull();
+      const line = screen.getByTestId('task.terminal.local-session');
+      expect(line).toHaveTextContent(`agent-platform local open ${MAIN}`);
+      expect(line).toHaveTextContent('write to it in the tab Chat');
       expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
-      // one text input, no prompt: nothing reaches /prompts
-      expect(document.querySelectorAll('textarea')).toHaveLength(1);
-      const posted: { event: { header: Record<string, unknown> } }[] = [];
-      t.client.on(`POST /v1/sessions/${MAIN}/input`, (body) => {
-        posted.push(body as (typeof posted)[number]);
-        return { scope_seq: 3 };
-      });
-      const field = screen.getByTestId('chat.composer.prompt');
-      fireEvent.change(field, { target: { value: 'ls -la' } });
-      fireEvent.keyDown(field, { key: 'Enter' });
-      await waitFor(() => expect(field).toHaveValue(''));
-      expect(posted).toHaveLength(1);
-      expect(posted[0]!.event.header).toMatchObject({ kind: 'session.input', session: MAIN, task: TASK });
-      expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(0);
-      // a refused line stays in the field and is reported
-      t.client.on(`POST /v1/sessions/${MAIN}/input`, () => {
-        throw new HubError('input_forbidden', 403);
-      });
-      fireEvent.change(field, { target: { value: 'pwd' } });
-      fireEvent.keyDown(field, { key: 'Enter' });
-      expect(await screen.findByTestId('terminal.input.failure')).toHaveAttribute('data-code', 'input_forbidden');
-      expect(screen.getByTestId('terminal.input.failure')).toHaveTextContent('Not typed:');
-      expect(field).toHaveValue('pwd');
-      // Esc interrupts the turn through the session control
-      const controls: unknown[] = [];
-      t.client.on(`POST /v1/sessions/${MAIN}/control`, (body) => {
-        controls.push(body);
-        return {};
-      });
-      fireEvent.keyDown(window, { key: 'Escape' });
-      await waitFor(() => expect(controls).toEqual([{ action: 'interrupt' }]));
+      // no terminal input and no prompt input: a live local session takes text messages in the chat only
+      expect(screen.queryByTestId('terminal.input')).toBeNull();
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+      expect(screen.queryByTestId('chat.read-only')).toBeNull();
     });
 
     it('says so to every other reader; prompts come back after it ended', async () => {
@@ -238,14 +212,49 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
           0,
         ),
       );
+      // ended: the writer's prompt input is back (a prompt starts a platform session)
       await waitFor(() => expect(screen.getByTestId('terminal.input')).toBeInTheDocument());
       expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'false');
     });
 
-    it('shows no composer in the chat while it lives', async () => {
+    it('lets its starter write text messages in the chat: session.input events, no files, refusals shown', async () => {
       const t = await taskWorld();
       await taskPage(t, { ...local(t), search: '?tab=chat' });
-      expect(await screen.findByTestId('chat.local-session')).toHaveTextContent('its starter types in the tab Claude Code');
+      const composer = await screen.findByTestId('chat.composer');
+      expect(composer).toHaveAttribute('data-local', 'true');
+      expect(screen.queryByTestId('chat.composer.attach')).toBeNull();
+      expect(screen.queryByTestId('chat.composer.attachments')).toBeNull();
+      const prompt = screen.getByTestId('chat.composer.prompt');
+      expect(prompt).toHaveAttribute('placeholder', 'Message to Claude Code on your Mac');
+      const posted: { event: { header: Record<string, unknown> } }[] = [];
+      t.client.on(`POST /v1/sessions/${MAIN}/input`, (body) => {
+        posted.push(body as (typeof posted)[number]);
+        return { scope_seq: 3 };
+      });
+      // blank text is not sent
+      fireEvent.change(prompt, { target: { value: '   ' } });
+      expect(screen.getByTestId('chat.composer.send')).toBeDisabled();
+      fireEvent.change(prompt, { target: { value: 'Run the tests again.' } });
+      fireEvent.click(screen.getByTestId('chat.composer.send'));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]!.event.header).toMatchObject({ kind: 'session.input', session: MAIN, task: TASK });
+      await waitFor(() => expect(prompt).toHaveValue(''));
+      expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(0);
+      t.client.on(`POST /v1/sessions/${MAIN}/input`, () => {
+        throw new HubError('input_forbidden', 403);
+      });
+      fireEvent.change(prompt, { target: { value: 'again' } });
+      fireEvent.click(screen.getByTestId('chat.composer.send'));
+      expect(await screen.findByTestId('chat.composer.error')).toHaveAttribute('data-code', 'input_forbidden');
+      expect(prompt).toHaveValue('again');
+    });
+
+    it('shows every other reader in the chat that only its starter writes', async () => {
+      const t = await taskWorld();
+      await taskPage(t, { ...local(t, { triggered_by: 'someone-else' }), search: '?tab=chat' });
+      expect(await screen.findByTestId('chat.local-session')).toHaveTextContent(
+        'only the person who started it can write here',
+      );
       expect(screen.queryByTestId('chat.composer.prompt')).toBeNull();
     });
   });

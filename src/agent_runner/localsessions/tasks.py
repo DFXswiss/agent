@@ -1,6 +1,6 @@
-"""Daemon task `local-sessions` (ADR-308 section 7): every `PUMP_S` the terminal output recorded from the adopted local
-sessions becomes `session.terminal` events (`LocalSessions.pump`) until the daemon stops; at the end the recordings
-stop and their last output is sent. The task ends at once on a device that is not enrolled."""
+"""Daemon task `local-sessions` (ADR-308 section 7): every `PUMP_S` the text logs of the adopted local sessions are read
+and their new records become `session.output` and `session.tool` events (`LocalSessions.pump`) until the daemon stops;
+at the end each log is sent to its end. The task ends at once on a device that is not enrolled."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 from agent_runner.localsessions.adopt import manager_for
 from agent_runner.registry import TaskSpec
 
-PUMP_S = 0.1
+PUMP_S = 0.5
 
 
 async def run_local(context: Any) -> None:

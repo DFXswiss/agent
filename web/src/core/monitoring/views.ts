@@ -10,6 +10,7 @@ export const VIEW_PATTERNS = {
   'tasks.overview': ['/o/:org/tasks'],
   'task.terminal': ['/o/:org/t/:task#terminal'],
   'task.chat': ['/o/:org/t/:task#chat'],
+  'task.details': ['/o/:org/t/:task#details'],
   'task.sessions': ['/o/:org/t/:task#sessions'],
   'task.pulls': ['/o/:org/t/:task#pulls'],
   'task.operations': ['/o/:org/t/:task#operations'],

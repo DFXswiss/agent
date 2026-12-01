@@ -57,6 +57,7 @@ describe('viewOf', () => {
     ['/o/org-1/audit', '', 'audit'],
     ['/o/org-1/monitoring', '', 'monitoring'],
     ['/o/org-1/t/task-1', '', 'task.terminal'],
+    ['/o/org-1/t/task-1', '?tab=details', 'task.details'],
     ['/o/org-1/t/task-1', '?tab=chat', 'task.chat'],
     ['/o/org-1/t/task-1', '?tab=sessions', 'task.sessions'],
     ['/o/org-1/t/task-1', '?tab=pulls', 'task.pulls'],

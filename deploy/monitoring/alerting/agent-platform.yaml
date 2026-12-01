@@ -60,6 +60,16 @@
 # new VM by themselves; the VM keeps its disk for the analysis until the
 # operator deletes its instance (runner log line runner.alert vm_broken names
 # it).
+#
+# agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
+# no connection of its own store within the pool's waiting time (PoolTimeout):
+# agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
+# Peaks are queued (session starts, pool waiting time), so this is no longer
+# expected under load.
+#
+# agent-runner-vm-start-failed (warning, 0m). A workgroup VM or a work VM did
+# not start although Lima's starts are queued and retried (HOT-42): the start
+# failure counters rose within 15 minutes. The runner log names the reason.
 
 apiVersion: 1
 

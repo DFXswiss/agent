@@ -342,6 +342,45 @@ def test_the_device_double_hands_its_state_to_a_restored_lane(volume_module: Mod
     assert (restored.root_key, restored.community_key) == (b"r" * 32, (1, b"c" * 32))
 
 
+@pytest.mark.parametrize("stored", [True, False])
+def test_the_seeding_lock_goes_before_the_lane_serves(
+    volume_module: ModuleType, monkeypatch: pytest.MonkeyPatch, stored: bool
+) -> None:
+    """Once the data set is seeded, stored in the cache or not (a device without `pg_dump`), the lane releases its
+    seeding lock before it serves the follow-up routes: a lane waiting for the entry restores it or seeds itself, and
+    does not wait until this lane ends (`lane volume-mobile did not start`)."""
+    seeder = volume_module.Seeder(Director())
+    calls: list[str] = []
+
+    def snapshot(_state: object) -> None:
+        calls.append("snapshot")
+        if not stored:
+            raise FileNotFoundError("pg_dump")
+
+    seeder.snapshot = snapshot
+    seeder.finished = lambda: calls.append("finished")
+    monkeypatch.setattr(seeder, "seed", lambda _counts: {"org": "o"})
+    monkeypatch.setattr(seeder, "export", lambda state: state)
+    monkeypatch.setattr(seeder, "serve_forever", lambda: calls.append("serve"))
+    seeder._run(dict(volume_module.COUNTS))
+    assert calls == ["snapshot", "finished", "serve"]
+    assert seeder.status()["state"] == "done"
+
+
+def test_a_failed_seed_releases_the_seeding_lock(volume_module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    seeder = volume_module.Seeder(Director())
+    calls: list[str] = []
+    seeder.finished = lambda: calls.append("finished")
+
+    def seed(_counts: object) -> None:
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(seeder, "seed", seed)
+    seeder._run(dict(volume_module.COUNTS))
+    assert calls == ["finished"]
+    assert seeder.status()["state"] == "failed"
+
+
 def test_the_volume_founder_serves_the_community_key(volume_module: ModuleType, migrated_db: HubDatabase) -> None:
     with ConnectionPool(migrated_db.writer_url, min_size=1, max_size=2, open=True) as pool:
         seeder = volume_module.Seeder(Director(pool))

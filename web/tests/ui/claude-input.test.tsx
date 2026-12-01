@@ -29,6 +29,7 @@ function composer(overrides: Partial<Composer> = {}): Composer {
     failure: null,
     working: false,
     alive: true,
+    local: false,
     send: vi.fn(async () => undefined),
     control: vi.fn(async () => undefined),
     ...overrides,

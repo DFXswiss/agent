@@ -13,6 +13,7 @@ import { stepId, useSeconds } from '../../countdown/parts';
 import { ReasonText, WaitingAction } from '../../countdown/Waiting';
 import { useI18n } from '../../i18n';
 import { ACCENT, RULE_COLOR, THEME } from './theme';
+import '../../../core/i18n/lazy/countdown';
 
 const MARK: Record<StepStatus, string> = { done: '✓', current: '→', failed: '✕', pending: '·' };
 const COLOR: Record<StepStatus, string> = {

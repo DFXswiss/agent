@@ -11,10 +11,10 @@
 // main session. The model access card and the queue of waiting instructions appear as in the chat; readers see the
 // protocol and a quiet "You have read access".
 //
-// A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac: while it lives it takes no prompts
-// here (the hub refuses them, `session_local`); its starter types text into the same input instead (`localInput.ts`:
-// a line plus a carriage return as `session.input`, Esc interrupts) and sees the command that reopens it locally;
-// every other reader gets no input and a line saying it is someone's own session.
+// A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac and is never recorded as a terminal
+// (KONZEPT E-46): this tab shows its text protocol like every other and, while it lives, no input (the hub refuses
+// prompts, `session_local`); a line leads to its text input in the tab "Chat", and for the starter it also names the
+// command that reopens the session locally.
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
@@ -34,7 +34,6 @@ import { PromptQueue } from '../chat/PromptQueue';
 import { Timeline } from '../chat/Timeline';
 import { useChatPaging } from '../chat/useChatPaging';
 import { ClaudeInput } from './ClaudeInput';
-import { useLocalInput } from './localInput';
 import { TerminalStart } from './TerminalStart';
 import { FONT_FAMILY, RULE_COLOR, THEME } from './theme';
 
@@ -57,8 +56,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const starting = !settled(task, main) || failed;
   const muted = 'px-2 font-mono text-sm';
   const { local, live, typing } = localSession(main, userId);
-  const typed = useLocalInput(task, task.main_session_id ?? '', composer);
-  // a live local session takes no prompts (the hub refuses them, `session_local`); its starter types text instead
+  // a live local session takes text messages in the chat, not prompts (the hub refuses them, `session_local`)
   const prompting = writer && !live;
   return (
     <section
@@ -101,8 +99,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
       </div>
       <ModelAccessCard task={task} main={main} userId={userId} />
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {prompting && <ClaudeInput key="prompt" composer={composer} />}
-      {typing && <ClaudeInput key="local" composer={typed} />}
+      {prompting && <ClaudeInput composer={composer} />}
       {local && (
         <p
           className={muted}
