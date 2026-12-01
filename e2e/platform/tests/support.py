@@ -134,8 +134,10 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     fake_py = fake_py.replace("@REAL@", sys.executable)
     agent = tmp_path / "agent"
     (agent / "src" / "agent_runner").mkdir(parents=True)
-    (agent / "contracts").mkdir()
-    shutil.copy(CORE / "contracts" / "VERSION", agent / "contracts" / "VERSION")
+    # the same contracts as the hub checkout (CON-04); the real script computes their version
+    (agent / "contracts").symlink_to(CORE / "contracts", target_is_directory=True)
+    (agent / "scripts").mkdir()
+    shutil.copy(CORE / "scripts" / "contracts_version.py", agent / "scripts" / "contracts_version.py")
     (agent / "pyproject.toml").write_text('[project]\nname = "agent"\n')
     python = write_exec(agent / ".venv" / "bin" / "python", fake_py)
     digest = hashlib.sha256((agent / "pyproject.toml").read_bytes()).hexdigest()
