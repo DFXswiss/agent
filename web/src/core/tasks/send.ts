@@ -38,6 +38,7 @@ import { epochKey, ORG, type OrgState, WG } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { isAttentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
 import { orgEntry, setLog } from '../store/slices/orgs';
 import { putTaskUsage } from '../store/slices/usage';
@@ -126,14 +127,18 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
-/** A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`. */
+/**
+ * A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`; the
+ * keys typed into a local session (`session.input`, ADR-308) also name their `session`.
+ */
 export async function sealWg(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
-  kind: 'task.meta' | 'prompt' | 'task.agent_name',
+  kind: 'task.meta' | 'prompt' | 'task.agent_name' | 'session.input',
   body: unknown,
+  session = '',
 ): Promise<unknown> {
   const { userId, identity, log } = writer(context.store, org);
   const [epoch, key] = await workgroupKey(context, org, wg);
@@ -150,6 +155,7 @@ export async function sealWg(
     lh: log.head.seq,
     wg,
     task,
+    session,
   });
   return sealEvent(key, header, bodyJson(body), identity.sig.privateKey);
 }
@@ -484,7 +490,10 @@ export async function sendTask(
   return { task, sessionId: session.session_id, estimateMs, replayed: answer.replayed === true };
 }
 
-/** Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice. */
+/**
+ * Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice, and its attention
+ * record (the state of its agent; absent from an older hub, null before the hub derived it) into `attention`.
+ */
 export async function loadTask(context: TasksContext, task: string): Promise<TaskRow> {
   const generation = context.store.generation;
   const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}`);
@@ -492,6 +501,10 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
   putTasks(context.store, [body.task]);
+  // a malformed record, or one of another task, is ignored (never half-applied)
+  if (isAttentionRow(body.attention) && body.attention.task_id === body.task.task_id) {
+    putAttention(context.store, body.task.org_id, body.attention);
+  }
   putTaskUsage(context.store, body.task.task_id, body.sessions);
   for (const item of body.sessions) {
     if (!isRecord(item) || !isSessionRow(item.session)) continue;

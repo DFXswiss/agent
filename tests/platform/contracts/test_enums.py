@@ -44,7 +44,9 @@ SPEC_ERRORS: dict[int, str] = {
     # 14-community.md section 4.1 (KOR-26)
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
-    " identity_forbidden",
+    " identity_forbidden"
+    # ADR-308 (contracts/changes/E-47.md)
+    " input_forbidden",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"
@@ -55,7 +57,9 @@ SPEC_ERRORS: dict[int, str] = {
     # 13-work-vm.md section 13.6 (contracts/changes/KOR-44.md): no valid watch lease for live frames
     " not_watched"
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
-    " subscription_duplicate_account",
+    " subscription_duplicate_account"
+    # ADR-308 (contracts/changes/E-47.md)
+    " session_ended session_local",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -237,6 +241,7 @@ SPEC_EVENT_MATRIX = [
     ("task.meta", "wg", "device", "device_assigned_wg"),
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
+    ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
     ("session.output", "wg", "device", "device_assigned_wg_session"),
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),
@@ -259,6 +264,7 @@ SPEC_EVENT_MATRIX = [
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
     "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
+    " session.input"
     " whiteboard.entry"
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"

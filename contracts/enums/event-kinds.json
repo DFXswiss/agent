@@ -253,6 +253,20 @@
       }
     },
     {
+      "kind": "session.input",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set",
+        "ref": "empty"
+      }
+    },
+    {
       "kind": "session.output",
       "scope": "wg",
       "authors": [

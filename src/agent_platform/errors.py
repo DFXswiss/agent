@@ -131,6 +131,19 @@ NEXT: dict[str, str] = {
         "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
         "instruction without this check."
     ),
+    "tmux_missing": (
+        "This Mac has no tmux: run `agent-platform local install`, which installs it with Homebrew; without Homebrew "
+        "install Homebrew (https://brew.sh) first."
+    ),
+    "device_missing": (
+        "This Mac is no execution device of a workgroup yet (see `reason`): run `agent-platform local install`, which "
+        "adds it (one macOS dialog)."
+    ),
+    "local_unavailable": (
+        "The local session could not be started on this Mac (see `reason`): `socket_dir_unsafe` means the directory "
+        "/tmp/dfx-agent-<uid> belongs to another account or is open to others - remove it and run the command again; "
+        "`tmux_failed` means tmux did not start the session - the task exists and fails by itself within a minute."
+    ),
 }
 CODES = frozenset(NEXT)
 # A different next step for one reason of a code (the texts are fixed here as well).
