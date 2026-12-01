@@ -168,8 +168,8 @@ def test_the_production_backlog_at_one_hundredth(store: Store, migrated_db: HubD
     }
     print("HOT-37 measured sizes " + json.dumps(report, sort_keys=True))
 
-    # the terminal recording of the 90 ended sessions is gone, the 10 live ones keep theirs
-    assert kinds_after["session.terminal"][0] == KINDS["session.terminal"][0] * LIVE // SESSIONS
+    # no terminal recording is left, of live or ended sessions (rule E-46)
+    assert "session.terminal" not in kinds_after
     # the tasks' record stays whole
     for kind in KINDS:
         if kind != "session.terminal":

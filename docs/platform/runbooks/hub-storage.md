@@ -9,7 +9,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 | Data | Bound | Where |
 |---|---|---|
 | Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) |
-| Terminal recording (`session.terminal`) | the newest 4 MiB / 4000 events while the session lives; nothing an hour after it ended | job `storage.terminal_retention` (10 min), `hub.prune_terminal` |
+| Terminal recording (`session.terminal`) | none (rule E-46): every event goes once the audit job summarised it | job `storage.terminal_retention` (10 min), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
 | Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) |

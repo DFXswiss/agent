@@ -124,7 +124,7 @@ class Estate:
         estate._rows()
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
-        assert terminal.prune_session(hub.pool, UUID(session), terminal.ENDED, hub.clock()).events == 2
+        assert terminal.prune_session(hub.pool, UUID(session), hub.clock()).events == 2
         with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
         return estate

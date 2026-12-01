@@ -8,8 +8,8 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 1. `contexts`: checkpoints the commit rule supersedes (`agent_hub.storage.contexts.superseded`: those of a task beyond
    `AGENT_HUB_CONTEXT_KEEP`) and those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago - or
    `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
-2. `terminal`: the terminal recording of every session down to its window (`agent_hub.storage.terminal`: nothing an
-   hour after the session ended, the newest events while it lives), `--batch` events per transaction.
+2. `terminal`: every stored terminal event the audit job has summarised (`agent_hub.storage.terminal`, rule E-46),
+   `--batch` events per transaction.
 3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
 4. `samples`: raw metric samples older than the raw retention (7 h; `agent_hub.monitoring.rollup`), whose rollups
    stay. Both `--batch` rows per transaction; the jobs do the same from then on.
@@ -92,9 +92,9 @@ def _contexts(run: Run) -> Pruned:
 def _terminal(run: Run) -> Pruned:
     total = Pruned()
     with run.pool.connection() as connection:
-        found = terminal.sessions(connection, run.now)
-    for session_id, window in found:
-        total += terminal.prune_session(run.pool, session_id, window, run.now, run.settings.batch)
+        found = terminal.sessions(connection)
+    for session_id in found:
+        total += terminal.prune_session(run.pool, session_id, run.now, run.settings.batch)
         run.pause()
     return total
 

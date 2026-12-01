@@ -81,8 +81,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | `event_pruned` **(new, HOT-37, ADR-111 §2)** | `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at` | what the terminal retention removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`; writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0050) |
 | `device_stream` | `device_id` PK, `last_origin_seq` bigint | gapless device outbox (§5) |
 
-Retention: events are kept for the lifetime of the organization, except `session.terminal`: the newest 4 MiB /
-4000 events per session while it lives, none from an hour after it ended (job `storage.terminal_retention`,
+Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46),
+each is deleted once the audit job has summarised it (job `storage.terminal_retention`,
 ADR-111 §2). Size limits from `04-crypto.md` E8.
 
 ### 2.4 Tasks, sessions, VMs

@@ -79,19 +79,16 @@ the database.**
   `--plain` (`VACUUM` without `FULL`) takes no exclusive lock and needs no extra disk; the space is then reused by the
   table instead of given back.
 
-### 2. The terminal recording lives as long as it is watched (part 2)
+### 2. No terminal recording is kept (part 2, rule E-46)
 The owner's rule of 1 December: *what is a copy, derivable or only passing through is not kept.* The
-`session.terminal` events are the screen bytes of a session: a browser that watches the session shows them live, and
-the Claude Code view replays at most 2 Mi characters of the newest ones when it opens. What the session did is kept
-already, in a form a person reads: the conversation (`session.output`), every tool call with its result
-(`session.tool`) and the file changes (`session.file`). The recording is a second copy of the same work - 3.4 million
-events and 3.9 GB of the 6.4 GB event table, against 10 MB for all conversations. Kept therefore:
-- **while the session lives** a window of the newest events per session, at most 4 MiB and 4000 events (more than the
-  view replays), so a live view and its reload stay as they are;
-- **from an hour after the session ended** (`stopped`, `failed`) nothing. A person who opens an ended session sees the
-  conversation and the tool calls; the terminal tab of an ended session is empty after that hour.
-Compacting the recording into a summary was rejected: the summary of a screen is the conversation that is stored
-anyway. The job `storage.terminal_retention` (every 10 minutes) removes the rest through `hub.prune_terminal` (hub
+`session.terminal` events are the screen bytes of a session. What the session did is kept already, in a form a person
+reads: the conversation (`session.output`), every tool call with its result (`session.tool`) and the file changes
+(`session.file`). The recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
+table, against 10 MB for all conversations. Rule E-46 (merged with #349): no terminal recording is kept, and the stored
+ones are deleted completely. An earlier draft of this part kept a window while the session lived; E-46 replaces it.
+Where the recording stops being produced is the work of the task that removes it from the platform; the hub deletes
+**every** `session.terminal` event, of live and ended sessions alike, as soon as the audit job has summarised it.
+The job `storage.terminal_retention` (every 10 minutes) removes them through `hub.prune_terminal` (hub
 migration 0050), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
 `session.terminal` rows the audit job has summarised (ADR-063 §4) and adds count, XOR of the `scope_seq` and bytes of
 what it removed to `hub.event_pruned`. The trigger `hub.refuse_change` lets exactly that delete through; every other
@@ -143,7 +140,7 @@ changed. Its growth is one row per distinct read in five minutes, not per reques
 cleanup (`--closed-days 1`): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
 `metric_sample` 4.3 → 0.6 MB; together 187.6 → 32.8 MB. What remains: one checkpoint per open task, still the full
 archive of before part 1 until the task takes its next (reduced) checkpoint; the sealed tool, file and run events
-already stored; the live sessions' terminal windows. At full size that is about 3.3 GB right after the cleanup, plus
+already stored (no terminal event remains, rule E-46). At full size that is about 3.3 GB right after the cleanup, plus
 the audit (224 MB), going down as the open tasks take new checkpoints; growth from then on is the tasks' own work.
 
 ## Consequences
