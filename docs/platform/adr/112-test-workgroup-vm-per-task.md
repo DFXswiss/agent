@@ -1,4 +1,4 @@
-# ADR-325: Tests run in a VM of their own
+# ADR-112: Tests run in a VM of their own
 
 Status: Accepted (2026-11-30)
 

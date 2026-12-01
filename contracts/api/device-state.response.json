@@ -193,7 +193,7 @@
               },
               "vm_dedicated": {
                 "type": "boolean",
-                "description": "the session's workgroup is a test workgroup: its task runs in a fresh VM of its own on the current golden, shared with no other task and deleted after the task (ADR-325); absent means false"
+                "description": "the session's workgroup is a test workgroup: its task runs in a fresh VM of its own on the current golden, shared with no other task and deleted after the task (ADR-112); absent means false"
               },
               "fallback": {
                 "type": "object",

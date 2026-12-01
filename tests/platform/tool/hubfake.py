@@ -134,7 +134,7 @@ class HubFake:
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
         self.vm_per_task: set[str] = set()
-        """The test workgroups (ADR-325)."""
+        """The test workgroups (ADR-112)."""
         self.no_device: set[str] = set()
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}
@@ -896,7 +896,7 @@ class HubFake:
             return 400, {"error": "request_invalid"}
         chosen = {"device_id": body["device_id"], "vm_id": body["vm_id"]}
         self.placements[wg] = None if body["device_id"] is None else chosen
-        if per_task is not None:  # ADR-325: a test workgroup; absent: unchanged
+        if per_task is not None:  # ADR-112: a test workgroup; absent: unchanged
             (self.vm_per_task.add if per_task else self.vm_per_task.discard)(wg)
         return 200, {"placement": self.placements[wg], "vm_per_task": wg in self.vm_per_task}
 

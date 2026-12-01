@@ -74,7 +74,7 @@ class VmRow:
     assigned_at: datetime | None
     last_session_at: datetime | None
     dedicated_task_id: str | None = None
-    """The task this VM was made for (a test workgroup, ADR-325); None: a shared workgroup VM."""
+    """The task this VM was made for (a test workgroup, ADR-112); None: a shared workgroup VM."""
 
 
 @dataclass(frozen=True)
@@ -300,7 +300,7 @@ async def task_active_on(db: Any, vm_id: str, task_id: str, other_than: str) -> 
 
 
 async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
-    """The live VMs made for one task (ADR-325) on which no session lives any more (none, or all `stopped` or
+    """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
     `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once
     the guest took it -, oldest first."""
     rows = await _rows(

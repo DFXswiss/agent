@@ -13,7 +13,7 @@ Facts:
 
 `working` counts the sessions on the VM that work now (the replacement waits for them), `paused` the idle and suspended
 ones that move. Refused: `vm_id_invalid` (not `vm-<8 hex>`), `vm_not_replaceable` (no live workgroup VM of this
-runner: unknown, deleted, a pool VM or a VM made for one task of a test workgroup, ADR-325), `store_unavailable`.
+runner: unknown, deleted, a pool VM or a VM made for one task of a test workgroup, ADR-112), `store_unavailable`.
 """
 
 from __future__ import annotations

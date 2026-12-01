@@ -10,7 +10,7 @@
 - `set_default` / `default` (`GET`/`PUT /v1/workgroups/{wg}/placement`, audit `wg.placement`) and `set_task`
   (`PUT /v1/tasks/{task}/placement`, audit `task.placement`). A changed choice re-runs the scheduler for the
   workgroup's waiting sessions after the commit (`agent_hub.scheduler.signals`).
-- `vm_per_task` (ADR-325): the workgroup is a test workgroup - every task runs in a fresh VM of its own, which the
+- `vm_per_task` (ADR-112): the workgroup is a test workgroup - every task runs in a fresh VM of its own, which the
   device state marks per session (`vm_dedicated`, `sessions.device_state`); set with the same `PUT` (optional
   `vm_per_task`, `hub.wg_vm_policy`), so the workgroup's answer to "where do its tasks run" stays in one place.
 """
@@ -85,7 +85,7 @@ def json(pin: Pin | None) -> dict[str, Any] | None:
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
-    """The workgroup is a test workgroup: every task runs in a fresh VM of its own (ADR-325)."""
+    """The workgroup is a test workgroup: every task runs in a fresh VM of its own (ADR-112)."""
     return read.vm_per_task(connection, wg_id)
 
 
@@ -135,7 +135,7 @@ def set_default(
     per_task: bool | None = None,
 ) -> Pin | None:
     """Store the workgroup default (None device = automatic) and, unless `per_task` is None, whether the workgroup
-    is a test workgroup (ADR-325); audit both (`vm_per_task` the value after the change)."""
+    is a test workgroup (ADR-112); audit both (`vm_per_task` the value after the change)."""
     if per_task is not None:
         connection.execute(
             "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, %s, %s, %s)"

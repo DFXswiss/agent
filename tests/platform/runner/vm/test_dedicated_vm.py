@@ -1,4 +1,4 @@
-"""U-RUN-vm ADR-325 (HOT-38): a task of a test workgroup runs in a fresh VM of its own on the current golden, which no
+"""U-RUN-vm ADR-112 (HOT-38): a task of a test workgroup runs in a fresh VM of its own on the current golden, which no
 other session shares and which is deleted once the task is over (`VmManager.ensure_vm(dedicated=...)`,
 `dedicated_pass`).
 

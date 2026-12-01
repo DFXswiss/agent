@@ -31,7 +31,7 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 
 ## Operational test
 
-The release's operational test runs as a task of the test account in a **test workgroup** (ADR-325): every task there
+The release's operational test runs as a task of the test account in a **test workgroup** (ADR-112): every task there
 gets a fresh VM of the current golden that no other session shares, and the VM is deleted after the task. Mark the
 test account's workgroup once - `agent-platform wg placement --wg <wg_id> --vm-per-task on`, or on the workgroup
 screen "Default device" → "Test workgroup: a VM of its own per task" - and check it with `agent-platform wg placement

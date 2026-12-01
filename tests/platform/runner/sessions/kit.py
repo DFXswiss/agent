@@ -199,7 +199,7 @@ class FakeVms:
             prefer = [vm_id for vm_id in prefer if vm_id not in self.full]
         call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
         if dedicated is not None:
-            call["dedicated"] = dedicated  # a session of a test workgroup (ADR-325)
+            call["dedicated"] = dedicated  # a session of a test workgroup (ADR-112)
         self.calls.append(call)
         if self.on_ensure is not None:
             self.on_ensure()

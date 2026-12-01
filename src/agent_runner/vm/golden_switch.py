@@ -211,7 +211,7 @@ class GoldenSwitch:
             self._loaded = True
         golden = await records.ready_golden(env.db)
         aside = {item.vm_id for item in await records.broken(env.db)}
-        # a VM made for one task (ADR-325) is never switched: it goes with its task; a VM set aside after a failed
+        # a VM made for one task (ADR-112) is never switched: it goes with its task; a VM set aside after a failed
         # restart keeps its disk for the analysis: never started or deleted here (HOT-34)
         candidates = await records.live(env.db, *SWITCH_STATES)
         rows = [

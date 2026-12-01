@@ -224,7 +224,7 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     assert chosen["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg, "--auto")[1]["placement"] is None
-    # ADR-325: a test workgroup - alone the switch keeps the default device, with --device both go along
+    # ADR-112: a test workgroup - alone the switch keeps the default device, with --device both go along
     marked = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
     assert (marked["placement"], marked["vm_per_task"]) == (None, True)
     both = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm-per-task", "off")[1]

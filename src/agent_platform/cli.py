@@ -1088,7 +1088,7 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
     sub.add_argument(
         "--vm-per-task",
         choices=["on", "off"],
-        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-325)",
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
     )
     group = tree.group("device", "execution devices")
     sub = tree.add(

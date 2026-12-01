@@ -133,7 +133,7 @@ describe('workgroup screen', () => {
     expect(within(row()).getByTestId('workgroups.item.placement')).not.toHaveTextContent('vm-');
   });
 
-  it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-325)', async () => {
+  it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-112)', async () => {
     const { w, one } = await wgWorld();
     let perTask = false;
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));

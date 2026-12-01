@@ -138,7 +138,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
-    """The workgroup is a test workgroup: every task in a fresh VM of its own (ADR-325, `hub.wg_vm_policy`)."""
+    """The workgroup is a test workgroup: every task in a fresh VM of its own (ADR-112, `hub.wg_vm_policy`)."""
     row = connection.execute("SELECT vm_per_task FROM hub.wg_vm_policy WHERE wg_id = %s", (wg_id,)).fetchone()
     return row is not None and bool(row[0])
 
