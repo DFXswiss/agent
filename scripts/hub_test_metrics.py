@@ -2,15 +2,15 @@
 
 The runner's sampler (RUN-15) is not part of the web Playwright suite. `scripts/hub_test_director.py` plays it with
 the routes below, signed by the device and pushed through the real outbox (`POST /v1/device/outbox`, HUB-10: the hub
-checks every item as it would the runner's): `vm_state` items (which also link the device's open sessions of the
-workgroup to the VM), `metrics` items and `usage` items. Items continue the device's stream position
+checks every item as it would the runner's): `vm_state` items followed by the session's `vm_ready` transition naming
+that VM, `metrics` items and `usage` items. Items continue the device's stream position
 (`hub.device_stream.last_origin_seq`, as `scripts/hub_test_operations.py` does, so both can push for the same device)
 and a device pushes at most every `PUSH_INTERVAL` seconds (the hub allows one push per 250 ms and device).
 Rollups older than the raw retention have no ingestion path (the hub builds them from raw samples, HUB-16), so they are
 written straight into `hub.metric_rollup`.
 
 - `POST /devices/<id>/vms {"wg_id": str | null, "state": str}` -> `{"vm_id"}` (`"session_id"` instead of `wg_id`: the
-  workgroup of that session)
+  workgroup of that session, followed by its authenticated `vm_ready` transition naming the VM)
 - `POST /devices/<id>/metrics {"samples": [{"entity_kind", "entity_id", "age_s"?, <values>?}]}` (`age_s`: seconds
   before now; missing values are typical figures, so a spec names only what it checks)
 - `POST /devices/<id>/usage {"session_id", <usage fields>?, "subscription_id"?, "triggered_by"?}` (the last two as the
@@ -114,12 +114,15 @@ class MetricsDouble:
     def vm(self, device_id: str, body: Json) -> str:
         vm_id = "vm-" + secrets.token_hex(4)
         wg_id = body.get("wg_id")
+        session_id: str | None = None
         if "session_id" in body:
+            session_id = str(body["session_id"])
             with self.director.pool.connection() as connection:
                 row = connection.execute(
                     "SELECT wg_id FROM hub.session WHERE id = %s", (body["session_id"],)
                 ).fetchone()
             wg_id = None if row is None else str(row[0])
+        at = format_time(now())
         state = {
             "vm_id": vm_id,
             "wg_id": wg_id,
@@ -128,9 +131,17 @@ class MetricsDouble:
             "cpus": 4,
             "memory_mib": 8192,
             "disk_gib": 100,
-            "at": format_time(now()),
+            "at": at,
         }
-        self.push(device_id, [("vm_state", state)])
+        items: list[tuple[str, Json]] = [("vm_state", state)]
+        if session_id is not None:
+            items.append(
+                (
+                    "session_transition",
+                    {"session_id": session_id, "state": "vm_ready", "reason": None, "at": at, "vm_id": vm_id},
+                )
+            )
+        self.push(device_id, items)
         return vm_id
 
     def metrics(self, device_id: str, body: Json) -> None:
