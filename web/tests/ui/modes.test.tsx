@@ -17,6 +17,7 @@ import { mount, TASK } from './chat-world';
 const ADA = '0190f000-0000-7000-8000-0000000000c1';
 const ORIGIN = '0190f000-0000-7000-8000-0000000000c2';
 const STRANGER = '0190f000-0000-7000-8000-0000000000c3';
+const NUMBERLESS = '0190f000-0000-7000-8000-0000000000c4';
 
 const entry = (name: string, en: string, de: string, needs: string[] = []) => ({
   name,
@@ -209,7 +210,11 @@ describe('the working modes of a task', () => {
     const t = await taskWorld();
     t.client.on('GET /v1/modes', () => CATALOGUE);
     const row = taskRow(t, modes === undefined ? {} : { modes }) as TaskRow;
-    putTasks(t.store, [row, taskRow(t, { task_id: ORIGIN, number: 7 }) as TaskRow]);
+    putTasks(t.store, [
+      row,
+      taskRow(t, { task_id: ORIGIN, number: 7 }) as TaskRow,
+      taskRow(t, { task_id: NUMBERLESS }) as TaskRow,
+    ]);
     const element = <Page store={t.store} writer={options.writer ?? true} />;
     mount(t, [{ path: '/o/:org/t/:task', element }], `/o/${t.org}/t/${TASK}`, options.locale ?? 'en');
     return { t, row };
@@ -222,6 +227,8 @@ describe('the working modes of a task', () => {
         mode('test', { way: 'inherited', origin_task: ORIGIN, changed_at: '2026-11-26T11:00:00.000Z' }),
         mode('merge_lane', { way: 'sentence', chosen_by: STRANGER }),
         mode('gone', { way: 'inherited', origin_task: STRANGER }),
+        mode('numberless', { way: 'inherited', origin_task: NUMBERLESS }),
+        mode('unplaced', { way: 'inherited', origin_task: null }),
         mode('other', { way: 'tool' }),
       ],
       { writer: false, locale: 'de' },
@@ -233,6 +240,8 @@ describe('the working modes of a task', () => {
       ['Testmodus', 'Eingeschaltet von Ada – weitergegeben von Task #7'],
       ['Merge-Spur', 'Eingeschaltet von jemandem – aus der Anweisung'],
       ['gone', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
+      ['numberless', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
+      ['unplaced', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
       ['other', 'Eingeschaltet von Ada – mit dem Agentenwerkzeug'],
     ]);
     expect(screen.getByTestId('task.modes.notice')).toHaveTextContent(

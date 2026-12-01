@@ -63,8 +63,11 @@ export function TaskModes({
   const titles = (names: readonly string[]) => names.map(title).join(', ');
   const way = (item: TaskMode) => {
     if (item.way !== 'inherited') return t(`modes.way.${item.way}`);
-    const number = item.origin_task === null ? undefined : tasks[item.origin_task]?.number;
-    return number === undefined ? t('modes.way.inherited.unknown') : t('modes.way.inherited', { number });
+    if (item.origin_task === null) return t('modes.way.inherited.unknown');
+    const origin = tasks[item.origin_task];
+    if (origin === undefined) return t('modes.way.inherited.unknown');
+    if (origin.number === undefined) return t('modes.way.inherited.unknown');
+    return t('modes.way.inherited', { number: origin.number });
   };
   const chosen = (item: TaskMode) => ({
     name: knownPersonName(t, directory, item.chosen_by) ?? t('modes.someone'),
