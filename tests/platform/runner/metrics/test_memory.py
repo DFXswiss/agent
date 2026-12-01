@@ -1,0 +1,111 @@
+"""U-RUN-metrics (memory inside a VM, 08-monitoring.md section 1.1): the values of `/proc/meminfo`,
+`/proc/pressure/memory` and `/proc/vmstat`, the light (enough reserve, tight, at the limit) from the placement's
+reserve, the alarms, the OOM window and the alert line on a change."""
+
+from __future__ import annotations
+
+import pytest
+
+from agent_runner.metrics import memory
+from agent_runner.metrics.memory import MIB, VmMemory, judge, parse_proc
+from agent_runner.vm import room
+
+GIB = 1024 * MIB
+TOTAL = 8 * GIB
+MEMINFO = (
+    "MemTotal:        8126464 kB\n"
+    "MemFree:          104857 kB\n"
+    "MemAvailable:    1048576 kB\n"
+    "Buffers:           12345 kB\n"
+    "SwapTotal:             0 kB\n"
+)
+PRESSURE = (
+    "some avg10=0.42 avg60=0.13 avg300=0.05 total=123456\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=789\n"
+)
+VMSTAT = "nr_free_pages 26214\noom_kill 2\npgfault 999\n"
+
+
+def test_the_proc_files_of_a_vm() -> None:
+    """The case of 2026-12-01: 1.0 of 7.7 GiB available, 0.1 GiB free, no swap, some pressure."""
+    found = parse_proc(MEMINFO + PRESSURE + VMSTAT)
+    assert found == VmMemory(
+        total_bytes=8126464 * 1024,
+        available_bytes=1048576 * 1024,
+        free_bytes=104857 * 1024,
+        swap_total_bytes=0,
+        psi_some_avg10=0.42,
+        psi_some_avg60=0.13,
+        psi_full_avg10=0.0,
+        psi_full_avg60=0.0,
+        oom_kills=2,
+    )
+    # a kernel without PSI and without the OOM counter: the rest still counts
+    bare = parse_proc("MemTotal: 100 kB\nMemAvailable: 200 kB\nnot a line\nsome avg10=x\n")
+    assert bare == VmMemory(total_bytes=100 * 1024, available_bytes=100 * 1024)
+    assert parse_proc("MemTotal: 100 kB\n") is None
+    assert parse_proc("MemAvailable: 100 kB\n") is None
+
+
+def vm(available_gib: float, **values: float | int | None) -> VmMemory:
+    return VmMemory(total_bytes=TOTAL, available_bytes=int(available_gib * GIB), **values)  # type: ignore[arg-type]
+
+
+def test_the_reserve_is_the_placements() -> None:
+    assert memory.reserve_bytes(TOTAL) == room.reserve_mib(8192) * MIB == 820 * MIB
+    assert room.reserve_mib(0) == 0
+
+
+@pytest.mark.parametrize(
+    ("memory_in", "oom", "state", "alarms"),
+    [
+        (vm(5.0), False, "ok", ()),
+        (vm(5.0, psi_some_avg60=0.0, psi_full_avg60=0.0), False, "ok", ()),
+        (vm(1.5), False, "tight", ()),  # below twice the reserve: tight, no alarm
+        (vm(5.0, psi_some_avg60=0.13), False, "tight", ("pressure",)),
+        (vm(0.5), False, "full", ("reserve",)),
+        (vm(5.0, psi_full_avg60=0.5), False, "full", ()),
+        (vm(5.0), True, "full", ("oom",)),
+        (vm(0.5, psi_some_avg60=2.0), True, "full", ("reserve", "pressure", "oom")),
+    ],
+)
+def test_the_light(memory_in: VmMemory, oom: bool, state: str, alarms: tuple[str, ...]) -> None:
+    found = judge(memory_in, oom)
+    assert (found.state, found.alarms, found.reserve_bytes) == (state, alarms, 820 * MIB)
+
+
+def test_the_oom_window() -> None:
+    now = [0.0]
+    tracker = memory.OomTracker(lambda: now[0])
+    assert tracker.recent("vm-1", 3) is False  # the first reading is the baseline
+    assert tracker.recent("vm-1", None) is False
+    now[0] = 10
+    assert tracker.recent("vm-1", 4) is True
+    now[0] = 10 + memory.OOM_WINDOW_S - 1
+    assert tracker.recent("vm-1", 4) is True
+    now[0] = 10 + memory.OOM_WINDOW_S
+    assert tracker.recent("vm-1", 4) is False
+    assert tracker.recent("vm-1", 0) is False  # a reboot: a new baseline
+    tracker.forget(set())
+    assert (tracker.counts, tracker.rose_at) == ({}, {})
+
+
+def test_the_watch_logs_an_alarm_once_and_the_recovery() -> None:
+    lines: list[str] = []
+    watch = memory.Watch(lambda: 0.0, lines.append)
+    assert watch.judge("vm-1", None) is None
+    assert watch.judge("vm-1", vm(5.0)) is not None
+    assert lines == []
+    watch.judge("vm-1", vm(0.5, psi_some_avg60=0.2, oom_kills=0))
+    watch.judge("vm-1", vm(0.4, psi_some_avg60=0.3, oom_kills=0))  # the same alarms: no new line
+    assert lines == [
+        "alert vm_memory vm_id=vm-1 state=full alarms=reserve,pressure available_mib=512 reserve_mib=820"
+        " psi_some_avg60=0.2 psi_full_avg60=None oom_kills=0"
+    ]
+    watch.judge("vm-1", vm(0.4))  # one alarm less: a new line
+    assert lines[-1].startswith("alert vm_memory vm_id=vm-1 state=full alarms=reserve ")
+    watch.judge("vm-1", vm(1.5))  # tight, no alarm: back
+    assert lines[-1] == "metrics vm_memory_ok vm_id=vm-1 available_mib=1536"
+    watch.judge("vm-1", vm(5.0))
+    assert len(lines) == 3
+    watch.forget(set())
+    assert watch.alarmed == {}

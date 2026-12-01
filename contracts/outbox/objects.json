@@ -509,6 +509,19 @@
         }
       ]
     },
+    "psi_percent": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "memory pressure inside a VM (PSI, percent of wall time); null on a kernel without PSI"
+    },
     "metric_sample": {
       "type": "object",
       "description": "one raw metric sample (02-data-model.md section 2.8); entity_id is the device or session UUID or the vm ID or the work VM ID",
@@ -655,6 +668,69 @@
           "minimum": 1,
           "maximum": 1024,
           "description": "entity_kind vm and workvm only, optional: the vCPUs configured for the VM (the platform overview GET /v1/platform/fleet shows them); a vm sample of a VM set aside after a failed restart carries state broken"
+        },
+        "guest_mem_total_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "entity_kind vm and workvm only, optional (08-monitoring.md section 1.1): MemTotal inside the VM; guest_mem_total_bytes, guest_mem_available_bytes, mem_reserve_bytes, mem_state and mem_alarms come together, the other memory fields only with them"
+        },
+        "guest_mem_available_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "mem_reserve_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "swap_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_some_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_some_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "oom_kills": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "full"
+          ]
+        },
+        "mem_alarms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "reserve",
+              "pressure",
+              "oom"
+            ]
+          },
+          "maxItems": 3,
+          "uniqueItems": true
         }
       },
       "required": [
