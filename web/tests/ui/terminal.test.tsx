@@ -725,7 +725,7 @@ describe('task tab "Claude Code" (KONZEPT E-43, ADR-105)', () => {
     expect(screen.getByTestId('terminal.unverifiable')).toHaveClass('text-gray-400');
   });
 
-  describe('a local session (KONZEPT E-46, ADR-308)', () => {
+  describe('a local session (KONZEPT E-47, ADR-308)', () => {
     const localRow = (t: TaskWorld, extra: Record<string, unknown> = {}) => ({
       session: { local_session: true, triggered_by: t.me.id, ...extra },
     });

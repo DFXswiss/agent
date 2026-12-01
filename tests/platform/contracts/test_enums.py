@@ -45,7 +45,7 @@ SPEC_ERRORS: dict[int, str] = {
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
-    # ADR-308 (contracts/changes/E-46.md)
+    # ADR-308 (contracts/changes/E-47.md)
     " input_forbidden",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
@@ -58,7 +58,7 @@ SPEC_ERRORS: dict[int, str] = {
     " not_watched"
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
-    # ADR-308 (contracts/changes/E-46.md)
+    # ADR-308 (contracts/changes/E-47.md)
     " session_ended session_local",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
@@ -241,7 +241,7 @@ SPEC_EVENT_MATRIX = [
     ("task.meta", "wg", "device", "device_assigned_wg"),
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
-    ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-46.md)
+    ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
     ("session.output", "wg", "device", "device_assigned_wg_session"),
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),

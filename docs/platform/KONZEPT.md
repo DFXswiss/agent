@@ -1094,7 +1094,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-46"></a>
 
-### E-46 – Lokaler Agent per Desktop-Icon: dieselbe tmux-Session lokal und auf agent.dfx.swiss steuerbar
+### E-46 – Nur Text, keine Bildschirm- oder Videoaufzeichnungen
+
+- **Datum:** 2026-12-01
+- **Regel:** Die Plattform speichert und überträgt ausschliesslich Text und versionierten Text, wie bei Git.
+  Bildschirm-, Terminal- und Videoaufzeichnungen sind verboten: keine Aufzeichnung von Bildschirm- oder
+  Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
+  im Hub, in Checkpoints, in Sicherungen oder im Web. Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
+  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand. Vorhandene
+  Aufzeichnungen werden vollständig gelöscht. Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
+- **Wortlaut:** „Bildschirmaufzeichnungen sind verboten! wir arbeiten ausschliesslich mit text und versioniertem text a
+  la git“ und „alle videodateien vollständig löschen! mittels pr sicherstellen das sowas nie wieder passiert. wir
+  speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
+- **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
+  Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+- **Umsetzung:** offen – Aufzeichnung in Gast, Runner, Hub und Web entfernen, vorhandene Aufzeichnungen löschen,
+  Prüfung gegen Rückfall (eigener PR).
+
+<a id="e-47"></a>
+
+### E-47 – Lokaler Agent per Desktop-Icon: dieselbe tmux-Session lokal und auf agent.dfx.swiss steuerbar
 
 - **Datum:** 2026-11-30
 - **Regel:** Ein Icon auf dem macOS-Schreibtisch startet einen lokalen Agenten: Jeder Doppelklick legt eine neue,

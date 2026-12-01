@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by LCL-01 (ADR-308, E-46): the keys the starter of a local session types (03-api.md section 4.6).",
+  "description": "Endpoints added by LCL-01 (ADR-308, E-47): the keys the starter of a local session types (03-api.md section 4.6).",
   "rights": [
     "task:write"
   ],

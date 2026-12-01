@@ -53,7 +53,7 @@ function webglRenderer(terminal: Terminal): WebglAddon {
 
 /**
  * A terminal of `cols` × `rows` opened in `host`, read-only unless `onInput` is given: only the terminal of a local
- * session takes the keyboard of its starter (KONZEPT E-46, ADR-308 section 8), and `onInput` gets what was typed.
+ * session takes the keyboard of its starter (KONZEPT E-47, ADR-308 section 8), and `onInput` gets what was typed.
  */
 export function openScreen(
   host: HTMLElement,

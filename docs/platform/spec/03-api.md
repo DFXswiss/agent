@@ -206,7 +206,7 @@ one of the start page's three groups, read from the task's attention record (`ag
 waiting,no_agent}` (ignoring the `overview` filter). A captured task has the record `done/idle` and counts as
 `no_agent`.
 
-**Local sessions (LCL-01, ADR-308, E-46).** `POST /v1/tasks` with `local_session: true` takes only `events:[task.meta]` and
+**Local sessions (LCL-01, ADR-308, E-47).** `POST /v1/tasks` with `local_session: true` takes only `events:[task.meta]` and
 `placement:{device_id}` without `vm_id` (else `400 request_invalid`, pointer `/local`): the device must pass the placement check
 (a candidate of the workgroup) and be an org device the caller enrolled (the creator of its enrollment invitation),
 else `403 placement_forbidden`. The main session is created `requested` with `local_session: true`, placed on that device without

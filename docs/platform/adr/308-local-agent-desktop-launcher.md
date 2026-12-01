@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-11-30)
 
-- KONZEPT: [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-43](../KONZEPT.md#e-43), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
+- KONZEPT: [E-47](../KONZEPT.md#e-47), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-43](../KONZEPT.md#e-43), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
 - Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop; each double click creates a task with a local main session on the own Mac (ADR-074) and a new tmux session running the user's Claude Code, opens Terminal and attaches; the runner adopts the tmux session, records it as `session.terminal` and types the starter's signed `session.input` events from the browser; supersedes the read-only terminal of ADR-016 and ADR-105 for local sessions only
 
-Decision for [E-46](../KONZEPT.md#e-46) (package LCL-01). For **local sessions only** it supersedes the read-only rule
+Decision for [E-47](../KONZEPT.md#e-47) (package LCL-01). For **local sessions only** it supersedes the read-only rule
 of [§6 Punkt 7](../KONZEPT.md#k-6-b7) and [E-43](../KONZEPT.md#e-43) as decided in
 [ADR-016](016-stored-read-only-terminal.md) ("there is no terminal input path") and
 [ADR-105](105-claude-code-view-as-task-default.md) §3 ("Nothing reaches the terminal as a keystroke"). It adds a
@@ -119,7 +119,7 @@ and §10 unchanged. (Numbered after its pull request, `adr/README.md`.)
 ## Consequences
 - Contracts: `session.input` (event schema, kinds and author tables of hub, runner and web), `local_session` in
   `tasks-create.request` and the session row, `local_sessions` in `device-state.response`, the input route, four
-  error codes; change note `contracts/changes/E-46.md`.
+  error codes; change note `contracts/changes/E-47.md`.
 - Hub migration `hub.session.local_session`.
 - Specification: [03-api.md](../spec/03-api.md), [04-crypto.md](../spec/04-crypto.md),
   [05-runner.md](../spec/05-runner.md) §18, [06-web.md](../spec/06-web.md) §5.2a,

@@ -11,7 +11,7 @@
 //   (bounded) tail and is swapped in the same way, and the window leaves memory.
 //
 // There is no input path: the screens have input disabled and no handlers (`xterm.ts`), paste is cancelled; selection
-// and copy work. The one exception is variant `task` of a local session for its starter (`onInput`, KONZEPT E-46,
+// and copy work. The one exception is variant `task` of a local session for its starter (`onInput`, KONZEPT E-47,
 // ADR-308 section 8): the screens take the keyboard and paste and hand what was typed to `onInput`. The label "Read-only view – prompts are entered in the chat" is always visible. The screens keep the
 // recorded geometry and scroll horizontally on narrow screens; the font follows the container width.
 //

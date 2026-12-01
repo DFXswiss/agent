@@ -1,4 +1,4 @@
-"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-308 section 6; 03-api.md sections 4.6.1, 4.6.5).
+"""Local sessions on their starter's own Mac (KONZEPT E-47, ADR-308 section 6; 03-api.md sections 4.6.1, 4.6.5).
 
 - `require_own_device(connection, user, wg_id, device_id)`: a local session runs only on a device the placement check
   of `POST /v1/tasks` accepts (`agent_hub.placement.service.check`) that is an org device the caller enrolled (the

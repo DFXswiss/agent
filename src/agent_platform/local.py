@@ -1,4 +1,4 @@
-"""Local sessions on the own Mac (KONZEPT E-46, ADR-308; 11-agent-access.md section 8.4).
+"""Local sessions on the own Mac (KONZEPT E-47, ADR-308; 11-agent-access.md section 8.4).
 
 - `local install`: puts `DFX Agent.command` on the desktop - a double click opens Terminal, which runs
   `agent-platform local start --attach`. What is missing is triggered, not explained (E-05): without tmux it runs
