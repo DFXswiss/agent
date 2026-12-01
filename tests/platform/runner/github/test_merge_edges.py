@@ -265,6 +265,7 @@ def test_executor_refusals(
     store_dsn: str,
     start_github: Any,
     tmp_path: Path,
+    *,
     monkeypatch: pytest.MonkeyPatch,
     answer: Callable[[httpx.Request], Any],
     code: str,
