@@ -23,6 +23,7 @@ Smartphone, accessibility, connectivity, error pages and the security page (06-w
    discovered entries are a row under the header; from `lg` the same `<nav>` is a left sidebar that also lists the
    readable workgroups of the active org (the org list stays in the header switcher). Test IDs `shell.nav.*` are
    unchanged. The bottom bar shows only with an active org; anonymous pages have the footer only.
+   This placement is superseded by the current [06-web.md §12.1](../spec/06-web.md#121-layout) contract.
 4. **Sheets and dialogs.** `ui/responsive/Sheet.tsx` is the modal of all screens (full screen below `md`, centred card
    from `md`), with the focus trap of `ui/a11y/focus.ts`; `screens/members/Dialog.tsx` re-exports it under its old
    name so its users stay unchanged.

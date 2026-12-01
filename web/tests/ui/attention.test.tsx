@@ -318,6 +318,16 @@ describe('situation view', () => {
     expect(screen.getByTestId('home.context').contains(screen.getByTestId('analysis.open'))).toBe(false);
   });
 
+  it('uses the neutral welcome for an admitted non-founder of a private organization', async () => {
+    const t = await world(() => ({}), { member: true });
+    expect(t.world.state.private).toBe(true);
+    expect(t.world.state.member(t.me.id)?.sig).not.toBe(t.world.state.founder);
+    mount(t);
+    const welcome = await screen.findByTestId('home.welcome');
+    expect(welcome).toHaveTextContent('Your organization is ready.');
+    expect(welcome).not.toHaveTextContent('Your private organization is ready.');
+  });
+
   it('answers a question from the view and reports a failed send', async () => {
     const t = await world((w) => ({ needs_decision: [item(w, Q, { reason: 'question', ref_id: OP })] }));
     t.client.on(`GET /v1/operations/${OP}`, () => {

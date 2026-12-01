@@ -1721,7 +1721,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   also carries the joined notice and credential toasts,
   bottom navigation (Home, Tasks (the overview of §5.1a), Notifications, Monitoring, More), full-width screens and
   drawers as full-screen sheets. The organization switcher, credit and platform-invitation controls are reachable
-  from More. From `md` to `lg`: a
+  from More; without an active organization the organization switcher, every applicable header control and Settings
+  stay in the top bar because there is no bottom navigation or More sheet. From `md` to `lg`: a
   slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
   plus content, with the bell in the brand row; `Arbeit`, `Workgroups` and `Organisation` navigation groups; and a
   footer for billing, joined and platform-invitation notices, credential toasts, the person, organization switcher

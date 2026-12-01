@@ -96,6 +96,7 @@ export function HomeScreen() {
   // two checks (KOR-32): the merged coverage of Vitest and the browser counts each condition on its own
   if (state === null) return loading;
   if (userId === null) return loading;
+  const founder = state.member(userId)?.sig === state.founder;
   const writable = writableWorkgroups(state, userId);
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
   const wgName = (id: string) =>

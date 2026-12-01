@@ -140,17 +140,18 @@ describe('on-screen keyboard', () => {
 describe('bottom navigation', () => {
   it('keeps one Settings link in the phone header when no organization is active', async () => {
     const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn((query: string) =>
-      ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => true),
-      }) as MediaQueryList,
+    window.matchMedia = vi.fn(
+      (query: string) =>
+        ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(() => true),
+        }) as MediaQueryList,
     );
     try {
       const harness = await renderApp('/notifications', {}, async (made) => {
@@ -166,6 +167,39 @@ describe('bottom navigation', () => {
       expect(settings).toHaveClass('min-h-11', 'min-w-11');
       fireEvent.click(settings);
       await waitFor(() => expect(harness.router.state.location.pathname).toBe('/settings'));
+      harness.view.unmount();
+    } finally {
+      if (originalMatchMedia === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
+      else window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('keeps desktop navigation reachable without an organization and omits an idle connection row', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(() => true),
+        }) as MediaQueryList,
+    );
+    try {
+      const harness = await renderApp('/notifications', {}, async (made) => {
+        await unlock(made);
+      });
+      expect(harness.app.store.getState().session.phase).toBe('unlocked');
+      expect(meOrgs(harness.app.store.getState().me.profile)).toEqual([]);
+      expect(harness.app.store.getState().session.activeOrg).toBeNull();
+      const sidebar = await screen.findByTestId('shell.sidebar');
+      expect(within(sidebar).getByTestId('shell.settings')).toBeVisible();
+      expect(within(sidebar).getByTestId('org-switcher.current')).toBeVisible();
+      expect(within(sidebar).queryByTestId(/^shell\.sidebar\.connection\./)).toBeNull();
       harness.view.unmount();
     } finally {
       if (originalMatchMedia === undefined) delete (window as { matchMedia?: unknown }).matchMedia;

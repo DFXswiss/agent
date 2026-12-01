@@ -72,8 +72,6 @@ export function Sidebar({
       .map((part) => part[0])
       .join('')
       .toUpperCase() || '?';
-  const connectionText = text ?? t('shell.connecting');
-  const connectionKind = state.kind === 'none' ? 'connecting' : state.kind;
   return (
     <aside className="dw-side" data-testid="shell.sidebar">
       <div className="dw-brand">
@@ -115,10 +113,12 @@ export function Sidebar({
           <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
         </div>
         {orgSwitcher !== undefined && <orgSwitcher.Component />}
-        <div className="dw-sync" data-kind={connectionKind} data-testid={`shell.sidebar.connection.${connectionKind}`}>
-          <i aria-hidden="true" />
-          <span>{connectionText}</span>
-        </div>
+        {text !== null && (
+          <div className="dw-sync" data-kind={state.kind} data-testid={`shell.sidebar.connection.${state.kind}`}>
+            <i aria-hidden="true" />
+            <span>{text}</span>
+          </div>
+        )}
       </div>
     </aside>
   );

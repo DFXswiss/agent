@@ -83,6 +83,8 @@ change.
   settings, sign out) at a fixed place would be easier to find.
 - "Monitoring" and "Audit" are technical words for a non-technical customer; consider "Geräte & Auslastung" and
   "Protokoll", and group admin pages (Members, Workgroups, Devices, Audit) under one "Administration" heading.
+  The Settings and administration placement premises in these two bullets are superseded by the current
+  [06-web.md §12.1](../spec/06-web.md#121-layout) contract; the account-menu and wording proposals remain historical.
 - German texts mix "du" (home, tasks) and "Sie" (shell banners) and "Task"/"Aufgabe"; one pass over the catalogs
   would make the language consistent.
 - The home screen's "All tasks" opens the default workgroup's list; once the overview can take a preset filter
