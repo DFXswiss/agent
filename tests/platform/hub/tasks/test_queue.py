@@ -16,6 +16,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import queue as task_queue
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.device.support import Fleet
@@ -448,6 +449,39 @@ def test_a_device_going_offline_notifies_the_authors_of_its_waiting_prompts(desk
     finally:
         notification_signals.wait()
         notification_signals.bind(None)
+
+
+def test_a_prompt_of_the_own_agent_is_its_users(desk: Desk) -> None:
+    """An agent is never more and never less than its user (11-agent-access.md section 6, ADR-082): the prompt of a
+    user's own-identity agent (its author is the agent's ID) is withdrawn by the user and by the agent, a new main
+    session that takes it over is triggered by the user, and its waiting notice reaches the user."""
+    scene = desk.scene
+    own = own_agent(desk.hub, scene.writer, [scene.draft])
+    task, first = desk.started()
+    announce(desk, scene.device, scene.other_device)
+    by_agent = follow(desk, task, author=own.actor)
+    assert desk.rows("SELECT author_id::text FROM hub.event WHERE id = %s", by_agent) == [(own.actor.id,)]
+    assert withdraw(scene.writer.browser, task, by_agent).json() == {"state": "withdrawing"}
+    other = follow(desk, task, author=own.actor)
+    assert withdraw(own.actor.browser, task, other).json() == {"state": "withdrawing"}
+    grant_write(desk, scene.reader)
+    response = withdraw(scene.reader.browser, task, follow(desk, task, author=own.actor))
+    assert (response.status_code, response.json()["error"]) == (403, "forbidden")
+    # carried over after the device ended the session: the next session is the user's
+    desk.walk(first, "prompt_delivering", "working", "idle")
+    desk.hub.clock.advance(1)
+    carried = follow(desk, task, author=own.actor)
+    desk.transition(first, "stopped")
+    second = desk.task(task)["main_session_id"]
+    assert second != first
+    assert desk.session(second)["triggered_by"] == scene.writer.id
+    # no online device: the notice goes to the user, not to the agent's ID
+    desk.offline(scene.device)
+    desk.offline(scene.other_device)
+    waiting = follow(desk, task, author=own.actor)
+    assert (scene.writer.id, task, waiting) in _waiting(desk)
+    assert all(recipient != own.actor.id for recipient, _task, _ref in _waiting(desk))
+    assert carried != waiting
 
 
 def test_the_queue_is_capped(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
