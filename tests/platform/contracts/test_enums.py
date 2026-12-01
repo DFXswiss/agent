@@ -53,7 +53,9 @@ SPEC_ERRORS: dict[int, str] = {
     # 14-community.md section 4.1 (KOR-26)
     " community_not_member community_epoch_exists community_no_key placement_invalid"
     # 13-work-vm.md section 13.6 (contracts/changes/KOR-44.md): no valid watch lease for live frames
-    " not_watched",
+    " not_watched"
+    # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
+    " subscription_duplicate_account",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",

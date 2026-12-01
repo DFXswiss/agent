@@ -186,8 +186,12 @@ class FakeVms:
         *,
         session_id: str | None = None,
         prefer: Sequence[str] = (),
+        dedicated: str | None = None,
     ) -> VmRow:
-        self.calls.append({"session_id": session_id, "prefer": list(prefer)})
+        call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
+        if dedicated is not None:
+            call["dedicated"] = dedicated  # a session of a test workgroup (ADR-112)
+        self.calls.append(call)
         if self.on_ensure is not None:
             self.on_ensure()
         if self.error is not None:

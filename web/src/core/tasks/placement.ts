@@ -5,7 +5,8 @@
 //   (the composer's preselection). Display data only: the hub decides and checks every choice (`403
 //   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a VM that is no live VM of the
 //   workgroup on it); keys are never derived from it.
-// - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic).
+// - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
+//   workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
 //   device (`placement_full`, `placement_offline`); the answered task row enters the `tasks` slice.
 // - `applyAutomatic`: after sending, "Automatic" over a workgroup default becomes the created task's choice.
@@ -42,10 +43,12 @@ export interface WorkgroupDevice {
   readonly vms: readonly VmLoad[];
 }
 
-/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices. */
+/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `vmPerTask`: a test workgroup whose every task
+ * runs in a fresh VM of its own (ADR-112; false from an older hub). */
 export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
   readonly placement: Placement | null;
+  readonly vmPerTask: boolean;
 }
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -90,7 +93,7 @@ export async function loadWorkgroupDevices(
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}`);
   if (!isRecord(body) || !Array.isArray(body.devices)) throw new HubError('unavailable', 200);
   const devices = body.devices.map(deviceOf).filter((device) => device !== null);
-  return { devices, placement: placementOf(body.placement) };
+  return { devices, placement: placementOf(body.placement), vmPerTask: body.vm_per_task === true };
 }
 
 /** The request body of the `PUT …/placement` routes (`null` = automatic). */
@@ -99,14 +102,15 @@ export const placementBody = (placement: Placement | null) => ({
   vm_id: placement?.vm_id ?? null,
 });
 
-/** `PUT /v1/workgroups/{wg}/placement`; returns the stored default. */
+/** `PUT /v1/workgroups/{wg}/placement`; returns the stored default. `vmPerTask` (ADR-112) is sent only when given. */
 export async function setWorkgroupPlacement(
   context: Pick<TasksContext, 'client'>,
   wg: string,
   placement: Placement | null,
+  vmPerTask?: boolean,
 ): Promise<Placement | null> {
   const answer = await context.client.request('PUT', `/v1/workgroups/${encodeURIComponent(wg)}/placement`, {
-    body: placementBody(placement),
+    body: { ...placementBody(placement), ...(vmPerTask === undefined ? {} : { vm_per_task: vmPerTask }) },
   });
   if (!isRecord(answer) || !Object.hasOwn(answer, 'placement')) throw new HubError('unavailable', 200);
   return placementOf(answer.placement);

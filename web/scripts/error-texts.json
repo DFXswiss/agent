@@ -1559,6 +1559,18 @@
       "action": "Starte die Anmeldung noch einmal."
     }
   },
+  "subscription_duplicate_account": {
+    "en": {
+      "title": "Already an organization subscription",
+      "body": "This Claude account is already a subscription of one of your organizations. As your own subscription it would use the same quota twice.",
+      "action": "Nothing to do: your sessions use the organization's subscription. Log in with another account to store an own subscription."
+    },
+    "de": {
+      "title": "Bereits ein Abo der Organisation",
+      "body": "Dieses Claude-Konto ist bereits ein Abo einer deiner Organisationen. Als eigenes Abo würde es dasselbe Kontingent doppelt verbrauchen.",
+      "action": "Nichts zu tun: Deine Sessions nutzen das Abo der Organisation. Melde dich mit einem anderen Konto an, um ein eigenes Abo zu speichern."
+    }
+  },
   "time_skew": {
     "en": {
       "title": "Clock out of sync",

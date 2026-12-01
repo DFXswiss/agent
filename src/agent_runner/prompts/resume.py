@@ -54,7 +54,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions
+from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import LocalSession
@@ -165,7 +165,7 @@ class Resumer:
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
-            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer)
+            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, **vm_choice(desired))
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id

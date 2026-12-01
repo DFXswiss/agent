@@ -33,6 +33,8 @@
   "placement.note": "Neue Aufgaben dieser Workgroup laufen auf diesem Gerät, wenn niemand ein anderes wählt. Ein Gerät, das der Workgroup nicht mehr zugewiesen ist, zählt als automatisch.",
   "placement.loading": "Geräte werden geladen…",
   "placement.save": "Speichern",
+  "placement.vm_per_task": "Test-Workgroup: eigene VM je Aufgabe",
+  "placement.vm_per_task_note": "Jede Aufgabe läuft in einer frischen VM mit dem aktuellen Stand, die sie mit keiner anderen Sitzung teilt und die nach der Aufgabe gelöscht wird. Für Tests wie den Betriebstest eines Releases.",
   "placement.cancel": "Abbrechen",
   "placement.auto": "Automatisch",
   "placement.line": "Standardgerät: {device}",

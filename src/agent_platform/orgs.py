@@ -834,22 +834,32 @@ def _placement_ids(device: str | None, vm: str | None) -> None:
         raise PlatformError("invalid_argument")
 
 
-def wg_placement(account: Account, wg: str, device: str | None, vm: str | None, auto: bool) -> dict[str, Any]:
+def _shown_placement(answer: dict[str, Any]) -> dict[str, Any] | None:
+    placement = answer.get("placement")
+    if placement is not None and not isinstance(placement, dict):
+        raise unverified("response_invalid")
+    return None if placement is None else {"device_id": placement.get("device_id"), "vm_id": placement.get("vm_id")}
+
+
+def wg_placement(
+    account: Account, wg: str, device: str | None, vm: str | None, auto: bool, *, vm_per_task: bool | None = None
+) -> dict[str, Any]:
     """The workgroup's default device and VM for new tasks: shown without options, set with `--device [--vm]`,
-    cleared (automatic choice) with `--auto`."""
+    cleared (automatic choice) with `--auto`; `--vm-per-task on|off` marks a test workgroup whose every task runs in a
+    fresh VM of its own (ADR-112) - alone it keeps the default device as it is."""
     if not is_uuid7(wg) or (auto and device is not None):
         raise PlatformError("invalid_argument")
     _placement_ids(device, vm)
     target = f"/v1/workgroups/{segment(wg)}/placement"
+    extra = {} if vm_per_task is None else {"vm_per_task": vm_per_task}
     if device is None and not auto:
         answer = account.call("GET", target)
+        if extra:
+            current = _shown_placement(answer) or {"device_id": None, "vm_id": None}
+            answer = account.call("PUT", target, {**current, **extra})
     else:
-        answer = account.call("PUT", target, {"device_id": device, "vm_id": vm})
-    placement = answer.get("placement")
-    if placement is not None and not isinstance(placement, dict):
-        raise unverified("response_invalid")
-    shown = None if placement is None else {"device_id": placement.get("device_id"), "vm_id": placement.get("vm_id")}
-    return {"wg_id": wg, "placement": shown}
+        answer = account.call("PUT", target, {"device_id": device, "vm_id": vm, **extra})
+    return {"wg_id": wg, "placement": _shown_placement(answer), "vm_per_task": answer.get("vm_per_task") is True}
 
 
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:
