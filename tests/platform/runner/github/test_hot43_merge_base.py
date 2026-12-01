@@ -118,17 +118,17 @@ def test_the_time_limit_never_ends_a_started_import(
     changed without the preparation and the digest, so the next call found it dirty."""
     github = start_github(world=world())
     advance(github, "main", {"docs/new.md": "new\n"})
-    monkeypatch.setattr(merge_base, "LIMIT_S", 0.05)
     real = checkout.import_tar
 
     async def slow_import(*args: Any) -> Any:
-        await asyncio.sleep(0.2)  # longer than the limit
+        await asyncio.sleep(3.0)  # far longer than the limit below
         return await real(*args)
 
     async def body(r: R10) -> None:
         sid = await r.session()
         assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
         monkeypatch.setattr(checkout, "import_tar", slow_import)
+        monkeypatch.setattr(merge_base, "LIMIT_S", 1.5)  # enough for the merge of this small repository
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
         assert (root_of(r, sid) / "docs" / "new.md").read_text() == "new\n"
