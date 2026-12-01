@@ -344,7 +344,7 @@ filled from the operators' private notes.
 - **Do / check (all must pass):**
   1. first task in the user's private organization with the platform model: the countdown reaches
      `session.working` within 10 s (target of [ADR-009](adr/009-vm-start-under-ten-seconds.md)), the answer streams
-     into the chat, the read-only terminal view replays;
+     into the chat and into the text protocol of the Claude Code view ([E-46](KONZEPT.md#e-46));
   2. a whiteboard entry with notification; the session receives the content-free ping;
   3. GitHub: connect the account by device flow on the runner device, one operation on a test repository of the
      user, its duplicate refused;

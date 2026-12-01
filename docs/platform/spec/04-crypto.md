@@ -153,7 +153,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
-| `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status` | wg | device | assigned to wg, and the session runs on this device |
+| `session.output`, `session.tool`, `session.hook`, `session.file`, `session.status` (`session.terminal` removed by [E-46](../KONZEPT.md#e-46)) | wg | device | assigned to wg, and the session runs on this device |
 | `operation.params`, `operation.result` (`ref` = operation) | wg | device | assigned to wg |
 | `platform.read` (`ref` = read target) | wg | device | assigned to wg |
 
@@ -690,7 +690,8 @@ E4 author signature; E5 author right at `lh` and (hub only) at receipt; E6 epoch
 the scope at receipt (hub), with one exception: the previous epoch is accepted for 600 s after the rotation
 when the author is entitled to the new epoch as well (in-flight outbox items, open browser tabs); a removed
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
-the session belongs to the author device (hub); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
+the session belongs to the author device (hub); E8 sizes: `ct` ≤ 256 KiB decoded for every kind (the former
+64 KiB limit of terminal chunks went with `session.terminal`, [E-46](../KONZEPT.md#e-46));
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5

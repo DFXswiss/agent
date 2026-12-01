@@ -15,6 +15,11 @@
   Abschnitt 2.5 notiert. Wo Abschnitt 2.5 (E-39) und Abschnitt 4 (Kette 3) „ADR-101“ für die Fernsteuerung auf
   `ad5f2026-vnc` nennen, ist das die Nummer jenes Branches; auf `develop` ist 101 der Tresor, die Fernsteuerung braucht
   eine freie Nummer. Die Tabellen unten bleiben beim Stand vom 26.11.
+- **Nachtrag 2026-12-01 (E-46):** Die Regel [E-46](../KONZEPT.md#e-46) verbietet Bildschirm-, Terminal- und
+  Videoaufzeichnungen. Die Terminalaufzeichnung ist überall entfernt (Gast, Runner, Hub, Web, Agentenwerkzeug),
+  gespeicherte Aufzeichnungen werden gelöscht; der Tab „Claude Code“ zeigt das Textprotokoll des Tasks. ADR-016 und
+  ADR-105 sind durch E-46 abgelöst. Geändert sind deshalb die Zeile §6 P7 in Abschnitt 2.1 und die Zeilen
+  E-43 und E-46 in Abschnitt 2.5; die Zählung in Abschnitt 1 bleibt beim Stand `232b3fa7ce`.
 - **Produktion** (2026-11-26, 17 Uhr, Angabe des Auftraggebers): Hub und Weboberfläche auf `develop`-Commit
   `9273856bb`, Runner und Gast auf Release 34 (`682fc189`). Was danach auf `develop` kam, ist noch nicht live
   ([Abschnitt 5](#5-produktionsstand)).
@@ -116,7 +121,7 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
 | [§6 P4](../KONZEPT.md#k-6-b4) vollständiges Audit | erledigt | R-6.7; ADR-063; E2E-15, -47 | – | – | – | – |
 | [§6 P5](../KONZEPT.md#k-6-b5) Append-only Log mit Wiederholung | erledigt | R-6.8, R-6.9; ADR-013; E2E-14, -33 | – | – | – | – |
 | [§6 P6](../KONZEPT.md#k-6-b6) Chat als Standardansicht (geändert durch [E-43](../KONZEPT.md#e-43): Standard ist die Claude-Code-Ansicht, der Chat der zweite Tab) | erledigt | R-6.10; E2E-13; E-43: [ADR-105](../adr/105-claude-code-view-as-task-default.md) | – | – | – | – |
-| [§6 P7](../KONZEPT.md#k-6-b7) Terminalansicht read-only | erledigt | R-6.11, R-6.12; ADR-016; E2E-12, -35 | – | – | – | – |
+| [§6 P7](../KONZEPT.md#k-6-b7) Terminalansicht read-only (geändert durch [E-46](../KONZEPT.md#e-46): keine Terminalaufzeichnung mehr, die Sitzung erscheint als Textprotokoll) | erledigt | R-6.11, R-6.12; ADR-016 (abgelöst durch E-46); E2E-12, -35 | – | – | – | E-46 |
 | [§7 P1](../KONZEPT.md#k-7-b1) Gerät → VM → Session | erledigt | R-7.1; E2E-17 | – | – | – | – |
 | [§7 P2](../KONZEPT.md#k-7-b2) Metriken sichtbar und historisiert | erledigt | R-7.2, R-7.3; E2E-17, -47 | – | – | – | – |
 | [§7 P3](../KONZEPT.md#k-7-b3) Stack aus DFXswiss/server | erledigt | R-7.4; ADR-018; `deploy/monitoring/` | – | – | – | – |
@@ -262,6 +267,8 @@ and A23“) und sind dort schon fortlaufend nach E-36 nummeriert. Sie verlinken 
 | E-41 – Tasks erfassen wie Tickets in Jira (mit A22) | in Arbeit | `ad5f2026-e41-build` (13 Commits: Task-Übersicht über alle Organisationen mit Zählern, Filtern und Reihenfolge) | Felder Person, Thema, GitHub-Organisation, Repository, Dringlichkeit, Status todo/inProgress/completed; Erfassen ohne Agent, Start durch Person; Werkzeug (E-04) – Umfang des Branches gegen die Regel zu prüfen | `ad5f2026-e41-build` | M | Idee 43 und §2 P5 werden geändert |
 | E-42 – Landing-Page wie dfx.swiss, gebaut mit Fable 5.2 (mit A23) | in Arbeit | Regel: „in Arbeit – Aufgabe auf agent mit Fable 5.2“; unter den Branches vom 26.11. keiner erkennbar zugeordnet | Seite selbst; die Plattform kennt keine Modellwahl je Task (laut Regel) | Aufgabe auf agent | M | Modellwahl je Task (Lücke) |
 | [E-44](../KONZEPT.md#e-44) – Sitzungs-VMs einheitlich und klein, lieber mehrere; Größe nach Erfahrung nur als Konzept | nur Konzept | PR 284: Regel in KONZEPT.md, Umsetzung „nicht beauftragt – nur Konzept“; präzisiert Idee 38 und E-08 | ausdrücklich nicht beauftragt („das aber nur als Konzept erfassen, noch nicht jetzt umsetzen“): einheitliche kleine Größe, mehr VMs statt einer größeren, große VM nach gemessenem Spitzenspeicher früherer Läufe | – | M | Auftrag des Auftraggebers; Platzprüfung des Geräts (HOT-32) |
+| [E-43](../KONZEPT.md#e-43) – Ein Task sieht aus wie Claude Code, lokal gestartet | erledigt | Task-Tab „Claude Code“ ([ADR-105](../adr/105-claude-code-view-as-task-default.md)); seit E-46 zeigt er das Textprotokoll des Tasks im Aussehen von Claude Code mit der Eingabe unten statt der aufgezeichneten TUI; die Bildschirmbilder des Nachweises [acceptance/E-43](../acceptance/E-43/README.md) sind unter E-46 entfernt | – | – | – | E-46 |
+| [E-46](../KONZEPT.md#e-46) – Nur Text, keine Bildschirm- oder Videoaufzeichnungen | erledigt | Aufzeichnung entfernt: Rekorder im Gast (`pipe-pane`, FIFO, `terminal.cast`), Runner-Handler, Ereignisart `session.terminal` (E8 jetzt 256 KiB für jede Art), SSE-Frame `terminal` und Parameter `terminal=`, `terminal_ct_bytes`, Audit `read.stream.terminal` (nicht mehr geschrieben), `agent-platform session terminal`, xterm-Ansicht und Terminal-Tab der Sitzung; gespeicherte Aufzeichnungen gelöscht (Wartungsschritt des Hubs, Gast beim Start, Runner vor dem ersten Push); ADR-016 und ADR-105 abgelöst; [spec/05-runner.md](../spec/05-runner.md) §7, [spec/06-web.md](../spec/06-web.md) §5.2a, §5.5 | – | – | – | – |
 
 ## 3. Offene Entscheidungen des Auftraggebers
 

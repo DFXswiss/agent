@@ -56,7 +56,7 @@ Goal: everything that later work packages build on exists, is tested and is froz
 | WP-M0-09 | agent / DBL | Model double adopted from Spike C to 100 %; GitHub double (device flow, REST, Git Data API, tarball); mail double (SMTP in, IMAP out); login-CLI double | 01 | E |
 | WP-M0-10 | agent / SBX test | Attack suite ATK baseline from Spike B (scripted adversary via model double + OS probe) runnable against a golden VM | 07, 09 | E |
 | WP-M0-11 | agent-core / E2E | Orchestrator skeleton (start hub, runner, doubles; topologies T1/T2; Playwright with virtual authenticator incl. PRF; coverage collection) | 05, 06, 09 | E |
-| WP-M0-12 | agent-core / WEB | Vite/React/Tailwind skeleton, routing, i18n de/en, CSP-compatible build with SRI, Playwright + monocart merged coverage gate; verify that xterm (`@xterm/addon-webgl`, canvas fallback) and uPlot inject no runtime `<style>` under the CSP (ADR-019 amendment rule otherwise) | 04 | B |
+| WP-M0-12 | agent-core / WEB | Vite/React/Tailwind skeleton, routing, i18n de/en, CSP-compatible build with SRI, Playwright + monocart merged coverage gate; verify that xterm (`@xterm/addon-webgl`, canvas fallback; removed by [E-46](../KONZEPT.md#e-46)) and uPlot inject no runtime `<style>` under the CSP (ADR-019 amendment rule otherwise) | 04 | B |
 | WP-M0-13 | both / – | Copy the spike sources needed as baseline into the repositories (model double, scripted attack list and adversary double, Landlock launcher prototype, sandbox probe, vector generator, PRF/virtual-authenticator fixtures) – hygiene-scanned (no host names, accounts, secrets) and attributed; the spikes themselves are not public | 01 | A |
 | WP-M0-14 | agent / RUN + GST | Early measurements on the runner device: Claude TUI start under Landlock, clone path end to end (clone → boot → harden unit with Lima-param control token → guest health → assign → session → prompt accepted); LIVE-03 subscription gateway check (read-only current access token; does the usage endpoint accept setup tokens?) | 07, 08 | C |
 
@@ -83,14 +83,14 @@ Goal: the complete chain works end to end for the main path on both topologies.
 | WP-M1-03 | HUB | Org genesis, membership-log append/verify (L1–L8), wraps, events append/read, scope heads, SSE stream, device WS hints | M0 |
 | WP-M1-04 | RUN | Platform device enrollment + certification, reconcile, pull/push loop, log verification, wrap handling | M1-03 |
 | WP-M1-05 | HUB | Tasks, sessions, transitions, scheduler, `POST /v1/tasks`, device candidates, auto-assignment support | M1-03 |
-| WP-M1-06 | RUN + GST | Session start in pool VM: sandbox, Claude Code TUI, harness, hooks, prompt delivery + origin check, transcript → `session.output`, terminal recorder → `session.terminal`, platform model access via gateway (model double) | M0-07/08, M1-04 |
-| WP-M1-07 | WEB | Workgroup task list, new task with countdown and status steps, chat view, read-only terminal view (xterm.js) | M1-02, M1-05 |
-| WP-M1-08 | E2E | Scenarios: invitation → passkey → private org → first task → answer in chat → live terminal; follow-up prompt; reconnect after hub restart; on T1 and T2 | all above |
+| WP-M1-06 | RUN + GST | Session start in pool VM: sandbox, Claude Code TUI, harness, hooks, prompt delivery + origin check, transcript → `session.output`, terminal recorder → `session.terminal` (removed by [E-46](../KONZEPT.md#e-46)), platform model access via gateway (model double) | M0-07/08, M1-04 |
+| WP-M1-07 | WEB | Workgroup task list, new task with countdown and status steps, chat view, read-only terminal view (xterm.js; removed by [E-46](../KONZEPT.md#e-46), replaced by the text protocol of the Claude Code view) | M1-02, M1-05 |
+| WP-M1-08 | E2E | Scenarios: invitation → passkey → private org → first task → answer in chat → live terminal (since [E-46](../KONZEPT.md#e-46): live text protocol); follow-up prompt; reconnect after hub restart; on T1 and T2 | all above |
 
 Acceptance criteria:
-- E2E scenarios covering R-0.x, R-1.x (user invitation and passkey), R-2.x, R-3.x (VM, sandbox, countdown), R-4.8, R-6.x (chat, terminal live and history; R-6.8 offline/reconnect via E2E-14) and the session-side execution ban R-10.1–R-10.5, R-10.7, R-10.8, R-10.12 (E2E-23, E2E-34, E2E-35) pass on T1 and T2, three consecutive runs each.
+- E2E scenarios covering R-0.x, R-1.x (user invitation and passkey), R-2.x, R-3.x (VM, sandbox, countdown), R-4.8, R-6.x (chat, terminal live and history – since [E-46](../KONZEPT.md#e-46) the text protocol; R-6.8 offline/reconnect via E2E-14) and the session-side execution ban R-10.1–R-10.5, R-10.7, R-10.8, R-10.12 (E2E-23, E2E-34, E2E-35) pass on T1 and T2, three consecutive runs each.
 - PERF: time-to-working (`first_working_at − task.created_at`) < 10 s in 20 of 20 runs with warm pool and in 10 of 10 runs with empty pool (clone fallback) on the runner device; countdown shows real status on an injected delay.
-- Hub database contains no plaintext of prompts, answers, titles or terminal bytes (automated plaintext scan of the database dump in E2E).
+- Hub database contains no plaintext of prompts, answers, titles or terminal bytes (terminal bytes no longer exist since [E-46](../KONZEPT.md#e-46); automated plaintext scan of the database dump in E2E).
 - ATK suite green against the M1 golden image.
 
 Exit gate: coverage 100 %, contract tests green, M1 E2E green on T1 and T2.
@@ -160,7 +160,7 @@ green on T2.
 |---|---|
 | WP-M3-01 | Full E2E matrix on T1 and T2 (every scenario of `07-testing.md`, desktop and mobile viewport), three green consecutive runs |
 | WP-M3-02 | ATK gate final: scripted + model-driven (red-team harness, model double and one LIVE DeepSeek run) + OS probes; documented results |
-| WP-M3-03 | PERF final: time-to-working distribution, 30 parallel first tasks, reconnect latency, terminal latency |
+| WP-M3-03 | PERF final: time-to-working distribution, 30 parallel first tasks, reconnect latency, terminal latency (since [E-46](../KONZEPT.md#e-46): session view latency, PERF-04) |
 | WP-M3-04 | LIVE tests: OpenRouter/DeepSeek full chain, GitHub test repository (branch, commit, push, PR, comment, cleanup), subscription access token read-only mini turn |
 | WP-M3-05 | Disaster recovery: export/restore of an org, rebuild of projections, runner database wipe with identity retained |
 | WP-M3-06 | PRF device matrix (manual): real platforms listed in ADR-006, results documented |

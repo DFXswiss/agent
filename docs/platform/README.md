@@ -42,3 +42,6 @@ differ, the register [spec-deviations.md](spec-deviations.md) says which one hol
 - Every relative link resolves and every ADR, runbook and manual check is listed in its index
   (`tests/platform/test_docs.py`).
 - `spec/` and `adr/` are kept identical in both repositories; a change is made in both in the same work package.
+- Text only ([E-46](KONZEPT.md#e-46)): evidence is written as text or versioned text; no screen pictures, screen,
+  terminal or video recordings are added to this directory (the screen pictures of
+  [acceptance/E-43](acceptance/E-43/README.md) were removed under E-46).

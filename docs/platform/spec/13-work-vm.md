@@ -3,7 +3,7 @@
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
-and web (`agent-core`). Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
+and web (`agent-core`). Stages: (a) request, commands, files, visibility in chat and text protocol; (b) warm pool, start
 time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views, documentation, clean-up.
 
 ## 1. Terms
@@ -47,7 +47,8 @@ Five MCP tools of the `platform` server. The guest forwards each call as journal
 {pending_id, tool, arguments}` (pending kind `workvm`), waits for the runner's answer up to the call's
 `wait_seconds` + 5 s (at most 33 s, below the `/mcp` route limit) and returns it. They are not reads: no
 `platform.read` event, no `read.session.*` audit; every call is visible in the chat as the `session.tool` event of the
-transcript (input and result) and in the read-only terminal (Claude Code's own rendering).
+transcript (input and result), also in the text protocol of the Claude Code view (no terminal recording,
+[E-46](../KONZEPT.md#e-46)).
 
 | Tool | Input | Output |
 |---|---|---|
@@ -618,12 +619,12 @@ search is not switched on: open a search page with url, like a person."
   is obtained (countdown), `open` when the browser answers, `restarted` after a failure, `closed` with its reason.
 
 ### 13.6 Watched kinds and the live picture
-- **Watched kinds** (one list at the hub, `agent_hub.events.watched`): `session.terminal` (frame `terminal`, stream
-  parameter `terminal`) and `browser.action` (frame `browser_action`, parameter `browser`). A watched kind is stored
+- **Watched kinds** (one list at the hub, `agent_hub.events.watched`): `browser.action` (frame `browser_action`,
+  parameter `browser`); the former watched kind `session.terminal` (frame `terminal`, parameter `terminal`) was
+  removed with the terminal recording ([E-46](../KONZEPT.md#e-46)). A watched kind is stored
   like any event but returned by `GET /v1/scopes/{scope}/events` only when `kinds` lists it, never by device pulls
-  or device hints, and sent live only to streams that watch the event's session with that parameter. Terminal output
-  is replayed after the stream's cursors as before; `browser.action` is **not** replayed on the stream (its pictures
-  would fill the stream buffer): a viewer reads the record with the events route and gets new entries live. The bus
+  or device hints, and sent live only to streams that watch the event's session with that parameter.
+  `browser.action` is **not** replayed on the stream (its pictures would fill the stream buffer): a viewer reads the record with the events route and gets new entries live. The bus
   message of a new event names its kind and session, so a hub process reads a watched-kind event only when one of its
   streams watches that session.
 - **Watching**: `GET /v1/stream?browser=<session_id>` (repeatable, at most 3, `task:read` of the session, audit

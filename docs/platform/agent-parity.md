@@ -169,7 +169,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-waiting | screens/task (held operations: the waiting card that asks the person who gave the instruction to connect GitHub, ADR-066, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
-| session-terminal | screens/session (terminal) | `session terminal --session --after` | done |
+| session-terminal | screens/session (terminal; removed by [E-46](KONZEPT.md#e-46): the Terminal tab and the recording are gone) | (removed with the terminal recording: `session terminal` no longer exists; a session's text protocol is read with `task show` and `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
@@ -310,7 +310,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/platform/log` | devices-assign, platform-invites |
 | `POST /v1/recovery/begin` | recover |
 | `POST /v1/recovery/finish` | recover |
-| `GET /v1/scopes/{scope}/events` | task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters |
+| `GET /v1/scopes/{scope}/events` | task-view, session-follow, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters |
 | `POST /v1/session/end` | sign-out |
 | `POST /v1/session/renew` | stay-signed-in |
 | `GET /v1/sessions/{session}` | session-view, monitoring, session-workvm, task-runtime, triggered-by |

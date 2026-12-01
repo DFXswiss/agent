@@ -32,17 +32,21 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
   [ADR-029](adr/029-m0-measurements-and-live03.md)).
 - **Every action is formal and auditable**: operations with formal checks and idempotency
   ([ADR-012](adr/012-operations-contracts-and-idempotency.md), [ADR-041](adr/041-runner-operation-pipeline.md)),
-  append-only audit and read log, read-only stored terminal ([ADR-016](adr/016-stored-read-only-terminal.md)).
+  append-only audit and read log.
+- **Text only, no recordings**: sessions are logged as text (prompts, outputs, tool calls with results, hook
+  decisions, file changes) and as Git state; no screen, terminal or video recording is stored or sent
+  ([E-46](KONZEPT.md#e-46), which supersedes the stored read-only terminal of
+  [ADR-016](adr/016-stored-read-only-terminal.md)).
 
 ## 2. Components
 
 | Component | Repository / path | Runs on | Responsibility |
 |---|---|---|---|
 | Hub | `src/agent_hub/` | hub device | passkey and device authentication, membership- and platform-log enforcement, rights, ciphertext store, task/session/operation state, duplicate detection on opaque tags, device scheduling, SSE/WebSocket fan-out, audit and read log, serves the web build ([03](spec/03-api.md), [02 §2](spec/02-data-model.md#2-hub-schema-hub)) |
-| Web client | `web/` | browser, phone | all user flows; identity bundle with PRF and recovery code; log verification; encryption, wrapping, rotation; countdown, chat, read-only terminal, whiteboards, monitoring ([06](spec/06-web.md), ADR-019, ADR-020) |
+| Web client | `web/` | browser, phone | all user flows; identity bundle with PRF and recovery code; log verification; encryption, wrapping, rotation; countdown, chat, Claude Code view as text protocol ([E-46](KONZEPT.md#e-46)), whiteboards, monitoring ([06](spec/06-web.md), ADR-019, ADR-020) |
 | Contracts | `contracts/` (one copy since ADR-061) | both | JSON Schemas of every message, closed enums, crypto vectors ([ADR-027 §2–§3](adr/027-work-package-conventions.md)) |
 | Runner | `src/agent_runner/` | runner device (macOS, LaunchDaemon) | identity and enrollment, scope keys, outbox/inbox sync, reconcile, VM pool and lifecycle, sessions, prompt delivery, operations (GitHub REST, subagents), credentials and model access, metrics ([05 §1–§3, §6, §10–§14](spec/05-runner.md), ADR-013, ADR-022, ADR-028, ADR-030–ADR-041) |
-| Guest agent | `src/agent_guest/` (stdlib only) | each Lima VM | session sandboxes, MCP platform API, hook policy, prompt-origin check, model gateway, terminal recording and transcript, journal, control socket ([05 §4–§9](spec/05-runner.md#4-sandbox-two-independent-layers-adr-008)) |
+| Guest agent | `src/agent_guest/` (stdlib only) | each Lima VM | session sandboxes, MCP platform API, hook policy, prompt-origin check, model gateway, transcript as text (no terminal recording, [E-46](KONZEPT.md#e-46)), journal, control socket ([05 §4–§9](spec/05-runner.md#4-sandbox-two-independent-layers-adr-008)) |
 | Golden image | `images/` | runner device → Lima | Ubuntu 24.04 VM with pinned Claude Code, Node, guest agent, managed settings, nftables ([05 §3.1](spec/05-runner.md#31-golden-image), ADR-021, ADR-025) |
 | Test doubles | `src/agent_doubles/` | test machines | model, GitHub, mail, login CLI ([07 §9](spec/07-testing.md#9-test-data-and-doubles), ADR-034) |
 | E2E suite | `e2e/platform/` | test machines | cross-repository scenarios on topologies T1/T2, PERF, LIVE ([07 §5](spec/07-testing.md#5-e2e-setup), ADR-036) |
@@ -89,7 +93,7 @@ specification and its ADRs replace the following sections of DESIGN.md:**
 | §3 hub-owned lifecycle and leases | ADR-002 |
 | §1, §2 (hub role "full replica"), §6, §9, §11, §13 | ADR-003 (zero-knowledge hub) |
 | §5, §7 (GitHub OAuth pairing, device token) | ADR-004 (invitation identity without keys file) |
-| §17, §19.4, §23 (terminal input frames, ephemeral terminal bytes) | ADR-016 (stored read-only terminal) |
+| §17, §19.4, §23 (terminal input frames, ephemeral terminal bytes) | ADR-016 (stored read-only terminal), superseded by [E-46](KONZEPT.md#e-46): no terminal bytes are stored or sent at all |
 | §19.1 (GitHub through the device's git) | ADR-015 (GitHub App, device flow, REST only); §19.1's "execution on the device" is kept |
 | §19.3 (operation checks) | ADR-012 (kept in spirit, formalized) |
 

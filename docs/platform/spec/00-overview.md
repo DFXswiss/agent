@@ -16,7 +16,7 @@ The concept in full (47 ideas) and the client's binding rules, which take preced
 | `02-data-model.md` | hub schema, runner store, guest journal, event format, migrations |
 | `03-api.md` | hub API, live channels, device sync, guest control protocol, MCP platform API, operation types |
 | `04-crypto.md` | key hierarchy, flows, formats, threat model |
-| `05-runner.md` | VM management, sandbox, harness, hooks, session lifecycle, terminal recording, model access, subagents, pings |
+| `05-runner.md` | VM management, sandbox, harness, hooks, session lifecycle, text protocol (no terminal recording, E-46), model access, subagents, pings |
 | `06-web.md` | screens and flows of the web client |
 | `07-testing.md` | test strategy, coverage gates, E2E, live tests, CI |
 | `08-monitoring.md` | metrics device → VM → session, reuse of the existing monitoring stack, display |
@@ -62,7 +62,7 @@ fixture or commit names internal host names, IP addresses or secrets.
  │ - dedupe on opaque tags      │                     │    /hooks/<Event> (policy, logging)              │
  │ - scheduler (device choice)  │                     │    /model/… (model gateway, credential inject)   │
  │ - audit + read log           │                     │    journal (SQLite, append-only)                 │
- │ - fan-out (LISTEN/NOTIFY)    │                     │    tmux + asciicast recorder                     │
+ │ - fan-out (LISTEN/NOTIFY)    │                     │    tmux (no recording, E-46)                     │
  │ - serves web/ build          │                     │   session sandboxes (one UID + systemd unit +    │
  └──────────────────────────────┘                     │    Landlock each) running Claude Code (TUI)      │
                                                       └──────────────────────────────────────────────────┘
@@ -77,7 +77,7 @@ fixture or commit names internal host names, IP addresses or secrets.
 | HUB | Hub | `agent-core`: `src/agent_hub/` | hub device | Authentication (passkey session keys, device keys), membership-log enforcement, rights, ciphertext storage, plaintext metadata (tasks, sessions, operations, metrics), deterministic duplicate detection on opaque tags, device scheduling, live fan-out, audit and read log, serving the web build. Never sees confidential content. |
 | WEB | Web client | `agent-core`: `web/` | browser | All user flows; encryption and decryption of user content; identity bundle, PRF, recovery; membership-log verification; key wrapping and rotation; countdown and live views. |
 | RUN | Runner (host daemon) | `agent`: `src/agent_runner/` | runner device (macOS) | Device enrollment and identity, scope keys, outbox/inbox sync with resume, VM lifecycle (golden image, pool, clone, stop, delete), session start/stop, prompt delivery, operation validation and execution (GitHub, subagents, task title), credential handling, model-gateway credential provisioning, metrics. |
-| GST | Guest agent | `agent`: `src/agent_guest/` (stdlib only) | inside each Lima VM | Session sandboxes, MCP platform API, HTTP hooks with deterministic policy, model gateway, prompt-origin check, transcript and terminal capture, append-only journal, control endpoint for RUN. |
+| GST | Guest agent | `agent`: `src/agent_guest/` (stdlib only) | inside each Lima VM | Session sandboxes, MCP platform API, HTTP hooks with deterministic policy, model gateway, prompt-origin check, transcript capture (text only, no terminal recording: [E-46](../KONZEPT.md#e-46)), append-only journal, control endpoint for RUN. |
 | SBX | Sandbox profile | `agent`: `images/` + `src/agent_guest/sandbox/` | inside each Lima VM | Golden image definition, managed Claude Code settings, harness text, Landlock launcher, systemd unit properties, nftables rules, mounts. |
 | DBL | Test doubles | `agent`: `src/agent_doubles/` (stdlib only) | test machines | Model double (Anthropic Messages API), GitHub double (REST + device flow + Git Data API), mail double (SMTP in, IMAP out), login-CLI double. |
 | E2E | End-to-end suite | `agent-core`: `e2e/platform/` | test machines | Orchestrates hub, runner, VMs, doubles and Playwright across topologies T1 and T2. |
@@ -98,7 +98,7 @@ fixture or commit names internal host names, IP addresses or secrets.
 
 KONZEPT §5 trust statement made concrete: the user trusts the **execution device** that serves their
 workgroup with plaintext; the user does **not** trust the hub with any confidential content. Confidential
-= prompts, answers, tool inputs/outputs, terminal bytes, file changes, whiteboard content, task titles and
+= prompts, answers, tool inputs/outputs, file changes, whiteboard content, task titles and
 descriptions, names of organizations/workgroups/members/devices, operation parameters and results,
 credentials. Hub-visible metadata is listed exhaustively in `04-crypto.md` §7.
 
@@ -126,14 +126,14 @@ credentials. Hub-visible metadata is listed exhaustively in `04-crypto.md` §7.
 | Hub language/framework | Python ≥ 3.12, FastAPI, uvicorn, psycopg 3 (+ `psycopg_pool`), `cryptography` ≥ 50 | Same stack as `agent-core`; reuse of `agent_core.signing`, `agent_core.passkey`, record migration patterns. 3.12 is the CI version of both repos and the guest OS version. |
 | Hub database | PostgreSQL ≥ 16, one database, schema `hub`, owner/writer roles, append-only triggers | Same pattern as the Team Record (`record/migrate.py`); drops the SQLite part of the legacy hub; enables multiple hub processes via `LISTEN/NOTIFY`. |
 | Hub live channels | Browser: server-sent events read with `fetch` streaming (signed request headers). Device: WebSocket carrying **hints only**; all data moves by signed HTTP pull/push | Same transport split as the legacy hub; "push is a hint, pull is the truth" makes reconnect trivial (`03-api.md` §6). |
-| Web | TypeScript (strict), Vite, React 18, Tailwind 3, `@xterm/xterm` for the terminal view; crypto/protocol core framework-free in `web/src/core/` | Spike D recommendation; consistent with the DFX `app` repo; Vitest + Playwright give a merged 100 % gate. |
+| Web | TypeScript (strict), Vite, React 18, Tailwind 3 (no `@xterm/xterm`: the terminal view was removed by [E-46](../KONZEPT.md#e-46)); crypto/protocol core framework-free in `web/src/core/` | Spike D recommendation; consistent with the DFX `app` repo; Vitest + Playwright give a merged 100 % gate. |
 | Web crypto | WebCrypto only (X25519, Ed25519, HKDF, AES-GCM, P-256); no JS crypto dependency | Proven byte-identical with pyca `cryptography` in Spike D. |
 | Runner | Python ≥ 3.12, asyncio, httpx, websockets, psycopg 3, `cryptography`; LaunchDaemon on macOS | Same stack as `agent`; reuse of `pg.py` patterns, key file handling, mailbox polling, usage parsing. |
 | Runner store | Own local PostgreSQL cluster under `$AGENT_RUNNER_HOME/pg` | Same as `agent`; separate from any existing `agent` installation. |
 | Guest agent | Python 3.12 **standard library only** (`http.server`, `sqlite3`, `ctypes`); installed into the golden image | Boot speed, no package manager in the hot path, small audit surface; Spike B prototype is stdlib. |
 | VMs | Lima ≥ 2.3, `vmType: vz`, Ubuntu 24.04 arm64, golden image + warm pool | Spike A: 0.1 s pool assignment, ≤ 6.0 s clone fallback. |
 | Session sandbox | per-session UID, transient systemd unit with hardening, Landlock launcher (Python, stdlib `ctypes`), noexec mounts, nftables per UID, Claude Code managed settings + `--restricted` + HTTP hooks | Spike B: each layer alone stopped all 27 scripted and 42 model-driven attacks. |
-| Agent software | Claude Code, pinned version (baseline 2.1.330), interactive TUI in tmux | KONZEPT §4/§6 (native terminal view); auto-update disabled; upgrades gated by the attack suite. |
+| Agent software | Claude Code, pinned version (baseline 2.1.330), interactive TUI in tmux | KONZEPT §4/§6; the session is shown as its text protocol, never recorded ([E-46](../KONZEPT.md#e-46)); auto-update disabled; upgrades gated by the attack suite. |
 | Model access | OpenRouter default `deepseek/deepseek-v4.1-flash-1017`; Anthropic API key; Claude subscription token; all through the guest model gateway | Spike C compatibility matrix; credentials never enter the sandbox. |
 | GitHub | GitHub App, user-to-server tokens obtained by device flow on the execution device; REST and Git Data API only; no `git` binary | Least privilege, no token at the hub, no execution of untrusted repository content. |
 | Monitoring | Prometheus text format via node_exporter textfile collector on the runner device + samples to the hub for the web UI; Grafana dashboards and alert rules as files | Reuses the infrastructure repository conventions (Alloy push, textfile, provisioning). |

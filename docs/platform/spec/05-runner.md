@@ -848,9 +848,8 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 3. MCP and operation parameters are validated against the JSON Schemas (`additionalProperties:false`,
    `bool` is never accepted as integer).
 4. Hashes over structured data use canonical JSON (`04-crypto.md` §1).
-5. Asciicast offsets are monotonic across recorder restarts (offset continues from the last written offset;
-   a restart writes an `"m"` marker event, not a new header).
-6. Terminal bytes decoded with an incremental UTF-8 decoder (`codecs.getincrementaldecoder("utf-8")(errors="replace")`).
+5. Removed by [E-46](../KONZEPT.md#e-46): the asciicast recorder whose offsets this point fixed no longer exists.
+6. Removed by E-46: the terminal bytes this point decoded are no longer recorded.
 7. Prompt hashes are registered only through `POST /v1/sessions/{id}/prompts` (control API), never by direct DB
    writes.
 
@@ -1117,20 +1116,25 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
   (`POST /v1/device/pr-links`, ADR-072 §8).
 
-## 7. Terminal recording (ADR-016)
+## 7. Text protocol, no terminal recording (E-46)
+
+The terminal recording of ADR-016 was removed by [E-46](../KONZEPT.md#e-46): the platform stores and transmits text
+only. There is no `pipe-pane`, no FIFO, no recorder, no `terminal.cast` file, no `limits.TerminalLimits`, no journal
+kind `session.terminal`, no runner handler for it and no splitting of terminal records (`split_terminal`).
 
 - tmux server (root, socket `/run/agent-guest/tmux.sock`), one tmux session `s-<id>` per session, size 160×48,
-  `remain-on-exit off`. `pipe-pane -O` → recorder (part of control, reads a FIFO): incremental UTF-8 decoding,
-  output events `[t_ms, "o", data]` with offsets in ms since session start, monotonic across restarts; a record is
-  written once the output has been quiet for 100 ms, under sustained output when its first event is 1 s old or its
-  **encoded** body (JSON escapes count) reaches 60 KiB – then the full records are written and the rest keeps
-  growing (ADR-086 §3, `limits.TerminalLimits`) → journal `session.terminal` → runner → encrypted events (≤ 64 KiB).
-  An event holds ≤ 16 KiB data, a record's body JSON ≤ 64 KiB − 16 bytes; the runner splits a well-formed record
-  of an older guest whose sealed event would still be too large into several `session.terminal` events (KOR-02).
+  `remain-on-exit off`; it only hosts Claude Code and is never recorded.
+- Text protocol: a session is logged as text – prompts (`prompt`), outputs (`session.output`), tool calls with their
+  results (`session.tool`), hook decisions (`session.hook`), file changes (`session.file`) and states
+  (`session.state`, `session.status`) – and as Git state through the operations. The web shows this protocol in the
+  Claude Code look (`06-web.md` §5.2a). Latency target journal → browser p95 < 1 s.
 - Read-only by construction: no API accepts terminal input; the only writers to the pane are the prompt
   delivery and interrupt of §6 (driven by verified prompt events and authorised control requests); nobody
-  attaches to tmux. Latency target pane → browser p95 < 1 s.
-- History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
+  attaches to tmux.
+- Deletion of stored recordings: the guest deletes leftover `terminal.cast` files and journal records of kind
+  `session.terminal` at start-up; the runner drops unsent outbox items of that kind before its first push; a hub
+  maintenance step deletes stored events of that kind (`02-data-model.md` §2.3). Checkpoints never contained
+  `terminal.cast`: they hold the transcript and `work/` only.
 
 ## 8. Harness
 
@@ -1931,7 +1935,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Older guests.** A child whose VM runs a guest before ADR-088 (golden guest version < 0.3.0) keeps the one-shot
   end of ADR-038 (stopped after its first turn, one ping per child), its former harness line and the former answers of
   `get_subagent_result`.
-- Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
+- Full session in every respect: own events, text protocol, hooks, audit, metrics; visible in the web as a child (at any
   depth).
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)

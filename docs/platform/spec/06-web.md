@@ -30,7 +30,7 @@ plaintext of confidential content to the hub.
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
 | Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | |
-| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
+| Terminal | none: the xterm view was removed by [E-46](../KONZEPT.md#e-46); no `@xterm/*` package | §5.5 |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
@@ -80,7 +80,7 @@ React reads via selectors.
 
 Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - **Event store.** A bounded store per scope in two classes with a bound each: the bulk kinds of sessions (`session.output`,
-  `session.tool`, `session.file`, `session.hook`, `session.terminal`, `usage`) and every other kind (titles,
+  `session.tool`, `session.file`, `session.hook`, `usage`) and every other kind (titles,
   whiteboards, profiles, prompts, statuses, operations); each class holds at most 5 000 events and 64 MiB
   (ciphertext plus decrypted body), so chat traffic never evicts titles or whiteboards. A class over its bound drops
   its oldest events (lowest `scope_seq`) first. Eviction never leaves a silent gap: every list's page state (`pages`
@@ -88,8 +88,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   just above it, so "Earlier" reads the evicted rows again; every mounted list (the newest page a view just opened
   as much as pages read back with "Earlier") keeps its rows at or above its boundary up to twice the bound before
   the oldest go, so bulk inflow of other tasks never empties a chat that was just opened. Task titles keep their read position in the same
-  slice, so an evicted title is read again. Terminal chunks of watched sessions are kept in the `terminal` slice
-  (§5.5).
+  slice, so an evicted title is read again. The former `terminal` slice for terminal chunks was removed with the
+  terminal recording ([E-46](../KONZEPT.md#e-46)).
 - **Shown tasks.** Mounted views register the tasks and sessions they show (`core/store/focus.ts`,
   reference-counted). A live event of a bulk kind whose header names neither is not decrypted and not stored (only
   the channel's cursor moves); the view that opens such a task later reads its newest page.
@@ -125,7 +125,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
 | `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Whiteboard, Audit | task:read |
-| `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children | task:read |
+| `/o/:org/s/:session` | session detail: chat of that session, children (the Terminal tab was removed by E-46, §5.5) | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
@@ -506,7 +506,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
 
-## 5. Tasks, chat, sessions, terminal
+## 5. Tasks, chat, sessions
 
 ### 5.1 Task list (`/o/:org/w/:wg`)
 
@@ -615,29 +615,29 @@ Claude subscription → DFX access over OpenRouter (model) · used up until 14:0
 the time, `unusable`, `released`; an operator subscription is named "operator subscription"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (Claude subscription)" / "Zugang erneuert – weiter (Claude-Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
 
-### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
+### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [E-46](../KONZEPT.md#e-46))
 
-The page is indistinguishable from Claude Code started locally (acceptance of E-43):
+The tab keeps its name "Claude Code", its tab id `terminal` and its view type `task.terminal`, but since
+[E-46](../KONZEPT.md#e-46) it shows the task's **text protocol** in the Claude Code look instead of a recorded
+terminal; nothing of the screen is recorded or replayed. [ADR-105](../adr/105-claude-code-view-as-task-default.md) is
+superseded by E-46 as far as it rests on the terminal recording.
 
-- **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the terminal of the main session (§5.5, read-only, always Follow; no label, no mode
-  controls; history and replay stay in the session detail). It follows a new main session after a resume or failover.
-  Theme, terminal font and line height 1 as a local terminal (`core/terminal/screen.ts` `THEME`, `xterm.ts`
-  `FONT_FAMILY`); the font fits 160 × 48 into the window, on a phone (< 768 px) the rows into its height, at least 9 px,
-  the columns scrolling inside the terminal.
-- **One input:** the TUI's input box is found on the screen after every write (the guest's rule: last `❯` row below a
-  `─` rule, up to the next rule). The input (`terminal.input`, `data-placement="box"`, `data-box="<top>-<bottom>"`) lies
-  exactly over these rows – rules and marker in the colours copied from the screen, text in the cell grid, growing
-  upwards with the text – so the TUI's status line below it stays visible and the page never shows two inputs. While
-  the screen has no box the same input is docked below the screen (`data-placement="docked"`). The text area covers the
-  box and at least 44 px (touch target); on a phone its text stays in view while the columns scroll.
+- **Whole window:** the page is fixed over the window: one slim dark bar ("← Tasks", the title, the tabs), below it
+  the text protocol of the task in the dark theme and monospace font of a local Claude Code, always following the
+  newest line. It follows a new main session after a resume or failover.
+- **Content:** built from the task's events, as text: prompts (`prompt`, with the sender), outputs (`session.output`,
+  Markdown under the rules of §2.1), tool calls with their results (`session.tool`), hook decisions (`session.hook`),
+  file changes (`session.file`) and states (`session.state`, `session.status`); subagent lines carry the subagent's
+  label. Older lines are read page by page like the chat (§5.2).
+- **One input:** docked at the bottom below the protocol (`data-placement="docked"`), the only input of the page; the
+  text area covers at least 44 px (touch target) and stays in view on a phone.
 - **Keys:** Enter sends the same signed `prompt` as the chat; Shift+Enter and Alt+Enter start a line; Enter while an IME
   composes is the IME's; Esc anywhere interrupts the turn (`interrupt`). A refused send or control and "offline" are
-  lines above the box (`⎿ …`, failures as alert). What stays different from local: ADR-105.
-- **Start:** until the main session works, and after its start failed, the start as terminal lines above the screen
-  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps;
-  the catalog error and "Retry" for writers); before the main session exists the input is docked below.
-- Model access card and queue as in §5.2; readers see the TUI with its own box, no input, and a quiet "You have read
+  lines above the input (`⎿ …`, failures as alert).
+- **Start:** until the main session works, and after its start failed, the start as lines of the protocol
+  (✻ countdown or current step with elapsed time, the waiting reason with its action, the steps; the catalog error
+  and "Retry" for writers).
+- Model access card and queue as in §5.2; readers see the protocol without an input and a quiet "You have read
   access".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
@@ -772,23 +772,13 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   replayed on reconnect: the tab pulls the newest page again);
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
+### 5.5 Session detail (`/o/:org/s/:session`)
 
-- Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44).
-- Terminal: `@xterm/xterm` with `disableStdin: true`, cursor hidden, no `onData`/`onKey`/`attachCustomKeyEventHandler`
-  handlers, no clipboard paste; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
-  default); `addon-fit` scales the font to the container width; on narrow screens the terminal scrolls horizontally
-  instead of reflowing (no resize is ever sent).
-- Data: on open the newest page of `GET /v1/scopes/{wg}/events?session=…&kinds=session.terminal&before=…` (newest
-  first, old-hub fallback, §2.3), live via SSE `terminal=<session>` (max 3 watched sessions); the view registers the
-  session as shown. Chunks are applied strictly in `scope_seq` order; a gap triggers an ascending pull of at most 3
-  pages before further rendering – a longer gap (or a `resync`) reads the newest page again. Chunk lists grow by push
-  (no copy per chunk); Follow keeps the newest 8 MiB of output, older output stays on the hub and is read again on
-  demand, never lost.
-- Modes: **Follow** (default, live tail; xterm scrollback 10 000 lines) and **History** (a window over the loaded
-  output, at most 16 MiB: "Load earlier output" reads the previous page newest first; a time slider replays up to the
-  chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
-  1×/4×/16×).
-- An explicit label "Read-only view – prompts are entered in the chat" is always visible.
+- Tabs: **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44).
+- Removed by [E-46](../KONZEPT.md#e-46): the **Terminal** tab with its xterm view (`TerminalView`), its data from
+  `session.terminal` events and the SSE `terminal=` watch, the modes Follow and History with replay, and the ui view
+  type `session.terminal`. A session is read as its text protocol: in its Chat tab and, for the task's sessions, in
+  the task's Claude Code tab (§5.2a).
 - Main orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6): for the task owner of a running
   (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this session
   my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says `available` (the owner's private
@@ -1219,7 +1209,7 @@ SPA routes (§2.4) and `/assets/…` statically.
 - Every `<script>` and `<link rel="stylesheet">`/`modulepreload` in `index.html` carries `integrity="sha384-…"` and
   `crossorigin="anonymous"` (Vite plugin in-repo, tested).
 - **Every script the hub delivers is integrity-checked, including the lazily loaded chunks of §12.2** (screens,
-  terminal, charts, markdown): the integrity of every chunk is fixed in `index.html`, so the browser refuses a chunk whose bytes
+  charts, markdown): the integrity of every chunk is fixed in `index.html`, so the browser refuses a chunk whose bytes
   differ. Built variant (KOR-04): `<meta name="asset-integrity">` in `index.html` holds the `sha384` of every script
   and stylesheet under `/assets/`; the in-repo preload helper (`web/src/core/assets/integrity.ts`) loads every file a
   dynamic `import()` needs through `modulepreload`/`stylesheet` links with `integrity` before the import, always
@@ -1228,10 +1218,9 @@ SPA routes (§2.4) and `/assets/…` statically.
   conflict between `04-crypto.md` §9 ("SRI for all assets") and this section (only `index.html` tags) in favour of
   §9 (AUD-01 A-08, DOC-01 decision 4); browser test with a manipulated chunk: `web/e2e/lazy-integrity.spec.ts`
   (Chromium; Safari and Firefox on the manual checklist, §12.7).
-- Libraries that inject `<style>` elements at runtime are forbidden; xterm.js and uPlot styles are imported as
-  static CSS files. The terminal uses `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`), not the DOM renderer,
-  which injects `<style>` elements. M0 verifies that no runtime `<style>` injection remains; if one does, the only
-  permitted relaxation is `style-src-elem 'self' 'unsafe-inline'` through an amendment of ADR-019 (script policy
+- Libraries that inject `<style>` elements at runtime are forbidden; uPlot styles are imported as static CSS files
+  (xterm.js left with the terminal view, [E-46](../KONZEPT.md#e-46)). M0 verifies that no runtime `<style>`
+  injection remains; if one does, the only permitted relaxation is `style-src-elem 'self' 'unsafe-inline'` through an amendment of ADR-019 (script policy
   stays strict). A Playwright test fails on any CSP violation report (`securitypolicyviolation` listener).
 
 ### 10.3 Reproducible build
@@ -1296,13 +1285,13 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   (orgs, workgroups) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
-- Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
-  "Follow" toggle reachable with the thumb.
+- Claude Code view on phones: the text protocol wraps to the width, the docked input stays above the on-screen
+  keyboard (§5.2a; the terminal with its fixed geometry was removed by [E-46](../KONZEPT.md#e-46)).
 
 ### 12.2 Performance budget
 
 Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,
-the terminal, charts and Markdown load lazily); time to interactive ≤ 3 s on a mid-range phone profile (Playwright CPU throttling ×4,
+the Claude Code view, charts and Markdown load lazily); time to interactive ≤ 3 s on a mid-range phone profile (Playwright CPU throttling ×4,
 "Fast 3G"); measured in the E2E suite (median of three loads, no tolerance).
 
 The build enforces a tighter guard than the ceiling: `INITIAL_JS_BUDGET` in `web/build/budget.ts` is the measured first
@@ -1322,17 +1311,17 @@ build:check`, the build tests and the E2E budget test), so growth of the first l
 is caused, not later as a narrow timing failure. It is raised only together with a reason in this section. The first
 load is three scripts: the framework, the app modules imported statically from the entry (chunk group `$initial`) and
 the bundler runtime; what only lazy chunks share stays out of it. The lazily loaded screens share one chunk
-(`screens`), loaded on the first switch to any of them; Markdown, charts and the terminal keep chunks of their own with
-their libraries. While a screen's chunk loads, its frame is shown at
-once (`screen.loading`), also on the first switch to it. A chunk that cannot be loaded or fails its integrity check
+(`screens`), loaded on the first switch to any of them; Markdown and charts keep chunks of their own with
+their libraries (the terminal chunk with xterm.js left with [E-46](../KONZEPT.md#e-46)). While a screen's chunk
+loads, its frame is shown at once (`screen.loading`), also on the first switch to it. A chunk that cannot be loaded or fails its integrity check
 (section 10.2) shows "This page could not be loaded" with a reload in place of the screen, inside the shell, so the
 connection banner stays; other errors reach the route's error page. A direct link into a lazy screen waits for one more
 chunk after the first load.
 
 
 The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` (`core/i18n/lazy/pulls.ts`); only its
-navigation label and tab title are in the first load, as the area `pullnav`. The areas `terminal` (terminal and Claude
-Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
+navigation label and tab title are in the first load, as the area `pullnav`. The areas `terminal` (the Claude Code
+view; until E-46 also the terminal) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
@@ -1364,7 +1353,7 @@ row is rendered; before that the row shows the first line of the text. A large s
 a time ("Show more"); "Download the full text" saves it as a file made in the browser (`blob:` URL of a download
 link; the CSP of §10.2 restricts fetches and embedded content, not downloads); JSON is pretty-printed before it is
 clipped. Event times (chat items,
-tool calls, operations, status steps, terminal positions, audit rows, whiteboard history) are shown as absolute
+tool calls, operations, status steps, audit rows, whiteboard history) are shown as absolute
 local time `HH:MM:SS.mmm` (user time zone, `Intl.DateTimeFormat().resolvedOptions().timeZone`), prefixed with the
 date when not today; a relative label ("2 min ago") is only a secondary label in lists.
 
@@ -1384,7 +1373,7 @@ list of supported browsers.
 
 Automated: Chromium (desktop and mobile emulation: Pixel 7 and iPhone 15 profiles) with the CDP virtual authenticator
 (`hasPrf: true` and `false`). Manual checklist per release (no virtual authenticator available): Safari macOS and iOS
-(iCloud Keychain passkey with PRF, registration, login, recovery, terminal view, countdown), Firefox desktop
+(iCloud Keychain passkey with PRF, registration, login, recovery, Claude Code view, countdown), Firefox desktop
 (registration with a security key, login, chat), Chrome Android (Google Password Manager passkey); in Safari and
 Firefox also that a changed lazy chunk or stylesheet is refused (§10.2, automated in Chromium only). Results recorded in
 `docs/platform/manual-checks/<version>.md`.
@@ -1427,7 +1416,7 @@ after the configuration check (`ui/app/boot.tsx`).
 ## 13. Test hooks
 
 - `data-testid` convention: `<screen>.<element>[.<qualifier>]`, lowercase kebab parts, e.g. `invite.create-passkey`,
-  `countdown.digits`, `countdown.step.vm-ready`, `chat.composer.send`, `terminal.viewport`, `members.invite.submit`.
+  `countdown.digits`, `countdown.step.vm-ready`, `chat.composer.send`, `members.invite.submit`.
   IDs are part of the contract with the E2E suite; renaming needs the E2E change in the same PR.
 - No test-only code paths in production builds: no `import.meta.env.MODE === 'test'` branches in `src/`; test
   configuration only through the public config and the hub test server. A build check fails if the production bundle
@@ -1436,7 +1425,8 @@ after the configuration check (`ui/app/boot.tsx`).
   Playwright (monocart), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
-  offline), chat and controls, read-only rights, terminal follow/history and no-input assertion (keystrokes produce
-  no request), whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
+  offline), chat and controls, read-only rights, the Claude Code view's text protocol and its one docked input (the
+  terminal follow/history checks left with the terminal, [E-46](../KONZEPT.md#e-46)),
+  whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
   model settings, monitoring, audit, platform invites, security page, CSP-violation listener on every page, mobile
   viewports.
