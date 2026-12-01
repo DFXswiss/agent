@@ -9,8 +9,8 @@
 //   in that tile, but not in the open-task sum, because they are not tasks.
 // - The DFX Work page head, welcome state and composer keep the approved native interaction: organization/workgroup,
 //   device placement, suggestions and process analysis. The welcome identifies a private org only for its founder.
-// - The organization's quota and the user's subscriptions follow the work area. Live `attention` frames update the
-//   overview and list; there is no second set of counters or parallel start-page groups.
+// - The user's subscriptions follow the work area. Their provider line is the one subscription count on the page.
+//   Live `attention` frames update the overview and list; there is no second set of counters or parallel start-page groups.
 import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
@@ -34,7 +34,6 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AttentionGroup } from './AttentionGroup';
 import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
-import { QuotaCounter } from './QuotaCounter';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 /** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
@@ -379,11 +378,8 @@ export function HomeScreen() {
             />
           )}
         </section>
-        <div className="flex min-w-0 flex-col gap-4">
-          <QuotaCounter org={org} />
-          <div className="dw-subs">
-            <SubscriptionsCard state={subscriptions} />
-          </div>
+        <div className="dw-subs">
+          <SubscriptionsCard state={subscriptions} />
         </div>
       </div>
     </main>
