@@ -141,6 +141,15 @@ NOT_RUNNING = "The work VM is starting or being removed. Try again shortly."
 """The tool error `unavailable` of a call whose VM does not run (yet): a VM being removed, the other tools during an
 implicit start, and a guest that does not know the `starting` answer."""
 NOT_STARTED = "The work VM did not start."
+START_REASON_TEXT: Mapping[str, str] = {
+    "hostagent_slow": "the host process of the VM did not come up in time while the device started many VMs",
+    "hostagent_exited": "the host process of the VM ended during the start",
+    "lima_timeout": "the start took too long",
+}
+"""The sentence of each closed reason of a failed start (`LimaError.reason`)."""
+RESUME_KEEPS = 3
+"""Failed starts of a stopped VM for a transient reason (`START_REASON_TEXT`) after which it is still kept with its
+disk; the next failure deletes it like any other failed start (HOT-42)."""
 START_CANCELLED = "The start of the work VM was cancelled. Call the tool again to start a new one."
 START_PHASES = ("queue", "clone", "boot", "ready")
 """Measured phases of a VM start: waiting in the capacity queue, clone (with the slot's base), boot, ready check."""
@@ -181,9 +190,24 @@ def lima_reason(detail: str) -> str:
 
 
 def failure(error: RunnerError) -> str:
-    """`code=<code>` of a failed work VM step, with Lima's last error line when Lima gave one."""
-    reason = lima_reason(error.detail) if isinstance(error, LimaError) else ""
-    return f"code={error.code}" + (f" lima={json.dumps(reason)}" if reason else "")
+    """`code=<code>` of a failed work VM step, with Lima's last error line when Lima gave one, and the closed reason
+    of a start with the number of attempts when Lima's failure is a known one (`lima.start_reason`, HOT-42)."""
+    line = lima_reason(error.detail) if isinstance(error, LimaError) else ""
+    known = error.reason if isinstance(error, LimaError) else None
+    return (
+        f"code={error.code}"
+        + (f" reason={known} attempts={error.attempts}" if isinstance(error, LimaError) and known else "")
+        + (f" lima={json.dumps(line)}" if line else "")
+    )
+
+
+def not_started(error: RunnerError) -> str:
+    """The sentence of a start that failed: with its reason when Lima's failure is a known one (HOT-42); it never
+    repeats Lima's own text (paths of the device)."""
+    known = error.reason if isinstance(error, LimaError) else None
+    if not isinstance(error, LimaError) or known is None:
+        return NOT_STARTED
+    return f"The work VM did not start: {START_REASON_TEXT[known]} ({error.attempts} attempts). Try again."
 
 
 @dataclass(frozen=True)
@@ -335,6 +359,8 @@ class StartTimes:
     starts: int = 0
     cold: int = 0
     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(START_PHASES, 0.0))
+    failures: int = 0
+    """Starts that failed in Lima or in the ready check (new VM, stopped VM, pool entry; HOT-42)."""
 
 
 Emit = Callable[[Identity, str, Mapping[str, Any]], Awaitable[None]]
@@ -385,6 +411,8 @@ class WorkVms:
         self.start_failed: dict[tuple[str, str], Starting] = {}
         """The last failed implicit start per scope that no waiting call saw: its failure goes once to the next call."""
         self.start_times = StartTimes()
+        self.resume_failures: dict[str, int] = {}
+        """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
 
@@ -760,9 +788,10 @@ class WorkVms:
         try:
             await self._clone_and_start(vm, vm.size, phases)
         except (LimaError, WorkVmError) as error:
+            self.start_times.failures += 1
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
-            raise OperationFailed("upstream_error", retryable=True, message=NOT_STARTED) from None
+            raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         running = await records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now())
         assert running is not None
         self.deps.log(
@@ -883,6 +912,7 @@ class WorkVms:
         try:
             await self._clone_and_start(self._probe(entry), POOL_SIZE)
         except (LimaError, WorkVmError) as error:
+            self.start_times.failures += 1
             self.deps.log(f"runner.workvm pool_failed slot={slot} {failure(error)}")
             await self._drop(entry)
             return 0
@@ -1227,8 +1257,9 @@ class WorkVms:
         its own slot - the one whose Lima home holds its disk - once that slot is free and its RAM fits (a ready pool
         entry in that slot gives it back). The VM that is not stopped any more when its turn comes is returned as it
         is (None: deleted meanwhile); a VM that does not start is deleted (`failed`) and None returned (the caller gets
-        a new VM). Raises `timeout` when the slot did not become free within `WORKVM_QUEUE_SECONDS`; the VM stays
-        stopped with its disk."""
+        a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
+        `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
+        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk."""
         waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id)
 
         async def attempt() -> WorkVm | None:
@@ -1261,13 +1292,20 @@ class WorkVms:
             await self._leave(waiter)
 
     async def _start_stopped(self, vm: WorkVm) -> WorkVm | None:
+        """Start the stopped VM in its slot. A start that failed for a transient reason (`START_REASON_TEXT`: the
+        device was busy starting other VMs) leaves the VM stopped with its disk and raises `upstream_error`
+        (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42); any other failure deletes it."""
         async with self._lock(vm.id):
             try:
                 await asyncio.to_thread(self.deps.lima_for(vm.slot).start, vm.lima_name)
                 await self._wait_ready(vm)
             except (LimaError, WorkVmError) as error:
+                self.start_times.failures += 1
                 self.deps.log(f"runner.workvm resume_failed workvm_id={vm.id} {failure(error)}")
+                if await self._keep_stopped(vm, error):
+                    raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
             else:
+                self.resume_failures.pop(vm.id, None)
                 running = await records.update(
                     self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now()
                 )
@@ -1275,8 +1313,24 @@ class WorkVms:
                 await self._emit_state(running, "created")
                 self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
                 return running
+        self.resume_failures.pop(vm.id, None)
         await self.delete(vm, reason="failed")
         return None
+
+    async def _keep_stopped(self, vm: WorkVm, error: RunnerError) -> bool:
+        """Whether a failed start of a stopped VM keeps it (`_start_stopped`): the VM is stopped again (`limactl stop`,
+        the row back to `stopped`) and its failure counted."""
+        if not isinstance(error, LimaError) or error.reason is None:
+            return False
+        count = self.resume_failures.get(vm.id, 0) + 1
+        if count > RESUME_KEEPS:
+            return False
+        self.resume_failures[vm.id] = count
+        with contextlib.suppress(LimaError):
+            await asyncio.to_thread(self.deps.lima_for(vm.slot).stop, vm.lima_name)
+        await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
+        self.deps.log(f"runner.workvm resume_kept workvm_id={vm.id} reason={error.reason} failures={count}")
+        return True
 
     async def _drop_pooled_in(self, slot: int) -> bool:
         """Give the slot of a ready pool entry back to a stopped VM whose own slot it is."""

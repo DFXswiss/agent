@@ -301,7 +301,12 @@ machine-id at first boot (cloud-init new instance-id).
   `credit_exhausted`). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
-  new one obtained. It is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped.
+  new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
+  ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
+  call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
+  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. Every start of the runner (workgroup and work VMs) waits
+  for its turn: at most three `limactl start` run at once; a failed start counts in
+  `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).
