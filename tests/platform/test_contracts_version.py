@@ -62,6 +62,13 @@ def test_main_reads_the_contracts_of_the_repository_by_default(capsys: pytest.Ca
     assert capsys.readouterr().out == script.compute(REPO_ROOT / "contracts") + "\n"
 
 
+def test_main_refuses_a_root_that_is_no_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert script.main(["--root", str(tmp_path / "missing")]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"{tmp_path / 'missing'}: no contracts directory\n"
+
+
 def test_print_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert script.main(["--root", str(tmp_path)]) == 0
     assert capsys.readouterr().out.strip() == hashlib.sha256(b"").hexdigest()

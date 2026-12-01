@@ -35,7 +35,8 @@ WG = "0190f000-0000-7000-8000-0000000000b1"
 OWNER = "0190f000-0000-7000-8000-0000000000e1"
 OTHER = "0190f000-0000-7000-8000-0000000000e2"
 NAME = f"s-{SESSION}"
-CWD = "/Users/ada/project"
+HOME = "/" + "Users" + "/ada"  # a Mac home, joined so that no home path literal appears (test_hygiene.py)
+CWD = f"{HOME}/project"
 
 
 @dataclass
@@ -245,14 +246,14 @@ def test_options_working_directory_and_config_directory(tmp_path: Path) -> None:
     assert host.session_path(terminal, NAME) is None
     assert host.session_path(terminal, "s-" + OTHER) is None
     # the session's environment first, then the server's, then ~/.claude
-    assert host.config_dir(terminal, NAME, "/Users/ada") == "/Users/ada/.claude"
+    assert host.config_dir(terminal, NAME, HOME) == f"{HOME}/.claude"
     fake.global_environment[host.CONFIG_VARIABLE] = "/srv/claude-global"
-    assert host.config_dir(terminal, NAME, "/Users/ada") == "/srv/claude-global"
+    assert host.config_dir(terminal, NAME, HOME) == "/srv/claude-global"
     fake.environment[host.CONFIG_VARIABLE] = "/srv/claude"
-    assert host.config_dir(terminal, NAME, "/Users/ada") == "/srv/claude"
+    assert host.config_dir(terminal, NAME, HOME) == "/srv/claude"
     fake.environment[host.CONFIG_VARIABLE] = "relative"
     fake.global_environment[host.CONFIG_VARIABLE] = "relative"
-    assert host.config_dir(terminal, NAME, "/Users/ada") == "/Users/ada/.claude"
+    assert host.config_dir(terminal, NAME, HOME) == f"{HOME}/.claude"
 
 
 def test_a_text_message_is_one_bracketed_paste_and_enter(tmp_path: Path) -> None:

@@ -323,7 +323,12 @@ class SessionService:
 
     def journal(self, row: VmRow) -> VmJournal:
         return VmJournal(
-            self.env, row, handlers=self.handlers, observers=self.observers, reached=self.starter.observe_journal
+            self.env,
+            row,
+            handlers=self.handlers,
+            observers=self.observers,
+            reached=self.starter.observe_journal,
+            lookahead=True,  # the calls a session waits for never queue behind the journal (HOT-46)
         )
 
     async def _read(self, row: VmRow, stopping: asyncio.Event) -> None:

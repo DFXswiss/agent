@@ -78,6 +78,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+from agent_runner import bulkio
 from agent_runner.admission import WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
@@ -154,7 +155,9 @@ START_CANCELLED = "The start of the work VM was cancelled. Call the tool again t
 START_PHASES = ("queue", "clone", "boot", "ready")
 """Measured phases of a VM start: waiting in the capacity queue, clone (with the slot's base), boot, ready check."""
 RUN_COMMAND_LIMIT = 4096
-RUN_OUTPUT_LIMIT = 65536
+RUN_OUTPUT_LIMIT = 8192
+"""Characters of a job's output its `workvm.run` event keeps (HOT-37: head and tail; a longer output is captured as a
+log object)."""
 BROWSE_COMMAND = "/usr/local/bin/workvm-browse"
 BROWSE_TIMEOUT = 120
 CAPTURE_TIMEOUT = 300.0
@@ -293,8 +296,17 @@ class Deps:
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
 
 
-def _tail(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[-limit:]
+RUN_HEAD = 2048
+"""Characters of the start of a long output the event keeps before its end (HOT-37: head and tail, not a full copy)."""
+RUN_CUT = "\n[... the middle of the output is in its log ...]\n"
+
+
+def _ends(text: str, limit: int) -> str:
+    """The output as the event keeps it: whole up to `limit`, else its first `RUN_HEAD` characters, a marker and its
+    end; together at most `limit` characters (the whole output is in the run's log object)."""
+    if len(text) <= limit:
+        return text
+    return text[:RUN_HEAD] + RUN_CUT + text[-(limit - RUN_HEAD - len(RUN_CUT)) :]
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -1136,7 +1148,7 @@ class WorkVms:
             "started_at": _iso(run.started_at),
             "ended_at": _iso(self.deps.now()) if final else None,
             "duration_ms": view.duration_ms,
-            "output": _tail(view.output, RUN_OUTPUT_LIMIT),
+            "output": _ends(view.output, RUN_OUTPUT_LIMIT),
             "output_bytes": view.output_bytes,
         }
         if log is not None:
@@ -1920,7 +1932,7 @@ class WorkVms:
         """Bring one file of the VM into the workspace at `target` (its directory is merged, nothing else changes)."""
         directory, _, name = target.rpartition("/")
         shell = self.deps.shell_for(vm)
-        with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.deps.scratch) as scratch:
             packed, workspace, merged = (Path(scratch) / n for n in ("vm.tar", "ws.tar", "merged.tar"))
             result = await shell(
                 ["sudo", "-n", jobs.HELPER, "packfile", vm_path, name],
@@ -1935,7 +1947,7 @@ class WorkVms:
             await _export(env, session, root, workspace, missing_ok=True)
             if not workspace.exists():
                 _empty_export(workspace)
-            await asyncio.to_thread(sync.merge_from_vm, workspace, packed, None, merged)
+            await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged)
             await _import(env, session, root, merged)
 
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
@@ -2023,14 +2035,14 @@ class WorkVms:
             new_guest = previous is not None and await guest_features.current_guest(
                 self.deps.db, session.vm_id, guest_features.KNOWN_EXPORT
             )
-            with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+            async with bulkio.scratch_dir(self.deps.scratch) as scratch:
                 exported = Path(scratch) / "export.tar"
                 await _export(env, session, root, exported, known=sync.known_keys(previous) if new_guest else None)
                 exported_at = time.monotonic()
                 transferred = exported.stat().st_size
                 pushed = await self._mirror(vm, session, root, exported, previous)
                 if pushed is None:
-                    exported.unlink()
+                    await bulkio.run(exported.unlink)
                     await _export(env, session, root, exported)
                     exported_at = time.monotonic()
                     transferred += exported.stat().st_size
@@ -2057,23 +2069,21 @@ class WorkVms:
         self, vm: WorkVm, session: LocalSession, root: str, exported: Path, previous: Mapping[str, str] | None
     ) -> dict[str, int] | None:
         """Push the files of `exported` that changed against `previous`; None (nothing pushed) when the export left
-        out the content of one of them. The archive checks hash every member: they run in a thread, so a large
-        mirror never stalls the runner's other calls."""
-        export = await asyncio.to_thread(sync.read_export, exported)
+        out the content of one of them. The archive checks hash every member: they run in the threads of `bulkio`
+        (HOT-49), as every file step of a mirror, so a large mirror never stalls the runner's other calls."""
+        export = await bulkio.run(sync.read_export, exported)
         plan = sync.plan_push(previous, export)
         if plan.incomplete:
             return None
         files, size = len(plan.changed), 0
         if plan.changed or plan.deleted:
             packed = exported.with_name(exported.name + ".push")
-            files, size = await asyncio.to_thread(
-                sync.write_push_tar, exported, plan, packed, "" if root == "." else root
-            )
+            files, size = await bulkio.run(sync.write_push_tar, exported, plan, packed, "" if root == "." else root)
             shell = self.deps.shell_for(vm)
             applied = await shell(
                 ["sudo", "-n", jobs.HELPER, "apply", root], stdin=packed, timeout=SYNC_TIMEOUT, limit=4096
             )
-            packed.unlink(missing_ok=True)
+            await bulkio.run(packed.unlink, missing_ok=True)
             if applied.returncode != 0:
                 raise WorkVmError("workvm_sync_failed")
         await records.set_mirror(self.deps.db, vm.id, session.id, root, manifest=plan.manifest, at=self.deps.now())
@@ -2088,7 +2098,7 @@ class WorkVms:
         if path is None:
             raise CallFailed("params_invalid", "from_vm needs path: a directory of the workspace.")
         root = str(path)
-        with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.deps.scratch) as scratch:
             packed, workspace, merged = (Path(scratch) / name for name in ("vm.tar", "ws.tar", "merged.tar"))
             shell = self.deps.shell_for(vm)
             result = await shell(
@@ -2105,7 +2115,7 @@ class WorkVms:
                 _empty_export(workspace)
             mirrored = await records.mirror(self.deps.db, vm.id, session.id, ".")
             prefixed = None if mirrored is None else _below(mirrored, root)
-            outcome = await asyncio.to_thread(sync.merge_from_vm, workspace, packed, prefixed, merged)
+            outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
         return {
             "direction": direction,
@@ -2244,9 +2254,8 @@ async def _export(
 
     try:
         guest = await snapshot.guest_for(env, session)
-        async with guest:
-            with open(target, "wb") as sink:
-                await guest.export_files(session.id, root, sink.write, known=known)
+        async with guest, bulkio.FileSink(target) as sink:
+            await guest.export_files(session.id, root, sink.write, known=known)
     except GuestRefused as error:
         target.unlink(missing_ok=True)
         if known is not None and error.error in OLD_GUEST_REFUSALS:
@@ -2268,18 +2277,12 @@ async def _import(env: Any, session: LocalSession, root: str, archive: Path) -> 
         guest = await snapshot.guest_for(env, session)
         size = archive.stat().st_size
         async with guest:
-            await guest.import_files(session.id, root, _chunks(archive), replace=True, size=size)
+            await guest.import_files(session.id, root, bulkio.read_chunks(archive), replace=True, size=size)
     except GuestRefused as error:
         code = "params_invalid" if error.error == "path_invalid" else "unavailable"
         raise CallFailed(code, _guest_text(error.error)) from None
     except (GuestError, snapshot.NoGuest):
         raise CallFailed("unavailable", "The workspace could not be written. Try again.") from None
-
-
-async def _chunks(path: Path) -> Any:
-    with open(path, "rb") as source:
-        while chunk := source.read(65536):
-            yield chunk
 
 
 def _guest_text(code: str) -> str:

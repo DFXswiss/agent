@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: – (PROJECT.md)
+- [KONZEPT](../KONZEPT.md): – (PROJECT.md)
 - Deviates from DESIGN.md: yes (procedural: line 5, §24.10, §25.21)
 
 ## Context

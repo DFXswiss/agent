@@ -23,9 +23,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
   home and launchctl is skipped (pattern of `agent_cli.daemon`).
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
-  per VM, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
+  per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
+  (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
+  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
-  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`). A task that raises is restarted with backoff
+  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
+  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
   1 s → 30 s; more than 10 restarts in 60 s of the same task terminates the daemon with exit 1 (launchd restarts
   it). SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
   within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
@@ -225,7 +228,14 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
   keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
-  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped.
+  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
+  item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
+  to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
+  `agent_runner_device_outbox_rejected_total`, alert `agent-runner-outbox-rejected`). After a refused
+  `session_transition` the runner reports the session's full current state from `runner.session` as a
+  `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
+  session), which the hub takes from every state that has not begun to end. Hub and runner allow the same
+  transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
   with the highest `origin_seq` always stays; nothing while the hub's position is unknown); `prompt_event` rows whose
   delivery is final and unchanged for 24 h are deleted.
@@ -1095,8 +1105,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
   only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
   unchanged ends there; gzip level 6, 2 MiB pieces sealed with `k_ctx` under the workgroup's current epoch
-  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). Every CPU or
-  disk bound step runs in a worker thread. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
+  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
+  the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
+  (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
+  pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
+  scratch directory - in the thread pool `agent_runner.bulkio` (eight threads, separate from the default executor
+  that short blocking calls of session requests use). A working session is exported again every interval even when
+  its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
+  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
   route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.

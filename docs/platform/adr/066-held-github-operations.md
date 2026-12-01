@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §9, §10
+- [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
 - Summary: A `github.*` operation without a connection is held up to 15 min and the connection is requested in the task's chat
 

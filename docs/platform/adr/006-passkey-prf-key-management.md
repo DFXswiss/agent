@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21); amended by [ADR-055](055-registration-without-recovery-code-step.md) (2026-11-23): the recovery slot stays mandatory, the code is no longer shown and confirmed at every registration, and a new passkey must deliver PRF.
 
-- KONZEPT: §5, §14.1
+- [KONZEPT](../KONZEPT.md): §5, §14.1
 - Deviates from DESIGN.md: no
 - Summary: Passkey-based key management
 

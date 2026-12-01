@@ -32,11 +32,10 @@ def base(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def capture(context: ControlContext, short_tmp: Path) -> Iterator[Capture]:
+def capture(context: ControlContext) -> Iterator[Capture]:
     created = Capture(
         context,
         tmux.Tmux(socket="/run/agent-guest/tmux.sock", scope=False),
-        fifo_dir=str(short_tmp / "capture"),
         scan_seconds=3600,
     )
     capture_routes.install(context, created)

@@ -2,7 +2,7 @@
 // task, ordered by `(ts, scope_seq)` (chat is ascending, section 12.4), plus system rows from the session rows:
 //
 // - every verified event of the task except `task.meta` (the title), `task.agent_name` (the agent's name, shown in the
-//   header), the watched kinds `session.terminal` and `browser.action`, and `session.hook` other than `deny`; the UI
+//   header), the watched kind `browser.action`, and `session.hook` other than `deny`; the UI
 //   renders the kinds it has a chat-item renderer for (`prompt`, `session.*`, `operation.*`, `workvm.*`, `test.run`,
 //   `browser.state`); of the `workvm.run` items of one job, the `test.run` items of one run and the `browser.state`
 //   items of one browser session only the latest is kept
@@ -29,7 +29,7 @@ import { pagesKey } from '../tasks/pages';
 import { latestRuns } from './workvm';
 import { foldWaiting, type WaitingCard } from '../github/waiting';
 
-/** The kinds of the chat's pull (everything a chat item may show; `session.terminal` is never pulled here). */
+/** The kinds of the chat's pull: everything a chat item may show – the text protocol of the task (KONZEPT E-46). */
 export const CHAT_KINDS = [
   'prompt',
   // the text messages of the starter of a local session (ADR-308)
@@ -56,12 +56,7 @@ export const chatQuery = (task: string, session?: string): ListQuery => ({
 });
 
 export const SYSTEM_STATES: ReadonlySet<string> = new Set(['suspended', 'stopped', 'failed']);
-export const HIDDEN_KINDS: ReadonlySet<string> = new Set([
-  'task.meta',
-  'task.agent_name',
-  'session.terminal',
-  'browser.action',
-]);
+export const HIDDEN_KINDS: ReadonlySet<string> = new Set(['task.meta', 'task.agent_name', 'browser.action']);
 
 /** Rank of items at the same time: events by `scope_seq` first, then system rows. */
 const SYSTEM_SEQ = Number.MAX_SAFE_INTEGER;

@@ -49,9 +49,11 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         counters={
             "agent_runner_device_verify_failures_total": 2,
             "agent_runner_device_metrics_dropped_total": 0,
+            "agent_runner_device_outbox_rejected_total": 0,
             "agent_runner_vm_start_failures_total": 1,
             "agent_runner_operator_github_connects_total": 0,
             "agent_runner_operator_github_connect_failures_total": 0,
+            "agent_runner_device_reads_slow_total": 0,
             "agent_runner_workvm_starts_total": 3 + step,
             "agent_runner_workvm_cold_starts_total": 1 + step,
             "agent_runner_workvm_start_failures_total": 0,

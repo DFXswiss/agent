@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-26)
 
-- KONZEPT: [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
+- [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
 - Summary: Subscriptions logged in side by side: an own mailbox in each subscription record, logins keyed by subscription (`slot` at the hub, the decrypted `subscription_id` at the runner), every login in its own browser sandbox (a login VM, `LOGIN_SANDBOX`), the real pages recognised by structure, a check for humans paused and done by the owner's click into the sealed picture (never circumvented, else link and code), registration with the consents given explicitly, several subscriptions added at once with progress each
 

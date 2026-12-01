@@ -1,12 +1,12 @@
 """Device-authored session events and subagent sessions for the device double of the web suite (WEB-05).
 
 The runner (journal → outbox → `POST /v1/device/outbox`, HUB-10) is not part of the web Playwright suite. To show the
-chat items and the terminal, `scripts/hub_test_director.py` writes what the runner would: events of the kinds
-`session.output`, `session.tool`, `session.file`, `session.hook`, `session.status` and `session.terminal`, sealed with
-the workgroup key the browser wrapped for the device (unwrapped with the device's own X25519 key), signed by the
-device and stored through `agent_hub.events.store.append_events` with all hub checks (E1-E9, the session runs on the
-author device), then announced like the outbox does (`agent_hub.events.notify.announce`: live `event`/`terminal`
-frames over the PostgreSQL bus). Subagent sessions (children by `parent_session_id`, as the subagent operation of
+chat items (the text protocol, E-46), `scripts/hub_test_director.py` writes what the runner would: events of the kinds
+`session.output`, `session.tool`, `session.file`, `session.hook` and `session.status`, sealed with the workgroup key
+the browser wrapped for the device (unwrapped with the device's own X25519 key), signed by the device and stored
+through `agent_hub.events.store.append_events` with all hub checks (E1-E9, the session runs on the author device), then
+announced like the outbox does (`agent_hub.events.notify.announce`: live `event` frames over the PostgreSQL bus).
+Subagent sessions (children by `parent_session_id`, as the subagent operation of
 WEB-09/RUN will create them) are inserted as rows on the parent's device and announced with a `session` frame.
 
 Only loopback, only for tests.
