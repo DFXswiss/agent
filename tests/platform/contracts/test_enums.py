@@ -191,6 +191,7 @@ KOR47_AUDIT = "github.default github.primary task.github_identity runner.operato
 KOR50_AUDIT = "session.model_switched task.model_consent"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
+HOT53_AUDIT = "pr.outcome"
 # ADR-087 section 2 (contracts/changes/KOR-58.md): the hub marks and clears the interruption of a session.
 KOR58_AUDIT = "session.interrupted session.interruption_ended"
 KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"

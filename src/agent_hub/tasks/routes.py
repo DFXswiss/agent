@@ -9,7 +9,9 @@ There is no project level anywhere (R-2.10): organization → workgroup → task
 (`github_identity` of `POST /v1/tasks`, ADR-078) is checked by the service; `PUT /v1/tasks/{task}/github-identity`
 lives in `agent_hub.github.routes`. The ticket fields (ADR-107, E-41): `POST /v1/tasks` with only the `task.meta`
 captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, urgency, person and topic
-(`agent_hub.tasks.fields`), and the task list filters by them.
+(`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
+HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
+pull requests all ended as completed (`agent_hub.tasks.completion`).
 """
 
 from __future__ import annotations
@@ -17,7 +19,8 @@ from __future__ import annotations
 import asyncio
 import functools
 import re
-from typing import Annotated, Any, cast
+from datetime import datetime
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
@@ -25,6 +28,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
+from agent_hub.device.access import device_view
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -33,11 +39,16 @@ from agent_hub.orgs import rights
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
-from agent_hub.tasks import fields, queue, read, service
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion, fields, queue, read, service
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 VM_ID = re.compile(r"vm-[0-9a-f]{8}")
+TIME_RE = re.compile(
+    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
+)
+"""A time of the API form (`contracts/common.json#/$defs/time`)."""
 
 
 class Placement(BaseModel):
@@ -96,6 +107,31 @@ class WithdrawRequest(BaseModel):
     """Body of `POST /v1/tasks/{task}/prompts/{event}/withdraw` (empty)."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class Outcome(BaseModel):
+    """One pull request of `POST /v1/device/pr-outcomes` (HOT-53, `agent_hub.tasks.completion`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    outcome: Literal["merged", "closed", "open"]
+    at: str
+
+
+class OutcomesRequest(BaseModel):
+    """Body of `POST /v1/device/pr-outcomes`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[Outcome] = Field(min_length=1, max_length=completion.MAX_ITEMS)
+
+
+def _outcome_time(text: str, index: int) -> datetime:
+    """The `at` of an item: a time of the API form (`400 request_invalid` at its pointer otherwise)."""
+    if TIME_RE.fullmatch(text) is None:
+        raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/at"]})
+    return datetime.fromisoformat(text)
 
 
 def body_id(text: str, pointer: str) -> UUID:
@@ -299,6 +335,27 @@ async def post_prompt(context: Context, principal: CurrentPrincipal, task: str, 
 async def close_task(context: Context, principal: CurrentPrincipal, task: str, body: CloseRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_run, context, service.close, user, path_id(task))
+
+
+def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
+    """`POST /v1/device/pr-outcomes` in one transaction; its effects after the commit (`agent_hub.tasks.completion`)."""
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
+    now, effects = context.clock(), Effects()
+    with context.pool.connection() as connection, connection.transaction():
+        view = device_view(connection, device, context.config.platform_root_key)
+        body = completion.report(connection, view, device, items, now=now, effects=effects)
+    effects.flush()
+    return body
+
+
+@router.post("/v1/device/pr-outcomes", auth="device", right="device:session")
+async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: OutcomesRequest) -> dict[str, Any]:
+    items = [
+        completion.Item(item.session_id, item.epoch, item.tag, item.outcome, _outcome_time(item.at, index))
+        for index, item in enumerate(body.items)
+    ]
+    return await asyncio.to_thread(_outcomes, context, device_id(principal), items)
 
 
 @router.get("/v1/tasks/{task}/queue", auth="browser", right="task:read", read_resource="task.queue")
