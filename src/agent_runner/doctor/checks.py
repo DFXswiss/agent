@@ -11,7 +11,8 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
   ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
   `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.LOCK_WAITS_WARN` or more of them wait for the
-  outbox lock; value `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
+  outbox lock (`pg_locks`: exactly the key `sync.outbox.LOCK_ID`, no other advisory lock); value
+  `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
 - `golden`: ok with a `ready` golden image; fail `no_golden`.
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
@@ -89,6 +90,7 @@ from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.store import pool as store_pool
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
+from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import volume
@@ -204,10 +206,13 @@ def read_store(dsn: str | None) -> StoreFacts:
             connections = {
                 str(name): (int(busy), int(waits))
                 for name, busy, waits in conn.execute(
-                    "SELECT application_name, count(*) FILTER (WHERE state <> 'idle'),"
-                    " count(*) FILTER (WHERE wait_event_type = 'Lock' AND wait_event = 'advisory')"
-                    " FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
-                    " GROUP BY application_name"
+                    "SELECT a.application_name, count(*) FILTER (WHERE a.state <> 'idle'),"
+                    " count(*) FILTER (WHERE EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid"
+                    " AND l.locktype = 'advisory' AND NOT l.granted AND l.classid::bigint = 0"
+                    " AND l.objid::bigint = %s AND l.objsubid = 1))"
+                    " FROM pg_stat_activity a WHERE a.datname = current_database() AND a.pid <> pg_backend_pid()"
+                    " GROUP BY a.application_name",
+                    (OUTBOX_LOCK_ID,),
                 )
             }
     except psycopg.Error:

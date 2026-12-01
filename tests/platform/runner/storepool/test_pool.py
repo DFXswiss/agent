@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import io
+import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -31,6 +33,7 @@ from agent_runner.store.pool import (
     stats,
     store_size,
 )
+from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 
 from ..metrics.test_sinks import snapshot
 
@@ -182,3 +185,37 @@ def test_doctor_reads_the_daemon_connections_from_the_server(store_dsn: str) -> 
         busy.execute("SELECT 1")  # an open transaction: not idle
         found = checks.read_store(store_dsn)
     assert found.connections[NAME] == (1, 0)
+
+
+def test_doctor_counts_only_the_waiters_of_the_outbox_lock(store_dsn: str) -> None:
+    """One daemon connection waits for the outbox lock, one for another advisory lock (the operation hold lock of
+    `operations.records`): only the first counts."""
+    other = "SELECT pg_advisory_xact_lock(hashtext('runner.operation.hold'), hashtext('s'))"
+    outbox_lock = f"SELECT pg_advisory_xact_lock({OUTBOX_LOCK_ID})"
+
+    def wait(sql: str, started: threading.Event) -> None:
+        with psycopg.connect(store_dsn, application_name=NAME) as conn:
+            started.set()
+            conn.execute(sql)  # blocks until the holder below ends
+            conn.rollback()
+
+    with psycopg.connect(store_dsn) as holder:
+        holder.execute(outbox_lock)
+        holder.execute(other)
+        waiters = []
+        for sql in (outbox_lock, other):
+            started = threading.Event()
+            thread = threading.Thread(target=wait, args=(sql, started))
+            thread.start()
+            started.wait()
+            waiters.append(thread)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            found = checks.read_store(store_dsn)
+            if found.connections.get(NAME, (0, 0))[0] == 2:
+                break
+            time.sleep(0.05)
+        holder.rollback()
+    for thread in waiters:
+        thread.join(5)
+    assert found.connections[NAME] == (2, 1)

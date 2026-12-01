@@ -3,8 +3,8 @@
 Everything below the drivers is the runner's own code on a real store: the journal pages of ten VMs through every
 journal handler and the state observers (session events, transitions, operation requests, checkpoint marks), the
 operations pipeline, the checkpoints of all 30 sessions with export, sealing, upload and commit, the outbox push to
-the rig's hub, and the sessions' reads (`get_operation` through the read lane, each followed by its
-`read.session.get_operation` audit like `subagents.controller`).
+the rig's hub, and the sessions' reads (`get_operation` through the real `Subagents` controller: the read, its
+`read.session.get_operation` audit and the answer to the guest, timed together).
 
 Before HOT-40 every outbox writer waited for the outbox lock with a pooled connection, so under this load almost every
 connection of the eight waited there (measured: 6.8 of 8 on average) and the rest of the daemon waited for a
@@ -34,16 +34,21 @@ from agent_runner.contexts.session_state import OBSERVERS as CONTEXT_OBSERVERS
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations.pipeline import Pipeline
+from agent_runner.operations.pipeline import install as install_pipeline
 from agent_runner.prompts import session_state as prompt_state
+from agent_runner.queries.tools.get_operation import get_operation
+from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
+from agent_runner.sessions.service import SessionService
 from agent_runner.store.pool import open_store, reader, stats, store_size
+from agent_runner.subagents.controller import Subagents
 from agent_runner.sync.outbox import LOCK_ID
 
 from ..contexts.kit import ContextGuest, HubContexts, archive
 from ..operations.kit import OpGuest, OpsHub
 from ..prompts.kit import run, setup
 from ..reconcile.rig import Env, Rig
-from ..sessions.kit import ORG, OWNER, TASK, WG
+from ..sessions.kit import ORG, TASK, WG
 
 SESSIONS = 30
 JOURNALS = 10
@@ -117,6 +122,7 @@ class Load:
     pk: Any
     contexts: Any
     pipeline: Pipeline
+    controller: Subagents
     sids: list[str]
     errors: Counter[str] = field(default_factory=Counter)
     ops: list[str] = field(default_factory=list)
@@ -158,23 +164,19 @@ class Load:
             await asyncio.sleep(0.05)
 
     async def session_reads(self, n: int) -> None:
-        """`get_operation` of one session, each read followed by its audit (`subagents.controller`)."""
+        """`get_operation` of one session through the real controller, timed from the forwarded read to the guest's
+        answer: the read, its `read.session.get_operation` audit and the answer (`Subagents._query`)."""
+        vm = await self.pk.vm()
+        async with self.pool.connection() as conn:
+            session = await records.get(conn, self.sids[n])
+        assert session is not None
         for _ in range(READS):
             target = self.ops[-1] if self.ops else uuid7()
             started = time.monotonic()
-            await self.pipeline.answer(target)
+            task = self.controller.spawn_query(vm, session, uuid7(), "get_operation", {"operation_id": target})
+            assert task is not None
+            await task
             self.reads.append(time.monotonic() - started)
-            audit = {
-                "action": "read.session.get_operation",
-                "result": "ok",
-                "task_id": TASK,
-                "session_id": self.sids[n],
-                "target_kind": "operation",
-                "target_id": target,
-                "detail": {"result_count": 1, "read_wg_id": WG, "triggered_by": OWNER},
-            }
-            async with self.pk.kit.session_env.transaction() as conn:
-                await self.env.sync.enqueue(conn, "audit", audit)
             await asyncio.sleep(0.2)
 
     async def push(self) -> None:
@@ -207,7 +209,14 @@ async def prepared(env: Env, dsn: str) -> tuple[Load, HubContexts]:
         sleep=asyncio.sleep,
         random=lambda: 0.5,
     )
-    return Load(env, pool, pk, env.context.context_env, pipeline, sids), hub
+    install_pipeline(env.context, pipeline)
+    controller = Subagents(
+        pk.kit.session_env,
+        SessionService(pk.kit.session_env, sleep=asyncio.sleep),
+        tools={"get_operation": get_operation},
+        sleep=asyncio.sleep,
+    )
+    return Load(env, pool, pk, env.context.context_env, pipeline, controller, sids), hub
 
 
 def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> None:
@@ -226,6 +235,8 @@ def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> 
             await asyncio.gather(watcher, pusher)
         assert load.errors == Counter()
         assert max(load.reads) < READ_MAX_S, sorted(load.reads)[-5:]
+        assert len(load.reads) == SESSIONS * READS
+        assert not [line for line in load.pk.lines if "query_unanswered" in line or "query_audit_failed" in line]
         longest = max(last - first for first, last in holds.values())
         assert longest < HOLD_MAX_S, sorted(last - first for first, last in holds.values())[-5:]
         assert {found["manifest"]["session"] for found in hub.committed.values()} == set(load.sids)
