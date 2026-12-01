@@ -1,4 +1,4 @@
-"""Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-388): the format in every
+"""Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390): the format in every
 place (script header, `package.json`, Makefile), strict errors naming file and line, the resolution of the command
 and its wrappers, and the choice of the size. Pure: the workspace is a dictionary."""
 
@@ -52,7 +52,7 @@ def test_parse_reads_every_key_and_unit() -> None:
         ("", "it names no value; write cpus=<n> memory=<n>GiB"),
         ("cpus=8", "memory is missing"),
         ("memory=8GiB", "cpus is missing"),
-        ("cpus=8 memory=16 GiB", "'GiB' is not key=value (cpus=8, memory=16GiB, disk=100GiB)"),
+        ("cpus=8 memory=16GiB GiB", "'GiB' is not key=value (cpus=8, memory=16GiB, disk=100GiB)"),
         ("cpus: 8", "'cpus:' is not key=value (cpus=8, memory=16GiB, disk=100GiB)"),
         ("cpus=8 cpus=4 memory=1GiB", "cpus is given twice"),
         ("cpus=8 memory=1GiB gpus=1", "unknown key gpus (allowed: cpus, memory, disk)"),
@@ -135,7 +135,8 @@ def package_json(**document: object) -> bytes:
 
 def test_package_json_names_the_entry_of_the_script() -> None:
     data = package_json(
-        scripts={"test": "jest", "build": "tsc"}, **{"agent-resources": {"test": "cpus=8 memory=16GiB", "build": "cpus=2 memory=4GiB"}}
+        scripts={"test": "jest", "build": "tsc"},
+        **{"agent-resources": {"test": "cpus=8 memory=16GiB", "build": "cpus=2 memory=4GiB"}},
     )
     found, command = resources.package("web/package.json", data, "test")
     assert command == "jest"
@@ -164,7 +165,9 @@ def test_invalid_package_json_entries_are_errors() -> None:
         resources.package("p", package_json(**{"agent-resources": {"test": 8}}), "test")
     # every entry is checked, also one of another script
     with pytest.raises(DeclarationError, match=r"p:4: memory is missing"):
-        resources.package("p", package_json(**{"agent-resources": {"test": "cpus=1 memory=1GiB", "e2e": "cpus=4"}}), "test")
+        resources.package(
+            "p", package_json(**{"agent-resources": {"test": "cpus=1 memory=1GiB", "e2e": "cpus=4"}}), "test"
+        )
 
 
 def test_line_of_falls_back_to_the_start() -> None:
@@ -255,7 +258,14 @@ def test_join(base: str | None, path: str, expected: str | None) -> None:
 
 def test_a_script_named_by_its_interpreter_or_its_path() -> None:
     files = {"ci.sh": SCRIPT, "tools/run.py": b"# agent-resources: cpus=4 memory=8GiB\n"}
-    for command in ("bash ci.sh", "sh -e ci.sh", "bash -o pipefail ci.sh", "bash +x ci.sh", "bash --norc ci.sh", "./ci.sh"):
+    for command in (
+        "bash ci.sh",
+        "sh -e ci.sh",
+        "bash -o pipefail ci.sh",
+        "bash +x ci.sh",
+        "bash --norc ci.sh",
+        "./ci.sh",
+    ):
         assert declared(command, files) == LARGE, command
     assert declared("python3 tools/run.py", files) == need(4, 8192, "tools/run.py:1")
     assert declared("python -u -W ignore tools/run.py --flag", files) == need(4, 8192, "tools/run.py:1")
@@ -297,7 +307,13 @@ def test_bash_c_resolves_its_text_and_depth_is_bounded() -> None:
 def test_interpreters() -> None:
     files = {"a.ts": b"// agent-resources: cpus=4 memory=8GiB\n"}
     found = need(4, 8192, "a.ts:1")
-    for command in ("deno run --allow-all a.ts", "bun run a.ts", "node -r ts-node/register a.ts", "npx tsx a.ts", "tsx a.ts"):
+    for command in (
+        "deno run --allow-all a.ts",
+        "bun run a.ts",
+        "node -r ts-node/register a.ts",
+        "npx tsx a.ts",
+        "tsx a.ts",
+    ):
         assert declared(command, files) == found, command
 
 
@@ -339,7 +355,7 @@ def test_npm_yarn_and_pnpm_scripts() -> None:
         "web/package.json": package_json(scripts={"test": "vitest", "e2e": "playwright", "ci": "bash ci.sh"}, **entry),
         "web/ci.sh": b"# agent-resources: cpus=4 memory=8GiB\n",
     }
-    test = need(8, 16384, "web/package.json:6")
+    test = need(8, 16384, "web/package.json:8")
     for command in (
         "cd web && npm test",
         "cd web && npm t",
@@ -353,7 +369,7 @@ def test_npm_yarn_and_pnpm_scripts() -> None:
         "pnpm --dir=web run test",
     ):
         assert declared(command, files) == test, command
-    assert declared("cd web && yarn e2e", files) == need(16, 32768, "web/package.json:7")
+    assert declared("cd web && yarn e2e", files) == need(16, 32768, "web/package.json:9")
     assert declared("cd web && npm run ci", files) == need(4, 8192, "web/ci.sh:1")  # the script's own command
 
 
@@ -376,7 +392,11 @@ def test_package_commands_without_a_declaration() -> None:
 
 
 def test_make_targets_and_options() -> None:
-    files = {"Makefile": MAKEFILE, "sub/GNUmakefile": b"# agent-resources: cpus=4 memory=8GiB\nall:\n", "mk/ci.mk": MAKEFILE}
+    files = {
+        "Makefile": MAKEFILE,
+        "sub/GNUmakefile": b"# agent-resources: cpus=4 memory=8GiB\nall:\n",
+        "mk/ci.mk": MAKEFILE,
+    }
     heavy = need(16, 32768, "Makefile:4", disk=200)
     assert declared("make test-heavy", files) == heavy
     assert declared("make -j 8 -o build V=1 test-heavy", files) == heavy

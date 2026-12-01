@@ -1,4 +1,4 @@
-"""Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-388).
+"""Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390).
 
 The size of a work VM comes from the script itself: the script a job runs states how many CPUs and how much memory
 (and optionally disk) it needs, and the runner picks the smallest work VM size that gives it - for the implicit start
@@ -140,7 +140,9 @@ class Need:
         """The largest value of each (a job runs every command it names)."""
         disks = [disk for disk in (self.disk_gib, other.disk_gib) if disk is not None]
         sources = tuple(dict.fromkeys(self.sources + other.sources))[:MAX_SOURCES]
-        return Need(max(self.cpus, other.cpus), max(self.memory_mib, other.memory_mib), max(disks, default=None), sources)
+        return Need(
+            max(self.cpus, other.cpus), max(self.memory_mib, other.memory_mib), max(disks, default=None), sources
+        )
 
     def text(self) -> str:
         """The declaration as it is written (`cpus=8 memory=16GiB disk=100GiB`)."""
@@ -351,8 +353,8 @@ def makefile(path: str, data: bytes, targets: Sequence[str]) -> Need | None:
     default = _make_default(path, lines, {index for name, index in rules.items() if not name.startswith(".")})
     need: Need | None = None
     for target in targets or [""]:
-        index = rules.get(target)
-        own = None if index is None else _one_of(path, _block_above(lines, index))
+        rule_index = rules.get(target)
+        own = None if rule_index is None else _one_of(path, _block_above(lines, rule_index))
         chosen = own or default
         if chosen is not None:
             need = chosen if need is None else need.merge(chosen)
@@ -370,11 +372,16 @@ def _block_above(lines: Sequence[str], index: int) -> list[tuple[int, str]]:
 
 
 def _make_default(path: str, lines: Sequence[str], rule_lines: set[int]) -> Need | None:
-    """The declaration in the first `HEADER_LINES` lines that does not sit in the comment block above a rule."""
+    """The declaration in the first `HEADER_LINES` lines that does not sit in the comment block above a rule; a recipe
+    line (it starts with a tab) is shell, not a comment of the Makefile."""
     attached: set[int] = set()
     for index in rule_lines:
         attached.update(number for number, _text in _block_above(lines, index))
-    head = [(number, text) for number, text in enumerate(lines[:HEADER_LINES], start=1) if number not in attached]
+    head = [
+        (number, text)
+        for number, text in enumerate(lines[:HEADER_LINES], start=1)
+        if number not in attached and not text.startswith("\t")
+    ]
     return _one_of(path, head)
 
 
@@ -486,7 +493,9 @@ class _Resolver:
             return (join(cwd, words[1]) if len(words) > 1 else None), None
         return cwd, await self._program(words, cwd, depth)
 
-    async def _program(self, words: list[str], cwd: str | None, depth: int) -> Need | None:
+    async def _program(  # noqa: PLR0911 - one return per kind of program
+        self, words: list[str], cwd: str | None, depth: int
+    ) -> Need | None:
         head = posixpath.basename(words[0])
         rest = words[1:]
         if head in _SHELLS:
@@ -685,10 +694,10 @@ def choose(
         return Choice(base, NOT_DECLARED, None, cpus, memory_mib)
     size = smallest(need, sizes, allowed)
     if size is None:
-        largest = sizes[allowed[-1]]
+        cpus, memory_mib, disk_gib = sizes[allowed[-1]]
         raise TooLarge(
             f"The resource declaration {', '.join(need.sources)} ({need.text()}) needs more than this device can give:"
-            f" its largest work VM is {allowed[-1]} ({largest[0]} CPU / {_gib(largest[1])} GiB / {largest[2]} GiB disk)."
+            f" its largest work VM is {allowed[-1]} ({cpus} CPU / {_gib(memory_mib)} GiB / {disk_gib} GiB disk)."
         )
     if order.index(base) > order.index(size):
         size = base

@@ -39,12 +39,14 @@ class FakeWorkVms:
     def __init__(self) -> None:
         self.calls: list[tuple[str, LocalSession, dict[str, Any]]] = []
         self.triggered: list[str | None] = []
+        self.envs: list[Any] = []
 
     async def request(
-        self, session: LocalSession, params: Mapping[str, Any], *, triggered_by: str | None = None
+        self, session: LocalSession, params: Mapping[str, Any], *, triggered_by: str | None = None, env: Any = None
     ) -> dict[str, Any]:
         self.calls.append(("request", session, dict(params)))
         self.triggered.append(triggered_by)
+        self.envs.append(env)  # the workspace of the session is read through it (ADR-390)
         return {"workvm_id": "wvm-0a1b2c3d"}
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -88,6 +90,7 @@ def test_with_work_vms_the_manager_decides(monkeypatch: pytest.MonkeyPatch) -> N
     assert workvms.calls == [("request", SESSION, {"size": "large"}), ("release", SESSION, {"scope": "session"})]
     # the VM keeps the operation's acting user as the person who triggered it (ADR-083 section 2)
     assert workvms.triggered == [ACTOR]
+    assert workvms.envs == [SimpleNamespace()]  # the operation's environment reads the declaration (ADR-390)
 
 
 def test_a_test_run_goes_to_the_test_runs_or_fails_without_work_vms(monkeypatch: pytest.MonkeyPatch) -> None:

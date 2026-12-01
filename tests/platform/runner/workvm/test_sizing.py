@@ -1,0 +1,427 @@
+"""The work VM size comes from the script (13-work-vm.md section 2.1, ADR-390): the implicit start of `workvm_exec`,
+`workvm.request` with a `command` and `test.run` read the resource declaration of the script before they choose the
+VM; a smaller VM of the scope is replaced unless it is in use; every job records the declared need, the size and the
+reason, and says so when nothing was declared. Against a migrated store, a fake Lima, a fake job helper and a fake
+guest (`kit.py`)."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.github import snapshot
+from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.store.migrate import migrate
+from agent_runner.subagents import guest_features
+from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm import records
+from agent_runner.workvm.manager import CallFailed, WorkVms
+from agent_runner.workvm.testrun import Store
+from agent_runner.workvm.testrun import TestRuns as Runs
+
+from .kit import VM_ID, World, session
+
+DECLARED = b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\nset -e\n"
+LARGE_BODY = {
+    "declared": {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]},
+    "size": "large",
+    "reason": "declared",
+    "message": "Resource declaration ci.sh:2: cpus=8 memory=16GiB - large 8 CPU / 16 GiB.",
+}
+NONE_BODY = {
+    "declared": None,
+    "size": "standard",
+    "reason": "not_declared",
+    "message": "No resource declaration - standard 4 CPU / 8 GiB.",
+}
+ENLARGED = (
+    "Resource declaration ci.sh:2: cpus=8 memory=16GiB - the standard work VM was too small;"
+    " a large 8 CPU / 16 GiB VM is used instead."
+)
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    created = World(dsn=runner_dsn, tmp=tmp_path)
+    created.workspace = {"ci.sh": DECLARED}
+    created.scripts.update({"bash ci.sh": (b"ok\n", "exited", 0), "jest": (b"ok\n", "exited", 0)})
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return created.guest()
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    return created
+
+
+async def guest(vms: WorkVms, version: str = "0.21.0") -> None:
+    """The workgroup VM of `session()` on a golden with guest `version` (`guest_features.current_guest`)."""
+    async with vms.deps.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state)"
+            " VALUES ('g-test', 'golden-test', '2.1.330', %s, 'sha256:x', 'ready')",
+            (version,),
+        )
+        await conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, 'wp-t-vm', 'g-test', 'running', 'x', 2, 4096)",
+            (VM_ID,),
+        )
+
+
+def run(command: str, **more: Any) -> dict[str, Any]:
+    return {"command": command, "sync": "none", **more}
+
+
+def live(world: World) -> list[Any]:
+    return world.run(lambda vms: records.live(vms.deps.db))
+
+
+def states(world: World) -> list[tuple[str, str, str | None]]:
+    return [(body["state"], body["size"], body["reason"]) for _, kind, body in world.events if kind == "workvm.state"]
+
+
+def run_events(world: World) -> list[dict[str, Any]]:
+    return [body for _, kind, body in world.events if kind == "workvm.run"]
+
+
+# -- workvm_exec -------------------------------------------------------------------------------------------------------
+
+
+def test_an_implicit_start_takes_the_size_the_script_declares(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert result["resources"] == LARGE_BODY
+    [vm] = live(world)
+    assert (vm.size, vm.cpus, vm.memory_mib, vm.implicit) == ("large", 8, 16384, True)
+    assert states(world) == [("starting", "large", None), ("created", "large", None)]
+    assert [event["resources"] for event in run_events(world)] == [LARGE_BODY, LARGE_BODY]
+    assert world.reads == [(".", ["ci.sh"])]
+    assert world.exports == []  # the declaration is read apart from the mirror
+    assert any(line.endswith('size=large reason=declared declared="cpus=8 memory=16GiB"') for line in world.logs)
+
+
+def test_without_a_declaration_standard_is_used_and_said(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        return await vms.call(None, session(), "workvm_exec", run("jest"))
+
+    result = world.run(body)
+    assert result["resources"] == NONE_BODY
+    [vm] = live(world)
+    assert vm.size == "standard"
+    assert run_events(world)[-1]["resources"] == NONE_BODY
+    assert any(line.endswith("size=standard reason=not_declared declared=null") for line in world.logs)
+
+
+def test_a_guest_before_the_contract_gets_no_resources_but_the_job_records_them(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms, "0.20.0")
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert "resources" not in result
+    assert run_events(world)[-1]["resources"] == LARGE_BODY
+
+
+@pytest.mark.parametrize(
+    ("script", "message"),
+    [
+        (b"# agent-resources: cpus=8\n", "Invalid resource declaration in ci.sh:1: memory is missing"),
+        (
+            b"# agent-resources: cpus=16 memory=8GiB\n",
+            "The resource declaration ci.sh:1 (cpus=16 memory=8GiB) needs more than this device can give: its largest"
+            " work VM is large (8 CPU / 16 GiB / 100 GiB disk).",
+        ),
+    ],
+)
+def test_an_invalid_or_too_large_declaration_is_refused_before_any_vm(
+    world: World, script: bytes, message: str
+) -> None:
+    world.workspace = {"ci.sh": script}
+
+    async def body(vms: WorkVms) -> CallFailed:
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.error, failed.message) == ("params_invalid", message)
+    assert live(world) == []
+    assert world.started == []
+
+
+def test_a_smaller_idle_vm_is_replaced_and_the_job_says_it_was_enlarged(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
+        await guest(vms)
+        first = await vms.call(None, session(), "workvm_exec", run("jest"))
+        second = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return first, second
+
+    first, second = world.run(body)
+    assert first["resources"] == NONE_BODY
+    assert second["resources"] == {**LARGE_BODY, "reason": "enlarged", "message": ENLARGED}
+    [vm] = live(world)
+    assert vm.size == "large"
+    assert ("deleted", "standard", "resized") in states(world)
+    assert any(line.startswith("runner.workvm resized") and "needed=large" in line for line in world.logs)
+    # a larger VM serves a job that needs less: a VM never shrinks
+    world.run(lambda vms: vms.call(None, session(), "workvm_exec", run("jest")))
+    assert run_events(world)[-1]["resources"]["message"] == "No resource declaration - large 8 CPU / 16 GiB."
+    assert [vm.size for vm in live(world)] == ["large"]
+
+
+def test_a_smaller_vm_with_a_running_job_is_kept_and_the_call_says_why(world: World) -> None:
+    async def body(vms: WorkVms) -> CallFailed:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("sleep 600", wait_seconds=0))  # stays running
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.error == "unavailable"
+    assert failed.message.startswith(LARGE_BODY["message"] + " The work VM wvm-")
+    assert "is smaller and still in use" in failed.message
+    assert "replaced by a large one." in failed.message
+    assert [vm.size for vm in live(world)] == ["standard"]
+
+
+def test_a_smaller_stopped_vm_is_replaced_without_starting_it_again(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        [small] = await records.live(vms.deps.db)
+        assert await vms.stop(small, reason="idle")
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert result["resources"]["reason"] == "enlarged"
+    assert [operation for operation, _slot in world.calls].count("start") == 2  # the two clones, no resume
+    assert [vm.size for vm in live(world)] == ["large"]
+
+
+class Gate:
+    """Holds the clone of a cold start until it is opened."""
+
+    def __init__(self) -> None:
+        self.event = asyncio.Event()
+        self.waiting = 0
+
+    async def base_for(self, slot: int, image: str) -> str:
+        self.waiting += 1
+        await self.event.wait()
+        return image
+
+
+async def poll(_seconds: float) -> None:
+    await asyncio.sleep(0.01)
+
+
+def test_a_smaller_start_in_flight_is_started_again_larger(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
+        await guest(vms)
+        vms.deps.base_for = gate.base_for
+        vms.deps.sleep = poll
+        browse = await vms.call(None, session(), "workvm_browse", {"url": "https://example.test/"})
+        while gate.waiting == 0:
+            await asyncio.sleep(0.01)
+        answer = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return browse, answer
+
+    browse, answer = world.run(body)
+    assert "resources" not in browse  # a browser call runs no script
+    assert answer["state"] == "starting"
+    assert answer["resources"] == LARGE_BODY
+    assert answer["workvm_id"] != browse["workvm_id"]
+    [vm] = live(world)
+    assert (vm.id, vm.size) == (answer["workvm_id"], "large")
+    assert any(line.startswith("runner.workvm start_resized") for line in world.logs)
+
+
+def test_the_starting_answer_of_an_older_guest_has_no_resources(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms, "0.11.0")
+        vms.deps.base_for = gate.base_for
+        answer = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return answer
+
+    answer = world.run(body)
+    assert answer["state"] == "starting"
+    assert "resources" not in answer
+
+
+def test_how_the_declaration_is_read(world: World) -> None:
+    async def body(vms: WorkVms) -> list[Any]:
+        await guest(vms)
+        found: list[Any] = []
+        # paths the guest never exports are not asked for
+        found.append((await vms.call(None, session(), "workvm_exec", run(".git/hooks/x.sh")))["resources"])
+        # a script the workspace does not have (built in the VM) has no declaration
+        found.append((await vms.call(None, session(), "workvm_exec", run("bash missing.sh")))["resources"])
+        # a path the guest refuses has no declaration
+        world.read_error = GuestRefused("files_export", 400, "path_invalid")
+        found.append((await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))["resources"])
+        # a guest that cannot be reached fails the call
+        world.read_error = GuestRefused("files_export", 503, "unavailable")
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        found.append(caught.value.error)
+        return found
+
+    assert world.run(body) == [NONE_BODY, NONE_BODY, NONE_BODY, "unavailable"]
+    assert [paths for _directory, paths in world.reads] == [["missing.sh"], ["ci.sh"], ["ci.sh"]]
+
+
+# -- workvm.request ----------------------------------------------------------------------------------------------------
+
+
+def test_request_with_a_command_replaces_a_smaller_vm(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        plain = await vms.request(session(), {})
+        sized = await vms.request(session(), {"command": "bash ci.sh", "cwd": "/workspace"}, env="env")
+        again = await vms.request(session(), {"command": "jest"}, env="env")
+        return plain, sized, again
+
+    plain, sized, again = world.run(body)
+    assert "resources" not in plain  # a request without a command names no declaration
+    assert (sized["created"], sized["size"]) == (True, "large")
+    assert sized["resources"] == {**LARGE_BODY, "reason": "enlarged", "message": ENLARGED}
+    assert (again["created"], again["size"]) == (False, "large")
+    assert again["resources"]["message"] == "No resource declaration - large 8 CPU / 16 GiB."
+    assert ("deleted", "standard", "resized") in states(world)
+
+
+def test_request_of_a_larger_size_replaces_a_smaller_vm(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await vms.request(session(), {})
+        return await vms.request(session(), {"size": "large"})
+
+    result = world.run(body)
+    assert (result["created"], result["size"]) == (True, "large")
+    assert [vm.size for vm in live(world)] == ["large"]
+
+
+def test_request_refusals(world: World) -> None:
+    async def body(vms: WorkVms) -> list[tuple[str, bool]]:
+        found: list[tuple[str, bool]] = []
+        world.workspace = {"ci.sh": b"# agent-resources: cpus=8\n"}
+        for params in ({"command": "bash ci.sh"},):
+            with pytest.raises(OperationFailed) as caught:
+                await vms.request(session(), params, env="env")
+            found.append((caught.value.code, caught.value.retryable))
+        world.workspace = {"ci.sh": b"# agent-resources: cpus=16 memory=1GiB\n"}
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"command": "bash ci.sh"}, env="env")
+        found.append((caught.value.code, caught.value.retryable))
+        world.workspace = {"ci.sh": DECLARED}
+        # a VM that is starting (or being removed) is not replaced
+        small = (await vms.request(session(), {}))["workvm_id"]
+        await records.update(vms.deps.db, small, state="starting")
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"command": "bash ci.sh"}, env="env")
+        found.append((caught.value.code, caught.value.retryable))
+        return found
+
+    assert world.run(body) == [("params_invalid", False), ("limit_exceeded", False), ("limit_exceeded", True)]
+
+
+# -- test.run ----------------------------------------------------------------------------------------------------------
+
+
+def runs_for(vms: WorkVms) -> Runs:
+    async def captured(*_args: Any) -> dict[str, Any] | None:
+        return None
+
+    return Runs(
+        workvms=vms,
+        store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
+        capture=captured,
+        poll_seconds=0.0,
+    )
+
+
+def ctx(params: dict[str, Any]) -> OperationContext:
+    op: Any = SimpleNamespace(id="0193000a-0000-7000-8000-0000000000f1", actor_id=None)
+    return OperationContext(context=None, operation=op, session=session(), params=params, data={}, attempt=1, env="env")
+
+
+@pytest.mark.parametrize(
+    ("params", "size", "reason"),
+    [
+        ({"kind": "unit", "command": "bash ci.sh"}, "large", "declared"),
+        ({"kind": "unit", "command": "bash ci.sh", "size": "standard"}, "large", "enlarged"),
+        ({"kind": "unit", "command": "jest", "size": "large"}, "large", "not_declared"),
+        ({"kind": "unit", "command": "jest"}, "standard", "not_declared"),
+    ],
+)
+def test_a_test_run_takes_the_size_its_script_declares(
+    world: World, params: dict[str, Any], size: str, reason: str
+) -> None:
+    result = world.run(lambda vms: runs_for(vms).execute(ctx(params)))
+    assert (result["resources"]["size"], result["resources"]["reason"]) == (size, reason)
+    started, final = [body for _, kind, body in world.events if kind == "test.run"]
+    assert started["size"] == final["size"] == size
+    assert started["resources"] == final["resources"] == result["resources"]
+    assert any(line.startswith("runner.testrun sized") and f"reason={reason}" in line for line in world.logs)
+
+
+def test_a_test_run_with_an_invalid_declaration_runs_nothing(world: World) -> None:
+    world.workspace = {"ci.sh": b"# agent-resources: cpus=8 memory=1GB\n"}
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        with pytest.raises(OperationFailed) as caught:
+            await runs_for(vms).execute(ctx({"kind": "unit", "command": "bash ci.sh"}))
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.message) == (
+        "params_invalid",
+        "Invalid resource declaration in ci.sh:1: memory needs the unit MiB or GiB (memory=16GiB)",
+    )
+    assert world.started == []
+
+
+# -- older guests ------------------------------------------------------------------------------------------------------
+
+
+def test_operation_answers_for_older_guests(world: World) -> None:
+    answer = {"status": "succeeded", "result": {"run_id": "tr-1", "resources": NONE_BODY, "fork": "x"}}
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        found = [await guest_features.answer_for(vms.deps.db, VM_ID, answer)]  # an unknown VM: the oldest guest
+        await guest(vms, "0.20.0")
+        found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
+        async with vms.deps.db.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_version = '0.21.0'")
+        found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
+        return found
+
+    oldest, older, current = world.run(body)
+    assert oldest == {"status": "succeeded", "result": {"run_id": "tr-1"}}
+    assert older == {"status": "succeeded", "result": {"run_id": "tr-1", "fork": "x"}}
+    assert current == answer
+    assert guest_features.without_resources({"status": "failed", "error": {"code": "x"}}) == {
+        "status": "failed",
+        "error": {"code": "x"},
+    }

@@ -329,7 +329,14 @@ class FakeGuest:
         write: Callable[[bytes], Awaitable[object]],
         *,
         known: Sequence[str] | None = None,
+        paths: Sequence[str] | None = None,
     ) -> str:
+        if paths is not None:  # the files of a resource declaration (ADR-390): recorded apart from the mirrors
+            self.world.reads.append((directory, list(paths)))
+            if self.world.read_error is not None:
+                raise self.world.read_error
+            await write(export_tar({path: data for path, data in self.world.workspace.items() if path in paths}))
+            return "sha"
         self.world.exports.append(directory)
         self.world.known.append(None if known is None else len(known))
         if self.world.export_error is not None:
@@ -389,6 +396,10 @@ class World:
     also_omit: list[str] = field(default_factory=list)
     """Paths an export with `known` leaves out although the caller needs them."""
     imports: list[tuple[str, bytes, bool]] = field(default_factory=list)
+    reads: list[tuple[str, list[str]]] = field(default_factory=list)
+    """Exports of listed paths (`files/export {dir, paths}`): the resource declarations of a command (ADR-390)."""
+    read_error: Exception | None = None
+    """The refusal of such an export."""
     export_error: Exception | None = None
     import_error: Exception | None = None
     logs: list[str] = field(default_factory=list)

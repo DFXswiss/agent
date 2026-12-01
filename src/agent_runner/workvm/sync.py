@@ -61,7 +61,7 @@ import json
 import re
 import tarfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, BinaryIO
@@ -322,6 +322,24 @@ def read_export(tar_path: Path | str) -> Export:
     """Check a guest export (see the module docstring)."""
     export, _offsets = _scan_export(tar_path)
     return export
+
+
+def read_files(tar_path: Path | str, paths: Sequence[str], limit: int) -> dict[str, bytes]:
+    """The first `limit` bytes of each of `paths` that a checked guest export holds (the resource declarations of
+    `workvm.resources`, ADR-390); a path the export does not hold (missing, omitted, a directory) is left out."""
+    export, offsets = _scan_export(tar_path)
+    found: dict[str, bytes] = {}
+    with open(tar_path, "rb") as source:
+        for path in paths:
+            if path in offsets:
+                source.seek(offsets[path])
+                found[path] = source.read(min(limit, export.manifest[path].size))
+    return found
+
+
+def is_git(path: str) -> bool:
+    """A path with a `.git` segment (never exported nor mirrored)."""
+    return _git(path)
 
 
 # -- to_vm ---------------------------------------------------------------------------------------------------------

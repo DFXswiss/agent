@@ -22,13 +22,17 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 
 | Type | Params | Result | Dedupe |
 |---|---|---|---|
-| `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session"}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms}` | none (idempotent: an existing VM of the scope is returned with `created:false`) |
+| `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session", command?, cwd?}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}` | none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`) |
 | `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?}` | none (idempotent: nothing to release is `released:false`) |
-| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason}` | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
+| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources}` | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
 - Sizes: `standard` 4 CPU / 8192 MiB / 50 GiB (default), `large` 8 / 16384 / 100, `xlarge` 16 / 32768 / 200. A size
-  above `AGENT_RUNNER_WORKVM_MAX_SIZE` (default `large`) is `limit_exceeded`. An existing VM keeps its size.
+  above `AGENT_RUNNER_WORKVM_MAX_SIZE` (default `large`) is `limit_exceeded`. The size a job needs comes from the
+  script itself (§2.1, ADR-390): `workvm.request` gives at least `size` and what the declaration of `command` needs.
+  An existing VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason `resized`), unless a call
+  or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
+  as it is. A VM never shrinks.
 - Scope `task` (default for the main session): the VM of the task. Scope `session`: a VM of the requesting session
   only; a subagent always gets scope `session` (its request's `scope` is ignored), because a VM's `/workspace`
   mirrors one workspace. Commands of a main session use its own `session` VM when it has one, else the task VM;
@@ -44,6 +48,92 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
+
+### 2.1 The size comes from the script (ADR-390)
+
+A script states in its own code how many CPUs and how much memory (and optionally disk) it needs; the runner reads
+that **before** it chooses or obtains the VM (`agent_runner.workvm.resources`).
+
+**Format** – one line, the same in every language:
+
+```text
+agent-resources: cpus=8 memory=16GiB disk=100GiB
+```
+
+| Where | How |
+|---|---|
+| a script file (shell, Python, JS/TS, Ruby, …; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`) | a comment line in the first 20 lines: comment marker (`#`, `//`, `--`, `;`, `%`, `/*`, `*`, `<!--`, `'`, `rem`), then `agent-resources:`; a closing `*/` or `-->` is allowed; a shebang may come first |
+| `package.json` | top-level key `"agent-resources": {"<script name>": "cpus=8 memory=16GiB"}` next to `"scripts"` |
+| Makefile | a comment line in the comment block directly above the target's rule line; a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own |
+
+`cpus` (1–256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4096 GiB) are required, `disk` (`<n>GiB`) is optional;
+every key at most once, nothing else. **Strict**: a line that starts like a declaration but does not follow the
+format (also a missing colon), two declarations in one header or comment block, or a `package.json` entry that is not
+such a text is an error naming the file and the line (`workvm_exec`: tool error `params_invalid`; `workvm.request`,
+`test.run`: `params_invalid`). It is never ignored.
+
+Examples:
+
+```bash
+#!/usr/bin/env bash
+# agent-resources: cpus=8 memory=16GiB
+set -euo pipefail
+npx jest --coverage
+```
+
+```python
+# agent-resources: cpus=4 memory=8GiB disk=60GiB
+import pytest
+```
+
+```makefile
+# agent-resources: cpus=16 memory=32GiB
+test-all:
+	pytest -n 16
+```
+
+```json
+{"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=8 memory=16GiB"}}
+```
+
+**Which file** – the command is split like the shell splits it (`;`, `&&`, `||`, `|`, `&`, sub-shells, redirections);
+`cd`/`pushd` move the working directory (inside a sub-shell until it closes); prefixes are skipped (`VAR=value`,
+`sudo`, `env`, `time`, `nice`, `nohup`, `exec`, `command`, `timeout`, `uv`/`poetry`/`pipenv`/`pdm run`, `npx`). Per
+simple command:
+
+| Command | Declaration read |
+|---|---|
+| `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE; `bash -c TEXT` resolves TEXT |
+| `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd`) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
+| `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
+| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` from the working directory upwards |
+
+Anything else (a program on the PATH, inline code, a path outside `/workspace`, a `--workspace` of npm) has no
+declaration. Several declarations in one command need the largest value of each. The files are read from the
+session's workspace through the guest's export of listed paths (`files/export {dir: ".", paths}`; `test.run` reads
+its own export).
+
+**Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
+requested `size`). A declaration no size of the device can give fails: `params_invalid` of `workvm_exec`,
+`limit_exceeded` of `workvm.request` and `test.run`, with the sentence "The resource declaration <path:line>
+(<values>) needs more than this device can give: its largest work VM is …".
+
+- **Implicit start** (`workvm_exec` without a VM): the VM starts with the chosen size; an implicit start of the scope
+  in flight that is smaller is cancelled and started again with the larger size. `workvm_browse` runs no script and
+  starts `standard`.
+- **Existing VM too small**: a running or stopped VM of the call's scope that is smaller is replaced (deleted, reason
+  `resized`; the next VM starts with the chosen size and gets a fresh mirror of the workspace). While a call or a job
+  is in progress in it, it is kept and the call fails `unavailable` with the sentence of the declaration, "…a VM never
+  shrinks or ends a running job. Let the job end or kill it, then call again".
+- **No declaration**: `standard`, never silent: recorded and shown as "No resource declaration - standard 4 CPU /
+  8 GiB." (or the size of the VM the job runs on).
+
+**Record** – every `workvm_exec` job and every `test.run` carries `resources` (`ops/objects.json#/$defs/
+workvm_resources`): `declared` (`{cpus, memory_mib, disk_gib, sources: ["path:line"]}` or null), `size`, `reason`
+(`declared`, `not_declared`, `enlarged` – a smaller VM or requested size was replaced), `message`. It is in the
+tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
+`command`; the runner logs `runner.workvm sized` / `runner.testrun sized`. A guest before 0.21.0 gets results without
+`resources` and cannot send `command` (`guest_features.RESOURCES`).
 
 ## 3. Tools in the session (03-api.md §8.1)
 
@@ -296,7 +386,8 @@ machine-id at first boot (cloud-init new instance-id).
   without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `WORKVM_IDLE_SECONDS` or gave its
-  slot to a waiting request; no longer written). Runs still `running` at teardown are recorded with
+  slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
+  job's script and was replaced by a larger one, §2.1). Runs still `running` at teardown are recorded with
   state `lost`. The teardown is shielded from cancellation and waits (at most 300 s) for the log captures of the VM.
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
   it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry.

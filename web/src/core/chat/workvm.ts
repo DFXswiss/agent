@@ -1,8 +1,9 @@
 // The work VM events of a session (13-work-vm.md sections 8 and 10, ADR-059 decisions 8-10):
 //
 // - `parseWorkvmRun` / `parseWorkvmState`: the decrypted body checked against `contracts/events/objects.json`
-//   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log` of a run, no other
-//   field); anything else is null and the chat shows a neutral row instead of content;
+//   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log` and `resources` of a
+//   run, no other field); anything else is null and the chat shows a neutral row instead of content;
+// - `resourcesText`: the size a job got and why (ADR-390) as a translation key and its values;
 // - `latestRuns`: a job (and a test run, `testrun.ts`) is written when it starts and again when it is final; the
 //   timeline keeps only the latest item per `job_id` / `run_id`, so a running item is replaced by the final one;
 // - `workvmRuntime`: the runtime of a set of work VMs (KONZEPT idea 46): `runtime_ms` of a VM's `deleted` or
@@ -29,9 +30,11 @@ import {
   nullable,
   oneOf,
   pattern,
+  resources,
   sortedEntries,
   text,
   time,
+  type WorkvmResources,
 } from './shape';
 import { parseTestRun, TEST_RUN_KIND } from './testrun';
 import { FINAL_STATES, type OperationRow } from '../store/slices/operations';
@@ -55,6 +58,7 @@ export const VM_REASONS = [
   'restart',
   'session_paused',
   'credit_exhausted',
+  'resized',
 ] as const;
 export type VmReason = (typeof VM_REASONS)[number];
 
@@ -72,6 +76,8 @@ export interface WorkvmRun {
   readonly output_bytes: number;
   /** The complete output as an encrypted log object when it was longer than `output` (optional, ADR-080 §3). */
   readonly log?: LogRef | null;
+  /** The declared need, the size and the reason of an `exec` job (optional, ADR-390). */
+  readonly resources?: WorkvmResources;
 }
 
 export interface WorkvmState {
@@ -93,7 +99,7 @@ const workvmId = pattern(/^wvm-[0-9a-f]{8}$/);
 /** A run's machine: a work VM, or a dedicated Mac (ADR-325: a command on the Mac is a `workvm.run` of its `mac_id`). */
 const machineId = pattern(/^(wvm|mac)-[0-9a-f]{8}$/);
 
-const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log'>, Check>> = {
+const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources'>, Check>> = {
   workvm_id: machineId,
   job_id: pattern(/^j-[0-9a-f]{12}$/),
   kind: oneOf('exec', 'browse'),
@@ -106,7 +112,7 @@ const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log'>, Check>> = {
   output: text(65536),
   output_bytes: count,
 };
-const RUN_OPTIONAL = { log: logRef };
+const RUN_OPTIONAL = { log: logRef, resources };
 
 const STATE_SHAPE: Readonly<Record<keyof WorkvmState, Check>> = {
   workvm_id: workvmId,
@@ -130,6 +136,54 @@ export const parseWorkvmRun = (body: unknown): WorkvmRun | null =>
 /** A `workvm.state` body, or null when it does not follow the contract. */
 export const parseWorkvmState = (body: unknown): WorkvmState | null =>
   matches(body, STATE_SHAPE) ? (body as unknown as WorkvmState) : null;
+
+/** CPUs and GiB of memory of each work VM size (13-work-vm.md section 2). */
+const SIZE_SHAPES: Readonly<Record<WorkvmResources['size'], readonly [number, number]>> = {
+  standard: [4, 8],
+  large: [8, 16],
+  xlarge: [16, 32],
+};
+
+/** MiB as GiB, one decimal when it is not whole. */
+const gib = (mib: number): string => (mib % 1024 === 0 ? String(mib / 1024) : (mib / 1024).toFixed(1));
+
+/** The line of a job's `resources` (ADR-390): which text (`workvm.resources.<reason>`) and its values. */
+export interface ResourcesText {
+  readonly key: 'workvm.resources.declared' | 'workvm.resources.not_declared' | 'workvm.resources.enlarged';
+  readonly size: WorkvmResources['size'];
+  readonly cpus: number;
+  readonly memory: string;
+  /** The declaration: `path:line` of each, what it asks for; null without one. */
+  readonly need: {
+    readonly sources: string;
+    readonly cpus: number;
+    readonly memory: string;
+    readonly disk: number | null;
+  } | null;
+}
+
+export function resourcesText(given: WorkvmResources): ResourcesText {
+  const [cpus, memory] = SIZE_SHAPES[given.size];
+  const declared = given.declared;
+  return {
+    key:
+      declared === null
+        ? 'workvm.resources.not_declared'
+        : `workvm.resources.${given.reason === 'enlarged' ? 'enlarged' : 'declared'}`,
+    size: given.size,
+    cpus,
+    memory: String(memory),
+    need:
+      declared === null
+        ? null
+        : {
+            sources: declared.sources.join(', '),
+            cpus: declared.cpus,
+            memory: gib(declared.memory_mib),
+            disk: declared.disk_gib,
+          },
+  };
+}
 
 /** Whether the output is only the tail of the job's output (`output_bytes` counts the whole output in UTF-8). */
 export const outputTruncated = (run: WorkvmRun): boolean =>
