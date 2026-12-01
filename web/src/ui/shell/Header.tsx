@@ -41,7 +41,7 @@ export function Header({
       {unlocked && brandItems.map(({ id, Component }) => <Component key={id} />)}
       {unlocked && !footer && activeOrg === null && (
         <Link
-          className="flex min-h-11 min-w-11 items-center rounded-[var(--r-md)] px-2 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)] hover:underline"
+          className="flex min-h-11 min-w-11 items-center rounded px-2 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)] hover:underline"
           to="/settings"
           data-testid="shell.settings"
         >
