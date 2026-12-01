@@ -49,7 +49,7 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 
 ## 4. Record, audit, visibility
 
-- `hub.task_mode` (migration 0050, 02-data-model.md): one row per task and mode ever chosen – `state`, `version`,
+- `hub.task_mode` (migration 0051, 02-data-model.md): one row per task and mode ever chosen – `state`, `version`,
   `chosen_by`, `way`, `op_id`, `origin_task`, `changed_at`, `changed_by`, `reason`, `driver_state`, `settings_sealed`
   (always NULL in v1). Plaintext classification: 04-crypto.md §7 ("Working modes").
 - Audit: `task.mode_on {mode, version, way, chosen_by, operation_id, origin_task}`, `task.mode_off {mode, reason,
