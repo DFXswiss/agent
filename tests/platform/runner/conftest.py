@@ -27,6 +27,7 @@ import pytest
 from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cluster
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
+from agent_runner.github import workers
 from agent_runner.host import Account, Host
 from agent_runner.sync import outbox as runner_outbox
 from tests.platform.contracts.audit_rows import audit_refusal
@@ -41,6 +42,7 @@ def _archive_workers() -> Iterator[None]:
     """The worker processes of the archive check (`contexts.offload`, HOT-40) end with the test that started them."""
     yield
     offload.shutdown()
+    workers.shutdown()  # the repository walks of the GitHub operations (HOT-43)
 
 
 @pytest.fixture(scope="session")

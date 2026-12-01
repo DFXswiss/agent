@@ -31,7 +31,7 @@ from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
 from agent_runner.contexts import gittree
-from agent_runner.github import access, gitobj, heavy, merge_prep, ops, snapshot, tarsafe
+from agent_runner.github import access, gitobj, heavy, merge_prep, ops, snapshot, tarsafe, workers
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import (
@@ -97,9 +97,13 @@ def listed(plain: Path) -> dict[str, str]:
         }
 
 
-def _repack(scratch: Any) -> tarsafe.Stats:
-    with (scratch / "archive.tar.gz").open("rb") as source, (scratch / "import.tar").open("wb") as target:
-        return tarsafe.repack(source, target, limits=CONTENT_LIMITS)
+def repack_file(source: Path, target: Path) -> tarsafe.Stats:
+    """`tarsafe.repack` of the gzipped tarball `source` into the plain tar `target`, `source` removed afterwards (runs
+    in a worker process, `workers`)."""
+    with source.open("rb") as raw, target.open("wb") as out:
+        stats = tarsafe.repack(raw, out, limits=CONTENT_LIMITS)
+    source.unlink()
+    return stats
 
 
 async def chunks(path: Path) -> AsyncGenerator[bytes]:
@@ -131,8 +135,7 @@ async def import_tar(ctx: OperationContext, target: str, packed: Path) -> dict[s
 async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo = str(ctx.params["repo"])
     sha = ops.text(ctx.data.get("commit_sha"), ops.SHA_RE)
-    snapshot.sweep(ctx.context)
-    scratch = snapshot.fresh(ctx.context, ctx.operation.id)
+    scratch = await snapshot.renewed(ctx.context, ctx.operation.id)
     try:
         async with heavy.slot(ctx.context, "checkout", ctx.env.log):
             imported, files, stats = await _fetch_and_import(ctx, github, repo, sha, scratch)
@@ -142,13 +145,14 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         code = "upstream_error" if error.code == "archive_invalid" else error.code
         raise OperationFailed(code, message="The repository archive was refused.") from None
     finally:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await snapshot.discard(ctx.context, ctx.operation.id)
     target = directory(repo)
     ref = ctx.params.get("ref")
     branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
+    known = merge_prep.Known(await merge_prep.digest_of(files.items()))
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.end(conn, ctx.session.id, repo)
-        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.Known(merge_prep.digest(files.items())))
+        await merge_prep.remember(conn, ctx.session.id, target, known)
         # what git holds of the directory now: checkpoints leave it out (HOT-37)
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(f"runner.github checkout operation_id={ctx.operation.id} files={stats.files} skipped={stats.skipped}")
@@ -162,12 +166,12 @@ async def _fetch_and_import(
     with (scratch / "archive.tar.gz").open("wb") as out:
         bounded = snapshot.Bounded(out, ARCHIVE_LIMIT)
         await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
-    stats = await asyncio.to_thread(_repack, scratch)
     packed = scratch / "import.tar"
+    stats = await workers.run(repack_file, scratch / "archive.tar.gz", packed)  # never on the loop (HOT-43)
     if packed.stat().st_size > ARCHIVE_LIMIT:
         raise snapshot.TooLarge
     imported = await import_tar(ctx, directory(repo), packed)
-    files = await asyncio.to_thread(listed, packed)
+    files = await workers.run(listed, packed)
     return imported, files, stats
 
 

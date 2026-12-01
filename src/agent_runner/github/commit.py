@@ -88,6 +88,7 @@ from agent_runner.github import (
     signing,
     snapshot,
     tarsafe,
+    workers,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -241,7 +242,7 @@ async def _parent_files(github: GitHubClient, repo: str, parent: str) -> tuple[s
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
     items = listing.get("tree")
     try:
-        return tree, gitobj.flatten(items if isinstance(items, list) else [None])
+        return tree, await asyncio.to_thread(gitobj.flatten, items if isinstance(items, list) else [None])
     except ValueError:
         raise ops.invalid() from None
 
@@ -381,8 +382,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
-        snapshot.sweep(context)
-        scratch = snapshot.fresh(context, op_id)
+        scratch = await snapshot.renewed(context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
             if prep is None:
@@ -401,10 +401,11 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 )
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
-            await asyncio.to_thread(scan, scratch, uploaded)
-            snapshot.trim(scratch, set(upload))
+            await workers.run(scan, scratch, uploaded)  # the patterns over every changed file: not on the loop
+            await snapshot.trimmed(scratch, set(upload))
+            workspace = await merge_prep.digest_of((path, item.blob) for path, item in snap.files.items())
         except BaseException:
-            snapshot.remove(context, op_id)
+            await snapshot.discard(context, op_id)
             raise
     data: dict[str, Any] = {
         "parent_sha": parent,
@@ -413,7 +414,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        "workspace_digest": merge_prep.digest((path, found.blob) for path, found in snap.files.items()),
+        "workspace_digest": workspace,
     }
     if routed is not None:
         data["fork"] = routed
@@ -422,6 +423,11 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     # a merge commit never shares the slot of a single-parent commit with the same parent and tree (ADR-084 §4)
     tree_field = found.tree_sha if prep is None else f"{found.tree_sha}+{prep.base_sha}"
     return PrecheckResult(dedupe={"parent_sha": parent, "tree_sha": tree_field}, data=data)
+
+
+def encoded(scratch: Any, sha: str) -> str:
+    """The stored blob `sha`, checked, in base64 (`POST /git/blobs`)."""
+    return base64.b64encode(snapshot.read_blob(scratch, sha)).decode("ascii")
 
 
 async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> dict[str, Any]:
@@ -435,11 +441,10 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     for entry in entries:
         if entry["sha"] is None or (upload is not None and entry["sha"] not in upload):
             continue
-        try:
-            content = snapshot.read_blob(scratch, entry["sha"])
+        try:  # read, checked and encoded in a thread: up to 10 MiB per file (HOT-43)
+            blob = {"content": await asyncio.to_thread(encoded, scratch, entry["sha"]), "encoding": "base64"}
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
-        blob = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
         answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=blob)
         if ops.obj(answer.data).get("sha") != entry["sha"]:
             raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
@@ -525,9 +530,9 @@ async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         result = await _create(ctx, github, scratch)
     except (GitHubError, OperationFailed) as error:
         if not error.retryable:
-            snapshot.remove(ctx.context, ctx.operation.id)
+            await snapshot.discard(ctx.context, ctx.operation.id)
         raise
-    snapshot.remove(ctx.context, ctx.operation.id)
+    await snapshot.discard(ctx.context, ctx.operation.id)
     return result
 
 

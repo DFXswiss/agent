@@ -110,6 +110,28 @@ After a merge of the base into a branch the lane runs `make platform-test-affect
 changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cannot place selects all of
 `tests/platform`); the full `make platform-ci` runs once, before the merge into the base.
 
+### 6. No operation blocks the runner's event loop
+
+Finding of 2026-12-01, about 14:50 to 15:30 UTC: not the VMs were slow but the runner. New agents needed 2 s, then
+22 s, 130 s, 133 s and 551 s to `tools_ready` and finally timed out, operations stayed `pending`, `get_context` and
+`list_operations` timed out, while large `github.merge_base` and `github.commit` operations ran (one with 944 files);
+the runner measured the VM at 40 % load. The walks of these operations ran in threads of the daemon and held the
+interpreter lock the event loop needs after every socket operation. The owner's rule: overload is always a bug,
+there is no scarcity.
+
+- **Worker processes** (`github.workers`, `spawn` like `contexts.offload` of HOT-40, four of them, a new pool after a
+  worker died - that operation fails retryable): reading and checking a workspace export, rewriting a tarball, listing
+  a plain tar with blob SHAs, taking wanted members of an archive into a blob store, writing the import tar of a merge
+  and the secret scan of a commit. A worker gets paths and plain values; a refusal comes back as the same exception.
+  The shutdown hook `github-workers` ends them with the daemon.
+- **Threads** for what is short per call but grows with the repository: digests of the workspace, tree listings
+  (`gitobj.flatten`), removing and trimming scratch directories, decoding and storing blobs, the tree SHA and entries of
+  the keeper's merge and the encoding of the git tree of a checkpoint base (`contexts.gittree`, also inside its
+  transaction).
+- Tests: the building blocks of the walks fail in the daemon's process and checkout, merge base, merge commit and a
+  merge from the tarballs still succeed; during a merge base of a repository with 4 000 files the loop answers a ping
+  every 20 ms, never later than one second.
+
 ## Consequences
 
 - A merge commit of a large base into a long-running branch is refused only for the branch's own changes.
@@ -117,6 +139,7 @@ changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cann
   wait for each other instead of slowing each other down; a stuck merge ends after 10 minutes.
 - An idle task's branch follows its base by itself; a task learns of a conflict within one round (two minutes), not when
   somebody looks.
+- However many merges and commits run at once, the daemon's loop keeps answering agents, prompts and the hub.
 - A session that changes guest contracts runs `scripts/guest_version.py --bump` instead of editing a table.
 - Not covered: a conflict in content both sides changed still needs the session; the keeper does not act on a pull
   request of a fork, on a task without a live main session or while a turn runs.

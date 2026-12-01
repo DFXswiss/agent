@@ -219,12 +219,18 @@ def protected_world() -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("answer", "code"),
+    ("answer", "code", "blob_reads"),
     [
-        (lambda r: httpx.Response(200, content=b"not a tar") if "/tarball/" in r.url.path else None, "upstream_error"),
+        # the tarballs are read only while more contents are missing than single reads allow (HOT-43)
+        (
+            lambda r: httpx.Response(200, content=b"not a tar") if "/tarball/" in r.url.path else None,
+            "upstream_error",
+            0,
+        ),
         (
             lambda r: httpx.Response(200, content=tarball([("top/../x", b"x")])) if "/tarball/" in r.url.path else None,
             "path_invalid",
+            0,
         ),
         (
             lambda r: (
@@ -233,6 +239,7 @@ def protected_world() -> dict[str, Any]:
                 else None
             ),
             "upstream_error",
+            1000,
         ),
         (
             lambda r: (
@@ -241,6 +248,7 @@ def protected_world() -> dict[str, Any]:
                 else None
             ),
             "upstream_error",
+            1000,
         ),
         (
             lambda r: (
@@ -249,15 +257,23 @@ def protected_world() -> dict[str, Any]:
                 else None
             ),
             "tree_mismatch",
+            1000,
         ),
     ],
 )
 def test_executor_refusals(
-    store_dsn: str, start_github: Any, tmp_path: Path, answer: Callable[[httpx.Request], Any], code: str
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[httpx.Request], Any],
+    code: str,
+    blob_reads: int,
 ) -> None:
     github = start_github(world=protected_world())
     # the base changes CLAUDE.md elsewhere than the head: merged at blob level and uploaded
     advance(github, "main", {APP: "x = 3\n", "CLAUDE.md": "a\nb\nC\n"})
+    monkeypatch.setattr(merge_base, "MAX_BLOB_READS", blob_reads)
 
     async def body(r: R10) -> None:
         r.ok.env.context.github_options = GitHubOptions(wall=github.clock, transport=Intercept(github.url, answer))
@@ -279,10 +295,12 @@ def test_limits_of_the_executor(store_dsn: str, start_github: Any, tmp_path: Pat
         monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 0)
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
-        monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 1000)
-        monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 10)
+        monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 10)  # the archive path (still no single reads): too large
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
+        monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 1000)  # single reads only: the archive limit is not reached
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
         monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 512 * 1024 * 1024)
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
@@ -304,7 +322,8 @@ def test_a_base_that_only_deletes_needs_no_base_archive(store_dsn: str, start_gi
         start = len(r.journal())
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
-        assert len([line for line in r.journal()[start:] if "/tarball/" in line]) == 1
+        # a handful of contents: read one by one, no tarball at all (HOT-43)
+        assert [line for line in r.journal()[start:] if "/tarball/" in line] == []
         assert not (root_of(r, sid) / "README.md").exists()
         assert (root_of(r, sid) / APP).read_text() == "x = 2\n"
 

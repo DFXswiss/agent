@@ -18,6 +18,7 @@ committed but unpushed state is only clean while the branch head contains that c
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Iterable
@@ -66,6 +67,12 @@ def digest(files: Iterable[tuple[str, str]]) -> str:
         f"{path}\0{blob}\n" for path, blob in files if not tarsafe.protected(path) and not artefacts.artefact(path)
     )
     return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+
+async def digest_of(files: Iterable[tuple[str, str]]) -> str:
+    """`digest` in a thread: a repository's files make it too long for the event loop (HOT-43, `github.workers`)."""
+    pairs = list(files)
+    return await asyncio.to_thread(digest, pairs)
 
 
 async def save(conn: AsyncConnection[Any], prep: Prep) -> None:

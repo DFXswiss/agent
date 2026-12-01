@@ -15,7 +15,8 @@ Snapshot (`take`): **one** `files/export` of `repos/<owner>/<name>` (with the co
 section 3 B4) with `tarsafe.entries` (regular files only): the first member must be the manifest whose SHA-256 is the
 `X-Manifest-Sha256` header; every other member must be a file of the manifest with its size and SHA-256, each exactly
 once, and every manifest file must be present. Contents are stored by git blob SHA in `blobs/` - the only copy the
-commit uses later. Any deviation is `SnapshotInvalid`.
+commit uses later. Any deviation is `SnapshotInvalid`. The reading runs in a worker process (`workers`, HOT-43);
+`discard`, `renewed` and `trimmed` are the removals of a scratch directory in a thread, never on the event loop.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, BinaryIO
 
-from agent_runner.github import gitobj, tarsafe
+from agent_runner.github import gitobj, tarsafe, workers
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.operations.pipeline import existing
@@ -111,6 +112,26 @@ def sweep(context: Any, *, now: Callable[[], float] = time.time) -> int:
     return removed
 
 
+async def discard(context: Any, operation_id: str) -> None:
+    """`remove` in a thread: a scratch directory holds a blob per file of the repository (HOT-43, `workers`)."""
+    await asyncio.to_thread(remove, context, operation_id)
+
+
+async def renewed(context: Any, operation_id: str) -> Path:
+    """`sweep` and `fresh` in a thread (HOT-43)."""
+
+    def both() -> Path:
+        sweep(context)
+        return fresh(context, operation_id)
+
+    return await asyncio.to_thread(both)
+
+
+async def trimmed(scratch: Path, keep: set[str | None]) -> None:
+    """`trim` in a thread (HOT-43)."""
+    await asyncio.to_thread(trim, scratch, keep)
+
+
 class Bounded:
     """A `write` callable that refuses more than `limit` bytes in total (`TooLarge`)."""
 
@@ -161,7 +182,7 @@ async def take(
     with target.open("wb") as out:
         digest = await guest.export_files(session_id, directory, Bounded(out, MAX_EXPORT_BYTES).write, paths=paths)
     try:
-        return await asyncio.to_thread(read_export, target, digest, scratch / "blobs")
+        return await workers.run(read_export, target, digest, scratch / "blobs")  # never on the loop (HOT-43)
     finally:
         target.unlink()
 

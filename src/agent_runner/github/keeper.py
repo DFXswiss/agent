@@ -77,6 +77,7 @@ from agent_runner.github import (
     pulls,
     snapshot,
     tarsafe,
+    workers,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -257,7 +258,7 @@ async def compute(client: GitHubClient, repo: str, pull: Pull, head: Files, scra
     o = await merge_base.tree_files(client, repo, pull.merge_base_sha)
     b = await merge_base.tree_files(client, repo, pull.base_sha)
     plan = await asyncio.to_thread(merge3.merge_entries, o, head, b)
-    store = merge_base.Store(scratch / "blobs")
+    store = await merge_base.opened(scratch / "blobs")
     wanted: set[str] = set()
     for path in plan.content:
         wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
@@ -291,7 +292,8 @@ async def workspace_is_head(env: SessionEnv, session: LocalSession, repo: str, h
     if snap.skipped:
         return False
     files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
-    return merge_prep.digest(files.items()) == merge_prep.digest(merge_base.workspace_view(head).items())
+    view = await asyncio.to_thread(merge_base.workspace_view, head)
+    return await merge_prep.digest_of(files.items()) == await merge_prep.digest_of(view.items())
 
 
 def _kind(mode: str) -> str:
@@ -315,7 +317,7 @@ def tree_entries(found: Computed) -> list[dict[str, Any]]:
 
 async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Computed) -> str:
     """The merge commit at GitHub and the fast-forward of the branch (module docstring, step 5); its SHA."""
-    entries = tree_entries(found)
+    entries = await asyncio.to_thread(tree_entries, found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
         body = {"content": base64.b64encode(found.store.read(sha)).decode("ascii"), "encoding": "base64"}
@@ -324,7 +326,7 @@ async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Compu
             raise Skip("blob_mismatch")
     answer = await client.request("GET", f"/repos/{repo}/git/commits/{pull.head_sha}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    expected = gitobj.build_tree(found.result)
+    expected = await asyncio.to_thread(gitobj.build_tree, found.result)
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
@@ -340,9 +342,9 @@ async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Compu
 async def refresh(env: SessionEnv, session: LocalSession, repo: str, found: Computed, known: merge_prep.Known) -> bool:
     """The merged files into the workspace and the clean state remembered (module docstring, step 5); False when the
     import failed."""
-    files = merge_base.workspace_view(found.result)
+    files = await asyncio.to_thread(merge_base.workspace_view, found.result)
     packed = found.store.root.parent / "import.tar"
-    await asyncio.to_thread(merge_base.write_import, packed, files, found.store)
+    await workers.run(merge_base.write_import, packed, files, found.store)
     size = packed.stat().st_size
     try:
         guest = await snapshot.guest_for(env, session)
@@ -369,13 +371,13 @@ async def act(
     found = await compute(client, item.repo, pull, head, scratch)
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts)
-    wanted = set(merge_base.workspace_view(found.result).values()) - found.store.known
+    files = await asyncio.to_thread(merge_base.workspace_view, found.result)
+    wanted = set(files.values()) - found.store.known
     if not clean or len(wanted) > merge_base.MAX_BLOB_READS:
         return BEHIND, None, []
     await merge_base._read_blobs(client, item.repo, sorted(wanted), found.store)
     sha = await merge_commit(client, item.repo, pull, found)
-    files = merge_base.workspace_view(found.result)
-    known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
+    known = merge_prep.Known(await merge_prep.digest_of(files.items()), sha, pull.branch)
     return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, []
 
 
@@ -513,11 +515,11 @@ async def _keep(
             await _hand_over(deliverer, item, pull, row)
         return None
     name = f"keeper-{item.session_id}-{item.number}"
-    scratch = snapshot.fresh(env.context, name)
+    scratch = await snapshot.renewed(env.context, name)
     try:
         outcome, sha, paths = await act(env, session, item, client=client, pull=pull, scratch=scratch)
     finally:
-        snapshot.remove(env.context, name)
+        await snapshot.discard(env.context, name)
     async with env.transaction() as conn:
         await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)
         row = await stored(conn, item, pull.base_sha)

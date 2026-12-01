@@ -18,6 +18,7 @@ Paths are relative to the repository directory; `files` is stored as gzip of can
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 from collections.abc import Iterable, Mapping
@@ -55,12 +56,14 @@ def decode(data: bytes) -> dict[str, str]:
 
 
 async def _insert(conn: AsyncConnection[Any], session_id: str, base: Base, *, pushed: bool) -> None:
+    # gzip and JSON of a whole repository's files: in a thread, never on the event loop (HOT-43)
+    data = await asyncio.to_thread(encode, base.files)
     await conn.execute(
         "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET"
         " repo = EXCLUDED.repo, branch = COALESCE(EXCLUDED.branch, runner.git_tree.branch), files = EXCLUDED.files,"
         " pushed = runner.git_tree.pushed OR EXCLUDED.pushed, updated_at = now()",
-        (session_id, base.dir, base.commit, base.repo, base.branch, encode(base.files), pushed),
+        (session_id, base.dir, base.commit, base.repo, base.branch, data, pushed),
     )
 
 
@@ -68,6 +71,18 @@ async def record_checkout(conn: AsyncConnection[Any], session_id: str, base: Bas
     """The directory was replaced by the files of `base.commit` (`github.checkout`)."""
     await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s AND dir = %s", (session_id, base.dir))
     await _insert(conn, session_id, base, pushed=True)
+
+
+def _applied(data: bytes, entries: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """The stored files `data` changed by the tree entries of a commit."""
+    files = decode(data)
+    for entry in entries:
+        path, sha = str(entry["path"]), entry.get("sha")
+        if sha is None:
+            files.pop(path, None)
+        elif entry.get("type", "blob") == "blob":
+            files[path] = str(sha)
+    return files
 
 
 async def record_commit(
@@ -89,13 +104,7 @@ async def record_commit(
     row = await cur.fetchone()
     if row is None:
         return False
-    files = decode(row[0])
-    for entry in entries:
-        path, sha = str(entry["path"]), entry.get("sha")
-        if sha is None:
-            files.pop(path, None)
-        elif entry.get("type", "blob") == "blob":
-            files[path] = str(sha)
+    files = await asyncio.to_thread(_applied, row[0], list(entries))
     await _insert(conn, session_id, Base(directory, repo, commit, branch, files), pushed=False)
     return True
 
