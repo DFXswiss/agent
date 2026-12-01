@@ -24,7 +24,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 5. a GitHub identity may be available for the acting user (`github_not_connected`, every `github.*` type but
    `github.list_identities`; `credentials.acting`; which identity, and whether the acting user may use it, the
    pre-check decides, KOR-47);
-6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`);
+6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
+   an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
 7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
    (`model_not_allowed`); which access serves it - possibly another one than the parent's - and whether the owner's
    preference, settings and the task's consent allow that access, the subagent area decides at the start
@@ -267,6 +268,18 @@ TYPES: Mapping[str, TypeRules] = {
     "github.push": TypeRules(
         {"repo": REPO, "branch": BRANCH, "commit_sha": SHA, "github_identity": UUID}, ("repo", "branch", "commit_sha")
     ),
+    # FIX-02: the task's own branch of a fork replayed onto a branch of its upstream, moved with a lease
+    "github.rebase": TypeRules(
+        {
+            "repo": REPO,
+            "branch": BRANCH,
+            "onto": BRANCH,
+            "upstream": REPO,
+            "expected_sha": SHA,
+            "github_identity": UUID,
+        },
+        ("repo", "branch", "onto"),
+    ),
     "github.create_pull_request": TypeRules(
         {
             "repo": REPO,
@@ -455,6 +468,7 @@ BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
     "github.create_branch": ("branch",),
     "github.commit": ("branch",),
     "github.push": ("branch",),
+    "github.rebase": ("branch", "onto"),
     "github.create_pull_request": ("head", "base"),
     "github.list_pull_requests": ("base",),
 }
@@ -462,6 +476,7 @@ PROTECTED_FIELD: Mapping[str, str] = {
     "github.create_branch": "branch",
     "github.commit": "branch",
     "github.push": "branch",
+    "github.rebase": "branch",
     "github.create_pull_request": "head",
 }
 
@@ -596,6 +611,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         raise CheckFailed("github_not_connected", message=NOT_CONNECTED)
     if op_type == "github.push" and out["commit_sha"] not in request.task_commits:
         raise CheckFailed("not_found", message="The commit was not created by a commit operation of this task.")
+    if op_type == "github.rebase" and "expected_sha" in out and out["expected_sha"] not in request.task_commits:
+        raise CheckFailed("not_found", message="The expected head was not created by this task.")
     if op_type == "subagent.request" and "model_id" in out:
         catalog = request.catalog
         if request.session.model_access is None or not any(

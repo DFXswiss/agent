@@ -149,6 +149,26 @@ def test_a_pull_request_comes_from_the_fork_of_another_account(
     assert message == f"Merge pull request #{pull['number']} from octo-user/work"
 
 
+def test_a_branch_of_a_fork_is_moved_by_force(start_github: Callable[..., Any], seed: Callable[[], Any]) -> None:
+    """FIX-02: `github.rebase` moves the task's own fork branch with `force: true` to a commit that is not ahead of it;
+    a forced update outside a fork stays a failure of the double (`test_ref_update_is_fast_forward_only`)."""
+    gh = start_github(forked_seed(seed))
+    fork = "/repos/octo-user/hello-mine"
+    main = gh.get(f"{fork}/git/ref/heads/main", token=READER)["object"]["sha"]
+    tree = gh.get(f"{fork}/git/commits/{main}", token=READER)["tree"]["sha"]
+    first = gh.api("POST", f"{fork}/git/commits", {"message": "A.", "tree": tree, "parents": [main]}, token=READER)
+    other = gh.api("POST", f"{fork}/git/commits", {"message": "B.", "tree": tree, "parents": [main]}, token=READER)
+    gh.api("POST", f"{fork}/git/refs", {"ref": "refs/heads/work", "sha": first.json()["sha"]}, token=READER)
+    body = {"sha": other.json()["sha"]}
+    assert gh.api("PATCH", f"{fork}/git/refs/heads/work", body, token=READER).status == 422  # not a fast forward
+    moved = gh.api("PATCH", f"{fork}/git/refs/heads/work", {**body, "force": True}, token=READER)
+    assert (moved.status, moved.json()["object"]["sha"]) == (200, other.json()["sha"])
+    assert gh.api("PATCH", f"{fork}/git/refs/heads/work", {**body, "force": "yes"}, token=READER).status == 422
+    assert gh.state()["failures"] == [
+        "PATCH /repos/{owner}/{repo}/git/refs/{ref}: forced ref update of refs/heads/work"
+    ]
+
+
 @pytest.mark.parametrize(
     ("data", "text"),
     [

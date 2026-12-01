@@ -34,6 +34,9 @@ ORG = "0190f000-0000-7000-8000-0000000000c1"
 WG = "0190f000-0000-7000-8000-0000000000b1"
 OWNER = "0190f000-0000-7000-8000-0000000000e1"
 OTHER = "0190f000-0000-7000-8000-0000000000e2"
+AGENT = "0190f000-0000-7000-8000-0000000000f1"
+"""The owner's own-identity agent."""
+OTHER_AGENT = "0190f000-0000-7000-8000-0000000000f2"
 NAME = f"s-{SESSION}"
 HOME = "/" + "Users" + "/ada"  # a Mac home, joined so that no home path literal appears (test_hygiene.py)
 CWD = f"{HOME}/project"
@@ -501,6 +504,46 @@ def test_only_fresh_messages_of_the_owner_are_written_once(tmp_path: Path) -> No
         fake.broken = {"paste-buffer"}
         await found.type_input(message(event="e7"))
         assert any("input_failed" in line for line in env.lines)
+
+    asyncio.run(run())
+
+
+def test_the_owners_agent_writes_as_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An agent is never more and never less than its user (11-agent-access.md section 6): a message whose author is
+    the owner's agent is written when the consumer maps it to the owner (`acting_author`, the org log at `lh`); the
+    agent of another user is mapped to that user and dropped."""
+    fake = owned()
+    found, env, _ = manager(tmp_path, fake)
+    parents = {AGENT: OWNER, OTHER_AGENT: OTHER}
+
+    class State:
+        def acting(self, principal: str) -> str:
+            return parents.get(principal, principal)
+
+    class Book:
+        def state_at(self, org: str, lh: int) -> State | None:
+            assert org == ORG
+            return State() if lh == 3 else None
+
+    monkeypatch.setattr(consumers, "book_for", lambda _context: Book())
+
+    def verified(author: str, event: str, lh: object = 3) -> Any:
+        sent = message(author=author, event=event)
+        return type("Verified", (), {"org_id": ORG, "header": {**sent.header, "lh": lh}, "author": author})()
+
+    assert consumers.acting_author(object(), verified(AGENT, "x")) == OWNER
+    assert consumers.acting_author(object(), verified(AGENT, "x", lh=9)) == AGENT  # beyond the verified head
+    assert consumers.acting_author(object(), verified(AGENT, "x", lh=None)) == AGENT
+
+    async def run() -> None:
+        await found.reconcile([item()])
+        await found.type_input(message(author=AGENT, event="a1"))  # without the mapping: not the owner
+        await found.type_input(message(author=AGENT, event="a2"), OWNER)
+        await found.type_input(message(author=OTHER_AGENT, event="a3"), OTHER)
+        pasted = [call for call in fake.calls if call[0] == "set-buffer"]
+        assert pasted == [["set-buffer", "-b", f"dfx-{NAME}", "--", "Run the tests again."]]
+        reasons = [line.rsplit("=", 1)[1] for line in env.lines if "input_dropped" in line]
+        assert reasons == ["author", "author"]
 
     asyncio.run(run())
 

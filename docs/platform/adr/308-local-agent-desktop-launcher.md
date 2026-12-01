@@ -48,7 +48,9 @@ own computer and makes the session visible and operable on agent.dfx.swiss – n
   its user: the **paired agent** ([ADR-082](082-agent-own-identity.md)), added to the org log with `agent_add`, certified
   under the user's key (L5), with exactly the rights of its user (`acting`) and no role, access or assignment of its
   own. It is listed only among the person's own agents, never on the devices page. It signs `task.meta` of a local
-  session today.
+  session today, and since #377 the platform treats a user's own agent as that user wherever a signed author meets a
+  person ("an agent is never more and never less than its user", [11-agent-access.md](../spec/11-agent-access.md) §6)
+  – the `session.input` of a local session already accepts it (#363).
 - Claude Code on macOS keeps its login in the user's login keychain; a process started from the user's terminal
   reaches it, a LaunchDaemon does not.
 
@@ -127,8 +129,9 @@ own computer and makes the session visible and operable on agent.dfx.swiss – n
      `local_unreachable` (the computer slept or was switched off; the tmux session may still be there and is shown as
      such by `local list`).
    - Event kinds: `session.output`, `session.tool`, `session.status` of a local session from its starter or the
-     starter's agent (decision 2); `session.input` (author user, `task` and `session` set, body `{text}`, 1–4096
-     characters, no control characters but line break and tab) only by `triggered_by`, while the session is live
+     starter's agent (decision 2); `session.input` (author user or agent, `task` and `session` set, body `{text}`,
+     1–4096 characters, no control characters but line break and tab) only by `triggered_by` or that person's
+     own-identity agent (as since #363; the tool's `local input` sends it), while the session is live
      (`409 session_ended`, `403 input_forbidden`). The hub never sees a text in plaintext (ADR-003).
    - `POST /v1/sessions/{session}/control` for a local session stores the control for the next heartbeat answer.
    - A prompt to a task whose local main session has not ended is refused (`409 session_local`).

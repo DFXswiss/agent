@@ -1172,6 +1172,12 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open"],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
+        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        (
+            "credential_notice",
+            "kind",
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+        ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),

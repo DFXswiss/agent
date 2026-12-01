@@ -86,6 +86,7 @@
   },
   "src/agent_guest/harness.py": {
    "MAX_CONTEXT_CHARS": "size",
+   "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
    "runtime_max_sec": "time",
    "tasks_max": "resource"
@@ -557,6 +558,25 @@
   "src/agent_runner/catchup/plan.py": {
    "MAX_WRAPS": "answer"
   },
+  "src/agent_runner/ci/area.py": {
+   "NUMBER_MAX": "integer"
+  },
+  "src/agent_runner/ci/definition.py": {
+   "COMMAND_MAX": "size",
+   "MAX_BYTES": "size",
+   "MAX_CHECKS": "answer",
+   "TIMEOUT_MAX": "time"
+  },
+  "src/agent_runner/ci/github.py": {
+   "ARCHIVE_MAX": "size",
+   "DESCRIPTION_MAX": "external"
+  },
+  "src/agent_runner/ci/link.py": {
+   "LINE_MAX": "size"
+  },
+  "src/agent_runner/ci/repos.py": {
+   "POLL_MAX": "setting"
+  },
   "src/agent_runner/config.py": {
    "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "integer",
    "_MAX_DFX_KEY_HEADROOM_MICRO_USD": "integer",
@@ -1027,6 +1047,10 @@
    "MAX_SLOTS": "rate",
    "MAX_WAITING": "time",
    "MISSING_LIMIT": "page"
+  },
+  "src/agent_runner/rules/session_request.py": {
+   "CONTEXT_MAX_CHARS": "size",
+   "RULES_MAX_CHARS": "size"
   },
   "src/agent_runner/session_api/journal.py": {
    "MAX_COUNT": "integer"
@@ -1700,6 +1724,9 @@
   "contracts/audit/billing.fx_set.json": {
    "/properties/chf_per_usd_e8/maximum": "integer"
   },
+  "contracts/audit/ci.job.json": {
+   "/properties/duration_ms/anyOf/0/maximum": "integer"
+  },
   "contracts/audit/community.delete.json": {
    "/properties/seq/maximum": "integer"
   },
@@ -1994,6 +2021,7 @@
    "/$defs/body_audit/oneOf/28/properties/detail/properties/count/maximum": "page",
    "/$defs/body_audit/oneOf/28/properties/detail/properties/waited_seconds/maximum": "time",
    "/$defs/body_audit/oneOf/29/properties/detail/properties/rows/maximum": "page",
+   "/$defs/body_audit/oneOf/31/properties/detail/properties/duration_ms/anyOf/0/maximum": "integer",
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",

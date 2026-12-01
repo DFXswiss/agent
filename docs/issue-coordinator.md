@@ -15,7 +15,7 @@ The same coordinator runs local orders under the rules of
 | Configuration schema (`coordinator_config.py`, `$AGENT_HOME/coordinator.json`) | Implemented. Absent/empty config enables **no** worker. |
 | Runtime `coordinator.tick` / `coordinator_runtime` (+ `coordinator_*.py` helpers) | Implemented in this repository. |
 | CLI / daemon | `agent coordinate --session ID` advances one worker; `--follow` is the script loop. The daemon starts explicitly configured workers on startup. Changes to existing workers are read each tick; changes to the daemon worker set require restart. Restarting the daemon or a coordinator worker does not interrupt a running model lane whose process record is already durable: the next coordinator adopts it and records its result once. A stop before that record ends the lane. Check and test jobs still stop with their coordinator. Legacy assignment dispatch and `supervise` refuse these sessions. |
-| Orders, precondition registry, check lanes, dashboard order routes | Implemented in this repository. A worker accepts orders only with `"orders": true`. |
+| Orders, precondition registry, check lanes | Implemented in this repository. A worker accepts orders only with `"orders": true`. |
 | Operator accounts, roles, `check_argv`, `readiness_argv`, workspace roots | **Never installed automatically.** Operators add them explicitly. |
 | End-to-end deployment on a named host | Not claimed. Deployment hostnames stay out of this public repository. |
 | Universal sandbox / forced model isolation | **Not claimed.** The implementer argv is the effective implementer driver's `lane.argv.write` template from `drivers.json` plus its `lane.write_hardening` groups; the effective implementer is the task's `implementer` pin when present, otherwise `models.first`. A driver configured with `lane.may_run_commands: true` is refused as that implementer. That is process argv hardening only. |
@@ -678,7 +678,7 @@ pair.
    `review_2` waits for it. A task that is already blocked or asking on such a
    resume phase otherwise returns without publishing another blocker and reads
    no comment reply while the history cannot be ordered; an order reply given
-   with `agent order reply` or from the dashboard resumes the gate phase, which
+   with `agent order reply` resumes the gate phase, which
    checks the history again. No review comment is published.
    The gate phase stops before preparing either reviewer when a
    needed dimension has that synthetic empty-head verdict. During `review-2`,
@@ -1160,7 +1160,7 @@ running, or while the next step of its current phase is runnable because none
 of that step's checks is recorded as `nein`. It shows `waiting` when that next
 step is held by a check recorded as `nein`, including while the stored phase
 is still the resumed phase and the question has not been raised again.
-`agent order list`, `agent order show`, and the dashboard then name that
+`agent order list` and `agent order show` then name that
 check, for example `waiting implement (round_budget)`. Phases `ask` and
 `blocked` also show `waiting`.
 
@@ -1174,7 +1174,7 @@ at most 1,500 characters, pull-request URL, phase, round, failed check,
 Wake is true for `question`, `blocked`, `ready`, `failed`, and `cancelled`.
 `merged` and `done` never wake. A merge observed before Ready writes `ready`
 together with `merged`. Events persist until acknowledged. Notification session
-is only a filter. Any later concierge or the dashboard can list unacknowledged
+is only a filter. Any later concierge or `agent order events` can list unacknowledged
 wake events and acknowledge one.
 
 Reply, override and cancel insert `order.reply`; the next tick consumes it. A
@@ -1366,22 +1366,11 @@ stores `unavailable` and asks without an opinion.
 The model between the human and the script is the concierge. It submits the
 request, reads status and the report, relays questions, returns the human's
 answer, and recommends whether closer inspection is useful. It is not an
-orchestrator; the script is. The command line, dashboard orders view and
-concierge call the operation table in `order_ops.py`. Every readable field and
-operation available to a concierge is available in the dashboard.
+orchestrator; the script is. The command line and the concierge call the
+operation table in `order_ops.py`. Every readable field and operation
+available to a concierge is available on the command line.
 The device daemon runs `agent coordinate --session ID --follow` for each
 configured worker. The coordinator does not depend on a living front end.
-
-The dashboard binds `127.0.0.1`. Read operations use
-`GET /api/orders/<name>`, writes use `POST /api/orders/<name>` with a JSON object,
-and `GET /api/orders/schema` returns `enabled`, `skippable`, and `operations`.
-Every route under `/api/orders/` accepts only `Host` equal to
-`127.0.0.1:<port>` or `localhost:<port>`, with any port. A present, nonempty
-`Origin` must equal `http://` plus that Host. Otherwise it returns 403 and
-`cross-origin request refused`. `wait` has no dashboard route; the dashboard
-polls `events`. The new-order form lives on its own page, `/orders/new`; the
-main page (`/`) keeps an order list and the selected order's conversation,
-with the order detail, events and report as tables, and links to it.
 
 ## Model output protocol
 
@@ -1743,7 +1732,6 @@ worktree-relative and may contain glob `*`, `?`, `[` and `]` characters.
 | `order_ops.py` | Shared table of order operations |
 | `orders.py` | `agent order` command line generated from the operation table |
 | `order_report.py` | Bounded order acceptance report |
-| `dashboard_orders.py` | Local dashboard order routes |
 | `coordinator_conflicts.py` | Conflict remedy of `pr_mergeable` for orders |
 | `hub_assign.py` | Paired-device client for operator assignment creation |
 | `coordinator_a38.py` | A38 suite, author review comments, external review mail, guard Ready observation |

@@ -399,6 +399,7 @@ agent-platform local install                     # this Mac: tmux, the device, t
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
 agent-platform local list                        # the local sessions of this Mac
 agent-platform local open <session_id>           # attach a terminal to a local session again
+agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
@@ -418,7 +419,9 @@ for `github_access` the `action` and its link `url` (`install_app`, `approve_app
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
 it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`).
+the session's `runtime_s` and whether the hub reaches its device (`device_reachable`). `task show` names the state of
+the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
+`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
 Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
@@ -625,6 +628,22 @@ your user nor you can read it back, and `github accounts` shows it by organizati
 with `hub_error: peer_outdated` names the execution `devices` that need a newer runner first; tell your user.
 `task operations` names the account each operation acted with (`github_account`) and who triggered it
 (`triggered_by`).
+
+**Personal rules**
+
+```sh
+agent-platform rules show                                        # the rules every new session of your user reads
+agent-platform rules set < rules.md                              # Markdown on stdin, at most 20000 characters
+agent-platform rules clear
+agent-platform rules sync                                        # the copy for Claude Code on this computer
+```
+
+Personal rules (ADR-344, rule E-48): your user's standing instructions, like a personal `CLAUDE.md`, sealed under your
+user's credential key as the record `personal_rules`; the hub never reads them. Every new session of your user has
+them in its context: on DFX devices and own devices the runner puts them into the harness, and `rules sync` writes
+them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of
+every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
+A running session keeps the rules it started with.
 
 **Mailboxes**
 

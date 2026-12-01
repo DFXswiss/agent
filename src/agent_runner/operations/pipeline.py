@@ -148,6 +148,8 @@ def _connection_of(op: Operation) -> dict[str, str]:
 
 
 ATTRIBUTE = "operation_pipeline"
+TASK_COMMIT_TYPES = frozenset({"github.push", "github.rebase"})
+"""Types whose formal checks need the commits the task created (`records.task_commits`)."""
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
@@ -380,7 +382,7 @@ class Pipeline:
         async with store_session(env.db) as conn:
             current = await workgroup_settings.load(conn, env.storage_key, op.wg_id)
             connected = await identity.available(conn, op, session)
-            commits = await records.task_commits(conn, op.task_id) if op.type == "github.push" else set()
+            commits = await records.task_commits(conn, op.task_id) if op.type in TASK_COMMIT_TYPES else set()
         request = checks.CheckRequest(
             op_type=op.type,
             params=op.params,

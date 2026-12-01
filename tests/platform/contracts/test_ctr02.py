@@ -106,7 +106,7 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown",
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
@@ -816,6 +816,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "dfx.debug": (
         "table select where groupBy orderBy limit offset",
         "table keys rows rows_total truncated",
+        "",
+        None,
+    ),
+    # contracts/changes/FIX-02.md: the task's own fork branch replayed onto its upstream, moved with a lease
+    "github.rebase": (
+        "repo branch onto upstream expected_sha github_identity",
+        "branch onto upstream old_sha new_sha base_sha commits up_to_date url",
         "",
         None,
     ),

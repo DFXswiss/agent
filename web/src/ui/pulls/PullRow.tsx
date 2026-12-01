@@ -2,7 +2,8 @@
 // request (`owner/name#n` and its title, or "details unavailable" for a link whose body is missing or does not open),
 // its state (open, draft, merged, closed) and for an open one the conflict state ("Conflict", "Being checked" – never
 // "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the task it is linked
-// to, "Conflicts fixed, branch updated" with the merge commit, and the controls:
+// to, "Conflicts fixed, branch updated" with the merge commit, the task's newest review verdict with its head (marked
+// when the head has moved on since), and the controls:
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;
@@ -18,6 +19,7 @@ import { pullLabel } from '../../core/pulls/address';
 import { fixConflicts } from '../../core/pulls/fix';
 import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
+import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
 import { canFix } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
@@ -66,6 +68,23 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   );
 }
 
+/** The review verdict of the task on the pull request, and whether it was given on the head GitHub reports now. */
+function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly applies: boolean | null }) {
+  const { t } = useI18n();
+  return (
+    <p
+      className={`text-sm ${verdict.outcome === 'passed' ? 'text-green-800' : 'text-red-800'}`}
+      data-testid="pulls.verdict"
+      data-outcome={verdict.outcome}
+      data-head={verdict.head}
+      data-applies={applies === null ? '' : applies ? 'yes' : 'no'}
+    >
+      {t(`pulls.verdict.${verdict.outcome}`, { head: verdict.head.slice(0, 7) })}
+      {applies === false && <span className="block text-gray-700">{t('pulls.verdict.outdated')}</span>}
+    </p>
+  );
+}
+
 export function PullRow({
   org,
   link,
@@ -83,7 +102,7 @@ export function PullRow({
   const { t, error } = useI18n();
   const reason = useReason();
   const { pull, wg, taskId: task } = link;
-  const { display, fixed } = usePull({ org, wg, task }, pull);
+  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull);
   const [action, setAction] = useState<Action>({ kind: 'idle' });
   const busy = action.kind === 'busy';
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
@@ -172,6 +191,7 @@ export function PullRow({
           {t('pulls.fixed', { commit: fixed.commit.slice(0, 7) })}
         </p>
       )}
+      {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
       {display.kind === 'found' && display.conflict === 'conflict' && display.fork && (
         <p className="text-sm text-gray-700" data-testid="pulls.fork">
           {t('pulls.fork')}

@@ -28,6 +28,8 @@ function useDetail(): (summary: Summary) => string | null {
         return t('credentials.list.dfx_debug', { url: summary.apiUrl, workgroups: String(summary.wgs.length) });
       case 'anthropic_api_key':
         return null;
+      case 'personal_rules':
+        return t('credentials.list.rules', { characters: summary.characters });
     }
   };
 }
