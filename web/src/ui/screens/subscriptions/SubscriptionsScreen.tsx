@@ -94,7 +94,11 @@ function Row({
       <td className={cell}>{row.note ?? '—'}</td>
       <td className={cell}>{useText(row)}</td>
       <td className={cell}>{t(`subscriptions.source.${row.source}`)}</td>
-      <td className={cell}>{row.state ?? '—'}</td>
+      {/* the runner's state of a token file; a record has none of its own: a lock it carries (from a token file of
+          the same name or the own limit, which the hub keeps after its release) shows in its account line */}
+      <td className={cell} data-testid="subscriptions.row.state">
+        {row.source === 'operator' ? row.state : '—'}
+      </td>
       <td className={cell} data-testid="subscriptions.row.used">
         {windows.length === 0
           ? '—'

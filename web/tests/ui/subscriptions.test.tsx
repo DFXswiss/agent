@@ -426,6 +426,59 @@ describe('what an account offers now', () => {
     expect(nowOf('operator:file-f').textContent).toBe('state unknown');
   });
 
+  /** The primary record with room in its windows and the runner's limit of the own subscription ending at `until`. */
+  async function ownLimitWorld(until: number): Promise<CredWorld> {
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(2, {
+          primary: true,
+          reading: measured([win('five_hour', 40, NOW + 2 * HOUR), win('seven_day', 10, NOW + 3 * DAY)]),
+        }),
+      ],
+    }));
+    t.client.on(`GET /v1/subscriptions/${id(2)}`, async () => ({
+      owner_id: t.me.id,
+      primary: true,
+      record: await storedRecord(t, KIND, SUBSCRIPTION, { id: id(2), author: t.device }),
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({
+      own: { windows: [], unreadable: null, limited: { at: FRESH, until: iso(until), readable: false } },
+      operator: { granted: false, subscriptions: [] },
+      platform: { available: true },
+      summary: { usable: 0, exhausted: 1, next_release: iso(until) },
+    }));
+    return t;
+  }
+
+  it("locks the own subscription while the runner's limit runs, although its windows show room", async () => {
+    const t = await ownLimitWorld(NOW + 15 * 60_000);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).getByTestId('subscriptions.provider.unusable')).toHaveTextContent('1 not usable');
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
+    const own = account(id(2));
+    expect(within(own).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'limited');
+    expect(within(own).getByTestId('subscriptions.account.now').textContent).toBe(
+      `used up until ${clock(NOW + 15 * 60_000)}`,
+    );
+    expect(within(own).getByTestId('subscriptions.account.reset')).toHaveTextContent('15 min');
+    // the table names the runner's state of token files only
+    expect(screen.getByTestId('subscriptions.row.state')).toHaveTextContent('—');
+  });
+
+  it("frees the own subscription once the runner's limit has passed: the hub keeps it, the windows decide", async () => {
+    const t = await ownLimitWorld(NOW - 60_000);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).queryByTestId('subscriptions.provider.unusable')).toBeNull();
+    fireEvent.click(screen.getByTestId('subscriptions.detailed'));
+    expect(within(account(id(2))).getByTestId('subscriptions.account.now')).toHaveTextContent(
+      'usable · tightest window: 5h',
+    );
+    expect(screen.getByTestId('subscriptions.row.state')).toHaveTextContent('—');
+  });
+
   it('says it in German', async () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/', 'de');

@@ -95,7 +95,8 @@ export interface SubscriptionRow {
   /** Which sessions besides the own ones may use it: `own` for the primary record, null when unknown. */
   readonly use: Use | 'own' | null;
   /** `usable`, `exhausted`, … of an operator subscription; for a record null, or `exhausted` taken from the runner's
-   *  limit of the own subscription (the primary record) or from a token file of the same name. */
+   *  limit of the own subscription (the primary record; the hub keeps that limit after its release, so only
+   *  `availabilityOf` with the release tells whether it still locks) or from a token file of the same name. */
   readonly state: string | null;
   readonly reading: Reading | null;
   /** Unix ms of the end of the latest observed limit of an operator subscription (the hub's `until`), null when the
