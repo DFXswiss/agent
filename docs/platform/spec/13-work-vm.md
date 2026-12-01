@@ -99,7 +99,8 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   (FIX-02): the export names the keys of the last mirror's files (`known`), and the guest sends their content only
   when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
   so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
-  checks run outside the runner's event loop. Each mirror logs `runner.workvm push` with the files, bytes, the bytes
+  checks and every file step - writing the export, reading the archive fed to the VM, removing the scratch files -
+  run outside the runner's event loop, in the bounded thread pool `agent_runner.bulkio` (HOT-49). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
   that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
   `/workspace/<path>` in the VM – without `.git` directories, git-ignored files (`.gitignore` rules, also without a
   repository), links, special files and the protected names of 05 §5.3 – are merged into the workspace's `path`:
@@ -305,8 +306,8 @@ machine-id at first boot (cloud-init new instance-id).
   new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
   ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
   call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
-  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. Every start of the runner (workgroup and work VMs) waits
-  for its turn: at most three `limactl start` run at once; a failed start counts in
+  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
+  the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so

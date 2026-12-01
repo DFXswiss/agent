@@ -72,14 +72,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_guest import __version__, registry
-from agent_guest.apisock import BUSY, ApiClient, ApiSockError
+from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaError, SchemaSet
 
 DEFAULT_PROTOCOL = "2025-06-18"
 SERVER_NAME = "agent-dfx-swiss-platform"
 QUERY_WAIT_SECONDS = 20.0
-BUSY_MESSAGE = "Many calls of this VM's sessions wait for the platform right now. Try again in a moment."
 MAX_DEREF_DEPTH = 32
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 REFUSED = "platform.refused"
@@ -206,9 +205,7 @@ def forward_query(call: ToolCall, wait: float | None = None) -> Any:
             call.session_id, "query", {"tool": call.tool, "arguments": call.arguments}
         )
         answer = call.control.pending_wait(pending_id, call.session_id, limit)
-    except ApiSockError as error:
-        if error.code == BUSY:
-            raise ToolError("unavailable", BUSY_MESSAGE) from None
+    except ApiSockError:
         raise ToolError("unavailable", "The platform is not reachable right now. Try again later.") from None
     if answer is None:
         raise ToolError("timeout", "The platform did not answer in time. Try again later.")

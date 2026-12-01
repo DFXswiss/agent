@@ -55,8 +55,7 @@ export function useTexts() {
   const { t, locale } = useI18n();
   // the release time as the counter and the section "Model access and quotas" write it (ADR-081 section 6)
   const clock = useClock();
-  const until = (at: number | null, now: number): string => {
-    if (at === null) return '';
+  const until = (at: number, now: number): string => {
     const parts = untilParts(at, now);
     return t(`subscriptions.until.${parts.kind}`, { a: parts.a, b: parts.b });
   };

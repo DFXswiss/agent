@@ -25,7 +25,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 8. `verify`: the merged rows are checked before anything is inserted - the platform log (chain, signatures, P1-P4
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
-   signature E4, `scope_seq` gapless per scope and equal to `scope_head`), the whole audit chain from `seq` 1 and every
+   signature E4, `scope_seq` gapless per scope up to `scope_head` but for the terminal events `event_pruned`
+   accounts for, `verify_events`), the whole audit chain from `seq` 1 and every
    checkpoint (signature by the hub key, hash of its audit row);
 9. `insert`: the rows in the order of `agent_hub.backup.tables.RULES` (triggers stay enabled: rows are only
    inserted, append-only tables are never changed);
@@ -566,19 +567,44 @@ def verify_event(row: Row, logs: Mapping[str, VerifiedLog]) -> None:
         raise _verify_failed("event_columns")
 
 
-def verify_events(rows: Iterable[Row], heads: Sequence[Row], logs: Mapping[str, VerifiedLog]) -> None:
-    """Every event (in primary-key order), and `scope_seq` gapless from 1 per scope with the scope head at the last
-    one; holds one event and a counter per scope."""
+def _xor_through(head: int) -> int:
+    """The XOR of every integer from 1 to `head`."""
+    return (head, 1, head + 1, 0)[head % 4]
+
+
+def verify_events(
+    rows: Iterable[Row], heads: Sequence[Row], logs: Mapping[str, VerifiedLog], pruned: Iterable[Row] = ()
+) -> None:
+    """Every event (in primary-key order), and `scope_seq` from 1 per scope up to the scope head without a gap but
+    those the terminal cleanup accounted for (HOT-37, `hub.event_pruned`): per scope the kept events and the pruned
+    count make up the head, and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head. Holds one
+    event and a few counters per scope."""
     counts: dict[str, int] = {}
+    xors: dict[str, int] = {}
+    last: dict[str, int] = {}
     for row in rows:
         verify_event(row, logs)
-        scope_id = row["scope_id"]
-        counts[scope_id] = counts.get(scope_id, 0) + 1
-        if row["scope_seq"] != counts[scope_id]:
+        scope_id, seq = row["scope_id"], row["scope_seq"]
+        if seq <= last.get(scope_id, 0):
             raise _verify_failed("scope_seq")
+        last[scope_id] = seq
+        counts[scope_id] = counts.get(scope_id, 0) + 1
+        xors[scope_id] = xors.get(scope_id, 0) ^ seq
+    accounted: set[str] = set()
+    for row in pruned:
+        scope_id = row["scope_id"]
+        accounted.add(scope_id)
+        counts[scope_id] = counts.get(scope_id, 0) + row["events"]
+        xors[scope_id] = xors.get(scope_id, 0) ^ row["seq_xor"]
     stored = {row["scope_id"]: row["seq"] for row in heads}
-    if any(stored.get(scope_id) != count for scope_id, count in counts.items()):
-        raise _verify_failed("scope_head")
+    for scope_id, count in counts.items():
+        head, newest = stored.get(scope_id), last.get(scope_id, 0)
+        if scope_id not in accounted and newest != count:
+            raise _verify_failed("scope_seq")  # a gap nothing accounts for
+        if head != count or newest > head:
+            raise _verify_failed("scope_head")
+        if xors[scope_id] != _xor_through(head):
+            raise _verify_failed("scope_seq")
     if any(counts.get(scope_id, 0) != seq for scope_id, seq in stored.items()):
         raise _verify_failed("scope_head")
 
@@ -658,7 +684,7 @@ def verify(connection: Connection, tables: Mapping[str, Table], config: HubConfi
     logs = {org["id"]: verify_org(org, entries.get(org["id"], []), founders, platform) for org in rows("org")}
     if set(entries) - set(logs):
         raise _verify_failed("membership_log")
-    verify_events(rows("event"), list(rows("scope_head")), logs)
+    verify_events(rows("event"), list(rows("scope_head")), logs, list(rows("event_pruned")))
     signer = config.signer()
     verify_audit(rows("audit"), list(rows("audit_checkpoint")), signer.key_id, signer.public_key)
 

@@ -41,8 +41,6 @@ from agent_guest.routing import parse_json
 MAX_LINE = 4 * 1024 * 1024
 POOL_SIZE = 8
 WAIT_MARGIN = 5.0
-BUSY = "busy"
-"""The code of a `pending_wait` refused because enough calls wait for the runner already (HOT-42)."""
 
 ApiOp = Callable[[Any, dict[str, Any]], dict[str, Any]]
 
@@ -145,15 +143,12 @@ class _Connection:
 
 
 class ApiClient:
-    def __init__(self, path: str, timeout: float = 15.0, waiting: int | None = None) -> None:
-        """`waiting`: how many `pending_wait` may wait for the runner at the same time (None: no bound); one more is
-        refused at once with `busy` (HOT-42: the API process keeps handlers free for what never waits)."""
+    def __init__(self, path: str, timeout: float = 15.0) -> None:
         self.path = path
         self.timeout = timeout
         self._idle: list[_Connection] = []
         self._lock = threading.Lock()
         self._next = 0
-        self._waiting = None if waiting is None else threading.BoundedSemaphore(waiting)
 
     def _acquire(self, timeout: float, *, fresh: bool = False) -> tuple[_Connection, bool]:
         """A connection and whether it was reused from the pool (`fresh`: always a new one)."""
@@ -241,18 +236,10 @@ class ApiClient:
         return str(result["pending_id"])
 
     def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
-        """The runner's answer to a pending call, None after `timeout`; `ApiSockError("busy")` at once while `waiting`
-        calls wait already (`__init__`)."""
-        gate = self._waiting
-        if gate is not None and not gate.acquire(blocking=False):
-            raise ApiSockError(BUSY)
-        try:
-            result = self.call(
-                "pending.wait",
-                {"pending_id": pending_id, "session_id": session_id, "timeout": timeout},
-                timeout=timeout + WAIT_MARGIN,
-            )
-        finally:
-            if gate is not None:
-                gate.release()
+        """The runner's answer to a pending call, None after `timeout`."""
+        result = self.call(
+            "pending.wait",
+            {"pending_id": pending_id, "session_id": session_id, "timeout": timeout},
+            timeout=timeout + WAIT_MARGIN,
+        )
         return None if result["state"] == "waiting" else dict(result["answer"])

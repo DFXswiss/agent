@@ -255,6 +255,26 @@ tests:
         alertname: agent-runner-agent-start-timeout
         exp_alerts: []
 
+  # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
+  # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_reads_slow_total{server="test-device"}'
+        values: '0x8 2x60'
+      - series: 'agent_runner_device_reads_slow_total{server="ok-device"}'
+        values: '4x68'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-reads-slow
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-reads-slow
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 12m
+        alertname: agent-runner-reads-slow
+        exp_alerts: []
+
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
   # window.
   - interval: 15s
@@ -275,3 +295,20 @@ tests:
         alertname: agent-runner-hub-disconnected
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
+  # never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_database_bytes_per_active_task{server="hub-host"}'
+        values: '60000000x160'
+      - series: 'agent_hub_database_bytes_per_active_task{server="healthy-hub"}'
+        values: '1000000x160'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: agent-hub-database-per-task
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: agent-hub-database-per-task
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }

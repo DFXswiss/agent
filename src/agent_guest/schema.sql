@@ -13,13 +13,15 @@
 -- the prompt; the hook decision returns it for exactly the row it accepted.
 -- journal kind hub.relay and pending kind relay (contracts/changes/KOR-57.md, 05-runner.md section 17.2): the signed hub
 -- requests of the orchestrator's agent tool, forwarded by the runner and answered with the hub's answer.
+-- journal kind session.terminal removed (E-46: text only, no screen or terminal recording); a journal created by an
+-- older image keeps the wider check, and agent_guest.journal deletes its records at every open.
 
 CREATE TABLE journal (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
     session_id TEXT,
     kind TEXT NOT NULL CHECK (kind IN ('session.state', 'session.output', 'session.tool', 'session.hook',
-        'session.file', 'session.terminal', 'session.tools_ready', 'usage', 'operation.request', 'platform.query', 'workvm.call', 'hub.relay',
+        'session.file', 'session.tools_ready', 'usage', 'operation.request', 'platform.query', 'workvm.call', 'hub.relay',
         'ping.delivered', 'platform.read', 'platform.refused', 'metrics', 'guest.error')),
     body TEXT NOT NULL,
     acked_at REAL

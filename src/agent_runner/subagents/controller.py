@@ -51,7 +51,9 @@
   `arguments` are the tool's input schema, so arguments no tool vouched for are never sealed (decisions KOR-03, AUD-01
   A-18): a call the tool refused as `params_invalid` or that failed inside the tool gets only the audit (`failed`) and
   a fact line (`query_arguments_refused` / `query_failed`). A read of a tool without provider is left to the guest's
-  timeout.
+  timeout. The read waits for its audit and event at most `RECORD_WAIT_S` (they take the device's outbox lock); then
+  it is answered first and they are written when the lock comes (`query_audit_late`, HOT-46). With the journal
+  record's time (`requested_at`) the answer is measured for the alarm of slow reads (`sessions.readwatch`).
 - **Reconcile** (`reconcile`, step 55): what RUN-04's step leaves to this area for `depth` > 0 - stop a child the hub
   no longer lists (unless it was created within `FRESH_S`: the desired state may predate its start) or marks
   `stopping`, or whose workgroup is no longer assigned (`unassigned`); fail a child left in a start state without a
@@ -88,6 +90,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
+from agent_runner.sessions.readwatch import watch_for
 from agent_runner.sessions.records import FINAL, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
@@ -121,6 +124,10 @@ WAIT_POLL_S = 0.5
 MAX_WAIT_S = 30
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
+RECORD_WAIT_S = 0.25
+"""The longest a read waits for its audit before it is answered (`_recorded`, HOT-46)."""
+QUERY_KIND = "platform.query"
+"""The journal kind of a forwarded read (`subagents.journal.KIND`)."""
 IDLE_S = 1800.0
 """The default of `AGENT_RUNNER_SESSION_IDLE_SECONDS` (`config.py`); the daemon passes its setting."""
 INTERRUPTED = frozenset({"requested", "vm_assigning", "vm_ready", "sandbox_ready"})
@@ -220,6 +227,8 @@ class Subagents:
         self.answered: dict[str, None] = {}
         self.reading: Counter[str] = Counter()
         self.queries: set[asyncio.Task[None]] = set()
+        self.records: set[asyncio.Task[None]] = set()
+        """Audits of answered reads still waiting for the outbox lock (`_recorded`)."""
         self.trigger = asyncio.Event()
         self.turns = Turns(self)
 
@@ -548,10 +557,12 @@ class Subagents:
         arguments: Mapping[str, Any],
         *,
         actor_id: str | None = None,
+        requested_at: str | None = None,
     ) -> asyncio.Task[None] | None:
         """Answer a forwarded read instructed by `actor_id` in the background; None for a pending call already taken (a
-        journal page read again) or a tool without provider (left to the guest's timeout, as before any provider
-        existed)."""
+        journal page read again, or taken by the VM's priority lane first, HOT-46) or a tool without provider (left to
+        the guest's timeout, as before any provider existed). `requested_at` (the journal record's time) measures the
+        answer for the alarm of slow reads (`sessions.readwatch`)."""
         if pending_id in self.answered:
             return None
         if tool not in self.tools:
@@ -560,7 +571,9 @@ class Subagents:
         self.answered[pending_id] = None
         while len(self.answered) > PENDING_MEMORY:
             del self.answered[next(iter(self.answered))]
-        task = asyncio.ensure_future(self._query(vm, session, pending_id, tool, arguments, actor_id=actor_id))
+        task = asyncio.ensure_future(
+            self._query(vm, session, pending_id, tool, arguments, actor_id=actor_id, requested_at=requested_at)
+        )
         self.queries.add(task)
         task.add_done_callback(self.queries.discard)
         return task
@@ -574,6 +587,7 @@ class Subagents:
         arguments: Mapping[str, Any],
         *,
         actor_id: str | None,
+        requested_at: str | None = None,
     ) -> None:
         self.reading[session.id] += 1
         try:
@@ -597,17 +611,43 @@ class Subagents:
                         self.line(f"query_arguments_refused tool={tool_name} session_id={session.id}")
                     else:
                         checked = arguments
-                try:
-                    await self._record(session, tool_name, checked, outcome, actor_id)
-                except Exception as exc:  # the read is answered all the same (HOT-40)
-                    self.line(f"query_audit_failed tool={tool_name} error={type(exc).__name__}")
+                await self._recorded(session, tool_name, checked, outcome, actor_id)
             await self._answer(vm, pending_id, outcome.answer())
+            if requested_at is not None:
+                waited = arguments.get("wait_seconds", 0)
+                waited = waited if type(waited) is int else 0
+                watch_for(self.env).answered(self.env, session, kind=QUERY_KIND, ts=requested_at, waited=waited)
         except Exception as exc:
             self.line(f"query_unanswered tool={tool_name} error={type(exc).__name__}")
         finally:
             self.reading[session.id] -= 1
             if self.reading[session.id] <= 0:
                 del self.reading[session.id]
+
+    async def _recorded(
+        self,
+        session: LocalSession,
+        tool: str,
+        arguments: Mapping[str, Any] | None,
+        outcome: QueryOutcome,
+        actor_id: str | None,
+    ) -> None:
+        """`_record` of an answered read, waited for at most `RECORD_WAIT_S` (HOT-46): the read's audit takes the
+        device's outbox lock, which every writer holds until its commit, so under load it may queue behind them; then
+        the read is answered first and the audit is written when its turn comes (`records`, kept until it ended;
+        `query_audit_late`). A failed write is `query_audit_failed`; the read is answered all the same (HOT-40)."""
+        task = asyncio.ensure_future(self._record(session, tool, arguments, outcome, actor_id))
+        self.records.add(task)
+        task.add_done_callback(functools.partial(self._record_done, tool))
+        await asyncio.wait({task}, timeout=RECORD_WAIT_S)
+        if not task.done():
+            self.line(f"query_audit_late tool={tool} session_id={session.id}")
+
+    def _record_done(self, tool: str, task: asyncio.Task[None]) -> None:
+        self.records.discard(task)
+        error = None if task.cancelled() else task.exception()
+        if error is not None:
+            self.line(f"query_audit_failed tool={tool} error={type(error).__name__}")
 
     async def _record(
         self,

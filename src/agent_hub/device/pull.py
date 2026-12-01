@@ -7,8 +7,8 @@ known or not, is `404 not_found`. Without a cursor the pull covers every scope t
 
 What a scope returns:
 
-- workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: terminal output and the browser
-  record are read only by browsers, ADR-016, ADR-085) and `support.info` (ADR-096);
+- workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: the browser record is read only
+  by browsers, ADR-085) and `support.info` (ADR-096);
 - org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile` and the org-level whiteboard kinds.
 
 `kinds` narrows this further (an unknown kind is `400 request_invalid`; a watched kind is never returned). The

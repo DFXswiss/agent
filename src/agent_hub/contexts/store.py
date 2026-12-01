@@ -22,9 +22,9 @@ of stored chunks with the indexes `0..chunks-1`, `size` their sealed bytes and `
 SHA-256 in index order (`400 request_invalid` at the field). The object becomes `complete`; the same manifest and
 signature again answer `replayed: true`, anything else after the commit is `409 id_conflict`. In the same transaction,
 one commit of the task at a time, the commit deletes the complete checkpoints of the task beyond the newest
-`AGENT_HUB_CONTEXT_KEEP` (default 3). Never deleted are the one just committed and a checkpoint the hub pinned for a
-successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no complete
-checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
+`AGENT_HUB_CONTEXT_KEEP` (default 1, HOT-37). Never deleted are the one just committed and a checkpoint the hub pinned
+for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
+complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.

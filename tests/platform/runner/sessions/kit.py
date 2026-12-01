@@ -40,6 +40,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.outbox import open_item
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 from ..reconcile.rig import DEVICE, Env, pid, scope_key
@@ -194,6 +195,10 @@ class FakeVms:
     touched: list[str] = field(default_factory=list)
     on_ensure: Callable[[], None] | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
+    bonds: list[Bond | None] = field(default_factory=list)
+    full: set[str] = field(default_factory=set)
+    """Preferred VMs without room that a main session leaves (HOT-48; the full rule is `vm.lifecycle`'s, tested in
+    `tests/platform/runner/vm/test_preferred_room.py`)."""
 
     async def ensure_vm(
         self,
@@ -203,8 +208,12 @@ class FakeVms:
         session_id: str | None = None,
         prefer: Sequence[str] = (),
         dedicated: str | None = None,
+        bond: Bond | None = None,
         avoid: Sequence[str] = (),
     ) -> VmRow:
+        self.bonds.append(bond)
+        if bond is not None and bond.depth == 0:
+            prefer = [vm_id for vm_id in prefer if vm_id not in self.full]
         call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
         if dedicated is not None:
             call["dedicated"] = dedicated  # a session of a test workgroup (ADR-112)
@@ -224,6 +233,7 @@ class FakeVms:
         aside = {item.vm_id for item in await vm_records.broken(self.db)} | set(avoid)
         rows = [row for row in await vm_records.of_workgroup(self.db, wg_id) if row.id not in aside]
         preferred = [row for vm_id in prefer for row in rows if row.id == vm_id]
+        rows = [row for row in rows if row.id not in self.full]
         if preferred or rows:
             return await vm_records.update(self.db, (preferred or rows)[0].id, state="running")
         self.created += 1

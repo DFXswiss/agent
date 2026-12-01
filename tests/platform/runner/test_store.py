@@ -31,6 +31,7 @@ from agent_runner.store.cluster import (
     ClusterTools,
     device_tools,
     durable_wal_sync_method,
+    ensure_connections,
     ensure_durable,
     start_store,
     stop_store,
@@ -263,6 +264,19 @@ TABLES = {
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request
+    "branch_keeper": [
+        "session_id",
+        "repo",
+        "number",
+        "base_sha",
+        "head_sha",
+        "outcome",
+        "merge_sha",
+        "conflicts",
+        "created_at",
+        "notified_at",
+    ],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],
@@ -836,6 +850,29 @@ def test_every_start_checks_and_sets_the_wal_sync_method(tmp_path: Path) -> None
         assert ensure_durable(admin, ClusterTools(wal_sync_method="open_sync")) == "set"
     finally:
         stop_store(pg_dir)
+
+
+def test_the_daemons_cluster_gets_the_connections_its_pools_need(tmp_path: Path) -> None:
+    """HOT-42: PostgreSQL's 100 connections of `initdb` capped the daemon's pools below what the host carries. The
+    daemon's start raises `max_connections` once (a restart of its own cluster, before it opens its pools); later
+    starts only check it. Tools of a shared server never change it."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=150)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_connections").fetchone()
+        assert row == ("150",)
+        assert "max_connections = '150'" in (pg_dir / "data" / "postgresql.auto.conf").read_text(encoding="utf-8")
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_connections(admin, pg_dir, 150, tools) == "ok"
+        assert ensure_connections(admin, pg_dir, 120, tools) == "ok"  # more than enough already: never lowered
+        assert ensure_connections(admin, pg_dir, 999, ClusterTools()) == "default"
+        assert start_store(pg_dir, tools, connections=150) == dsn
+    finally:
+        stop_store(pg_dir)
+    assert device_tools().own_server is True
+    assert ClusterTools().own_server is False
 
 
 def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None:

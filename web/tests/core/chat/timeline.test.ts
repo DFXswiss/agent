@@ -101,7 +101,7 @@ const sessions = (...rows: { row: SessionRow; transitions?: { seq: number; state
 const scope = (...entries: EventEntry[]) => ({ entries: new Map(entries.map((entry) => [entry.scopeSeq, entry])) });
 
 describe('timeline', () => {
-  it('orders the task events by time and seq, hides titles, agent names, terminal and non-deny hooks, keeps unverifiable rows', () => {
+  it('orders the task events by time and seq, hides titles, agent names, browser actions and non-deny hooks, keeps unverifiable rows', () => {
     const items = buildTimeline({
       task: task(),
       sessions: {},
@@ -111,14 +111,14 @@ describe('timeline', () => {
         event(3, 'session.output', { session: MAIN }),
         event(4, 'session.hook', { session: MAIN, body: { decision: 'allow' } }),
         event(5, 'session.hook', { session: MAIN, body: { decision: 'deny', tool: 'Bash' } }),
-        event(6, 'session.terminal', { session: MAIN }),
+        event(6, 'browser.action', { session: MAIN }),
         event(7, 'session.tool', { session: MAIN, ts: '2026-11-21T12:00:03.000Z' }),
         event(8, 'unverifiable', { status: 'unverifiable', session: MAIN }),
         event(9, 'prompt', { task: 'other' }),
         event(10, 'prompt', { status: 'pending' }),
         event(11, 'prompt', { status: 'locked' }),
         event(12, 'prompt', { status: 'unverifiable', task: 'other' }),
-        { ...event(13, 'x', { status: 'unverifiable' }), event: { header: { task: TASK, kind: 'session.terminal' } } },
+        { ...event(13, 'x', { status: 'unverifiable' }), event: { header: { task: TASK, kind: 'browser.action' } } },
         event(14, 'task.agent_name'),
       ),
     });

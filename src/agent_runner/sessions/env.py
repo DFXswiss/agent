@@ -25,6 +25,7 @@ from agent_runner.sessions.gate import StartGate
 from agent_runner.sessions.records import Outbox, time_text
 from agent_runner.store.pool import reader
 from agent_runner.sync.outbox import deferred
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 
@@ -39,6 +40,7 @@ class Vms(Protocol):
         session_id: str | None = None,
         prefer: Sequence[str] = (),
         dedicated: str | None = None,
+        bond: Bond | None = None,
         avoid: Sequence[str] = (),
     ) -> VmRow: ...
 

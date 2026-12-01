@@ -19,7 +19,7 @@ The data set is built the way the clients build it - nothing bypasses the encryp
 - members and org devices are real principals with their own keys: one `invite` batch of the founder, then one
   `accept` batch per member (`member.profile` included) and per device, through `append_batch` with every log rule;
   open invitations and the platform invitations stay open (at the list caps);
-- every event (`task.meta`, `prompt`, whiteboard, the session kinds, operation parameters and results, terminal) is
+- every event (`task.meta`, `prompt`, whiteboard, the session kinds, operation parameters and results) is
   sealed with the scope key and signed by its author and stored through `append_events` with every hub check, in
   big transactions; rows without content (tasks, sessions, operations, notifications) are inserted directly, like
   `scripts/hub_test_events.py` does for subagent sessions;
@@ -73,7 +73,6 @@ Connection = psycopg.Connection[Any]
 COUNTS: dict[str, int] = {
     "chat_per_kind": 10_000,
     "small_per_kind": 1_000,
-    "terminal_chunks": 10_000,
     "tasks": 5_000,
     "notifications": 2_000,
     "members": 200,
@@ -231,7 +230,7 @@ class Seeder:
         self.snapshot = snapshot
         """Called with the exported state once the data set is complete, before any follow-up route changes it."""
         self.finished: Callable[[], None] | None = None
-        """Called when the seed has ended, done or failed (after the snapshot)."""
+        """Called once when the seed has ended, done or failed (after the snapshot, before the lane serves)."""
         self.pool = director.pool
         self.lock = threading.Lock()
         self.state: Json = {"state": "idle"}
@@ -273,6 +272,11 @@ class Seeder:
                     print(f"volume: the data set could not be cached: {error}", flush=True)
             with self.lock:
                 self.state = {"state": "done", "data": data}
+            # the seeding lock goes now, with the entry or without one (no `pg_dump` on the device): a lane waiting for
+            # it restores the entry or seeds itself instead of waiting for the end of this lane
+            finished, self.finished = self.finished, None
+            if finished is not None:
+                finished()
             self.serve_forever()
         except Exception as error:  # the spec reads the message
             with self.lock:
@@ -362,8 +366,6 @@ class Seeder:
         lap("chat")
         small = self.chat_task(founder, org, tasks[1], counts["small_per_kind"], big_items=False)
         lap("small chat")
-        self.terminal(big["session"], counts["terminal_chunks"])
-        lap("terminal")
         tree = self.subagents(org, tasks[0], big["session"], counts["subagent_depth"], counts["subagent_siblings"])
         lap("subagents")
         boards = self.whiteboards(founder, org, tasks[0], counts["whiteboard_entries"], counts["whiteboard_versions"])
@@ -845,19 +847,6 @@ class Seeder:
                 " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 rows,
             )
-
-    def terminal(self, session: str, count: int) -> None:
-        """Terminal history: `count` chunks of about 2 KB each, some with very long lines."""
-        assert self.org is not None
-        assert self.device is not None
-        org, device = self.org, self.device
-        task = self.task_of(session)
-        events = []
-        for index in range(count):
-            text = (f"line {index}: " + "output " * 40 + "\r\n") * 6 if index % 50 else ("y" * 16_000) + "\r\n"
-            body = {"offset_ms_start": index * 100, "frames": [[index * 100, "o", text]], "cols": 160, "rows": 48}
-            events.append(org.seal(device, "session.terminal", body, task=task, session=session))
-        self.store(device, events)
 
     def task_of(self, session: str) -> str:
         with self.pool.connection() as connection:

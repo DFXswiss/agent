@@ -1,7 +1,7 @@
 """Start of a main session (05-runner.md section 6.1 steps 1-5, 03-api.md sections 6.1 and 7.1, ADR-009, ADR-010).
 
-`Starter.start(desired)` runs the steps for one session the hub scheduled on this device, once its turn in the
-daemon's queue of starts and resumes came (`sessions.gate`: at most `STARTS_AT_ONCE` at a time, HOT-42):
+`Starter.start(desired)` runs the steps for one session the hub scheduled on this device, counted in the daemon's
+queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
 
 0. local row `requested` (a session already known locally is never started twice);
 1. `vm_assigning`: `VmManager.ensure_vm` in the order of ADR-075 section 4 (the hub's `vm_id_pref`, then the VM
@@ -70,6 +70,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 HEALTH_TIMEOUT_S = 5.0
@@ -359,6 +360,7 @@ class Starter:
                 desired.wg_id,
                 session_id=desired.session_id,
                 prefer=prefer,
+                bond=Bond(desired.session_id, desired.task_id, desired.depth),
                 **vm_choice(desired),
             )
         except RunnerError as exc:

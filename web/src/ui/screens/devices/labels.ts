@@ -10,6 +10,7 @@ import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/names';
 
 /** The name of device `id`: its label, else the hardware name its runner proposed (`hint`, from a hub list that names
  *  the device), else "Device without a name". */

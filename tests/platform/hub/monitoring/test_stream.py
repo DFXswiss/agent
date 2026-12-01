@@ -79,8 +79,8 @@ def test_the_stream_filter_lets_a_member_see_only_readable_frames(watch: Watch, 
     assert scopes is not None
 
     def admitted(monitoring: bool) -> set[str | None]:
-        query = StreamQuery(org=UUID(watch.mine.id), terminals=frozenset(), cursors={}, monitoring=monitoring)
-        browser = BrowserStream(user_id=UUID(watch.member.id), query=query, scopes=scopes, watched=frozenset())
+        query = StreamQuery(org=UUID(watch.mine.id), cursors={}, monitoring=monitoring)
+        browser = BrowserStream(user_id=UUID(watch.member.id), query=query, scopes=scopes)
         return {None if item.wg_id is None else str(item.wg_id) for item in items if browser.admits(item)}
 
     assert admitted(True) == {None, watch.mine.default_wg}

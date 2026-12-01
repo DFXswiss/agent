@@ -238,14 +238,12 @@ def waits_for_the_runner(context: Any, request: Request) -> Response:
 
 
 def test_calls_waiting_for_a_slow_runner_leave_handlers_for_the_handshake(
-    guest_config: GuestConfig, short_tmp: Path, monkeypatch: pytest.MonkeyPatch
+    guest_config: GuestConfig, short_tmp: Path
 ) -> None:
-    """HOT-42, vm-39b49870 on 1 December: the runner answered the reads slowly, every handler of the VM's API process
-    waited for it, and the starting agent's `initialize`/`tools/list` got `503` - `tools_ready` minutes late at a load
-    of 40 %. The calls that wait for the runner now leave `HANDLER_RESERVE` handlers free (a further one is refused at
-    once with `busy`), so a request that never waits is answered."""
-    monkeypatch.setattr(server_module, "MAX_HANDLERS", 20)
-    monkeypatch.setattr(server_module, "HANDLER_RESERVE", 8, raising=False)
+    """HOT-42, vm-39b49870 on 1 December: the runner answered the reads slowly, every one of the 64 handlers of the
+    VM's API process waited for it, and the starting agent's `initialize`/`tools/list` got `503` - `tools_ready`
+    minutes late at a load of 40 %. The handlers are now measured on the VM (`capacity`, no fixed number): 100 calls
+    that wait for the runner all keep waiting - none is refused - and a request that never waits is answered."""
     control_path = str(short_tmp / "stall.sock")
     listener, done, control_threads = stalled_control(control_path)
     server = create_server(replace(guest_config, api_port=0, api_socket=control_path))
@@ -255,17 +253,16 @@ def test_calls_waiting_for_a_slow_runner_leave_handlers_for_the_handshake(
     port = server.server_address[1]
     answers: list[int] = []
     callers = [
-        threading.Thread(target=lambda: answers.append(get(port, "GET", "/wait")[0]), daemon=True) for _ in range(20)
+        threading.Thread(target=lambda: answers.append(get(port, "GET", "/wait")[0]), daemon=True) for _ in range(100)
     ]
     try:
         for caller in callers:
             caller.start()
-        deadline = time.monotonic() + 3  # long before a waiting call gives up (20 s)
-        while len(answers) < 8 and time.monotonic() < deadline:  # the calls beyond the bound are refused at once
-            time.sleep(0.05)
+        time.sleep(3)  # long before a waiting call gives up (20 s): before HOT-42 the calls beyond 64 had a 503 now
         status, _, body = get(port, "GET", "/chunked")  # what an MCP handshake is: no wait for the runner
         assert status == 200, body
-        assert answers.count(503) >= 8
+        assert answers == []  # every call still waits for the runner, none was refused
+        assert server.handlers >= 512  # twice the least number of connections of any VM (`capacity.CONNECTION_FLOOR`)
     finally:
         done.set()
         for caller in callers:
