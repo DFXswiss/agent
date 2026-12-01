@@ -224,3 +224,14 @@ describe('vnc.open (ADR-106)', () => {
     expect(checkResponseBody('vnc.open', { step: 'failed', code: 'no_screen' })).not.toBeNull();
   });
 });
+
+describe('mac.restore (ADR-325)', () => {
+  it('is never sent by the browser, which reads only its failure', () => {
+    expect(isRequestKind('mac.restore')).toBe(true);
+    expect(validRequestBody('mac.restore', { box: 'mini-01' }, false)).toBe(false);
+    expect(
+      checkResponseBody('mac.restore', { step: 'done', box: 'mini-01', state: 'erasing', problem: null }),
+    ).toBeNull();
+    expect(checkResponseBody('mac.restore', { step: 'failed', code: 'forbidden' })).not.toBeNull();
+  });
+});

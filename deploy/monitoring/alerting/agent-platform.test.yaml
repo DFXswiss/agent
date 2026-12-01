@@ -275,6 +275,26 @@ tests:
         alertname: agent-runner-reads-slow
         exp_alerts: []
 
+  # Work VM silent (HOT-45): the runner sets the gauge after two minutes of silence; the rule fires at once and clears
+  # with the next answer. A device without a silent VM never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_workvm_unresponsive{server="test-device"}'
+        values: '0x8 1x20 0x40'
+      - series: 'agent_runner_workvm_unresponsive{server="ok-device"}'
+        values: '0x68'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 12m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts: []
+
   # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the
   # increase has left the 15-minute window. A device whose counter stays never fires.
   - interval: 15s

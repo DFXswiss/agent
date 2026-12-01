@@ -178,6 +178,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The workgroup is already released to DFX support with this access (`access`): see `wg support list`; "
         "`wg support grant` with the other access changes it, `wg support revoke` ends it."
     ),
+    ("invalid_argument", "rules_invalid"): (
+        "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
+        "characters, no NUL character (`agent-platform rules set < rules.md`)."
+    ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
         "time zone, `since` before `until`, at most 92 days."
@@ -201,6 +205,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
+    ),
+    ("hub_refused", "mode_needs_instruction"): (
+        "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
+        "with a quote of the instruction."
+    ),
+    ("hub_refused", "mode_needs"): (
+        "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "
+        "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
+        "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
+    ),
+    ("not_found", "mode_or_task"): (
+        "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
+        "`modes list`."
     ),
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "

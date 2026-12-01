@@ -52,6 +52,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
+    # the hosted orchestrator of a user (ADR-320, migration 0053)
+    "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -290,6 +292,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
+        ("request_operation_id", U),  # ADR-351, migration 0054
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -520,6 +523,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reads", T),
         ("updated_by", U),
         ("updated_at", TS),
+    ],
+    # the working modes of tasks (KOR-75, migration 0057, ADR-098)
+    "task_mode": [
+        ("task_id", U),
+        ("mode", T),
+        ("version", INT),
+        ("state", T),
+        ("chosen_by", U),
+        ("way", T),
+        ("op_id", U),
+        ("origin_task", U),
+        ("changed_at", TS),
+        ("changed_by", U),
+        ("reason", T),
+        ("driver_state", J),
+        ("settings_sealed", J),
     ],
     "device_request": [
         ("id", U),
@@ -864,6 +883,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "hosted_orchestrator": ("user_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -883,6 +903,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "agent_profile": ("scope", "scope_id", "name"),
+    "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "quota_snapshot": ("owner_id", "window"),
@@ -1049,6 +1070,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
         ("task_attention", "(owner_id, category, wg_id)"),
+        ("task_mode", "(chosen_by) WHERE (state = 'on'::text)"),
         ("event", "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)"),
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
@@ -1137,7 +1159,10 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("platform_role", "role", ["inviter", "operator", "support"]),
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
-        ("task_attention", "ref_kind", ["operation", "session"]),
+        ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-351
+        ("task_mode", "state", ["on", "off"]),
+        ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
+        ("task_mode", "reason", ["person", "session", "chooser_left"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1159,14 +1184,29 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.access",
                 "support.people",
                 "subscription.attention",
+                "task.reply",  # ADR-351
             ],
         ),
         (
             "device_request",
             "kind",
-            ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open"],
+            [
+                "github.connect",
+                "claude.login",
+                "credential.check",
+                "mailbox.check",
+                "github.pull_status",
+                "vnc.open",
+                "mac.restore",
+            ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
+        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        (
+            "credential_notice",
+            "kind",
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+        ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),

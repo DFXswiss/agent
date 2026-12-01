@@ -126,6 +126,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
 
+from agent_runner import registry
 from agent_runner.admission import SESSION, Demand
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
@@ -280,6 +281,8 @@ class VmManager:
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value
+        for provider in registry.capacity_reports():
+            report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
         return report
 
     async def touch(self, vm_id: str) -> None:

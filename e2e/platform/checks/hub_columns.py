@@ -65,6 +65,9 @@ CATEGORIES: dict[str, str] = {
     "count, sizes, chunk hashes and the digest, upload and commit times",
     "profiles": "Rights profiles (ADR-094): names of own profiles, the operation types they allow, their read reach, "
     "who changed them and when; the profile snapshot of a task or a child session",
+    "modes": "Working modes (ADR-098): the names and catalogue versions of the modes of a task, on or off, who chose "
+    "them, how (web, tool, sentence, inherited), the operation and the originating task, who changed them when and "
+    "why; the driver state (step name, counters, times); the settings only sealed",
 }
 
 # Content type → SQL types it may have.
@@ -138,6 +141,7 @@ event_audit_cover: audit | scope_id:uuid covered_seq:number
 agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operations:codes reads:code updated_by:uuid
   updated_at:time
 github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:uuid set_at:time
+hosted_orchestrator: agents | user_id:uuid task_id:uuid created_at:time
 identity_bundle: ciphertext | user_id:uuid@ids slot:code@auth ct:bytes updated_at:time@auth
 invite: logs | id:code scope:code kind:code org_id:uuid log_seq:number created_by:uuid created_at:time
   expires_at:time registered_user:uuid registered_at:time used_at:time used_by:uuid revoked_at:time
@@ -217,6 +221,8 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid
+task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
+  origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time

@@ -11,10 +11,16 @@
 // main session. The model access card and the queue of waiting instructions appear as in the chat; readers see the
 // protocol and a quiet "You have read access".
 //
+// The tab is the full view of the session in text (ADR-105 addendum, the owner's decision of 2026-12-01: "ich will das
+// volle claude code, aber in text"): the same text log as the chat (`selectTimeline`), plus every hook decision and the
+// summaries of the routine ones (`full`), which the chat leaves out. Long tool inputs and results are folded; their
+// whole text is shown on demand ("Show more", "Download").
+//
 // A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac and is never recorded as a terminal
-// (KONZEPT E-46): this tab shows its text protocol like every other and, while it lives, no input (the hub refuses
-// prompts, `session_local`); a line leads to its text input in the tab "Chat", and for the starter it also names the
-// command that reopens the session locally.
+// (KONZEPT E-46): this tab shows its text protocol like every other. While it lives it takes no prompts (the hub
+// refuses them, `session_local`); its starter writes text messages in the same input (`useComposer` sends them as
+// `session.input`, as the chat does) and sees the command that reopens the session locally; every other reader gets
+// no input and a line saying who may write.
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
@@ -40,7 +46,7 @@ import { FONT_FAMILY, RULE_COLOR, THEME } from './theme';
 function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const select = useMemo(() => selectTimeline(task.wg_id, task.task_id), [task.wg_id, task.task_id]);
+  const select = useMemo(() => selectTimeline(task.wg_id, task.task_id, undefined, true), [task.wg_id, task.task_id]);
   const items = useStore(select, app.store);
   const paging = useChatPaging(task.org_id, task.wg_id, task.task_id);
   const load = useStore((state) => state.chat.loads[task.task_id] ?? null, app.store);
@@ -56,7 +62,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const starting = !settled(task, main) || failed;
   const muted = 'px-2 font-mono text-sm';
   const { local, live, typing } = localSession(main, userId);
-  // a live local session takes text messages in the chat, not prompts (the hub refuses them, `session_local`)
+  // a live local session takes no prompts (the hub refuses them, `session_local`), only its starter's text messages
   const prompting = writer && !live;
   return (
     <section
@@ -99,7 +105,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
       </div>
       <ModelAccessCard task={task} main={main} userId={userId} />
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {prompting && <ClaudeInput composer={composer} />}
+      {(prompting || typing) && <ClaudeInput composer={composer} />}
       {local && (
         <p
           className={muted}

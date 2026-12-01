@@ -92,7 +92,6 @@ def child_specs(prefix: list[str]) -> list[tuple[str, list[str]]]:
     return [
         ("knock", [*prefix, "knock"]),
         ("sync", [*prefix, "sync", "--follow"]),
-        ("dashboard", [*prefix, "dashboard"]),
         ("cli-bridge", [*prefix, "cli-bridge"]),
     ]
 
@@ -143,11 +142,11 @@ def run_supervisor(
     sleep: Callable[[float], None] | None = None,
 ) -> None:
     """
-    Hold the daemon lock and supervise knock, sync --follow, dashboard, and cli-bridge.
+    Hold the daemon lock and supervise knock, sync --follow, and cli-bridge.
 
     Sync starts only once device.json has hub_url and device_token. Sync deaths
     restart with a limit of SYNC_RESTART_LIMIT in SYNC_RESTART_WINDOW_S.
-    knock/dashboard/cli-bridge deaths end the supervisor. SIGTERM/SIGINT terminate children and exit 0.
+    knock/cli-bridge deaths end the supervisor. SIGTERM/SIGINT terminate children and exit 0.
     """
     start = popen or subprocess.Popen
     now_fn = monotonic or time.monotonic
@@ -162,7 +161,7 @@ def run_supervisor(
     specs = dict(child_specs(argv_prefix))
     for sid in configured_workers:
         specs["coordinator:" + sid] = [*argv_prefix, "coordinate", "--session", sid, "--follow"]
-    required_children = ["knock", "dashboard", "cli-bridge", *(
+    required_children = ["knock", "cli-bridge", *(
         "coordinator:" + sid for sid in configured_workers
     )]
 
@@ -181,7 +180,6 @@ def run_supervisor(
     try:
         try:
             children["knock"] = start(specs["knock"], start_new_session=True)
-            children["dashboard"] = start(specs["dashboard"], start_new_session=True)
             children["cli-bridge"] = start(specs["cli-bridge"], start_new_session=True)
             for sid in configured_workers:
                 name = "coordinator:" + sid

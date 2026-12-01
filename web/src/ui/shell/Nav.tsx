@@ -33,11 +33,11 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
       className="hidden border-gray-200 bg-white md:block md:border-b lg:w-60 lg:shrink-0 lg:border-b-0 lg:border-r lg:p-2"
       data-testid="shell.nav"
     >
-      <ul className="flex flex-wrap gap-x-4 px-4 lg:flex-col lg:gap-0 lg:px-0">
+      <ul className="flex flex-wrap gap-x-4 px-4 lg:flex-col lg:gap-1 lg:px-2">
         {links.map((link) => (
           <li key={link.id}>
             <NavLink
-              className="flex min-h-11 min-w-11 items-center px-2 aria-[current=page]:font-semibold lg:rounded lg:hover:bg-gray-50"
+              className="flex min-h-11 min-w-11 items-center rounded px-2 font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:text-blue-800 lg:px-4 lg:aria-[current=page]:bg-blue-50"
               to={link.to}
               end
               data-testid={`shell.nav.${link.id}`}
@@ -59,7 +59,10 @@ export function NavBadge({ count, testId }: { readonly count: number; readonly t
   const text = badgeText(count);
   if (text === null) return null;
   return (
-    <span className="ml-2 min-w-5 rounded-full bg-red-700 px-1.5 text-center text-xs text-white" data-testid={testId}>
+    <span
+      className="ml-2 min-w-5 rounded-full bg-red-700 px-1.5 text-center font-mono text-[11px] leading-[18px] text-white"
+      data-testid={testId}
+    >
       {text}
     </span>
   );

@@ -1,0 +1,9 @@
+# The runner's control channel in the work VM (HOT-45): sshd over vsock and the job helper it runs. CPU and I/O go
+# here first; the jobs share what is left (workvm-jobs.slice).
+[Unit]
+Description=Work VM control channel (sshd over vsock, job helper)
+Before=slices.target
+
+[Slice]
+CPUWeight=1000
+IOWeight=1000

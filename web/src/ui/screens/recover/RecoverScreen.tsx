@@ -87,7 +87,7 @@ function NewCodeState(props: {
   );
 }
 
-const PRIMARY = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 
 export function RecoverScreen() {
   const { app, credentials, origin } = useAppEnv();

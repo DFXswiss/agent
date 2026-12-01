@@ -1,0 +1,15 @@
+{
+  "mac_id": "mac-0123abcd",
+  "state": "assigned",
+  "scope": "task",
+  "box": "mini-01",
+  "model": "Mac mini (M6)",
+  "chip": "Apple M6",
+  "cpus": 10,
+  "memory_gib": 32,
+  "disk_gib": 1024,
+  "account": "agent-89abcdef",
+  "until": "2026-11-26T22:00:00.000Z",
+  "created": false,
+  "ready_ms": 0
+}

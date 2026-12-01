@@ -1,6 +1,5 @@
-// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68, after the page "Subscriptions" of the local
-// dashboard): the subscriptions in three levels (`ProviderList`: the total per provider, a click its subscriptions, a
-// click on one its windows; the clicks replace the former switch "detailed"), "Fable" at the top (off by default; on,
+// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): the subscriptions in three levels (`ProviderList`:
+// the total per provider, a click its subscriptions, a click on one its windows; the clicks replace the former switch "detailed"), "Fable" at the top (off by default; on,
 // every figure on all three levels is computed only on what is left for Fable – 5 hours and week of Fable –, off no
 // Fable information anywhere: `forFable`, ADR-091 section 3a), "least free first" puts the provider with the least left
 // in its total (the mean of the one figure of its subscriptions) first – and below the table of every subscription:

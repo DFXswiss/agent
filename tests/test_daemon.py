@@ -68,8 +68,6 @@ class _StopLoop(Exception):
 def _child_name(argv: list[str]) -> str:
     if "knock" in argv:
         return "knock"
-    if "dashboard" in argv:
-        return "dashboard"
     if "cli-bridge" in argv:
         return "cli-bridge"
     if "sync" in argv:
@@ -315,7 +313,7 @@ def test_run_supervisor_restarts_sync_twice(
         if sync_starts["n"] >= 3 and ticks["n"] >= 3:
             # Still alive during sync restarts; finally reaps after loop exit.
             assert procs["knock"].returncode is None
-            assert procs["dashboard"].returncode is None
+            assert procs["cli-bridge"].returncode is None
             raise _StopLoop()
 
     with pytest.raises(_StopLoop):
@@ -362,10 +360,8 @@ def test_run_supervisor_sync_restart_limit(
             sleep=fake_sleep,
         )
     knock_pid = procs["knock"].pid
-    dash_pid = procs["dashboard"].pid
     bridge_pid = procs["cli-bridge"].pid
     assert (knock_pid, signal.SIGTERM) in killpg_calls
-    assert (dash_pid, signal.SIGTERM) in killpg_calls
     assert (bridge_pid, signal.SIGTERM) in killpg_calls
     assert sync_starts["n"] == 10
 
@@ -399,10 +395,8 @@ def test_run_supervisor_knock_exit_terminates_others(
             sleep=fake_sleep,
         )
     sync_pid = procs["sync"].pid
-    dash_pid = procs["dashboard"].pid
     bridge_pid = procs["cli-bridge"].pid
     assert (sync_pid, signal.SIGTERM) in killpg_calls
-    assert (dash_pid, signal.SIGTERM) in killpg_calls
     assert (bridge_pid, signal.SIGTERM) in killpg_calls
 
 
@@ -421,7 +415,7 @@ def test_terminate_escalates_sigterm_to_sigkill(
 
 
 @pytest.mark.no_pg
-def test_run_supervisor_unpaired_starts_knock_dashboard_only(tmp_path: Path) -> None:
+def test_run_supervisor_unpaired_starts_knock_and_bridge_only(tmp_path: Path) -> None:
     procs: dict[str, _FakeProc] = {}
     started: list[list[str]] = []
     ticks = {"n": 0}
@@ -449,7 +443,6 @@ def test_run_supervisor_unpaired_starts_knock_dashboard_only(tmp_path: Path) -> 
     assert "sync" not in procs
     assert all("sync" not in argv for argv in started)
     assert procs["knock"].returncode is None
-    assert procs["dashboard"].returncode is None
     assert procs["cli-bridge"].returncode is None
     expected = [argv for name, argv in child_specs(["agent"]) if name != "sync"]
     assert started == expected
@@ -481,7 +474,6 @@ def test_run_supervisor_paired_starts_sync(tmp_path: Path) -> None:
     specs = dict(child_specs(["agent"]))
     assert started == [
         specs["knock"],
-        specs["dashboard"],
         specs["cli-bridge"],
         specs["sync"],
     ]
@@ -587,7 +579,7 @@ def test_run_supervisor_unpair_after_sync_deaths_keeps_knock(
             sleep=fake_sleep,
         )
     assert procs["knock"].returncode is None
-    assert procs["dashboard"].returncode is None
+    assert procs["cli-bridge"].returncode is None
 
 
 @pytest.mark.no_pg
@@ -817,7 +809,7 @@ def test_knock_tick_with_hub_url_and_device_token(
 
 
 @pytest.mark.no_pg
-def test_run_supervisor_popen_fails_on_dashboard(
+def test_run_supervisor_popen_fails_on_cli_bridge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     killpg_calls = _patch_killpg(monkeypatch)
@@ -825,8 +817,8 @@ def test_run_supervisor_popen_fails_on_dashboard(
 
     def fake_popen(argv: list[str], *args: object, **kwargs: object) -> _FakeProc:
         name = _child_name(argv)
-        if name == "dashboard":
-            raise OSError("dashboard start failed")
+        if name == "cli-bridge":
+            raise OSError("cli-bridge start failed")
         proc = _FakeProc(argv)
         procs[name] = proc
         return proc

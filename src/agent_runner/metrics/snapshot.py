@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+from agent_runner.github.quota import Sample
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
@@ -83,3 +84,6 @@ class Snapshot:
     """The daemon's store connections per pool (HOT-40, `store.pool.stats`)."""
     starts: QueueState | None = None
     """The queue of session starts and resumes (HOT-42, `sessions.gate`); None before the session service exists."""
+    github: Sample | None = None
+    """GitHub's quota: requests by type of work, endpoint and outcome, per session, and the budgets per account
+    (HOT-52, `github.quota`); None before the daemon's first GitHub request."""

@@ -33,6 +33,8 @@ export const OTHER_KINDS: readonly string[] = [
   // the state of a session's browser (ADR-085): one per open and close, never in masses
   'browser.state',
   'device.profile',
+  // a session's dedicated Mac (ADR-325): waiting, assigned, released - a handful per Mac
+  'mac.state',
   // an admin-given name of a member (ADR-073): one per naming, never in masses
   'member.name',
   'member.profile',

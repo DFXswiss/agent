@@ -222,10 +222,21 @@ class Estate:
                 (self.task, now, writer.id),
             ),
             (
+                # the hosted orchestrator of the writer (ADR-320): exported with its task
+                "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+                (writer.id, self.task, now),
+            ),
+            (
                 "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
                 " subagents_total, subagents_active, updated_at)"
                 " VALUES (%s, %s, %s, %s, 'working', 'working', %s, 1, 0, 0, %s)",
                 (self.task, org, wg, writer.id, now, now),
+            ),
+            (
+                # a working mode of the task (ADR-098 section 3)
+                "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+                " VALUES (%s, 'test', 1, 'on', %s, 'web', %s, %s)",
+                (self.task, writer.id, now, writer.id),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
