@@ -421,6 +421,63 @@ describe('loadSubscriptions', () => {
     expect(locked).toMatchObject({ state: 'exhausted', reading: null, release: ms(LATER) });
     expect(availabilityOf(locked, ms(AT))).toEqual({ state: 'limited', window: null, release: ms(LATER) });
   });
+
+  it("carries the runner's limit of the own subscription into the primary record, reading each org once", async () => {
+    const t = await credWorld();
+    const [refusing, second] = await Promise.all([idOf('org refusing'), idOf('org second')]);
+    const root = await ed25519KeyPair(await seed('platform root'));
+    const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
+    const entries = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
+      { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
+      { type: 'org_operator_subscriptions', org: t.org, granted: true },
+    ]);
+    setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
+    const member = (org: string) => ({ org_id: org, role: 'member', private: false, default_wg: t.wg });
+    setProfile(t.store, { orgs: [refusing, t.org, second].map(member) });
+    // the windows of the own subscription still show room: the runner locked it after refused requests
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [
+        item(1, { primary: true, reading: measured([win('five_hour', 40), win('seven_day', 10)]) }),
+        item(2, { reading: measured([win('seven_day', 10)]) }),
+      ],
+    }));
+    await serveRecord(t, 1, SUBSCRIPTION, { author: t.device }, true);
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Team' });
+    const answer = (limited: unknown) => ({
+      own: { windows: [], unreadable: null, limited },
+      operator: { granted: true, subscriptions: [] },
+      platform: { available: true },
+      summary: { usable: 0, exhausted: 1, next_release: null },
+    });
+    const release = '2026-11-24T13:35:00.000Z';
+    t.client.on(`GET /v1/orgs/${refusing}/quotas`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer({ at: AT, until: release, readable: false }));
+    const rows = await loadSubscriptions(t.context);
+    expect(rows.map((row) => [row.key, row.state, row.release])).toEqual([
+      [id(1), 'exhausted', ms(release)],
+      [id(2), null, null],
+    ]);
+    // the first organization that answers names it; the operator part reads the same answer, not a second one
+    expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(1);
+    expect(t.client.of(`GET /v1/orgs/${second}/quotas`)).toHaveLength(0);
+    expect(availabilityOf(rows[0]!, ms(AT))).toEqual({
+      state: 'limited',
+      window: { window: 'five_hour', usedPercent: 40, resetsAt: ms(LATER) },
+      release: ms(release),
+    });
+    // after its release the windows decide again
+    expect(availabilityOf(rows[0]!, ms(release) + 5 * 60_000)?.state).toBe('usable');
+    // a limit without a release locks until a newer limit names one, as at the hub
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer({ at: AT, until: null, readable: false }));
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ key: id(1), state: 'exhausted', release: null });
+    // no limit, or no organization that answers: nothing is carried
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer(null));
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ key: id(1), state: null, release: null });
+    setProfile(t.store, { orgs: [member(refusing)] });
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ key: id(1), state: null, release: null });
+  });
 });
 
 describe('loadSubscriptions (review KOR-68)', () => {

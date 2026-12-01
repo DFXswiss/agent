@@ -6,7 +6,9 @@
 //   record (owner, ID and kind of the header, author the user, the user's active agent or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
-//   shows its reading (`unverifiable` with the code).
+//   shows its reading (`unverifiable` with the code). The primary record carries the latest limit the runner observed
+//   on the own subscription (`own.limited` of `GET /v1/orgs/{org}/quotas`, from the first organization that answers):
+//   it is `exhausted` with that limit's release, also when its windows still show room.
 // - For the holder of the platform role `operator` only: the operator subscriptions that platform devices still read
 //   from token files (KOR-50, ADR-081 section 6), from `GET /v1/orgs/{org}/quotas` of the organizations the verified
 //   platform log grants them, once per label (the newest read wins); an organization whose answer fails is left out.
@@ -22,9 +24,9 @@
 // - `availabilityOf` says per account whether it is usable now: a used-up active window of the whole subscription (5
 //   hours, week; not a week per model, as in the runner and the hub) locks the account until it resets, the bar is the
 //   tightest active window, and an old reading that shows room is marked stale instead of free. An `exhausted` token
-//   file is locked until the later of the hub's `until` and the reset of its used-up window, with or without a
-//   reading; after it, its windows decide. A token file the runner does not use for another reason (`blocked`,
-//   `deferred`, `ignored`) is held, whatever its last reading shows.
+//   file or primary record is locked until the later of the hub's `until` and the reset of its used-up window, with or
+//   without a reading; after it, its windows decide. A token file the runner does not use for another reason
+//   (`blocked`, `deferred`, `ignored`) is held, whatever its last reading shows.
 //
 // Percentages are the used share as measured; the bars are coloured by what is left (from 70 % used amber = 30 %
 // left, from 90 % red = 10 % left). Nothing missing is shown as 0 %. The page is the owner's own: nobody else reads it.
@@ -32,7 +34,7 @@ import { parseJson } from '../encoding/json';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
-import { parseOrgQuotas } from '../credentials/orgQuotas';
+import { type Limited, loadOrgQuotas, type OrgQuotas } from '../credentials/orgQuotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
@@ -92,12 +94,13 @@ export interface SubscriptionRow {
   readonly code: string | null;
   /** Which sessions besides the own ones may use it: `own` for the primary record, null when unknown. */
   readonly use: Use | 'own' | null;
-  /** `usable`, `exhausted`, … of an operator subscription; for a record null, or `exhausted` taken from a token file
-   *  of the same name. */
+  /** `usable`, `exhausted`, … of an operator subscription; for a record null, or `exhausted` taken from the runner's
+   *  limit of the own subscription (the primary record) or from a token file of the same name. */
   readonly state: string | null;
   readonly reading: Reading | null;
   /** Unix ms of the end of the latest observed limit of an operator subscription (the hub's `until`), null when the
-   *  hub names none; for a record null unless an exhausted token file of the same name passes its release. */
+   *  hub names none; for a record null unless that limit of the own subscription or an exhausted token file of the
+   *  same name passes its release. */
   readonly release: number | null;
   /** Unix ms of the newest change of the record, null for an operator subscription. */
   readonly changedAt: number | null;
@@ -237,8 +240,34 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   };
 }
 
+/** `GET /v1/orgs/{org}/quotas` of one load, read at most once per organization; null when it cannot be read (refused,
+ *  an older hub, a malformed answer). */
+type QuotasOf = (org: string) => Promise<OrgQuotas | null>;
+
+function quotasOnce(context: RequestsContext): QuotasOf {
+  const read = new Map<string, Promise<OrgQuotas | null>>();
+  return (org) => {
+    let answer = read.get(org);
+    if (answer === undefined) {
+      answer = loadOrgQuotas(context, org).catch(() => null);
+      read.set(org, answer);
+    }
+    return answer;
+  };
+}
+
+/** The latest observed limit of the user's own subscription (`own.limited`, the same in every organization of the
+ *  user): from the first organization whose quotas can be read, null without one or without a limit. */
+async function ownLimit(context: RequestsContext, quotasOf: QuotasOf): Promise<Limited | null> {
+  for (const org of meOrgs(context.store.getState().me.profile).map((item) => item.org_id)) {
+    const answer = await quotasOf(org);
+    if (answer !== null) return answer.own.limited;
+  }
+  return null;
+}
+
 /** The operator subscriptions of the token files, once per label (newest read), for the holder of the role. */
-async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]> {
+async function operatorRows(context: RequestsContext, quotasOf: QuotasOf): Promise<SubscriptionRow[]> {
   const { userId, profile } = context.store.getState().me;
   const platform = context.store.getState().orgs.platform?.state ?? null;
   if (userId === null || platform === null || !platform.hasRole(userId, OPERATOR_ROLE)) return [];
@@ -247,12 +276,9 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
     .filter((org) => platform.operatorSubscribed(org));
   const newest = new Map<string, SubscriptionRow>();
   for (const org of granted) {
-    // an organization whose quotas cannot be read (refused, an older hub, a malformed answer) is left out: it never
-    // hides the user's own subscriptions or those of the other organizations
-    const answer = await context.client
-      .request('GET', `/v1/orgs/${encodeURIComponent(org)}/quotas`)
-      .then(parseOrgQuotas)
-      .catch(() => null);
+    // an organization whose quotas cannot be read is left out: it never hides the user's own subscriptions or those
+    // of the other organizations
+    const answer = await quotasOf(org);
     for (const sub of answer?.operator.subscriptions ?? []) {
       const known = newest.get(sub.label);
       if (known !== undefined && (known.reading?.fetchedAt ?? -1) >= (sub.fetchedAt ?? -1)) continue;
@@ -323,12 +349,21 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
       (a.name ?? a.key).localeCompare(b.name ?? b.key) ||
       a.key.localeCompare(b.key),
   );
+  const quotasOf = quotasOnce(context);
+  // the runner also locks the own subscription after refused requests while its windows still show room
+  // (`exhaustion.py`, `limits.PROBE_S`) and reports it as `own.limited`: the primary record carries that lock like an
+  // exhausted token file, until its release (a limit without one locks until a newer limit names it, as at the hub)
+  const primary = rows.findIndex((row) => row.primary);
+  if (primary >= 0) {
+    const limit = await ownLimit(context, quotasOf);
+    if (limit !== null) rows[primary] = { ...rows[primary]!, state: 'exhausted', release: limit.until };
+  }
   // a token file whose name equals the name of an own record (ignoring case) is that subscription: the record's row
   // stays, with the file's reading when it has none of its own and the file's lock when the file is `exhausted` (the
   // runner's lock may come from a refused request below 100 %), and the file is not listed again (nothing twice)
   const byName = new Map(rows.flatMap((row) => (row.name === null ? [] : [[row.name.toLowerCase(), row] as const])));
   const files: SubscriptionRow[] = [];
-  for (const file of await operatorRows(context)) {
+  for (const file of await operatorRows(context, quotasOf)) {
     const record = byName.get(file.key.slice('operator:'.length).toLowerCase());
     if (record === undefined) {
       files.push(file);
@@ -368,13 +403,13 @@ export const locks = (window: QuotaWindow): boolean =>
 export const STALE_MS = 60 * 60 * 1000;
 
 /** What one subscription offers now (`availabilityOf`). `state` – `limited`: an active window of the whole
- *  subscription is used up (`locks`), or the operator subscription is `exhausted`; `held`: the runner does not use the
- *  operator subscription for another reason, its `reason` is the runner's state (`blocked`, `deferred`, `ignored` or a
- *  state of a newer hub); `stale`: nothing locks or holds it, but the reading is older than `STALE_MS` or every window
- *  of it has reset since; `usable` otherwise. `window` – `limited`: the used-up window that releases last, for an
- *  `exhausted` operator subscription without one the active window with the highest used share; else the active window
- *  with the highest used share (a week per model too); null when no window of the reading is still active. `release`
- *  (`limited` only) – Unix ms when the subscription frees up, null when unknown: for an `exhausted` operator
+ *  subscription is used up (`locks`), or the subscription is `exhausted` (`SubscriptionRow.state`); `held`: the runner
+ *  does not use the operator subscription for another reason, its `reason` is the runner's state (`blocked`,
+ *  `deferred`, `ignored` or a state of a newer hub); `stale`: nothing locks or holds it, but the reading is older than
+ *  `STALE_MS` or every window of it has reset since; `usable` otherwise. `window` – `limited`: the used-up window that
+ *  releases last, for an `exhausted` subscription without one the active window with the highest used share; else the
+ *  active window with the highest used share (a week per model too); null when no window of the reading is still
+ *  active. `release` (`limited` only) – Unix ms when the subscription frees up, null when unknown: for an `exhausted`
  *  subscription the later of the end of the latest observed limit the hub sends (the lock may come from a refused
  *  request, not from a window) and the reset of the used-up window, else the reset of the used-up window. */
 export type Availability =
@@ -390,11 +425,11 @@ const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean => (a.resetsAt ?
  *  the week both count: whichever is used up locks the subscription (`locks`; a used-up week per model does not). The
  *  bar is the tightest of all active windows, the week per model included – never the week alone. A used share only
  *  grows until its window resets, so a used-up window stays `limited` however old the reading is; a reading that shows
- *  room is `stale` once it is older than `STALE_MS`. An `exhausted` operator subscription is `limited` until the
- *  release the hub sends, even without a reading or a window; once that release has passed, its windows decide like
- *  any other's. An operator subscription in any other state than `usable` and `exhausted` is `held`, whatever its last
- *  reading shows (the runner keeps sending it), even without a reading or a window. Null otherwise without a reading
- *  or without any window in it. */
+ *  room is `stale` once it is older than `STALE_MS`. An `exhausted` subscription (a token file, or a record that
+ *  carries the runner's limit) is `limited` until the release the hub sends, even without a reading or a window; once
+ *  that release has passed, its windows decide like any other's. An operator subscription in any other state than
+ *  `usable` and `exhausted` is `held`, whatever its last reading shows (the runner keeps sending it), even without a
+ *  reading or a window. Null otherwise without a reading or without any window in it. */
 export function availabilityOf(row: SubscriptionRow, now: number): Availability | null {
   // the hub passes on the runner's last report unchanged: a passed release no longer locks, the windows decide
   const exhausted = row.state === 'exhausted' && (row.release === null || row.release > now);
