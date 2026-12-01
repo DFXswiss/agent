@@ -546,6 +546,7 @@ describe('subjectOf and factsOf', () => {
     ]);
     expect(factsOf('mac.request', { state: 'waiting' }, none)).toEqual([]);
     expect(factsOf('mac.release', { mac_id: 'mac-0123abcd' }, none)).toEqual([{ label: 'mac', text: 'mac-0123abcd' }]);
+    expect(factsOf('mac.release', { released: false }, none)).toEqual([]);
     expect(factsOf('test.run', { run_id: 'tr-0123456789ab', exit_code: 1 }, none)).toEqual([
       { label: 'run', text: 'tr-0123456789ab' },
       { label: 'exit_code', text: '1' },

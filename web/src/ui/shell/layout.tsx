@@ -97,10 +97,16 @@ export function Layout() {
       if (current) setNamingFailure(namingAttempt);
     };
     const ownNameSettled = import('../../core/account/own-name')
-      .then((names) => (current ? names.ensureOwnNameOnce(app.tasks, org, orgs) : undefined))
+      .then((names) => {
+        if (!current) return undefined;
+        return names.ensureOwnNameOnce(app.tasks, org, orgs);
+      })
       .catch(reportNamingFailure);
     void import('../../core/org/device-names')
-      .then((names) => (current ? names.labelUnnamedDevicesOnce(app.tasks, org) : undefined))
+      .then((names) => {
+        if (!current) return undefined;
+        return names.labelUnnamedDevicesOnce(app.tasks, org);
+      })
       .catch(reportNamingFailure);
     void import('../../core/org/orgname')
       .then((names) => ownNameSettled.then(() => (current ? names.ensureNamesOnce(app.tasks, org) : undefined)))

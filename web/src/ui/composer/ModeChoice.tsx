@@ -2,8 +2,7 @@
 // never taken over from an earlier task (E-32) – lists the hub's catalogue with the titles in the user's language and
 // the summary as help text. A mode whose needed modes are not chosen says so and offers to choose them together in one
 // click (E-05); nothing is added without that click. Shown only when the hub offers modes.
-import '../../core/i18n/lazy/modes';
-import { useId } from 'react';
+import { type ReactNode, useId } from 'react';
 import { missingNeeds, modeTitle, withNeeds } from '../../core/modes/modes';
 import { useI18n } from '../i18n';
 import { useModeCatalogue } from '../modes/catalogue';
@@ -33,6 +32,23 @@ export function ModeChoice({
         {catalogue.map((entry) => {
           const missing = missingNeeds(catalogue, value, entry.name);
           const names = missing.map((name) => modeTitle(catalogue, name, locale)).join(', ');
+          let needs: ReactNode = null;
+          if (missing.length > 0) {
+            needs = (
+              <p className="flex flex-wrap items-center gap-2 pl-7 text-sm" data-testid="composer.mode.needs">
+                <span>{t('modes.needs', { modes: names })}</span>
+                <button
+                  type="button"
+                  className="min-h-11 rounded border border-gray-300 px-3"
+                  disabled={disabled}
+                  onClick={() => onChange(withNeeds(catalogue, value, entry.name))}
+                  data-testid="composer.mode.with-needs"
+                >
+                  {t('modes.needs.add', { modes: names })}
+                </button>
+              </p>
+            );
+          }
           return (
             <li key={entry.name} className="flex flex-col" data-testid="composer.mode" data-mode={entry.name}>
               <label className="flex min-h-11 items-start gap-2">
@@ -49,20 +65,7 @@ export function ModeChoice({
                   <span className="text-xs text-gray-600">{entry.summary[locale]}</span>
                 </span>
               </label>
-              {missing.length > 0 && (
-                <p className="flex flex-wrap items-center gap-2 pl-7 text-sm" data-testid="composer.mode.needs">
-                  <span>{t('modes.needs', { modes: names })}</span>
-                  <button
-                    type="button"
-                    className="min-h-11 rounded border border-gray-300 px-3"
-                    disabled={disabled}
-                    onClick={() => onChange(withNeeds(catalogue, value, entry.name))}
-                    data-testid="composer.mode.with-needs"
-                  >
-                    {t('modes.needs.add', { modes: names })}
-                  </button>
-                </p>
-              )}
+              {needs}
             </li>
           );
         })}

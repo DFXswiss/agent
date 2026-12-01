@@ -705,7 +705,7 @@ class Seeder:
                     "",
                 ),
             ]
-            if index % 10 == 0:  # a second file right after the first: a file group
+            if index % 10 == 0 or index == per_kind - 1:  # periodic groups and one in the newest page
                 kinds.insert(
                     3,
                     (
@@ -765,8 +765,10 @@ class Seeder:
                 (
                     "mac.state",
                     {"mac_id": f"mac-{index:08x}", "state": "released", "scope": "task",
-                     "purpose": f"Build the iOS app {index}", "box": "mini-01", "model": "Mac mini (M6)",
-                     "chip": "Apple M6", "position": None, "reason": "released", "until": at, "started_at": at,
+                     "purpose": f"Build the iOS app {index}", "box": "mini-01",
+                     "model": None if index == per_kind - 1 else "Mac mini (M6)",
+                     "chip": None if index == per_kind - 2 else "Apple M6",
+                     "position": None, "reason": "released", "until": at, "started_at": at,
                      "ended_at": at, "runtime_ms": 3600000},
                     session,
                     "",

@@ -46,9 +46,19 @@ export interface Window {
   readonly severity?: string | null;
 }
 
-/** The subscription windows of `owner` as the polling device reports them. */
-export async function reportQuotas(device: string, owner: string, windows: readonly Window[]): Promise<void> {
-  await post(`/devices/${device}/quotas`, { owner_id: owner, windows });
+export interface QuotaNeed {
+  readonly cause: 'token_expiring' | 'token_expired' | 'token_refused' | 'renewal_failed';
+  readonly blocker: 'mailbox_missing' | 'human_check' | 'login_failed' | 'manual' | null;
+}
+
+/** The subscription windows and optional need of `owner` as the polling device reports them. */
+export async function reportQuotas(
+  device: string,
+  owner: string,
+  windows: readonly Window[],
+  need?: QuotaNeed,
+): Promise<void> {
+  await post(`/devices/${device}/quotas`, { owner_id: owner, windows, ...(need !== undefined && { need }) });
 }
 
 /** The admin unassigns `device` from `wg` (with the rotations the batch owes). */

@@ -16,9 +16,9 @@ written straight into `hub.metric_rollup`.
 - `POST /devices/<id>/usage {"session_id", <usage fields>?, "subscription_id"?, "triggered_by"?}` (the last two as the
   runner sends them: the subscription record that served the requests and the person behind them, ADR-103)
 - `POST /devices/<id>/rollups {"rollups": [{"entity_kind", "entity_id", "age_h", <field>_avg?, ...}]}`
-- `POST /devices/<id>/quotas {"owner_id", "windows": [{"window", "used_percent", "resets_in_s"?, "severity"?}]}`: the
-  subscription windows of an owner as the polling device reports them (`quota` item; the hub accepts it only from the
-  device that polls the owner, WEB-10)
+- `POST /devices/<id>/quotas {"owner_id", "windows": [{"window", "used_percent", "resets_in_s"?, "severity"?}],
+  "need"?}`: the subscription windows and need of an owner as the polling device reports them (`quota` item; the hub
+  accepts it only from the device that polls the owner, WEB-10)
 - `POST /devices/<id>/audit {"session_id", "action", "detail"}`: an outbox audit row of a session the device runs (for
   example `session.model_switched`, ADR-081 section 5: the hub stores the row and notifies the task's owner)
 
@@ -183,6 +183,8 @@ class MetricsDouble:
             for given in body.get("windows", [])
         ]
         quota = {"owner_id": str(body["owner_id"]), "windows": windows, "fetched_at": format_time(moment)}
+        if "need" in body:
+            quota["need"] = body["need"]
         self.push(device_id, [("quota", quota)])
 
     def rollups(self, device_id: str, body: Json) -> None:

@@ -98,7 +98,15 @@ function useOpen() {
     const parts = ageParts(at, now);
     return t(`subscriptions.since.${parts.unit}`, { n: parts.value });
   };
-  return { t, locale, until, release, age, windowName, rowName, freeText, netText, since };
+  const needAction = (status: SubscriptionRow['status']): string => {
+    switch (status) {
+      case 'check_needed':
+        return t('subscriptions.action.check');
+      default:
+        return t('subscriptions.action.login');
+    }
+  };
+  return { t, locale, until, release, age, windowName, rowName, freeText, netText, since, needAction };
 }
 
 /** Opens the login of a subscription where it is shown (the full page); without it the line links to it. */
@@ -119,11 +127,10 @@ export function NeedLine({
   readonly now: number;
   readonly onLogin?: OnLogin;
 }) {
-  const { t, since } = useTexts();
+  const { t, since, needAction } = useTexts();
   const need = row.need;
   if (need === null) return null;
-  const action = row.status === 'check_needed' ? 'check' : 'login';
-  const label = t(`subscriptions.action.${action}`);
+  const label = needAction(row.status);
   // a token file is replaced by the operator on the device: no login here
   const asking = asksOwner(row.status) && row.source === 'record';
   return (

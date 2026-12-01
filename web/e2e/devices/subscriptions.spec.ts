@@ -346,7 +346,10 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await page.keyboard.press('Escape');
 });
 
-test('the readings show in three levels, sorted and in the table', async ({ page, baseURL }, info) => {
+test('the readings and owner actions show in three levels, sorted and in the table', async ({
+  page,
+  baseURL,
+}, info) => {
   await page.clock.install({ time: new Date() });
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
@@ -525,4 +528,43 @@ test('the readings show in three levels, sorted and in the table', async ({ page
   await page.clock.fastForward(61 * 60_000);
   await expect(used.getByTestId('subscriptions.account.old')).toBeVisible();
   await expect(age).toHaveAttribute('data-old', 'yes');
+  // Browser requests sign their current time: leave the intentional stale tick before signing in again.
+  await page.clock.setSystemTime(new Date());
+  await page.clock.resume();
+
+  const expectNeed = async (status: 'check_needed' | 'login_needed', statusText: string, why: string, name: string) => {
+    await page.goto(`/o/${user.org}`);
+    await page.getByTestId('login.submit').click();
+    await expect(card.getByTestId('subscriptions.provider.total')).toHaveText('1 subscription');
+    await card.getByTestId('subscriptions.provider.summary').click();
+    const need = card.getByTestId('subscriptions.need');
+    await expect(need).toHaveAttribute('data-status', status);
+    await expect(need.getByTestId('subscriptions.need.status')).toHaveText(statusText);
+    await expect(need.getByTestId('subscriptions.need.why')).toHaveText(why);
+    const action = need.getByRole('link', { name, exact: true });
+    await expect(action).toHaveAttribute('href', '/settings#credentials');
+    await action.click();
+    await expect(page).toHaveURL(new URL('/settings#credentials', baseURL!).toString());
+    await expect(page.getByTestId('credentials.section')).toBeVisible();
+  };
+  await reportQuotas(user.device, api.userId, [{ window: 'five_hour', used_percent: 10, resets_in_s: 3600 }], {
+    cause: 'token_expired',
+    blocker: 'human_check',
+  });
+  await expectNeed(
+    'check_needed',
+    'Check needed',
+    'the login has ended · the provider asks for a check for humans',
+    'pass the check now',
+  );
+  await reportQuotas(user.device, api.userId, [{ window: 'five_hour', used_percent: 10, resets_in_s: 3600 }], {
+    cause: 'token_expiring',
+    blocker: 'mailbox_missing',
+  });
+  await expectNeed(
+    'login_needed',
+    'Login needed',
+    'the login ends soon · no mailbox stored for an automatic login',
+    'log in now',
+  );
 });
