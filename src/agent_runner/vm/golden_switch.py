@@ -15,6 +15,9 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).
 
+A VM set aside after a failed restart (`runner.vm_broken`, HOT-34) is never visited: it keeps its disk for the
+analysis, and its paused sessions move with their next prompt (`vm.lifecycle`).
+
 `GoldenSwitch.run_pass()` (task `vm-pool`, after every refill) visits the outdated VMs - the ones a member asked for
 (`request`, from the desired state's `vm_switch`, section 5) first, then by VM ID - each under its workgroup's lock, so
 no session start chooses the VM meanwhile:
@@ -207,11 +210,12 @@ class GoldenSwitch:
             self.requested = await records.switch_requests(env.db)
             self._loaded = True
         golden = await records.ready_golden(env.db)
-        # a VM made for one task (ADR-112) is never switched: it goes with its task
+        aside = {item.vm_id for item in await records.broken(env.db)}
+        # a VM made for one task (ADR-112) is never switched: it goes with its task; a VM set aside after a failed
+        # restart keeps its disk for the analysis: never started or deleted here (HOT-34)
+        candidates = await records.live(env.db, *SWITCH_STATES)
         rows = [
-            row
-            for row in await records.live(env.db, *SWITCH_STATES)
-            if row.wg_id is not None and row.dedicated_task_id is None
+            row for row in candidates if row.wg_id is not None and row.dedicated_task_id is None and row.id not in aside
         ]
         order = {vm_id: index for index, vm_id in enumerate(self.requested)}
         rows.sort(key=lambda row: (order.get(row.id, len(order)), row.id))
@@ -242,6 +246,9 @@ class GoldenSwitch:
         async with self.manager.lock(row.wg_id):
             current = await records.get(self.env.db, row.id)
             if current is None or current.state not in SWITCH_STATES:
+                return False
+            if await records.is_broken(self.env.db, current.id):
+                # set aside by a session start after this pass read its list (HOT-34): its disk is kept
                 return False
             try:
                 return await self._switch(current, golden)

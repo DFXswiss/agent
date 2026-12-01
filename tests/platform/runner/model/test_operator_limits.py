@@ -29,7 +29,7 @@ def test_the_choice_prefers_the_file_with_the_most_room(tmp_path: Path) -> None:
     pool.quota["c"] = 10.0
     assert pool.choose() == "c"  # equal room: the fewest sessions
     pool.quota = {"a": 50.0}
-    assert pool.choose() == "a"  # a known quota before the unknown ones
+    assert pool.choose() == "a"  # without a reading `b` and `c` count the mean (50), `b` plus its session
     used_up = {"a"}
     pool.exhausted = lambda name: name in used_up
     assert pool.state("a") == operator.EXHAUSTED
