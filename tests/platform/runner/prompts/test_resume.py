@@ -8,8 +8,8 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.prompts import resume
 from agent_runner.profiles import session_request as profiles_request
+from agent_runner.prompts import resume
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
 from agent_runner.sessions.extensions import RequestAmender
 

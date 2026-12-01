@@ -40,6 +40,14 @@ def writes_files(profile: Mapping[str, Any] | None) -> bool:
     return profile is None or profile.get("name") != ORCHESTRATOR
 
 
+def withholdable(tool_name: str) -> bool:
+    """Whether a profile can withhold the tool at all (`disallowed_tools`): the hook looks the profile up only then."""
+    platform = tool_name.removeprefix(PLATFORM_PREFIX) if tool_name.startswith(PLATFORM_PREFIX) else None
+    if platform is not None:
+        return any(platform.startswith(prefix) for prefix in TOOL_TYPES)
+    return tool_name == WEB_SEARCH_TOOL or tool_name in FILE_WRITE_TOOLS
+
+
 def operations(profile: Mapping[str, Any] | None) -> frozenset[str] | None:
     """The allowed operation types, None without a profile."""
     if profile is None:

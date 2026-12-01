@@ -71,7 +71,7 @@ of the orchestrator. So:
   stated: a script running in the signed-in, unlocked browser tab could now make the user's hosted session the main
   orchestrator without a gesture. Such a script can already sign anything as the user (the identity is unlocked in
   that tab), so the gesture protected nothing the unlocked tab does not already hold; it was a second confirmation of
-  intent, which the owner gives up for this one session kind. KONZEPT stays unchanged.
+  intent, which the owner gives up for this one session kind. [Idee 34](../KONZEPT.md#k-idee-34) stays unchanged.
 
 ### 3. It orchestrates and does nothing else: the profile `orchestrator`
 - The task gets the **built-in rights profile `orchestrator`** (ADR-094) at its creation. Its operation types are the

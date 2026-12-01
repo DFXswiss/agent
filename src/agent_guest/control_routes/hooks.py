@@ -166,7 +166,7 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         raise StateError("request_invalid")
     question = _question(args, tool_name)
     session = _session(context, args["session_id"])
-    profile = session_profile(context, session.id)
+    profile = session_profile(context, session.id) if profiles.withholdable(tool_name) else None
     if tool_name not in WRITE_TOOLS and tool_name in profiles.disallowed_tools(profile):
         # withheld by the profile (E-48): denied here as well, not only left out of the offer; rule 2
         ask, decision = False, Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
