@@ -239,7 +239,6 @@
         "agent_gen_mismatch",
         "placement_forbidden",
         "placement_invalid",
-        "local_device_forbidden",
         "input_forbidden",
         "session_ended",
         "session_local",

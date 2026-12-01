@@ -207,9 +207,9 @@ waiting,no_agent}` (ignoring the `overview` filter). A captured task has the rec
 `no_agent`.
 
 **Local sessions (LCL-01, ADR-308, E-46).** `POST /v1/tasks` with `local_session: true` takes only `events:[task.meta]` and
-`placement:{device_id}` without `vm_id` (else `400 request_invalid`, pointer `/local`): the device must be an active org
-device assigned to the workgroup that the caller enrolled (the creator of its enrollment invitation), else
-`403 local_device_forbidden`. The main session is created `requested` with `local_session: true`, placed on that device without
+`placement:{device_id}` without `vm_id` (else `400 request_invalid`, pointer `/local`): the device must pass the placement check
+(a candidate of the workgroup) and be an org device the caller enrolled (the creator of its enrollment invitation),
+else `403 placement_forbidden`. The main session is created `requested` with `local_session: true`, placed on that device without
 the scheduler (no placement is stored on the task), audit `task.create` with `local: true`; a repetition must name
 `local_session` and the same device. The device state lists it in `local_sessions` (§6.1), never in `sessions`. While the
 task's newest main session is local and has not ended, `POST /v1/tasks/{task}/prompts` answers `409 session_local`.

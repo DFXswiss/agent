@@ -324,11 +324,6 @@
     "body": "A platform limit was reached.",
     "action": "Wait until running work finishes, then try again."
   },
-  "local_device_forbidden": {
-    "title": "Not your device",
-    "body": "A local session runs only on a Mac you added yourself as a device of this workgroup.",
-    "action": "Run “agent-platform local install” on your own Mac."
-  },
   "log_accept": {
     "title": "Invalid acceptance",
     "body": "An invitation acceptance in the membership history is invalid.",

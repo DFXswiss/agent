@@ -18,6 +18,7 @@ import pytest
 
 from agent_guest import tmux
 from agent_runner.localsessions import adopt, consumers, desired, host, reconcile, tasks
+from agent_runner.prompts import hints
 from agent_runner.reconcile import wire
 
 SESSION = "0190f000-0000-7000-8000-0000000000a1"
@@ -438,3 +439,39 @@ def test_build_uses_the_private_server_or_none(monkeypatch: pytest.MonkeyPatch, 
     fresh = Context(tmp_path, None)
     assert adopt.manager_for(fresh) is fresh.local_sessions
     assert timedelta(seconds=adopt.FRESH_S) == timedelta(minutes=1)
+
+
+class Deliverer:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def control(self, session_id: str, action: str) -> bool:
+        self.calls.append((session_id, action))
+        return True
+
+
+def test_a_control_hint_reaches_an_adopted_local_session_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeTmux({NAME: {host.TASK_OPTION: TASK, host.USER_OPTION: OWNER}})
+    found, _ = manager(tmp_path, fake)
+    context = Context(tmp_path, found)
+    deliverer = Deliverer()
+    monkeypatch.setattr(hints, "deliverer_for", lambda _context: deliverer)
+
+    async def run() -> None:
+        await found.reconcile([item()])
+        # the local session takes the hint itself: Escape in its pane, the VM deliverer is not asked
+        await hints.control(context, {"type": "session.control", "session_id": SESSION, "action": "interrupt"})
+        assert ["send-keys", "-t", f"={NAME}:", "--", "Escape"] in fake.calls
+        assert deliverer.calls == []
+        # a session the manager does not hold goes to the deliverer as before
+        other = "0190f000-0000-7000-8000-0000000000a2"
+        await hints.control(context, {"type": "session.control", "session_id": other, "action": "stop"})
+        assert deliverer.calls == [(other, "stop")]
+        # without a manager in the daemon context the deliverer gets every hint
+        bare = type("Ctx", (), {})()
+        await hints.control(bare, {"type": "session.control", "session_id": SESSION, "action": "interrupt"})
+        assert deliverer.calls[-1] == (SESSION, "interrupt")
+
+    asyncio.run(run())

@@ -78,7 +78,6 @@ HUB_ERROR_CODES = frozenset(
         "params_invalid",
         "peer_outdated",
         "placement_forbidden",
-        "local_device_forbidden",
         "input_forbidden",
         "session_ended",
         "session_local",

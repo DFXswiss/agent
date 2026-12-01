@@ -1811,18 +1811,6 @@
       "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
     }
   },
-  "local_device_forbidden": {
-    "en": {
-      "title": "Not your device",
-      "body": "A local session runs only on a Mac you added yourself as a device of this workgroup.",
-      "action": "Run “agent-platform local install” on your own Mac."
-    },
-    "de": {
-      "title": "Nicht dein Gerät",
-      "body": "Eine lokale Session läuft nur auf einem Mac, den du selbst als Gerät dieser Workgroup hinzugefügt hast.",
-      "action": "Führe auf deinem eigenen Mac „agent-platform local install“ aus."
-    }
-  },
   "session_ended": {
     "en": {
       "title": "Session ended",

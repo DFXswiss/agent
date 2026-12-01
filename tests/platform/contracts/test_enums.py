@@ -46,7 +46,7 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
     # ADR-308 (contracts/changes/E-46.md)
-    " local_device_forbidden input_forbidden",
+    " input_forbidden",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"

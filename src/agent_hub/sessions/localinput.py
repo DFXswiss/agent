@@ -1,8 +1,8 @@
 """Local sessions on their starter's own Mac (KONZEPT E-46, ADR-308 section 6; 03-api.md sections 4.6.1, 4.6.5).
 
-- `require_own_device(connection, user, wg_id, device_id)`: a local session runs only on an active device of the
-  workgroup's organization, assigned to the workgroup, that the caller enrolled (the creator of its enrollment
-  invitation, ADR-074) - else `403 local_device_forbidden`.
+- `require_own_device(connection, user, wg_id, device_id)`: a local session runs only on a device the placement check
+  of `POST /v1/tasks` accepts (`agent_hub.placement.service.check`) that is an org device the caller enrolled (the
+  creator of its enrollment invitation, ADR-074) - else the same `403 placement_forbidden`.
 - `live_local(connection, task_id)`: the task's newest main session when it is local and has not ended (a prompt to it
   is refused, `409 session_local`).
 - `add_input(context, user, session_id, event)` (`POST /v1/sessions/{session}/input`, `task:write`): stores the
@@ -23,6 +23,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import append_events
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
+from agent_hub.placement import service as placement
 from agent_hub.sessions.derive import FINAL
 
 Connection = psycopg.Connection[Any]
@@ -30,14 +31,16 @@ INPUT_KIND = "session.input"
 
 
 def require_own_device(connection: Connection, user: UUID, wg_id: UUID, device_id: UUID) -> None:
+    """The placement check of every `POST /v1/tasks` (`agent_hub.placement.service.check`: a candidate of the
+    workgroup), and on top of it: an org device the caller enrolled - else the same `403 placement_forbidden`."""
+    placement.check(connection, wg_id, device_id, None, "/placement")
     found = connection.execute(
         "SELECT 1 FROM hub.device d JOIN hub.device_enrollment e ON e.device_id = d.id"
-        " JOIN hub.invite i ON i.id = e.invite_id"
-        " WHERE d.id = %s AND d.state = 'active' AND d.kind = 'org' AND i.created_by = %s",
+        " JOIN hub.invite i ON i.id = e.invite_id WHERE d.id = %s AND d.kind = 'org' AND i.created_by = %s",
         (device_id, user),
     ).fetchone()
-    if found is None or not rights.device_assigned(connection, wg_id, device_id):
-        raise HubError("local_device_forbidden")
+    if found is None:
+        raise HubError("placement_forbidden", detail={"pointers": ["/placement/device_id"]})
 
 
 def live_local(connection: Connection, task_id: UUID) -> bool:

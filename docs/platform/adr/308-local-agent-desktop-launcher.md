@@ -65,9 +65,9 @@ and §10 unchanged. (Numbered after its pull request, `adr/README.md`.)
    session may have several clients. The task page names the reopen command.
 6. **Hub.**
    - `POST /v1/tasks` with `local_session: true` needs exactly the `task.meta` event and `placement.device_id` without a VM
-     (`400 request_invalid`, pointer `/local`). The device must be an active org device assigned to the workgroup, and
-     the caller must be the user who enrolled it (the creator of its enrollment invitation) – else
-     `403 local_device_forbidden`. The task's main session is created `requested`, placed on that device without the
+     (`400 request_invalid`, pointer `/local`). The device must pass the placement check of every task
+     (`agent_hub.placement.service.check`: a candidate of the workgroup), be an org device and have been enrolled by
+     the caller (the creator of its enrollment invitation) – else the same `403 placement_forbidden`. The task's main session is created `requested`, placed on that device without the
      scheduler, `local = true` (new column of `hub.session`), `triggered_by` the caller; no placement is stored on the
      task; audit `task.create` with `local: true`; the device gets `session.start`. A replay must repeat `local_session` and
      the device.

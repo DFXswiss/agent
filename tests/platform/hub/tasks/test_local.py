@@ -153,14 +153,14 @@ def test_a_local_task_refuses_other_forms(desk: Desk, change: dict[str, Any]) ->
 def test_a_local_task_runs_only_on_a_device_the_caller_enrolled(desk: Desk) -> None:
     # not enrolled through an invitation at all, enrolled by somebody else, not assigned, not active
     response, _ = _local(desk, desk.scene.writer)
-    assert (response.status_code, response.json()["error"]) == (403, "local_device_forbidden")
+    assert (response.status_code, response.json()["error"]) == (403, "placement_forbidden")
     _enrolled_by(desk, desk.scene.other_device, desk.scene.admin)
     response, _ = _local(desk, desk.scene.writer, device=desk.scene.other_device)
-    assert (response.status_code, response.json()["error"]) == (403, "local_device_forbidden")
+    assert (response.status_code, response.json()["error"]) == (403, "placement_forbidden")
     _enrolled_by(desk, desk.scene.device, desk.scene.writer)
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 999 WHERE device_id = %s", desk.scene.device.id)
     response, _ = _local(desk, desk.scene.writer)
-    assert (response.status_code, response.json()["error"]) == (403, "local_device_forbidden")
+    assert (response.status_code, response.json()["error"]) == (403, "placement_forbidden")
 
 
 def test_the_device_state_lists_local_sessions_apart(desk: Desk, fleet: Fleet) -> None:
@@ -255,3 +255,16 @@ def test_a_live_local_session_takes_no_prompts(desk: Desk) -> None:
     response = desk.prompt(desk.scene.writer, task)
     assert response.status_code == 200, response.text
     assert response.json()["session_id"] != session
+
+
+def test_a_live_local_session_takes_no_vm_slot(desk: Desk) -> None:
+    # the Mac has room for one more VM and no ready pool VM; the other device is away
+    desk.offline(desk.scene.other_device)
+    room = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "vm_slots_total": 8, "vm_slots_free": 1}
+    desk.set_capacity(desk.scene.device, {**room, "pool_ready": 0})
+    _, session = _started(desk)
+    desk.transition(session, "working")
+    # a platform task still finds the free slot: the local session needs no VM
+    response = desk.create(desk.scene.writer)
+    assert response.status_code == 200, response.text
+    assert response.json()["session"]["device_id"] == desk.scene.device.id
