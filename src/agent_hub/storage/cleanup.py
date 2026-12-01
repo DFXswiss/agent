@@ -8,9 +8,11 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 1. `contexts`: checkpoints the commit rule supersedes (`agent_hub.storage.contexts.superseded`: those of a task beyond
    `AGENT_HUB_CONTEXT_KEEP`) and those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago - or
    `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
+2. `terminal`: the terminal recording of every session down to its window (`agent_hub.storage.terminal`: nothing an
+   hour after the session ended, the newest events while it lives), `--batch` events per transaction.
 
 It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
-bytes of the removed checkpoints) - framed by a `before` and an `after` line with the size of the database and of
+bytes removed) - framed by a `before` and an `after` line with the size of the database and of
 every table (`agent_hub.storage.sizes`), and with `--kinds` the events and sealed bytes per event kind. Deleted rows
 free space inside the tables for new rows at once (autovacuum); giving the space back to the file system is the
 separate step `agent-hub storage-reclaim` (`agent_hub.storage.reclaim`).
@@ -28,11 +30,11 @@ from typing import Any, TextIO
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.storage import contexts, sizes
+from agent_hub.storage import contexts, sizes, terminal
 from agent_hub.storage.counts import Pruned
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-PHASES = ("contexts",)
+PHASES = ("contexts", "terminal")
 DEFAULT_BATCH = 2000
 DEFAULT_PAUSE_MS = 50
 
@@ -82,7 +84,17 @@ def _contexts(run: Run) -> Pruned:
     return total
 
 
-STEPS: dict[str, Callable[[Run], Pruned]] = {"contexts": _contexts}
+def _terminal(run: Run) -> Pruned:
+    total = Pruned()
+    with run.pool.connection() as connection:
+        found = terminal.sessions(connection, run.now)
+    for session_id, window in found:
+        total += terminal.prune_session(run.pool, session_id, window, run.now, run.settings.batch)
+        run.pause()
+    return total
+
+
+STEPS: dict[str, Callable[[Run], Pruned]] = {"contexts": _contexts, "terminal": _terminal}
 
 
 def _sizes(run: Run, label: str, kinds: bool) -> None:

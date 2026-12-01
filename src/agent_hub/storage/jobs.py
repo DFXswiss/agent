@@ -3,6 +3,8 @@
 - `storage.context_retention` (hourly): deletes the checkpoints of tasks closed more than
   `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (`agent_hub.storage.contexts`), at most `RETENTION_BATCH` objects per pass, one
   object per transaction. A pass logs what it removed (`storage.context_retention objects=… bytes=…`).
+- `storage.terminal_retention` (every 10 minutes): brings the terminal recording of every session down to its window
+  (`agent_hub.storage.terminal`), logged as `storage.terminal_retention events=… bytes=…`.
 """
 
 from __future__ import annotations
@@ -12,12 +14,13 @@ from datetime import timedelta
 from typing import Any
 
 from agent_hub.jobs import Job
-from agent_hub.storage import contexts
+from agent_hub.storage import contexts, terminal
 from agent_hub.storage.counts import Pruned
 
 LOG = logging.getLogger("agent_hub.storage")
 RETENTION_INTERVAL_SECONDS = 3600.0
 RETENTION_BATCH = 500
+TERMINAL_INTERVAL_SECONDS = 600.0
 
 
 def context_retention(context: Any) -> Pruned:
@@ -31,4 +34,15 @@ def context_retention(context: Any) -> Pruned:
     return total
 
 
-JOBS = (Job("storage.context_retention", RETENTION_INTERVAL_SECONDS, context_retention, initial_delay_seconds=120.0),)
+def terminal_retention(context: Any) -> Pruned:
+    """One pass of `storage.terminal_retention` (module docstring)."""
+    total = terminal.prune_all(context.pool, context.clock())
+    if total.events:
+        LOG.info("storage.terminal_retention events=%d bytes=%d", total.events, total.bytes)
+    return total
+
+
+JOBS = (
+    Job("storage.context_retention", RETENTION_INTERVAL_SECONDS, context_retention, initial_delay_seconds=120.0),
+    Job("storage.terminal_retention", TERMINAL_INTERVAL_SECONDS, terminal_retention, initial_delay_seconds=180.0),
+)

@@ -43,7 +43,7 @@ from psycopg import AsyncConnection
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
 from agent_runner.sessions import records
-from agent_runner.sessions.clip import clip
+from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.seal import split_terminal
@@ -204,7 +204,7 @@ def event_handler(kind: str) -> Callable[[Any, AsyncConnection[Any], JournalReco
         if session is None:
             return
         ts = _ts(record, journal)
-        bodies = split_terminal(record.body) if kind == "session.terminal" else [clip(kind, record.body)]
+        bodies = split_terminal(record.body) if kind == "session.terminal" else [clip(kind, cap(kind, record.body))]
         for body in bodies:
             await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=ts)
         if kind == "session.hook":

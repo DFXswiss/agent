@@ -50,9 +50,11 @@ the database.**
   session's own work, not of the repository. Deltas between two checkpoints are not adopted: each checkpoint is sealed
   under a key of its own (ADR-072 §3), the hub cannot share chunks without learning which parts of two workspaces are
   equal, and a chain of deltas would have to be kept whole until the next full checkpoint.
-- **How many.** `AGENT_HUB_CONTEXT_KEEP` stays at **3** per task: the measurement found the rule working, and three small
-  checkpoints keep a fallback when the newest does not restore. A checkpoint the hub pinned for a successor after a
-  device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
+- **How many.** `AGENT_HUB_CONTEXT_KEEP` is **1** per task since part 2 (the owner's rule of 1 December: only what a
+  continuation needs is kept, and it needs the newest checkpoint; part 1 kept 3 as a fallback). A newest checkpoint
+  that does not restore takes the documented emergency path (`context_missing`, ADR-072 §7), as before when all three
+  failed; the runner's local cache keeps the previous one on the device that took it. A checkpoint the hub pinned for a
+  successor after a device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
   own.
 - **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
   `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one

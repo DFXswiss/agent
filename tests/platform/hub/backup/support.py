@@ -32,6 +32,7 @@ from agent_hub.backup.export import line, signed_text, write_export
 from agent_hub.crypto import aead
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
+from agent_hub.storage import terminal
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
     MIN_SERVER_VERSION,
@@ -123,6 +124,8 @@ class Estate:
         estate._rows()
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
+        assert terminal.prune_session(hub.pool, UUID(session), terminal.ENDED, hub.clock()).events == 2
+        with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
         return estate
 
@@ -154,6 +157,9 @@ class Estate:
         written = board.posted(scene.writer, board.entry(scene.writer))
         board.posted(scene.writer, board.event(scene.writer, "whiteboard.delete", written[0]["header"]["ref"]))
         scene.append(scene.device, scene.session_event(scene.device, self.session), origin_seqs=[1])
+        # terminal output the retention removes after the audit job's summary (HOT-37): a scope with a pruned gap
+        screens = [scene.session_event(scene.device, self.session, "session.terminal") for _ in range(2)]
+        scene.append(scene.device, *screens, origin_seqs=[2, 3])
 
     def _rows(self) -> None:
         scene, now = self.scene, self.hub.clock()

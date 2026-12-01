@@ -113,7 +113,8 @@ DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_CATALOG_BYTES = 1024 * 1024
 GIB = 1024**3
 DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
-DEFAULT_CONTEXT_KEEP = 3
+DEFAULT_CONTEXT_KEEP = 1
+"""Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
 DEFAULT_CONTEXT_CLOSED_DAYS = 30
 """Days a closed task keeps its checkpoint (ADR-111 section 1)."""
