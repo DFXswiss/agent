@@ -20,6 +20,9 @@
   once. Without the role the hub lists and revokes only the user's own invitations.
 - `platform settings` (ADR-079): the switches, the organizations granted the operator's subscriptions and the caller's
   platform roles of the verified platform log.
+- `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
+  `operator` or `inviter`; the hub refuses everybody else); IDs and operational values, no names (the twin of
+  `web/src/core/platform/fleet.ts`).
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -226,6 +229,21 @@ def platform_revoke(account: Account, invite_id: str) -> dict[str, Any]:
     return {"revoked": invite_id}
 
 
+FLEET_LISTS = ("devices", "vms", "orgs")
+
+
+def platform_fleet(account: Account) -> dict[str, Any]:
+    """Every device and VM of the platform for a platform admin (`GET /v1/platform/fleet`, 06-web.md section 7.6): the
+    hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
+    IDs and operational values only, no name: the lists as the hub sends them, with its cut flags."""
+    answer = account.call("GET", "/v1/platform/fleet")
+    found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
+    for flag in ("devices_truncated", "vms_truncated"):
+        if answer.get(flag) is True:
+            found[flag] = True
+    return found
+
+
 # --- security page ---
 
 
@@ -306,6 +324,10 @@ def _platform_revoke(account: Account, args: Any, context: Context) -> dict[str,
 
 def _platform_settings(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return platform_settings(account)
+
+
+def _platform_fleet(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return platform_fleet(account)
 
 
 def _security(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -414,6 +436,15 @@ def register(tree: Tree) -> None:
         "the platform's switches, the organizations using the operator's subscriptions and your platform roles",
         example="agent-platform platform settings",
         words="plattform schalter freigaben einstellungen rollen betreiber abos switches policies roles operator",
+        trim="first",
+    )
+    tree.command(
+        group,
+        "fleet",
+        _platform_fleet,
+        "every device and VM of the platform (platform admins: role operator or inviter); IDs and values, no names",
+        example="agent-platform platform fleet",
+        words="geräte vms übersicht plattform admin auslastung speicher arbeitsspeicher devices fleet dashboard",
         trim="first",
     )
     tree.command(

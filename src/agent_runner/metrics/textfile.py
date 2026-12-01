@@ -7,7 +7,7 @@ writes it like the infrastructure's textfile scripts: a temp file `.agent_runner
 the collector never reads half a file) in the same directory, the complete body in one write, mode 0644, `rename`.
 
 Labels are IDs or fixed values only (`vm`, `wg`, `session`, `state`, `direction`, the placement counters' `reason` and
-`result`, HOT-32): no names, e-mails or other personal data. A VM
+`result`, HOT-32, the memory series' `kind`, `level` and `window`): no names, e-mails or other personal data. A VM
 without a workgroup (pool) has an empty `wg`. Series of a session exist while it has not ended and for 15 min after
 (`session.RETENTION_S`); a value that was not measured is left out rather than reported as 0.
 
@@ -32,6 +32,12 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`).
 
+Memory inside the VMs (08-monitoring.md section 1.1; workgroup VMs `kind="agent"`, work VMs `kind="work"`, only
+those whose memory was read): `agent_runner_vm_guest_memory_{available,total,reserve}_bytes`,
+`agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_pressure_percent{level,window}` (PSI `some`/`full`,
+`10s`/`60s`), `agent_runner_vm_oom_kills_total`, `agent_runner_vm_memory_state{state}` and
+`agent_runner_vm_memory_alarm`, which the alert `agent-runner-vm-memory` watches.
+
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`.
@@ -47,6 +53,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent_runner.metrics.counters import DEVICE_COUNTERS, SESSION_COUNTERS
+from agent_runner.metrics.memory import STATES as MEMORY_STATES
 from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
 from agent_runner.model.operator import STATES as OPERATOR_STATES
 from agent_runner.model.operator import Summary
@@ -224,7 +231,7 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         "probe_ok": _gauge("agent_runner_vm_probe_ok", "1 when the guest of a VM that should run answered."),
         "state": _gauge("agent_runner_vm_state", "1 for the current state of the VM."),
         "cpu": _gauge("agent_runner_vm_cpu_ratio", "CPU of the VM in cores."),
-        "mem": _gauge("agent_runner_vm_memory_bytes", "Host memory of the VM (VZ and hostagent resident)."),
+        "mem": _gauge("agent_runner_vm_memory_bytes", "Host memory of the VM (VZ and hostagent physical footprint)."),
         "mem_limit": _gauge("agent_runner_vm_memory_limit_bytes", "Memory configured for the VM."),
         "disk": _gauge("agent_runner_vm_disk_used_bytes", "Allocated bytes of the VM disk file."),
         "disk_limit": _gauge("agent_runner_vm_disk_limit_bytes", "Size of the VM disk."),
@@ -291,6 +298,55 @@ def _operator(summary: Summary) -> list[Metric]:
     return [files, sessions, age]
 
 
+MEMORY_KINDS = (("agent", "vms"), ("work", "workvms"))
+
+
+def _vm_memory(snapshot: Snapshot) -> list[Metric]:
+    """Memory inside every workgroup VM (`kind="agent"`) and work VM (`kind="work"`) whose memory was read
+    (08-monitoring.md section 1.1): what is available, the reserve, PSI, OOM kills, swap, the light and the alarm the
+    alert rule `agent-runner-vm-memory` watches."""
+    gauges = {
+        "available": _gauge("agent_runner_vm_guest_memory_available_bytes", "MemAvailable inside the VM."),
+        "total": _gauge("agent_runner_vm_guest_memory_total_bytes", "MemTotal inside the VM."),
+        "reserve": _gauge("agent_runner_vm_guest_memory_reserve_bytes", "RAM the VM always keeps free (placement)."),
+        "swap": _gauge("agent_runner_vm_guest_swap_total_bytes", "Swap set up inside the VM (0: none)."),
+        "pressure": _gauge(
+            "agent_runner_vm_memory_pressure_percent", "Memory pressure inside the VM (PSI, percent of wall time)."
+        ),
+        "oom": Metric(
+            "agent_runner_vm_oom_kills_total", "counter", "Processes the VM's kernel ended for lack of memory."
+        ),
+        "state": _gauge("agent_runner_vm_memory_state", "1 for the current memory light of the VM (ok, tight, full)."),
+        "alarm": _gauge(
+            "agent_runner_vm_memory_alarm", "1 while the VM is below its reserve, under pressure or lost a process."
+        ),
+    }
+    for kind, attribute in MEMORY_KINDS:
+        for entry in getattr(snapshot, attribute):
+            judged = entry.memory
+            if judged is None:
+                continue
+            entity = entry.vm_id if kind == "agent" else entry.workvm_id
+            labels: Labels = (("vm", entity), ("kind", kind))
+            memory = judged.memory
+            gauges["available"].add(labels, memory.available_bytes)
+            gauges["total"].add(labels, memory.total_bytes)
+            gauges["reserve"].add(labels, judged.reserve_bytes)
+            gauges["swap"].add(labels, memory.swap_total_bytes)
+            for level, window, value in (
+                ("some", "10s", memory.psi_some_avg10),
+                ("some", "60s", memory.psi_some_avg60),
+                ("full", "10s", memory.psi_full_avg10),
+                ("full", "60s", memory.psi_full_avg60),
+            ):
+                gauges["pressure"].add((*labels, ("level", level), ("window", window)), value)
+            gauges["oom"].add(labels, memory.oom_kills)
+            for state in MEMORY_STATES:
+                gauges["state"].add((*labels, ("state", state)), state == judged.state)
+            gauges["alarm"].add(labels, bool(judged.alarms))
+    return list(gauges.values())
+
+
 def metrics_of(
     snapshot: Snapshot, spend: Mapping[str, float] | None = None, operator: Summary | None = None
 ) -> list[Metric]:
@@ -301,6 +357,7 @@ def metrics_of(
         *_store(snapshot),
         *_workvm_slots(snapshot),
         *_vms(snapshot),
+        *_vm_memory(snapshot),
         *_sessions(snapshot),
     ]
     return found if operator is None else [*found, *_operator(operator)]

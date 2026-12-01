@@ -710,6 +710,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.fleet",
+      "group": "read"
+    },
+    {
       "action": "read.scope.events",
       "group": "read"
     },

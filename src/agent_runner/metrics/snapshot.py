@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.store.pool import PoolStats
@@ -65,6 +66,12 @@ class VmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     sessions: Mapping[str, int]
+    cpus: int | None = None
+    """The vCPUs configured for the VM."""
+    broken: bool = False
+    """The VM was set aside after a failed restart (`runner.vm_broken`, HOT-34); its samples carry state `broken`."""
+    memory: Judged | None = None
+    """Memory inside the VM and its light (`agent_runner.metrics.memory`); None while the guest did not answer."""
 
 
 @dataclass(frozen=True)

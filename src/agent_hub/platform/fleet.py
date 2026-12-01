@@ -1,0 +1,212 @@
+"""The platform overview of every device and VM for platform admins (`GET /v1/platform/fleet`, 03-api.md section
+4.11, 08-monitoring.md section 6.2, 06-web.md section 7.6).
+
+**Right** `platform:admin`: a user who holds the platform role `operator` or `inviter` (granted by the root in the
+platform log and not revoked; the switch `open_platform_invites` lets everybody invite, but grants nothing here).
+Anyone else is `403 forbidden`. Every read is recorded by the pipeline (`read.platform.fleet`).
+
+**Operational data only.** IDs, kinds, states, sizes, presence, versions, samples and counts. Names of orgs,
+workgroups, members and device labels are sealed and stay with the clients (the web shows a name only where the admin
+decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org.
+
+- `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
+  most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
+  (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, capacity (its `cpus` is
+  the number of CPUs), `capacity_low`, `name_hint` (absent while none is known), the newest device sample (`latest`)
+  and `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`).
+- `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
+  `VMS_MAX` (`vms_truncated: true` when cut):
+  - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
+    workgroup yet); `state` as the device reported it (`vm_state`); `broken` when its newest sample carries the state
+    `broken` (set aside after a failed restart, `runner.vm_broken`); the size of the row; org and workgroup; the
+    occupying sessions (`sessions`);
+  - work VMs (KOR-29; the hub keeps no row, so every work VM sampled within the last `SESSION_GRACE`): kind `work`;
+    the state of the newest sample; the size of that sample (`cpus`, the memory and disk limits); the session it
+    belongs to (`session_id`) with its org and workgroup; `sessions` null.
+  The kind `ci` is reserved for the CI VMs of 16-ci-runners.md, which no runner reports yet.
+  Every VM carries its newest sample (`latest`; CPU, memory footprint, disk, network, runtime) and `stale`.
+- `orgs`: every org a listed device or VM names, with `private` and, for a private org, its founder (`owner_id`): the
+  web names it "Private - <name>" when the admin knows that user from an org they share.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.events import paging
+from agent_hub.monitoring.read import SESSION_GRACE, is_stale, latest_samples
+from agent_hub.scheduler.core import Capacity
+from agent_hub.scheduler.load import OCCUPYING, online_after
+
+Connection = psycopg.Connection[Any]
+ADMIN_ROLES = ("operator", "inviter")
+DEVICES_MAX = paging.CAP_LARGE
+VMS_MAX = paging.CAP_LARGE
+ORG_IDS_MAX = paging.CAP_LARGE
+"""The orgs listed per device (a platform device serves every org assigned to it)."""
+ORGS_MAX = 3 * paging.CAP_LARGE
+"""The orgs of the answer: at most as many as the devices, their memberships and the VMs can name, cut there."""
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+BROKEN = "broken"
+KIND_ORDER = {"agent": 0, "pool": 1, "work": 2}
+
+
+def is_admin(connection: Connection, user: UUID) -> bool:
+    """The user holds a platform role of `ADMIN_ROLES` (granted and not revoked in the platform log)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.platform_role WHERE user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL LIMIT 1",
+        (user, list(ADMIN_ROLES)),
+    ).fetchone()
+    return row is not None
+
+
+def require_admin(connection: Connection, user: UUID) -> None:
+    """`403 forbidden` unless the user is a platform admin."""
+    if not is_admin(connection, user):
+        raise HubError("forbidden")
+
+
+def _devices(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
+    rows, more = paging.cut(
+        connection.execute(
+            "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
+            " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
+            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s)"
+            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
+            " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
+            (ORG_IDS_MAX, DEVICES_MAX + 1),
+        ).fetchall(),
+        DEVICES_MAX,
+    )
+    latest = latest_samples(connection, "device", (str(row[0]) for row in rows))
+    online = online_after(now, online_seconds)
+    devices = []
+    for row in rows:
+        capacity = Capacity.of(row[6])
+        seen = row[4]
+        sample = latest.get(str(row[0]))
+        devices.append(
+            {
+                "device_id": str(row[0]),
+                "kind": row[1],
+                "state": row[2],
+                "owner_org": None if row[3] is None else str(row[3]),
+                "org_ids": [str(org) for org in row[8]],
+                "online": seen is not None and seen > online,
+                "last_seen_at": None if seen is None else format_time(seen),
+                "agent_version": row[5],
+                "capacity": capacity.json(),
+                "capacity_low": capacity.low,
+                **({} if row[7] is None else {"name_hint": row[7]}),
+                "latest": sample,
+                "stale": is_stale(sample, now),
+            }
+        )
+    return devices, more
+
+
+def _size(cpus: int | None, memory: int | None, disk: int | None) -> dict[str, int | None]:
+    return {"cpus": cpus, "memory_bytes": memory, "disk_bytes": disk}
+
+
+def _vms(connection: Connection, devices: list[str], now: datetime) -> list[dict[str, Any]]:
+    """The workgroup, pool and work VMs of `devices` (module docstring), unsorted, without samples."""
+    found: list[dict[str, Any]] = []
+    for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in connection.execute(
+        "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
+        " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%s))"
+        " FROM hub.vm v LEFT JOIN hub.wg w ON w.id = v.wg_id"
+        " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])",
+        (list(OCCUPYING), devices),
+    ):
+        pool = wg is None
+        found.append(
+            {
+                "vm_id": vm_id,
+                "device_id": str(device),
+                "kind": "pool" if pool else "agent",
+                "state": state,
+                "size": _size(cpus, memory_mib * MIB, disk_gib * GIB),
+                "org_id": None if pool else str(org),
+                "wg_id": None if pool else str(wg),
+                "sessions": int(sessions),
+                "session_id": None,
+            }
+        )
+    for vm_id, device, session, org, wg, state, cpus, memory, disk in connection.execute(
+        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, w.cpus, w.mem_limit_bytes,"
+        " w.disk_limit_bytes FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state, cpus,"
+        " mem_limit_bytes, disk_limit_bytes FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s"
+        " AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w JOIN hub.session s ON s.id = w.session_id",
+        (now - SESSION_GRACE, devices),
+    ):
+        found.append(
+            {
+                "vm_id": vm_id,
+                "device_id": str(device),
+                "kind": "work",
+                "state": state,
+                "size": _size(cpus, memory, disk),
+                "org_id": str(org),
+                "wg_id": str(wg),
+                "sessions": None,
+                "session_id": str(session),
+            }
+        )
+    return found
+
+
+def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Each VM with its newest sample, `stale` and `broken`."""
+    latest = {
+        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] != "work")),
+        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] == "work")),
+    }
+    out = []
+    for vm in vms:
+        sample = latest.get(vm["vm_id"])
+        broken = vm["kind"] != "work" and sample is not None and sample["state"] == BROKEN
+        out.append({**vm, "broken": broken, "latest": sample, "stale": is_stale(sample, now)})
+    return out
+
+
+def _orgs(connection: Connection, ids: Iterable[str | None]) -> list[dict[str, Any]]:
+    wanted = sorted({org for org in ids if org is not None})[:ORGS_MAX]
+    return [
+        {"org_id": str(org), "private": bool(private), "owner_id": str(owner) if private else None}
+        for org, private, owner in connection.execute(
+            "SELECT id, private, created_by FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (wanted,)
+        )
+    ]
+
+
+def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
+    """`GET /v1/platform/fleet` (module docstring)."""
+    require_admin(connection, user)
+    devices, devices_cut = _devices(connection, now, online_seconds)
+    order = {device["device_id"]: index for index, device in enumerate(devices)}
+    listed = sorted(
+        _vms(connection, list(order), now),
+        key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]),
+    )
+    vms = _with_samples(connection, listed[:VMS_MAX], now)
+    referenced = [
+        *(device["owner_org"] for device in devices),
+        *(org for device in devices for org in device["org_ids"]),
+        *(vm["org_id"] for vm in vms),
+    ]
+    return {
+        "devices": devices,
+        "vms": vms,
+        "orgs": _orgs(connection, referenced),
+        **({"devices_truncated": True} if devices_cut else {}),
+        **({"vms_truncated": True} if len(listed) > VMS_MAX else {}),
+    }

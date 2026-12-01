@@ -3143,6 +3143,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/fleet",
+      "name": "platform-fleet",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-fleet.request.json",
+      "response": "api/platform-fleet.response.json",
+      "read_resource": "platform.fleet",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",

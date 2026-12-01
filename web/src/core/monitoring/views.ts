@@ -34,6 +34,7 @@ export const VIEW_PATTERNS = {
   audit: ['/o/:org/audit'],
   settings: ['/settings', '/subscriptions'],
   'platform-invites': ['/platform/invites'],
+  'platform-fleet': ['/platform/fleet'],
   security: ['/security'],
   invite: ['/invite'],
   login: ['/login'],

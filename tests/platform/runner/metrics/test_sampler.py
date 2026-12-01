@@ -197,7 +197,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     vm_entry = next(entry for entry in second.vms if entry.vm_id == row.id)
     assert vm_entry.probe_ok is True
     assert vm_entry.cpu_ratio == 0.0  # guest delta of two answers (the fixture does not move)
-    assert vm_entry.memory_bytes == (1383216 + 143376) * 1024
+    assert vm_entry.memory_bytes == (8397 + 24) * 1024 * 1024  # footprints of VZ and hostagent, not their RSS
+    assert (vm_entry.cpus, vm_entry.broken) == (row.cpus, False)
     assert vm_entry.sessions == {"working": 1, "idle": 1, "stopped": 1}
     assert vm_entry.disk_used_bytes is not None
     assert vm_entry.net_rx_bytes == 2940810
@@ -369,7 +370,7 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
     guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1234}, 0.1, ())
     sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
-    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={})
+    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
 
 

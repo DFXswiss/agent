@@ -98,7 +98,11 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         uptime_seconds=120,
         net_rx_bytes=700,
         net_tx_bytes=800,
+        cpus=first.cpus,
     )
+    assert first.cpus is not None
+    assert second.cpus is not None
+    assert second.cpus >= first.cpus >= 1
     # the probes did not reach the second VM: sizes, state and runtime only
     assert (second.workvm_id, second.session_id, second.cpu_ratio, second.memory_bytes) == (
         own["workvm_id"],
@@ -136,6 +140,35 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     [entry] = world.run(body)
     assert entry.cpu_ratio is None
     assert lines == ["workvm_list_failed slot=0 code=timeout"]
+
+
+def test_a_stopped_work_vm_is_an_entry_with_its_sizes_only(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stopped work VM keeps its disk: the platform overview lists it with its sizes; it is not probed and has no
+    runtime."""
+    probed: list[list[str]] = []
+
+    async def host_values(_tools: Any, instances: Any) -> dict[str, HostVm]:
+        probed.append([instance.name for instance in instances])
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        await vms.request(session(), {})
+        vm = (await records.live(vms.deps.db))[0]
+        async with vms.deps.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.workvm SET state = 'stopped', stopped_at = %s WHERE id = %s", (START, vm.id)
+            )
+        return await entries(context, None, START + timedelta(minutes=5), lambda _: None)  # type: ignore[arg-type]
+
+    [entry] = world.run(body)
+    assert (entry.state, entry.uptime_seconds, entry.cpu_ratio, entry.memory_bytes) == ("stopped", None, None, None)
+    assert (entry.memory_limit_bytes, entry.disk_limit_bytes) == (8192 * MIB, 50 * GIB)
+    assert entry.cpus is not None
+    assert probed == [[]]  # no slot is listed for a VM that does not run
 
 
 def test_a_deleted_work_vm_is_no_entry(world: World) -> None:

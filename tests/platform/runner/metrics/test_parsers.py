@@ -111,6 +111,19 @@ def test_ps_failures(text: str) -> None:
         parsers.parse_ps(text)
 
 
+def test_top_mem_is_the_physical_footprint_per_pid() -> None:
+    assert parsers.parse_top_mem(fixture("top-mem.txt") + "\n") == {92989: 24 * 1024**2, 92995: 8397 * 1024**2}
+    units = "PID MEM\n1 512B\n2 12K+\n3 1.5G-\n4 2T\n5 77\n"
+    assert parsers.parse_top_mem(units) == {1: 512, 2: 12 * 1024, 3: 3 * 1024**3 // 2, 4: 2 * 1024**4, 5: 77}
+    assert parsers.parse_top_mem("PID MEM\n") == {}
+
+
+@pytest.mark.parametrize("text", ["", "PID CPU\n1 2M\n", "PID MEM\n1\n", "PID MEM\n1 2X\n", "PID MEM\nx 2M\n"])
+def test_top_mem_failures(text: str) -> None:
+    with pytest.raises(ProbeError):
+        parsers.parse_top_mem(text)
+
+
 def test_nettop() -> None:
     assert parsers.parse_nettop(fixture("nettop.txt") + "garbage line\n") == {
         1: (0, 0),

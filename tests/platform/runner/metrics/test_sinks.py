@@ -23,6 +23,7 @@ from agent_runner.metrics import counters, outbox, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.store.pool import open_pool
@@ -268,6 +269,43 @@ def test_samples_match_the_outbox_contract() -> None:
     assert outbox.samples_of(fatal, DEVICE_ID, [])[0]["state"] == "sync_fatal"
     unknown = SessionEntry(S1, "vm-0a1b2c3d", "requested", 0, None, None, False, False)
     assert outbox.samples_of(snap, DEVICE_ID, [unknown])[-1]["mem_used_bytes"] is None
+    assert "cpus" not in running  # a VM entry without its vCPUs (an older snapshot) leaves the field out
+
+
+def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
+    """The platform overview shows the vCPUs of every VM and work VM and the VMs set aside after a failed restart
+    (`runner.vm_broken`, HOT-34): their samples carry the state `broken`, the textfile keeps the VM state."""
+    snap = snapshot()
+    running, pool, stopped = snap.vms
+    broken = replace(stopped, cpus=2, broken=True)
+    work = WorkvmEntry("wvm-0a1b2c3d", S1, "stopped", None, None, 8 * 1024**3, None, 50 * 1024**3, None, None, None, 4)
+    found = replace(snap, vms=(replace(running, cpus=4), pool, broken), workvms=(work,))
+    samples = outbox.samples_of(found, DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    by_id = {sample["entity_id"]: sample for sample in samples}
+    assert (by_id["vm-0a1b2c3d"]["cpus"], by_id["vm-0a1b2c3d"]["state"]) == (4, "running")
+    assert (by_id["vm-0000dead"]["cpus"], by_id["vm-0000dead"]["state"]) == (2, "broken")
+    assert "cpus" not in by_id["vm-0000beef"]
+    assert by_id["wvm-0a1b2c3d"] | {"ts": None} == {
+        "entity_kind": "workvm",
+        "entity_id": "wvm-0a1b2c3d",
+        "ts": None,
+        "session_id": S1,
+        "cpu_ratio": None,
+        "mem_used_bytes": None,
+        "mem_limit_bytes": 8 * 1024**3,
+        "disk_used_bytes": None,
+        "disk_limit_bytes": 50 * 1024**3,
+        "net_rx_bytes": None,
+        "net_tx_bytes": None,
+        "uptime_seconds": None,
+        "reachable": True,
+        "state": "stopped",
+        "free_vm_slots": None,
+        "free_mem_bytes": None,
+        "cpus": 4,
+    }
+    assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
 
 
 class FakePusher:

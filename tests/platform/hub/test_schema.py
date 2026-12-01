@@ -558,6 +558,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0058)
+        ("cpus", SI),
+        ("guest_mem_total_bytes", BI),
+        ("guest_mem_available_bytes", BI),
+        ("mem_reserve_bytes", BI),
+        ("swap_total_bytes", BI),
+        ("mem_psi_some_avg10", R),
+        ("mem_psi_some_avg60", R),
+        ("mem_psi_full_avg10", R),
+        ("mem_psi_full_avg60", R),
+        ("oom_kills", BI),
+        ("mem_state", T),
+        ("mem_alarms", A),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS)],

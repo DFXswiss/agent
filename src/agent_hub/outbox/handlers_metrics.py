@@ -7,12 +7,16 @@ run on the device (`device:session`); a sample of a work VM ID whose newest samp
 dropped (a device cannot write into the series of a foreign work VM, and an ID that two devices happen to draw - 32
 random bits per device - costs only the samples of that work VM, never the whole item).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
+The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
+(`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
+08-monitoring.md section 1.1).
 Rollups and pruning belong to the monitoring area (HUB-16).
 """
 
 from __future__ import annotations
 
 from agent_hub.errors import HubError
+from agent_hub.monitoring.read import MEMORY_COLUMNS
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
@@ -29,6 +33,8 @@ COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
+    "cpus",
+    *MEMORY_COLUMNS,
 )
 INSERT = (
     f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"

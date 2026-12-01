@@ -10,7 +10,9 @@
 2. builds one entry per entity (`Snapshot`);
 3. writes sink A (textfile, only with `AGENT_RUNNER_TEXTFILE_DIR`) and sink B (outbox, only when enrolled).
 
-VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
+VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the guest's answer and from the work VMs'
+`/proc` (`agent_runner.metrics.memory`); one `memory.Watch` judges every VM's light and logs `runner.alert vm_memory`
+when a VM enters an alarm. VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
 `%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged
 (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
 hub being reachable.
@@ -25,7 +27,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
+from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
@@ -54,10 +56,14 @@ class Sampler:
         self.sink = outbox.OutboxSink()
         self.vm_cpu: dict[str, tuple[int, float]] = {}
         self.final_sent: set[str] = set()
+        self.memory = memory.Watch(lambda: self.context.host.clock(), self.runner_line)
+
+    def runner_line(self, text: str) -> None:
+        self.context.log.write(f"runner.{text}\n")
+        self.context.log.flush()
 
     def line(self, text: str) -> None:
-        self.context.log.write(f"runner.metrics {text}\n")
-        self.context.log.flush()
+        self.runner_line(f"metrics {text}")
 
     async def _instances(self, manager: Any) -> dict[str, Instance]:
         try:
@@ -90,6 +96,7 @@ class Sampler:
         guest: GuestMetrics | None,
         clock: float,
         states: Mapping[str, int],
+        broken: bool,
     ) -> VmEntry:
         uptime = host.uptime_seconds if host is not None else None
         if uptime is None and guest is not None:
@@ -108,6 +115,9 @@ class Sampler:
             net_rx_bytes=host.net_rx_bytes if host is not None else None,
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
+            cpus=row.cpus,
+            broken=broken,
+            memory=self.memory.judge(row.id, guest.memory if guest is not None else None),
         )
 
     async def snapshot(self) -> Snapshot:
@@ -137,6 +147,7 @@ class Sampler:
         by_vm: dict[str, Counter[str]] = {}
         for entry in entries:
             by_vm.setdefault(entry.vm_id, Counter())[entry.state] += 1
+        broken = {item.vm_id for item in await manager.broken()}
         vms = tuple(
             self._vm_entry(
                 row=row,
@@ -145,6 +156,7 @@ class Sampler:
                 guest=guests.get(row.id),
                 clock=clock,
                 states=by_vm.get(row.id, Counter()),
+                broken=row.id in broken,
             )
             for row in rows
         )
@@ -165,9 +177,10 @@ class Sampler:
             counters=counters.device_values(context, self.sink.dropped),
             held=int(held[0]),
             held_scopes=int(held[1]),
-            vms_broken=len(await manager.broken()),
+            vms_broken=len(broken),
         )
-        workvms = await workvm.entries(context, self.tools, at, self.line)
+        workvms = await workvm.entries(context, self.tools, at, self.line, self.memory)
+        self.memory.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
         return Snapshot(
             wall=wall,
             at=at,

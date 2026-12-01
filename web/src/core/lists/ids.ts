@@ -19,6 +19,7 @@ export const LIST_IDS = [
   'devices.invites',
   'workgroups',
   'platform-invites',
+  'platform.fleet',
   'settings.agents.activity',
   'monitoring.tree',
   'session.workvm.runs',

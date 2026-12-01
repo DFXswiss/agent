@@ -18,7 +18,7 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 | Metric (logical) | Device (physical Mac) | VM (Lima) | Session (sandbox unit) |
 |---|---|---|---|
 | CPU | `host_statistics` via `sysctl`/`top -l 1` parsing → used cores ratio | VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta | cgroup `cpu.stat usage_usec` delta |
-| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | VZ physical footprint (`ps rss`; high-water mark) + hostagent RSS; guest `mem_used/mem_total` | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
+| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | physical footprint (`phys_footprint`, `top -l 1 -stats pid,mem -pid <pid>`, what `footprint` reports) of the VZ process + that of the hostagent, never the RSS (below); guest `mem_used/mem_total` | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
 | Disk | `df -k` of the volume holding `$LIMA_HOME` | allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total | workspace bytes (scanner), cgroup `io.stat` read/write bytes |
 | Network | `netstat -ib` counters of active interfaces | `nettop -P -L 1 -p <hostagent pid>` bytes (usernet runs in hostagent), guest `/proc/net/dev` | cgroup socket counters are not available: per-session model traffic bytes from the gateway (`usage` records: request/response bytes) |
 | Runtime | `sysctl kern.boottime` | VZ process `etime`, guest `uptime` | session `created_at`/state durations |
@@ -29,6 +29,13 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 VZ process lookup: `lsof -t <lima instance dir>/disk` (same user, no sudo), excluding the hostagent PID
 (Spike A `vm-metrics.sh`). Command parsing is stdlib `subprocess` with fixed argv, 5 s timeout; a failing probe
 yields `probe_ok 0` for that target, never an exception that stops sampling.
+
+VM memory is what the VM really costs the device: the physical footprint of the VZ process plus that of its hostagent.
+The resident set size of a VZ process keeps every guest page it touched once, which macOS does not take back; measured
+on one VM of 8 GiB: RSS 15.3 GiB, footprint 8.2 GiB, and the monitoring showed "16 GiB / 8.0 GiB (203.4 %)". Without a
+footprint of the VZ process the value is unknown (null), never the RSS. The footprint includes the VZ process' own
+overhead and may lie a little above the configured RAM: a share is shown only between values that fit together
+(`used ≤ limit`), else the two values without a percentage.
 
 ## 2. Sampling pipeline (runner)
 
@@ -168,6 +175,29 @@ Platform operators (`platform:inviter`) read the counters with `GET /v1/platform
 newest day first, at most 10 000 rows) or on the hub host with `agent-hub ui-health [--days N]` (one JSON line). A view
 type whose `count` or `max_bucket` rises after a release is the early warning that a list of that view does not
 withstand its amount of data.
+
+### 6.2 Platform overview of devices and VMs (platform admins)
+
+The monitoring of an org shows only its own VMs and sessions; a shared platform device thus shows a fraction of what
+runs on it (one Mac Studio ran 21 VMs while an org's view showed 6: the rest were agent VMs of other members' private
+orgs, the reserve VM and 13 work VMs). Platform admins – the platform role `operator` or `inviter` of the platform log
+(`platform:admin`, `03-api.md` §3) – read the whole platform with `GET /v1/platform/fleet` (`03-api.md` §4.11; every
+read in the audit, `read.platform.fleet`):
+
+- every device that is not removed, platform and org devices of every org: presence, version, capacity (`cpus`), the
+  newest device sample (CPU in cores against the CPUs, memory used / present, disk, network, uptime), `stale`;
+- per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
+  their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
+  is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
+  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
+  failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; `ci` is reserved
+  for the CI VMs of `16-ci-runners.md`. Each VM carries its newest sample, its org and workgroup and its occupying
+  sessions or, for a work VM, its session;
+- the orgs these name, with `private` and the founder of a private org.
+
+Operational data only: no name, no task, no title, no text. Names of orgs, workgroups and members are end-to-end
+encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6). The screen reads the
+overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
 
 ## 7. Tests
 

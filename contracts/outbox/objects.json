@@ -649,6 +649,12 @@
               "type": "null"
             }
           ]
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "entity_kind vm and workvm only, optional: the vCPUs configured for the VM (the platform overview GET /v1/platform/fleet shows them); a vm sample of a VM set aside after a failed restart carries state broken"
         }
       },
       "required": [

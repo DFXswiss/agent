@@ -404,8 +404,10 @@ session puts there itself is its own business (addendum 1).
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests. Until then the user ends the VM by stopping the session (`session_ended`). Live CPU, RAM,
   disk and network of the VM belong to the monitoring view (section 7, device → VM → session).
-- Monitoring (stage b, KOR-29 decisions MON-1…3): the runner samples every `starting`/`running` work VM each round as
-  entity kind `workvm` with `session_id` (its own session, else the requesting session); the hub stores it with its
+- Monitoring (stage b, KOR-29 decisions MON-1…3): the runner samples every work VM that is not deleted each round as
+  entity kind `workvm` with `session_id` (its own session, else the requesting session) and its vCPUs (`cpus`); only a
+  `starting`/`running` one has host values and a runtime, a stopped one carries its sizes for the platform overview
+  (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).

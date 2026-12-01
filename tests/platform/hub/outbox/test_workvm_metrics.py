@@ -65,6 +65,29 @@ def test_work_vm_sample_rights(outbox: Outbox) -> None:
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_kind = 'device'") == [(1,)]
 
 
+def test_vm_and_work_vm_samples_carry_their_vcpus(outbox: Outbox) -> None:
+    """The optional `cpus` of a work VM (or VM) sample is stored for the platform overview; no other sample has it."""
+    _task, session = outbox.session()
+    ts = outbox.now()
+    with_cpus = sample("workvm", WVM, ts, session_id=session, cpus=4)
+    without = sample("workvm", "wvm-0a1b2c3e", ts, session_id=session)
+    assert outbox.statuses(item(1, "metrics", {"samples": [with_cpus, without]})) == [(1, "ok", None)]
+    assert outbox.desk.rows("SELECT entity_id, cpus FROM hub.metric_sample ORDER BY entity_id") == [
+        (WVM, 4),
+        ("wvm-0a1b2c3e", None),
+    ]
+    for seq, bad in enumerate(
+        [
+            sample("device", outbox.device.id, ts, cpus=4),  # only a VM or work VM names its vCPUs
+            sample("workvm", WVM, outbox.now(1), session_id=session, cpus=0),
+            sample("workvm", WVM, outbox.now(1), session_id=session, cpus=True),
+        ],
+        2,
+    ):
+        response = outbox.push(item(seq, "metrics", {"samples": [bad]}), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
+
+
 def test_work_vm_sample_shape(outbox: Outbox) -> None:
     _task, session = outbox.session()
     ts = outbox.now()

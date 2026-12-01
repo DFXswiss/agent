@@ -1062,6 +1062,33 @@ reconnects the stream. "Create organization" (non-private genesis with a new def
 every user; such an org cannot use platform devices until the operator grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
 
+### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
+
+Shown to platform admins: users whose verified platform log grants the role `operator` or `inviter` (the switch
+`open_platform_invites` grants nothing here); the header link "Devices and VMs" sits next to the platform invitations.
+Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
+(`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
+
+- Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
+  label where the admin reads the device's org, else the runner's hardware name, else the ID), kind, state other than
+  active, online/offline, reachable, capacity-low badge, version, uptime, last seen, CPU as cores used of the CPUs
+  present, memory and disk as used of present, network (rate between two reads, else totals), the owning org of an
+  org device or the orgs a platform device serves.
+- Per device its VMs in groups, each a disclosure open while it has VMs: agent VMs, reserve / pool, work VMs, CI VMs
+  (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Per VM: ID, state, size (vCPU / RAM /
+  disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
+  sessions or, for a work VM, its session ID.
+- Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
+  one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
+- Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
+  itself: for every org of the admin (`GET /v1/me`) it verifies the log and pulls the org scope's `org.profile`,
+  `wg.profile`, `member.profile`, `member.name` and `device.profile` events once. An org the admin is not a member of
+  is its ID with "private" or "Team"; the private org of a member the admin knows from a shared org reads
+  "Private – <name>" (the hub names the founder of a private org). No task, no title and no text of another org is
+  read.
+- Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
+  visible); values older than 60 s are greyed with their age, counted every second in their own cells.
+
 ## 8. Integrations and settings
 
 ### 8.0 Rights profiles and merge rules (KOR-51, ADR-094)
