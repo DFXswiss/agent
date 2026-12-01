@@ -241,7 +241,7 @@ describe('bottom navigation', () => {
     }
   });
 
-  it('shows Home, Tasks, Notifications, Monitoring and More with the other entries', async () => {
+  it('shows Home, Orchestrator, Tasks, Notifications and More with Monitoring and the other entries', async () => {
     const originalMatchMedia = window.matchMedia;
     const medium = new ControlledMediaQuery('(min-width: 768px)', false);
     const desktop = new ControlledMediaQuery('(min-width: 1024px)', false);
@@ -260,12 +260,15 @@ describe('bottom navigation', () => {
       const bar = await screen.findByTestId('shell.bottom');
       expect(within(bar).getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
       expect(within(bar).getByTestId('shell.bottom.home')).toHaveAttribute('href', `/o/${ids.org}`);
+      expect(within(bar).getByTestId('shell.bottom.orchestrator')).toHaveAttribute('href', '/orchestrator');
       fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
       const sheet = screen.getByTestId('shell.more');
       expect(sheet).toHaveAttribute('role', 'dialog');
       expect(within(sheet).getByTestId('shell.more.members')).toHaveAttribute('aria-current', 'page');
+      expect(within(sheet).getByTestId('shell.more.monitoring')).toHaveAttribute('href', `/o/${ids.org}/monitoring`);
       expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
       expect(within(sheet).queryByTestId('shell.more.tasks')).toBeNull();
+      expect(within(sheet).queryByTestId('shell.more.orchestrator')).toBeNull();
       expect(within(sheet).getByTestId('shell.more.header.org-switcher')).toBeInTheDocument();
       expect(within(sheet).queryByTestId('shell.more.header.joined')).toBeNull();
       expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');

@@ -19,7 +19,7 @@
 // login is in the settings. Name, note, use, log out and remove are in the
 // settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
 // the user's subscriptions, and the user's own use of other people's.
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
