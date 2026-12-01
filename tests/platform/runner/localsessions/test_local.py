@@ -10,7 +10,9 @@ import asyncio
 import json
 import os
 import pwd
+import re
 import subprocess
+import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -56,13 +58,20 @@ class FakeTmux:
         self.calls.append(args)
         command, target = args[0], next((a for a in args if a.startswith("=")), "")
         name = target[1:].rstrip(":")
-        known = name in self.sessions
+        # as tmux reads a target: `=<name>` is a session only for the session commands; the others take a pane and
+        # need `=<name>:` (without the colon `show-options -q` answers nothing with status 0, the rest fails)
+        pane = command not in ("has-session", "kill-session", "attach-session", "set-buffer")
+        known = name in self.sessions and (not pane or target.endswith(":"))
         out, code = "", 0 if known else 1
+        if command == "show-options" and not known and "-q" in args:
+            code = 0
+        if command == "set-option" and known:
+            self.sessions[name][args[-2]] = args[-1]
         if command == "show-options" and known:
             out = self.sessions[name].get(args[-1], "")
         elif command == "display-message":
             out = self.path
-        elif command == "show-environment":
+        elif command == "show-environment" and (known or "-g" in args):
             found = self.global_environment if "-g" in args else self.environment
             code = 0 if args[-1] in found else 1
             out = f"{args[-1]}={found[args[-1]]}" if code == 0 else f"unknown variable: {args[-1]}"
@@ -310,7 +319,7 @@ def test_an_open_message_is_written_after_quiet_and_an_open_tool_ends_interrupte
     reader = follower(tmp_path, config, clock)
     write(transcript_file(config), entry_assistant("u1", "msg_1", "Working on it.", "tool_9"))
     assert reader.step() == []
-    clock.now = local_transcript.QUIET_S
+    clock.now = guest_transcript.QUIET_SECONDS  # the guest's time window, not a second one (REVIEW.md)
     assert [record.key for record in reader.step()] == ["msg_1"]
     finished = reader.finish()
     assert [(record.kind, record.body["result_summary"]) for record in finished] == [("session.tool", "interrupted")]
@@ -326,9 +335,23 @@ def test_a_large_transcript_is_read_in_bounded_steps_and_bad_keys_are_ignored(
     base = tmp_path / "base"
     base.mkdir()
     (base / local_transcript.KEYS_FILE).write_bytes(b"\xff\xfe")
-    reader = local_transcript.LocalTranscript(SESSION, str(config), CWD, base, os.getuid())
+    clock = Clock()
+    reader = local_transcript.LocalTranscript(SESSION, str(config), CWD, base, os.getuid(), clock=clock)
     assert reader.sent == set()
-    assert [record.key for record in reader.step()] == ["msg_1", "tool_1"]
+    # one bounded read per step: the first step sees only the beginning, later steps complete it
+    first = reader.step()
+    assert reader.reader.more is True
+    assert first == []
+    found: list[str] = []
+    for _ in range(20):
+        clock.now += guest_transcript.QUIET_SECONDS
+        found += [record.key for record in reader.step()]
+        if not reader.reader.more and found == ["msg_1", "tool_1"]:
+            break
+    assert found == ["msg_1", "tool_1"]
+    # `finish` reads to the end at once
+    again = local_transcript.LocalTranscript(SESSION, str(config), CWD, base, os.getuid(), clock=Clock())
+    assert [record.key for record in again.finish()] == ["msg_1", "tool_1"]
 
 
 def test_a_transcript_of_another_owner_is_not_read(tmp_path: Path) -> None:
@@ -396,10 +419,46 @@ def test_a_session_whose_tmux_session_never_appears_fails(tmp_path: Path) -> Non
         assert any("reason=options" in line for line in env.lines)
         clock.now = adopt.ADOPT_S
         await found.reconcile([item()])
+        await found.reconcile([item()])  # reported once
         assert states(env) == [("failed", "agent_start_failed")]
-        assert events(env)[0]["header"]["kind"] == "session.status"
+        status = events(env)[0]
+        assert status["header"]["kind"] == "session.status"
+        # the task says that the local session was not taken over and why ...
+        assert status["body"]["details"] == {"local": "not_adopted", "cause": "options_mismatch"}
+        # ... and so does the terminal where Claude Code runs on: its status line, nothing typed (E-46)
+        assert fake.sessions[NAME]["status-right"] == host.STATE_NOT_ADOPTED.format(cause="options_mismatch")
+        assert not any(call[0] in ("send-keys", "paste-buffer") for call in fake.calls)
+        assert sum("cause=options_mismatch" in line for line in env.lines) == 1
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(("terminal", "cause"), [(True, "session_missing"), (False, "tmux_unavailable")])
+def test_a_session_that_never_appears_names_the_cause(tmp_path: Path, terminal: bool, cause: str) -> None:
+    clock = Clock()
+    fake = FakeTmux()
+    found, env, _ = manager(tmp_path, fake, clock)
+    if not terminal:
+        found.terminal = None
+
+    async def run() -> None:
+        await found.reconcile([item()])
+        clock.now = adopt.ADOPT_S
+        await found.reconcile([item()])
+        assert events(env)[0]["body"]["details"] == {"local": "not_adopted", "cause": cause}
+
+    asyncio.run(run())
+
+
+def test_the_status_line_says_connected_and_takes_only_plain_text(tmp_path: Path) -> None:
+    fake = owned()
+    found, _, _ = manager(tmp_path, fake)
+    asyncio.run(found.reconcile([item()]))
+    assert fake.sessions[NAME]["status-right"] == host.STATE_ADOPTED
+    terminal = host.terminal(tmp_path / "s", "tmux", fake)
+    assert host.show_state(terminal, NAME, "#(touch /tmp/x)") is False  # a tmux format never reaches it
+    assert host.show_state(terminal, NAME, "") is False
+    assert host.show_state(terminal, "s-" + OTHER, host.STATE_ADOPTED) is False
 
 
 def test_stopping_ends_the_tmux_session_and_unlisted_sessions_are_released(tmp_path: Path) -> None:
@@ -503,6 +562,95 @@ def test_only_fresh_messages_of_the_owner_are_written_once(tmp_path: Path) -> No
         assert any("input_failed" in line for line in env.lines)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("text", ["stop\x1b", "a\x03", "x\x1b[201~ls\r", "\x7f", "a\x9bb", "tab\tand\r\nreturn"])
+def test_a_text_with_control_characters_never_reaches_the_session(tmp_path: Path, text: str) -> None:
+    """ESC, ^C or the end of a bracketed paste would act as keys (E-46: text only): the message is dropped."""
+    fake = owned()
+    found, env, _ = manager(tmp_path, fake)
+
+    async def run() -> None:
+        await found.reconcile([item()])
+        await found.type_input(message(text))
+        await found.type_input(message("line one\n\tline two", event="e2"))
+
+    asyncio.run(run())
+    pasted = [call[-1] for call in fake.calls if call[0] == "set-buffer"]
+    assert pasted == ["line one\n\tline two"]
+    assert next(line for line in env.lines if "input_dropped" in line).endswith("reason=body")
+
+
+def test_the_contract_refuses_control_characters_in_a_text_message() -> None:
+    root = Path(__file__).resolve().parents[4] / "contracts" / "events" / "objects.json"
+    schema = json.loads(root.read_text(encoding="utf-8"))["$defs"]["body_session_input"]
+    pattern = re.compile(schema["properties"]["text"]["pattern"])
+    assert pattern.search("line one\n\tline two")
+    for text in ("stop\x1b", "x\x1b[201~ls", "a\r", "\x9b"):
+        assert not pattern.search(text)
+
+
+def test_a_runner_restart_leaves_an_open_tool_call_open(tmp_path: Path) -> None:
+    """The daemon stops while a tool runs: nothing is closed as `interrupted`; after the restart the real result of the
+    tool call arrives (review of #353)."""
+    fake = owned()
+    found, env, config = manager(tmp_path, fake)
+    path = transcript_file(config)
+    write(path, entry_user("u1", "list"), entry_assistant("u2", "msg_1", "Sure.", "tool_1"))
+
+    async def before() -> None:
+        await found.reconcile([item()])
+        await found.pump()
+        await found.suspend()  # the daemon stops (update, launchd restart)
+
+    asyncio.run(before())
+    assert not any(body["body"].get("result_summary") == "interrupted" for body in events(env))
+    keys_file = tmp_path / "home" / SESSION / local_transcript.KEYS_FILE
+    keys = keys_file.read_text(encoding="utf-8").split() if keys_file.exists() else []
+    assert "session.tool:tool_1" not in keys  # the open tool call was not confirmed as ended
+    write(path, entry_result("u3", "tool_1"))
+    again, env2, _ = manager(tmp_path, fake)
+
+    async def after() -> None:
+        await again.reconcile([item("working")])
+        await again.pump()
+
+    asyncio.run(after())
+    tools = [body["body"] for body in events(env2) if body["header"]["kind"] == "session.tool"]
+    assert [tool["result_summary"] for tool in tools] == ["a b"]
+
+
+def test_the_pump_and_a_release_never_read_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pump (task `local-sessions`) and the release (reconcile step) run in different tasks on one reader: the
+    session's lock serialises them, and nothing is sent after the release (review of #353)."""
+    fake = owned()
+    found, env, config = manager(tmp_path, fake)
+    conversation(config)
+    inside: list[int] = []
+    overlaps: list[int] = []
+    original = local_transcript.LocalTranscript._read
+
+    def slow(self: Any) -> list[Any]:
+        inside.append(1)
+        if len(inside) > 1:
+            overlaps.append(1)
+        try:
+            time.sleep(0.05)
+            return original(self)
+        finally:
+            inside.pop()
+
+    monkeypatch.setattr(local_transcript.LocalTranscript, "_read", slow)
+
+    async def run() -> None:
+        await found.reconcile([item()])
+        adopted = found.adopted[SESSION]
+        await asyncio.gather(found.pump(), found.release(SESSION, ended=True), found.pump())
+        await found._pump_one(adopted)  # a pump that still holds the session sends nothing after the release
+
+    asyncio.run(run())
+    assert overlaps == []
+    assert [event["header"]["kind"] for event in events(env)] == ["session.output", "session.tool"]  # once each
 
 
 def test_handled_ids_are_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -690,12 +690,13 @@
     },
     "body_session_input": {
       "type": "object",
-      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter",
+      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter; no control characters but line break and tab (an ESC, a carriage return or the end of a bracketed paste would act as keys)",
       "properties": {
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4096
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]+$"
         }
       },
       "required": [

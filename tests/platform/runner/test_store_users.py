@@ -1,0 +1,152 @@
+"""U-RUN-store (05-runner.md section 1.4): the users of the runner's cluster and the daemon's watch.
+
+Right after an installation the maintenance run asks `agent-runner status` while the daemon starts: the command found
+the cluster stopped, started it, and stopped it again when it was done - under the daemon, which then ran without its
+database (PostgreSQL logged a "fast shutdown request"). A command now stops a cluster it started only when nobody else
+uses it (`store_user`, `stop_if_unused`), and the daemon starts a cluster that is gone again (`store-watch`)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import io
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner import registry
+from agent_runner.errors import RunnerError
+from agent_runner.store import cluster, tasks
+from agent_runner.store.cluster import ClusterTools, device_tools, lock_path, stop_if_unused, store_user
+from agent_runner.store.migrate import migrate
+from agent_runner.vm import cli as vm_cli
+
+
+@pytest.fixture
+def store_dsn(runner_dsn: str) -> str:
+    """A migrated runner store."""
+    assert migrate(runner_dsn).status == "applied"
+    return runner_dsn
+
+
+def _tools(stops: list[Path], *, running: Any = None, ensure: Any = None, dsn: str = "") -> ClusterTools:
+    return ClusterTools(
+        ensure=ensure or (lambda _path: "postgresql://unused"),
+        stop=stops.append,
+        create_database=lambda _admin, _name: dsn,
+        exists=lambda _path: True,
+        running=running,
+    )
+
+
+def test_a_command_never_stops_the_cluster_the_daemon_uses(tmp_path: Path, store_dsn: str) -> None:
+    stops: list[Path] = []
+    config = type("Config", (), {"pg_dir": tmp_path / "pg"})()
+    ctx = type("Ctx", (), {"host": type("Host", (), {"cluster": _tools(stops, dsn=store_dsn)})()})()
+    # the daemon starts while the command runs and becomes a user of the cluster
+    with contextlib.ExitStack() as daemon:
+        with vm_cli.store(config, ctx, running=lambda _path: False) as dsn:
+            assert dsn == store_dsn
+            daemon.enter_context(store_user(config.pg_dir))
+        assert stops == []
+    # alone, the command stops the cluster it started, as before
+    with vm_cli.store(config, ctx, running=lambda _path: False):
+        pass
+    assert stops == [config.pg_dir]
+    # a cluster that ran before the command is never stopped by it
+    with vm_cli.store(config, ctx, running=lambda _path: True):
+        pass
+    assert stops == [config.pg_dir]
+    assert lock_path(config.pg_dir) == tmp_path / "store.lock"
+    assert lock_path(config.pg_dir).stat().st_mode & 0o777 == 0o600
+
+
+def test_stop_if_unused_backs_off_while_another_user_holds_the_cluster(tmp_path: Path) -> None:
+    stops: list[Path] = []
+    pg_dir = tmp_path / "home" / "pg"  # the home is created when missing
+    with store_user(pg_dir):
+        assert stop_if_unused(pg_dir, _tools(stops)) is False
+    assert stop_if_unused(pg_dir, _tools(stops)) is True
+    assert stops == [pg_dir]
+
+
+def test_an_unusable_lock_is_store_unavailable(tmp_path: Path) -> None:
+    (tmp_path / "store.lock").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(RunnerError) as caught, store_user(tmp_path / "pg"):
+        pass
+    assert caught.value.code == "store_unavailable"
+
+
+class Context:
+    def __init__(self, tmp_path: Path, tools: ClusterTools) -> None:
+        self.host = type("Host", (), {"cluster": tools})()
+        self.config = type("Config", (), {"pg_dir": tmp_path / "pg"})()
+        self.log = io.StringIO()
+        self.stopping = asyncio.Event()
+        self.checked = 0
+
+        async def check() -> None:
+            self.checked += 1
+
+        self.pool = type("Pool", (), {"check": staticmethod(check)})()
+
+
+def test_the_daemon_starts_a_cluster_that_is_gone_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    alive = {"value": True}
+    started: list[Path] = []
+
+    def start(pg_dir: Path, _tools: Any) -> str:
+        started.append(pg_dir)
+        alive["value"] = True
+        return "dsn"
+
+    monkeypatch.setattr(tasks, "start_store", start)
+    context = Context(tmp_path, _tools([], running=lambda _path: alive["value"]))
+
+    async def run() -> list[str]:
+        found = [await tasks.check_once(context)]
+        alive["value"] = False  # stopped from outside
+        found.append(await tasks.check_once(context))
+        found.append(await tasks.check_once(context))
+        return found
+
+    assert asyncio.run(run()) == ["running", "restarted", "running"]
+    assert started == [tmp_path / "pg"]
+    assert context.checked == 1
+    assert "runner.store restarted" in context.log.getvalue()
+
+
+def test_a_failed_restart_is_tried_again_and_a_probe_error_counts_as_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_pg_dir: Path, _tools: Any) -> str:
+        raise RunnerError("store_unavailable")
+
+    def broken(_path: Path) -> bool:
+        raise OSError("gone")
+
+    monkeypatch.setattr(tasks, "start_store", refuse)
+    context = Context(tmp_path, _tools([], running=broken))
+    assert asyncio.run(tasks.check_once(context)) == "restart_failed"
+    assert "runner.store restart_failed code=store_unavailable" in context.log.getvalue()
+
+
+def test_the_watch_runs_until_the_daemon_stops_and_tools_without_a_probe_watch_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tasks, "WATCH_S", 0.01)
+    rounds: list[int] = []
+    context = Context(tmp_path, _tools([], running=lambda _path: rounds.append(1) or True))
+
+    async def run() -> None:
+        asyncio.get_running_loop().call_later(0.1, context.stopping.set)
+        await tasks.run_watch(context)
+
+    asyncio.run(run())
+    assert len(rounds) >= 2
+    quiet = Context(tmp_path, _tools([]))
+    asyncio.run(tasks.run_watch(quiet))  # returns at once
+    assert asyncio.run(tasks.check_once(quiet)) == "unwatched"
+    assert "store-watch" in [spec.name for spec in registry.tasks()]
+    assert device_tools().running is cluster.pg.cluster_running

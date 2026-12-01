@@ -1,9 +1,11 @@
 """Local sessions on the own Mac (KONZEPT E-47, ADR-308; 11-agent-access.md section 8.4).
 
-- `local install`: puts `DFX Agent.command` on the desktop - a double click opens Terminal, which runs
-  `agent-platform local start --attach`. What is missing is triggered, not explained (E-05): without tmux it runs
+- `local install [--org ORG] [--wg WG]`: puts `DFX Agent.command` on the desktop - a double click opens Terminal, which
+  runs `agent-platform local start --attach`. What is missing is triggered, not explained (E-05): without tmux it runs
   `brew install tmux` (no Homebrew: `tmux_missing`), and a Mac that is no device yet becomes one
-  (`ownmac.device_add`, one macOS dialog). Idempotent.
+  (`ownmac.device_add`, one macOS dialog) of `--org` / `--wg`; without them of the only fitting organization (the only
+  one, else the only one where the person is an admin) with its default workgroup, else - in a terminal - of the one
+  the person picks from a numbered list, otherwise `org_ambiguous` with the candidates (`orgs`). Idempotent.
 - `local start [--wg WG] [--attach]`: a new task with a local main session on this Mac (`POST /v1/tasks` with the
   sealed `task.meta`, `placement {device_id}` and `local: true`), then one tmux call on the private server
   (`agent_runner.localsessions.host`) creates the detached session `s-<session>` running Claude Code (the `claude` on
@@ -65,6 +67,9 @@ class Local:
     now: Callable[[], float] = time.time
     socket_root: Path = host.SOCKET_ROOT
     program: str = field(default_factory=lambda: os.path.abspath(sys.argv[0]))
+    ask: Callable[[str], str] = input
+    """A question in the terminal (the choice of the organization, `local install`); stdout keeps the JSON answer."""
+    say: Callable[[str], object] = field(default_factory=lambda: sys.stderr.write)
 
     @property
     def home(self) -> Path:
@@ -144,8 +149,11 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     # the session ID names Claude Code's transcript, the text log the runner reads (E-46: never a terminal recording)
     argv = [binary, "-S", str(socket), "new-session", "-d", "-s", name, "-c", local.cwd(), "--", _claude(local)]
     argv += ["--session-id", session_id]
-    argv += [";", "set-option", "-t", name, host.TASK_OPTION, task]
-    argv += [";", "set-option", "-t", name, host.USER_OPTION, account.user_id]
+    argv += [";", "set-option", "-t", host.target(name), host.TASK_OPTION, task]
+    argv += [";", "set-option", "-t", host.target(name), host.USER_OPTION, account.user_id]
+    # the status line says what agent.dfx.swiss knows of the session; the runner says "connected" or why not
+    argv += [";", "set-option", "-t", host.target(name), host.STATE_LENGTH, "200"]
+    argv += [";", "set-option", "-t", host.target(name), host.STATE_OPTION, host.STATE_STARTING]
     done = local.run(argv, capture_output=True, text=True, check=False, env=dict(local.environ))
     if done.returncode != 0:
         raise PlatformError("local_unavailable", reason="tmux_failed")
@@ -209,7 +217,34 @@ COMMAND_TEXT = (
 )
 
 
-def local_install(account: Account, local: Local) -> dict[str, Any]:
+def _pick_org(account: Account, local: Local) -> str | None:
+    """The organization the Mac is added to when the caller named none: the only candidate (`ownmac.org_candidates`);
+    with several, in a terminal, the one the person picks from a numbered list with the names; else None (the device
+    step then answers `org_ambiguous` with the candidates)."""
+    candidates = ownmac.org_candidates(account)
+    if len(candidates) == 1:
+        return candidates[0]
+    if not local.isatty():
+        return None
+    local.say("This account is in several organizations. Which one is this computer for?\n")
+    for number, org in enumerate(candidates, start=1):
+        try:
+            name = account.names(org).org or org
+        except PlatformError:
+            name = org
+        local.say(f"  {number}. {name} ({org})\n")
+    answer = local.ask(f"Number (1-{len(candidates)}): ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(candidates):
+        raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return candidates[int(answer) - 1]
+
+
+def local_install(account: Account, local: Local, org: str | None = None, wg: str | None = None) -> dict[str, Any]:
+    """The desktop icon, with tmux and this Mac as a device of `org` (default workgroup, or `wg`) when they are
+    missing; without `org` and `wg` the organization is chosen (`_pick_org`)."""
+    for given in (org, wg):
+        if given is not None and not is_uuid7(given):
+            raise PlatformError("invalid_argument")
     steps: list[str] = []
     if host.tmux_binary(local.exists, local.which) is None:
         brew = _brew(local)
@@ -220,7 +255,8 @@ def local_install(account: Account, local: Local) -> dict[str, Any]:
         steps.append("tmux")
     state = ownmac.read_state(local.machine)
     if state is None or state.get("enrolled") is not True:
-        ownmac.device_add(account, local.machine, None, [])
+        chosen = org if org is not None or wg is not None else _pick_org(account, local)
+        ownmac.device_add(account, local.machine, chosen, [wg] if wg is not None else [])
         steps.append("device")
     path = local.home / "Desktop" / host.COMMAND_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +272,7 @@ def local_install(account: Account, local: Local) -> dict[str, Any]:
 
 
 def _install(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return local_install(account, local_for(context.environ))
+    return local_install(account, local_for(context.environ), args.org, args.wg)
 
 
 def _start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -256,15 +292,17 @@ WORDS = "lokal lokaler agent desktop icon symbol tmux terminal session mac local
 
 def register(tree: Tree) -> None:
     group = tree.group("local", "local sessions on this Mac (ADR-308)")
-    tree.command(
+    sub = tree.command(
         group,
         "install",
         _install,
         "put the DFX Agent icon on the desktop (installs tmux and makes this Mac a device when needed)",
         writes=True,
-        example="agent-platform local install",
-        words=WORDS + " installieren install",
+        example="agent-platform local install [--org <org_id>] [--wg <wg_id>]",
+        words=WORDS + " installieren install organisation organization auswählen choose",
     )
+    sub.add_argument("--org", help="the organization this Mac becomes a device of (default: the only one, else asked)")
+    sub.add_argument("--wg", help="the workgroup it is assigned to (default: the organization's default workgroup)")
     sub = tree.command(
         group,
         "start",

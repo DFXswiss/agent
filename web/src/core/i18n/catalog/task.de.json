@@ -70,6 +70,7 @@
   "chat.hook.blocked.reason": "Blockiert: {tool} ({reason})",
   "chat.hook.tool.unknown": "Aktion",
   "chat.status.failed": "Session fehlgeschlagen: {reason}",
+  "chat.status.local_not_adopted": "Die lokale Session wurde nicht übernommen ({cause}). Claude Code läuft im Terminal deines Macs vielleicht weiter, aber agent.dfx.swiss zeigt und erreicht es nicht. Beende es dort und starte eine neue Session mit „DFX Agent“.",
   "chat.status.suspended": "Session pausiert",
   "chat.status.stopped": "Session beendet",
   "chat.status.closed": "Task geschlossen",

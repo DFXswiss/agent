@@ -8,8 +8,11 @@ The agent tool starts Claude Code with `--session-id <session_id>` in the sessio
 transcript is `<config dir>/projects/<cwd key>/<session_id>.jsonl` (`host.session_path`, `host.config_dir`).
 `LocalTranscript.step()` reads the complete lines written since the last call through the guest's `LineReader`
 (`scanner.open_dir`/`open_file`: no symlinks, a regular file of the Mac's owner) and turns them into records with the
-guest's `TranscriptParser`; an open message is written after `QUIET_S` without new lines, and `finish()` writes the
-rest when the session ends or is released. Work per call is bounded like the guest's (`MAX_READ` bytes).
+guest's `TranscriptParser`; an open message is written after the guest's `QUIET_SECONDS` without new lines. Work per
+call is bounded like the guest's: one `LineReader.read` (at most `MAX_READ` bytes) per `step()`, the rest of a long
+transcript - after a restart the reader begins at its start - comes with the next steps. Only `finish()` reads to the
+end and writes what is still open (a tool call without result as `interrupted`): it is called when the session really
+ended (its tmux session is gone, or it is stopped), never when only the runner stops.
 
 Records in the outbox (`confirm`, their `<kind>:<message_id|tool_use_id>` key) are kept in `<base>/transcript-keys`
 (one per line, 0600), so a restarted runner that reads the file again sends nothing twice. Without a PostToolUse hook
@@ -24,9 +27,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from agent_guest.scanner import open_dir, open_file
-from agent_guest.transcript import LineReader, Record, TranscriptParser, cwd_key, entries
+from agent_guest.transcript import QUIET_SECONDS, LineReader, Record, TranscriptParser, cwd_key, entries
 
-QUIET_S = 1.0
 KEYS_FILE = "transcript-keys"
 
 
@@ -66,41 +68,45 @@ class LocalTranscript:
         return {line for line in text.splitlines() if line}
 
     def _read(self) -> list[Record]:
+        """The records of one bounded read (`LineReader.read`, at most `MAX_READ` bytes); `reader.more` tells whether
+        more is waiting."""
+        self.reader.more = False
         try:
             directory = open_dir(self.config, self.parts)
         except OSError:
             return []
         records: list[Record] = []
         try:
-            while True:
-                try:
-                    fd, status = open_file(directory, self.name, self.uid)
-                except OSError:
-                    break
-                try:
-                    lines = self.reader.read(fd, status)
-                finally:
-                    os.close(fd)
-                for entry in entries(lines):
-                    records.extend(self.parser.feed(entry))
-                if lines:
-                    self._last_data = self.clock()
-                if not self.reader.more:
-                    break
+            try:
+                fd, status = open_file(directory, self.name, self.uid)
+            except OSError:
+                return []
+            try:
+                lines = self.reader.read(fd, status)
+            finally:
+                os.close(fd)
+            for entry in entries(lines):
+                records.extend(self.parser.feed(entry))
+            if lines:
+                self._last_data = self.clock()
         finally:
             os.close(directory)
         return records
 
     def step(self) -> list[Record]:
-        """The records that became complete since the last call (none of them sent before)."""
+        """The records that became complete in one bounded read since the last call (none of them sent before)."""
         records = self._read()
-        if self.clock() - self._last_data >= QUIET_S:
+        if not self.reader.more and self.clock() - self._last_data >= QUIET_SECONDS:
             records.extend(self.parser.flush())
         return self._fresh(records)
 
     def finish(self) -> list[Record]:
-        """The last records: everything still open (a tool call without result ends as `interrupted`)."""
-        return self._fresh([*self._read(), *self.parser.finish()])
+        """The last records of a session that ended: the file to its end, then everything still open (a tool call
+        without result ends as `interrupted`)."""
+        records = self._read()
+        while self.reader.more:
+            records.extend(self._read())
+        return self._fresh([*records, *self.parser.finish()])
 
     def _fresh(self, records: list[Record]) -> list[Record]:
         return [record for record in records if _key(record) not in self.sent]

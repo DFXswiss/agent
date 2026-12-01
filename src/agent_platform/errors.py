@@ -162,6 +162,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
     ),
+    ("invalid_argument", "org_ambiguous"): (
+        "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
+        "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
+        "terminal `agent-platform local install` asks."
+    ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "
         "without a password, it needs no dialog."

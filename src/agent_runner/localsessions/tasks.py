@@ -1,6 +1,7 @@
 """Daemon task `local-sessions` (ADR-308 section 7): every `PUMP_S` the text logs of the adopted local sessions are read
 and their new records become `session.output` and `session.tool` events (`LocalSessions.pump`) until the daemon stops;
-at the end each log is sent to its end. The task ends at once on a device that is not enrolled."""
+then what is complete of each log is sent (`LocalSessions.suspend`) - nothing open is closed, the sessions run on and
+are adopted again after the restart. The task ends at once on a device that is not enrolled."""
 
 from __future__ import annotations
 
@@ -22,8 +23,7 @@ async def run_local(context: Any) -> None:
         await manager.pump()
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(context.stopping.wait(), PUMP_S)
-    for session_id in list(manager.adopted):
-        await manager.release(session_id)
+    await manager.suspend()
 
 
 TASKS = [TaskSpec("local-sessions", run_local)]

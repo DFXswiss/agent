@@ -1,7 +1,8 @@
 """Daemon start and runner removal (docs/platform/spec/05-runner.md sections 1.1, 1.2, 1.4).
 
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
-per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
+per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster as one of its users for the
+whole run (`store.cluster.store_user`: a command beside the daemon never stops it), apply the store
 migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
 the supervisor with the discovered tasks and shutdown hooks, then close the pool and
 stop the cluster. Every line the daemon logs carries its time as first field (`ts=`, `logstamp.Stamped`, HOT-42).
@@ -27,7 +28,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import start_store, stop_store, store_exists
+from agent_runner.store.cluster import start_store, stop_store, store_exists, store_user
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -95,20 +96,22 @@ def run_daemon(
         # A retired setting from an old runner.env or plist: not read, the fixed value applies (ADR-009 addendum).
         announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
     prepare_home(config)
-    dsn = start_store(config.pg_dir, host.cluster)
-    try:
-        result = migrate(dsn)
-        announce("migrate", {"result": result.line})
-        if result.status == "failed":
-            raise RunnerError("migration_failed", result.step)
-        specs = registry.tasks(host.package)
-        hooks = registry.shutdown_hooks(host.package)
-        for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
-            announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
-        announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
-        return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
-    finally:
-        stop_store(config.pg_dir, host.cluster)
+    # the daemon is a user of its cluster for its whole life: a command beside it never stops it (`store_user`)
+    with store_user(config.pg_dir):
+        dsn = start_store(config.pg_dir, host.cluster)
+        try:
+            result = migrate(dsn)
+            announce("migrate", {"result": result.line})
+            if result.status == "failed":
+                raise RunnerError("migration_failed", result.step)
+            specs = registry.tasks(host.package)
+            hooks = registry.shutdown_hooks(host.package)
+            for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
+                announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
+            announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
+            return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
+        finally:
+            stop_store(config.pg_dir, host.cluster)
 
 
 async def _serve(

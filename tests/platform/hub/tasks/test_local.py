@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 
+from agent_hub.db.migrate import default_directory
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.device.support import Fleet, new_device
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
@@ -161,6 +162,53 @@ def test_a_local_task_runs_only_on_a_device_the_caller_enrolled(desk: Desk) -> N
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 999 WHERE device_id = %s", desk.scene.device.id)
     response, _ = _local(desk, desk.scene.writer)
     assert (response.status_code, response.json()["error"]) == (403, "placement_forbidden")
+
+
+def _mac_added(desk: Desk, fleet: Fleet) -> tuple[Actor, str]:
+    """The path of `agent-platform device add --this-computer` (ADR-074): the person creates the device invitation of
+    the workgroup, the Mac enrolls with it through `POST /v1/device/enroll` (org) - no row is written by hand."""
+    mac = new_device()
+    found = fleet.org_invite(desk.scene.draft, {desk.wg: "device"})
+    enrolled = fleet.enroll_org(desk.scene.draft, mac, found)
+    assert enrolled.status_code == 200, enrolled.text
+    return mac, found.invite_id
+
+
+def test_a_mac_added_as_a_device_takes_the_local_session_of_the_person_who_added_it(desk: Desk, fleet: Fleet) -> None:
+    mac, invite = _mac_added(desk, fleet)
+    rows = desk.rows(
+        "SELECT invite_id, request->>'os', request->>'arch', certified_at IS NOT NULL FROM hub.device_enrollment"
+        " WHERE device_id = %s",
+        mac.id,
+    )
+    assert rows == [(invite, "linux", "arm64", True)]
+    # the invitation's creator (the org's founder in this scene) starts the local session: accepted
+    response, _ = _local(desk, desk.scene.admin, device=mac)
+    assert response.status_code == 200, response.text
+    assert response.json()["session"]["device_id"] == mac.id
+    # another person of the workgroup may not run a local session on it
+    response, _ = _local(desk, desk.scene.writer, device=mac)
+    assert (response.status_code, response.json()["error"]) == (403, "placement_forbidden")
+    # an org enrollment row never reaches the platform's certification list
+    assert desk.rows("SELECT count(*) FROM hub.device_enrollment WHERE certified_at IS NULL") == [(0,)]
+
+
+def test_the_migration_adds_the_enrollment_of_a_mac_added_before(desk: Desk, fleet: Fleet) -> None:
+    mac, invite = _mac_added(desk, fleet)
+    desk.execute("DELETE FROM hub.device_enrollment WHERE device_id = %s", mac.id)  # as the older hub left it
+    response, _ = _local(desk, desk.scene.admin, device=mac)
+    assert (response.status_code, response.json()["error"]) == (403, "placement_forbidden")
+    text = default_directory().joinpath("0052_org_device_enrollment.sql").read_text(encoding="utf-8")
+    desk.execute(text)
+    desk.execute(text)  # a second run changes nothing
+    rows = desk.rows(
+        "SELECT invite_id, request->>'kind', request->>'os', created_at = certified_at FROM hub.device_enrollment"
+        " WHERE device_id = %s",
+        mac.id,
+    )
+    assert rows == [(invite, "org", "linux", True)]
+    response, _ = _local(desk, desk.scene.admin, device=mac)
+    assert response.status_code == 200, response.text
 
 
 def test_the_device_state_lists_local_sessions_apart(desk: Desk, fleet: Fleet) -> None:

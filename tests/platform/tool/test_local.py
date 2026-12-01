@@ -62,9 +62,15 @@ class Account:
     user_id: str = USER
     posted: list[Any] = field(default_factory=list)
     orgs: list[str] = field(default_factory=lambda: [ORG])
+    roles: dict[str, str] = field(default_factory=dict)
 
     def me(self) -> dict[str, Any]:
-        return {"orgs": [{"org_id": org} for org in self.orgs]}
+        return {"orgs": [{"org_id": org, "role": self.roles.get(org, "admin")} for org in self.orgs]}
+
+    def names(self, org: str) -> Any:
+        if org == ORG:
+            raise PlatformError("hub_refused")
+        return type("Names", (), {"org": "Private"})()
 
     def org_log(self, _org: str) -> Any:
         return type("Log", (), {"state": self.state})()
@@ -132,8 +138,10 @@ def test_start_registers_a_local_task_and_starts_claude_code_in_tmux(tmp_path: P
     # the session ID names Claude Code's transcript, the session's text log (E-46)
     assert created[8:13] == ["/work", "--", "/usr/local/bin/claude", "--session-id", SESSION]
     assert created[13:] == [
-        ";", "set-option", "-t", f"s-{SESSION}", host.TASK_OPTION, body["task_id"],
-        ";", "set-option", "-t", f"s-{SESSION}", host.USER_OPTION, USER,
+        ";", "set-option", "-t", f"=s-{SESSION}:", host.TASK_OPTION, body["task_id"],
+        ";", "set-option", "-t", f"=s-{SESSION}:", host.USER_OPTION, USER,
+        ";", "set-option", "-t", f"=s-{SESSION}:", "status-right-length", "200",
+        ";", "set-option", "-t", f"=s-{SESSION}:", "status-right", "agent.dfx.swiss: connecting ...",
     ]  # fmt: skip
     assert mac.run.envs[0]["HOME"] == str(tmp_path / "home")
     assert mac.execs == [
@@ -242,6 +250,65 @@ def test_install_puts_the_icon_on_the_desktop_once(tmp_path: Path, monkeypatch: 
     assert len(added) == 1
 
 
+ORG2 = "0190f000-0000-7000-8000-0000000000c2"
+
+
+def _installing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Mac, list[Any]]:
+    mac = Mac(tmp_path)
+    added: list[Any] = []
+    monkeypatch.setattr(ownmac, "device_add", lambda _account, _machine, org, wgs: added.append((org, wgs)))
+    return mac, added
+
+
+def test_install_adds_the_mac_to_the_named_org_and_workgroup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The person is in two organizations (the company and the private one): `--org` and `--wg` name the place."""
+    mac, added = _installing(tmp_path, monkeypatch)
+    acc = account()
+    acc.orgs = [ORG, ORG2]
+    local.local_install(acc, mac.make(enrolled=False), ORG2, None)  # type: ignore[arg-type]
+    local.local_install(acc, mac.make(enrolled=False), None, WG2)  # type: ignore[arg-type]
+    local.local_install(acc, mac.make(enrolled=False), ORG, WG)  # type: ignore[arg-type]
+    assert added == [(ORG2, []), (None, [WG2]), (ORG, [WG])]
+    with pytest.raises(PlatformError) as refused:
+        local.local_install(acc, mac.make(enrolled=False), "nope", None)  # type: ignore[arg-type]
+    assert refused.value.code == "invalid_argument"
+
+
+def test_install_chooses_the_only_fitting_org_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mac, added = _installing(tmp_path, monkeypatch)
+    acc = account()
+    acc.orgs, acc.roles = [ORG, ORG2], {ORG: "member"}  # only an admin adds a device
+    mac.tty = False
+    local.local_install(acc, mac.make(enrolled=False))  # type: ignore[arg-type]
+    assert added == [(ORG2, [])]
+
+
+def test_install_asks_for_the_org_in_a_terminal_and_names_them_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mac, added = _installing(tmp_path, monkeypatch)
+    acc = account()
+    acc.orgs = [ORG, ORG2]
+    said: list[str] = []
+    made = mac.make(enrolled=False)
+    made.say, made.ask = said.append, lambda _question: "2"
+    local.local_install(acc, made)  # type: ignore[arg-type]
+    assert added == [(ORG2, [])]
+    assert f"  1. {ORG} ({ORG})\n" in said
+    assert f"  2. Private ({ORG2})\n" in said
+    made.ask = lambda _question: "7"
+    with pytest.raises(PlatformError) as wrong:
+        local.local_install(acc, made)  # type: ignore[arg-type]
+    assert (wrong.value.fields.get("reason"), wrong.value.fields.get("orgs")) == ("org_ambiguous", [ORG, ORG2])
+    # without a terminal (an agent runs the command) the device step names the candidates
+    monkeypatch.setattr(ownmac, "device_add", lambda acc_, _machine, org, wgs: ownmac._workgroups(acc_, org, wgs))
+    mac.tty = False
+    with pytest.raises(PlatformError) as ambiguous:
+        local.local_install(acc, mac.make(enrolled=False))  # type: ignore[arg-type]
+    assert ambiguous.value.to_json()["orgs"] == [ORG, ORG2]
+    assert "--org <org_id>" in str(ambiguous.value.to_json()["next"])
+
+
 @pytest.mark.parametrize(
     ("brew", "code", "reason"), [(None, "tmux_missing", "no_homebrew"), ("fail", "tmux_missing", "brew_failed")]
 )
@@ -265,7 +332,7 @@ def test_the_handlers_call_the_commands(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(local, "local_for", lambda _environ: mac.make())
     context = type("Context", (), {"environ": {}})()
     acc = account()
-    args = argparse.Namespace(wg=None, attach=False, session=SESSION)
+    args = argparse.Namespace(wg=None, org=None, attach=False, session=SESSION)
     assert local._start(acc, args, context)["session_id"] == SESSION  # type: ignore[arg-type]
     assert local._list(acc, args, context) == {"sessions": []}  # type: ignore[arg-type]
     assert local._open(acc, args, context)["opened"] == "attached"  # type: ignore[arg-type]

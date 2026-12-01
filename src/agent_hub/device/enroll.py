@@ -8,7 +8,9 @@ any database work). The invitation proves the right to enroll:
   `device_id`, `kind:"device"`, `pub` = the body's `pub`, `sig` by the device, `inv_sig` by `sk_inv`). The hub creates
   the device (kind `org`, `owner_org`, state `active`) and appends the entry through the org log service of HUB-05
   (`agent_hub.orgs.append.append_batch`: L1-L8 including the invitation, its expiry and both signatures; the projection
-  assigns the workgroups of `invite.wgs`; the invitation is marked used). Answer `{state:"active", org_id}`.
+  assigns the workgroups of `invite.wgs`; the invitation is marked used) and the `device_enrollment` row with the
+  request, certified at once (the invitation's creator owns the device for local sessions, ADR-308; hub migration 0052
+  adds the row for the org devices enrolled before). Answer `{state:"active", org_id}`.
 - **Platform device** (`kind:"platform"`, 04-crypto.md 5.9): `enroll_sig` (device identity) and `inv_sig` (`pk_inv`
   of the `device_invite` in the verified platform log) over the enrollment text. The hub creates the device (kind
   `platform`, state `pending_certification`) and the `device_enrollment` row that `agent-hub platform
@@ -252,6 +254,13 @@ def enroll_org(connection: Connection, body: EnrollRequest, *, now: datetime, ro
         events=[],
         now=now,
         root_key=root_key,
+    )
+    # the invitation this device enrolled with: who created it is the person whose own device it is (local sessions,
+    # `sessions.localinput.require_own_device`); an org device needs no certification, so it is certified at once
+    connection.execute(
+        "INSERT INTO hub.device_enrollment (invite_id, device_id, request, created_at, certified_at)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        (body.invite_id, body.device_id, Jsonb(body.signed_body()), now, now),
     )
     _audit(connection, body, org, "active", now)
     return Enrolled({"state": "active", "org_id": str(org)}, result)

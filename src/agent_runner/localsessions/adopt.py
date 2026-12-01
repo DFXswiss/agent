@@ -8,18 +8,28 @@ cannot start anything on the Mac).
   * a desired session whose tmux session `s-<id>` exists with `@dfx_task` = its task and `@dfx_user` = its owner is
     **adopted**: its text log is followed, and a `requested` one reports `working`;
   * a `requested` one whose tmux session does not appear (or names another task or user) within `ADOPT_S` of its first
-    sight fails with `agent_start_failed` and the `session.status` of the failure;
+    sight fails with `agent_start_failed` and the `session.status` of the failure, whose `details` say that a local
+    session was not taken over and why (`local: not_adopted`, `cause`: `options_mismatch` - the tmux session names
+    another task or user -, `session_missing` or `tmux_unavailable`); the task shows that text, and a tmux session that
+    exists shows it in its status line (`host.show_state`), so its terminal never runs a Claude Code the platform
+    reports as failed without saying so. An adopted one shows "connected" there;
   * `stopping` ends the tmux session and reports `stopped`; an adopted or working one whose tmux session is gone
-    (Claude Code exited, the owner ended it, the Mac restarted) reports `stopped`;
-  * an adopted session the hub no longer lists is released: its text log is sent to its end, its tmux session stays
-    (it belongs to the owner).
+    (Claude Code exited, the owner ended it, the Mac restarted) reports `stopped` - both send the text log to its end
+    (`LocalTranscript.finish`: an open tool call ends as `interrupted`);
+  * an adopted session the hub no longer lists is released: what is complete of its text log is sent, its tmux session
+    stays (it belongs to the owner) and nothing open is closed.
 - Text log, never a terminal recording (KONZEPT E-46): `LocalTranscript` (`transcript.py`) reads Claude Code's
   transcript of the session; `pump()` (the daemon task `local-sessions`) turns its records into `session.output` and
-  `session.tool` events (`sessions.events.session_event`, clipped like the guest's by `sessions.clip`).
+  `session.tool` events (`sessions.events.session_event`, clipped like the guest's by `sessions.clip`). One lock per
+  session (`Adopted.lock`) serialises the pump and the release of the reconcile step, which run in different tasks:
+  the reader and the parser are not thread-safe, and nothing is sent after a release. When the daemon stops
+  (`suspend`) only what is complete is sent: Claude Code runs on, and a tool call open now gets its real result after
+  the restart.
 - `type_input(event)` (inbox consumer of `session.input`): writes the text of a verified event into the session
   (`host.type_text`: one bracketed paste, then Enter) when it names an adopted session, its author is the session's
-  owner (the `@dfx_user` checked at the adoption), its signed time is at most `FRESH_S` from the device clock and its
-  event ID was not handled before; otherwise a fact line.
+  owner (the `@dfx_user` checked at the adoption), its signed time is at most `FRESH_S` from the device clock, its
+  event ID was not handled before and its text has no control characters but line break and tab (`host.typable`:
+  text only, never keys); otherwise a fact line.
 - `control(session_id, action)` (hint `session.control`): `interrupt` presses Escape, `stop` ends the tmux session.
 """
 
@@ -31,7 +41,7 @@ import os
 import pwd
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -59,6 +69,10 @@ class Adopted:
     desired: DesiredLocal
     transcript: LocalTranscript | None
     created_at: datetime
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held around every read of the text log and its events (`_pump_one`): the pump and a release never overlap."""
+    released: bool = False
+    """Set under the lock by the release: a pump that waited for the lock sends nothing after it."""
 
 
 def _session(desired: DesiredLocal, state: str, created_at: datetime) -> LocalSession:
@@ -140,21 +154,30 @@ class LocalSessions:
         if found != (item.task_id, item.owner_id):
             if found is not None:
                 self.line(f"not_adopted session_id={item.session_id} reason=options")
-            await self._missing(item)
+            cause = "tmux_unavailable" if self.terminal is None else "session_missing"
+            await self._missing(item, cause if found is None else "options_mismatch")
             return
         if item.session_id not in self.adopted:
             await self._adopt(item, name)
         if item.state == "requested":
             await self._report(item, "working")
 
-    async def _missing(self, item: DesiredLocal) -> None:
+    async def _missing(self, item: DesiredLocal, cause: str) -> None:
         if item.session_id in self.adopted or item.state != "requested":
-            await self.release(item.session_id)
+            await self.release(item.session_id, ended=True)
             await self._report(item, "stopped")
             return
         first = self.first_seen.setdefault(item.session_id, self.clock())
         if self.clock() - first >= ADOPT_S:
-            await self._report(item, "failed", FAILED_REASON)
+            if self.reported.get(item.session_id) != "failed":
+                self.line(f"not_adopted session_id={item.session_id} cause={cause} state=failed")
+                if cause == "options_mismatch":  # the tmux session is there: its terminal says it, not only the task
+                    await self._show(item.session_id, host.STATE_NOT_ADOPTED.format(cause=cause))
+            await self._report(item, "failed", FAILED_REASON, {"local": "not_adopted", "cause": cause})
+
+    async def _show(self, session_id: str, text: str) -> None:
+        if self.terminal is not None:
+            await asyncio.to_thread(host.show_state, self.terminal, tmux.session_name(session_id), text)
 
     async def _adopt(self, item: DesiredLocal, name: str) -> None:
         terminal = self.terminal
@@ -170,21 +193,31 @@ class LocalSessions:
             transcript = LocalTranscript(item.session_id, config, cwd, base, self.uid)
         self.adopted[item.session_id] = Adopted(item, transcript, datetime.now(UTC))
         self.line(f"adopted session_id={item.session_id}")
+        await self._show(item.session_id, host.STATE_ADOPTED)
 
-    async def release(self, session_id: str) -> None:
-        """Stop following a session (its tmux session stays) and send the rest of its text log."""
+    async def release(self, session_id: str, *, ended: bool = False) -> None:
+        """Stop following a session (its tmux session stays). `ended` (its tmux session is gone or it is stopped): its
+        text log to the end, open tool calls as `interrupted`; else only what is complete - Claude Code may run on."""
         adopted = self.adopted.pop(session_id, None)
         if adopted is None:
             return
-        await self._pump_one(adopted, final=True)
+        await self._pump_one(adopted, final=ended, last=True)
+
+    async def suspend(self) -> None:
+        """The daemon stops: what is complete of every text log is sent, nothing open is closed - the sessions run on
+        and are adopted again after the restart, where an open tool call gets its real result."""
+        for session_id in list(self.adopted):
+            await self.release(session_id)
 
     async def _stop(self, item: DesiredLocal) -> None:
         if self.terminal is not None:
             await asyncio.to_thread(self.terminal.kill_session, tmux.session_name(item.session_id))
-        await self.release(item.session_id)
+        await self.release(item.session_id, ended=True)
         await self._report(item, "stopped")
 
-    async def _report(self, item: DesiredLocal, state: str, reason: str | None = None) -> None:
+    async def _report(
+        self, item: DesiredLocal, state: str, reason: str | None = None, details: dict[str, str] | None = None
+    ) -> None:
         """One `session_transition` per state (the hub's state lags behind the runner's reports)."""
         if self.reported.get(item.session_id) == state:
             return
@@ -195,7 +228,9 @@ class LocalSessions:
         async with self.env.transaction() as conn:
             await self.env.outbox.enqueue(conn, "session_transition", transition_body(session, state, reason, at, None))
             if state == "failed":
-                status = {"state": "failed", "reason": reason}
+                status: dict[str, Any] = {"state": "failed", "reason": reason}
+                if details:
+                    status["details"] = dict(details)
                 await session_event(conn, self.env.outbox, session, kind="session.status", body=status, ts=at)
         self.line(f"state session_id={item.session_id} state={state}")
 
@@ -206,24 +241,30 @@ class LocalSessions:
         for adopted in list(self.adopted.values()):
             await self._pump_one(adopted)
 
-    async def _pump_one(self, adopted: Adopted, final: bool = False) -> None:
-        transcript = adopted.transcript
-        if transcript is None:
-            return
-        try:
-            records: list[Record] = await asyncio.to_thread(transcript.finish if final else transcript.step)
-        except OSError:
-            self.line(f"log_failed session_id={adopted.desired.session_id}")
-            return
-        if not records:
-            return
-        session = _session(adopted.desired, "working", adopted.created_at)
-        at = self.env.at()
-        async with self.env.transaction() as conn:
-            for record in records:
-                body = dict(clip(record.kind, record.body))
-                await session_event(conn, self.env.outbox, session, kind=record.kind, body=body, ts=at)
-        transcript.confirm(records)
+    async def _pump_one(self, adopted: Adopted, final: bool = False, *, last: bool = False) -> None:
+        """One bounded read of the text log (`final`: to its end) and its events, under the session's lock; `last`
+        marks the release, after which nothing is sent any more."""
+        async with adopted.lock:
+            if adopted.released:
+                return
+            adopted.released = last
+            transcript = adopted.transcript
+            if transcript is None:
+                return
+            try:
+                records: list[Record] = await asyncio.to_thread(transcript.finish if final else transcript.step)
+            except OSError:
+                self.line(f"log_failed session_id={adopted.desired.session_id}")
+                return
+            if not records:
+                return
+            session = _session(adopted.desired, "working", adopted.created_at)
+            at = self.env.at()
+            async with self.env.transaction() as conn:
+                for record in records:
+                    body = dict(clip(record.kind, record.body))
+                    await session_event(conn, self.env.outbox, session, kind=record.kind, body=body, ts=at)
+            transcript.confirm(records)
 
     # -- input and control ---------------------------------------------------------------------------------------
 
@@ -240,8 +281,8 @@ class LocalSessions:
             reason = "stale"
         elif event.event_id in self.handled:
             reason = "repeated"
-        elif not isinstance(text, str) or not text.strip():
-            reason = "body"
+        elif not isinstance(text, str) or not host.typable(text):
+            reason = "body"  # empty, or a control character that would act as a key (E-46: text only)
         else:
             reason = None
         if reason is not None:
