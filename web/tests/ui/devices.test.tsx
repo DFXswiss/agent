@@ -58,7 +58,7 @@ async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = 
   w.hub.platformAccess = options.private ?? false;
   const { dev1, dev2, pdev } = w.others;
   const devices: HubDevice[] = [
-    hubRow(dev1.id, { capacity_low: true, capacity: { ...CAPACITY, vm_slots_free: 0 } }),
+    hubRow(dev1.id, { capacity_low: true, capacity: { ...CAPACITY, vm_slots_free: 0, vm_memory_used_mib: 8192 } }),
     hubRow(dev2.id, { online: false, last_seen_at: null }),
   ];
   // a fresh array per answer, as JSON over the wire (the screen keeps the previous list when it is the same)
@@ -115,7 +115,7 @@ describe('device list', () => {
     expect(within(first).getByTestId('devices.item.kind')).toHaveTextContent('Own device');
     expect(within(first).getByTestId('devices.item.online')).toHaveTextContent('Online');
     expect(within(first).getByTestId('devices.item.capacity-low')).toBeVisible();
-    expect(within(first).getByTestId('devices.item.capacity')).toHaveTextContent('8 of 8 VM slots in use');
+    expect(within(first).getByTestId('devices.item.capacity')).toHaveTextContent('8 of 8 GiB memory in use');
     expect(within(first).getByTestId('devices.item.last-seen')).toHaveTextContent('Last seen');
     expect(within(first).getByTestId('devices.item.version')).toHaveTextContent('Version 0.1.0');
     expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Default');
@@ -125,7 +125,7 @@ describe('device list', () => {
     expect(within(second).getByTestId('devices.item.name')).toHaveTextContent('Device without a name');
     expect(within(second).getByTestId('devices.item.online')).toHaveTextContent('Offline');
     expect(within(second).getByTestId('devices.item.last-seen')).toHaveTextContent('Never seen');
-    expect(within(second).getByTestId('devices.item.capacity')).toHaveTextContent('2 of 8 VM slots in use');
+    expect(within(second).getByTestId('devices.item.capacity')).toHaveTextContent('0 of 8 GiB memory in use');
     const platform = item(pdev.id);
     expect(within(platform).getByTestId('devices.item.kind')).toHaveTextContent('Platform device');
     expect(within(platform).getByTestId('devices.item.online')).toHaveTextContent('Status unknown');
@@ -652,7 +652,7 @@ describe('assigning', () => {
     expect(bad).toHaveTextContent('Offline');
     expect(within(bad!).getByRole('radio')).toBeDisabled();
     expect(good).toHaveTextContent('Capacity low');
-    expect(good).toHaveTextContent('2 of 8 VM slots in use');
+    expect(good).toHaveTextContent('0 of 8 GiB memory in use');
     expect(within(good!).getByRole('radio')).not.toBeChecked();
     expect(screen.getByTestId('devices.assign.confirm')).toBeDisabled();
     fireEvent.click(within(good!).getByRole('radio'));

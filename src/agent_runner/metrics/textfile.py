@@ -165,12 +165,28 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "agent_runner_device_outbox_held", "Outbox items waiting in scope queues (no key or log head yet).", device.held
     )
     single("agent_runner_device_outbox_held_scopes", "Scopes whose outbox queue waits.", device.held_scopes)
-    single("agent_runner_device_vm_slots", "VM slots of the device memory budget (total).", capacity.slots_total)
-    single("agent_runner_device_vm_slots_free", "Free VM slots.", capacity.slots_free)
+    single(
+        "agent_runner_device_vm_slots",
+        "VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).",
+        capacity.slots_total,
+    )
+    single(
+        "agent_runner_device_vm_slots_free",
+        "VMs of the default size that fit into the really free room now (ADR-364).",
+        capacity.slots_free,
+    )
     single("agent_runner_device_vm_memory_budget_bytes", "Memory budget for VMs.", capacity.budget_mib * MIB)
-    single("agent_runner_device_vm_memory_used_bytes", "VM memory in use from the budget.", capacity.used_mib * MIB)
+    single(
+        "agent_runner_device_vm_memory_used_bytes",
+        "Memory the host really uses (vm_stat; the promise when unmeasured).",
+        capacity.used_mib * MIB,
+    )
     single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
-    single("agent_runner_device_capacity_low", "1 when less than 10 % of the VM slots are free.", capacity.capacity_low)
+    single(
+        "agent_runner_device_capacity_low",
+        "1 when the host is really short: under 10 % of the RAM above the reserve free, or CPU over its bound.",
+        capacity.capacity_low,
+    )
     single(
         "agent_runner_device_vms_broken",
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",

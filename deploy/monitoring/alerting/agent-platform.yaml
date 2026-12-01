@@ -32,9 +32,11 @@
 # other series would look fresh forever.
 #
 # agent-runner-capacity-low (warning, 10m). Bottleneck warning (KONZEPT §7,
-# R-7.7): agent_runner_device_capacity_low is 1 while fewer than 10 % of the VM
-# slots of the device are free. New work waits for a slot or goes to another
-# device; the same flag is the capacity_low badge of the web monitoring screen.
+# R-7.7, ADR-364): agent_runner_device_capacity_low is 1 while the host is
+# really short: less than 10 % of the RAM above its reserve is really free
+# (vm_stat, idle work VMs counted as given back) or its CPU is over the
+# admission's bound. New work goes to another device or waits; the same flag is
+# the capacity_low badge of the web monitoring screen.
 #
 # agent-runner-vm-probe-failed (warning, 5m). A VM that should run (pool,
 # assigning, running) did not answer GET /v1/health on its control socket
@@ -243,13 +245,14 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: Fewer than 10 % of the VM slots of a runner device are free
+          summary: A runner device is really short of memory or CPU
           description: >-
-            agent_runner_device_capacity_low is 1 for 10 minutes: fewer than 10 %
-            of the VM slots (agent_runner_device_vm_slots_free of
-            agent_runner_device_vm_slots) are free. New sessions wait for a slot
-            or are placed on another device. Add a device, raise the VM memory
-            budget or stop idle VMs.
+            agent_runner_device_capacity_low is 1 for 10 minutes: less than 10 %
+            of the device's RAM above its reserve is really free (idle work VMs
+            already counted as given back) or its CPU load is over the
+            admission's bound (ADR-364). New sessions are placed on another
+            device or wait. Check what uses the host's memory and CPU, or add a
+            device.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
