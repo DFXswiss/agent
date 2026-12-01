@@ -1,15 +1,16 @@
-// One group of the situation view (06-web.md section 4.0): a windowed list paged by the hub. The group loads its first
+// One list of attention records (06-web.md sections 4.0 and 5.1a: the list of a tile of the start page's overview, the
+// situation filter of the task overview): a windowed list paged by the hub. The group loads its first
 // page when shown and again after a reconnect (KOR-11); at most `WINDOW` entries are in the DOM (HOT-05): "Show later
 // entries" (also when the end of the list becomes visible) moves the window by `STEP`, loading the hub's next page when
 // the loaded entries run out, and "Show earlier entries" moves it back. An empty group shows one short line. The titles
 // of the shown entries are pulled once the window rests for `TITLES_MS` (during a live burst the streamed `task.meta`
 // events bring them; a pull per new entry would cost a request each). Entries that are no task come first (`lead`:
-// the subscriptions that need their owner in "Needs your decision").
+// the subscriptions that need their owner in the list of the tile "Needs a decision").
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { loadGroup, loadGroupMore } from '../../../core/attention/load';
 import { earlierFrom, groupWindow, laterFrom, selectTaskRows, STEP, windowAt } from '../../../core/attention/view';
 import type { OrgState } from '../../../core/log/state';
-import { attentionGroup, type GroupFilter, type ListKind, NO_FILTER } from '../../../core/store/slices/attention';
+import { attentionGroup, type GroupFilter, type ListKind } from '../../../core/store/slices/attention';
 import type { Directory } from '../../../core/tasks/directory';
 import { titles } from '../../../core/tasks/list';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -30,19 +31,17 @@ export interface AttentionGroupProps {
   readonly userId: string;
   readonly directory: Directory;
   readonly now: number;
-  /** The number in the heading (from the counters; none for "Recently finished"). */
-  readonly count?: number | null;
   /** Further content of the heading (a link). */
   readonly extra?: ReactNode;
-  /** Narrows the group (the list behind a counter, `core/attention/situation.ts`); none: the whole category. */
-  readonly filter?: GroupFilter;
-  /** The heading instead of the category's name. */
-  readonly title?: string;
-  /** What the empty group says instead of the category's text. */
-  readonly empty?: string;
-  /** Entries before the tasks (the subscriptions that need their owner in "Needs your decision"). */
+  /** Narrows the list (`core/attention/tiles.ts`, `core/attention/situation.ts`); `NO_FILTER`: the whole category. */
+  readonly filter: GroupFilter;
+  /** The heading. */
+  readonly title: string;
+  /** What the empty list says. */
+  readonly empty: string;
+  /** Entries before the tasks (the subscriptions that need their owner in "Needs a decision"). */
   readonly lead?: ReactNode;
-  /** How many entries `lead` shows: the group is not empty while it shows any. */
+  /** How many entries `lead` shows: the list is not empty while it shows any. */
   readonly leading?: number;
 }
 
@@ -53,9 +52,8 @@ export function AttentionGroup({
   userId,
   directory,
   now,
-  count,
   extra,
-  filter: given = NO_FILTER,
+  filter: given,
   title,
   empty,
   lead,
@@ -118,12 +116,7 @@ export function AttentionGroup({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={headingId} className="font-semibold">
-          {title ?? t(`attention.group.${category}`)}
-          {count !== undefined && count !== null && (
-            <span className="ml-2 text-sm font-normal text-gray-600" data-testid="attention.group.count">
-              ({count})
-            </span>
-          )}
+          {title}
         </h2>
         {extra}
       </div>
@@ -148,7 +141,7 @@ export function AttentionGroup({
       )}
       {group.status === 'ready' && group.ids.length === 0 && leading === 0 && (
         <p className="text-sm text-gray-600" data-testid="attention.empty">
-          {empty ?? t(`attention.empty.${category}`)}
+          {empty}
         </p>
       )}
       {span.from > 0 && (

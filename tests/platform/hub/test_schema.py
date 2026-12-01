@@ -349,6 +349,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("orchestrator_at", TS),  # KOR-57, migration 0032 (ADR-082 section 6)
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("agent_path", T),  # KOR-52, migration 0037 (ADR-095)
+        ("local_session", BOOL),  # LCL-01, migration 0050 (ADR-308)
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -599,7 +600,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("seen_at", TS),
         ("source", T),
     ],
-    # what a subscription needs before it can be measured again (SUB-NEED, migration 0050)
+    # what a subscription needs before it can be measured again (SUB-NEED, migration 0051)
     "subscription_need": [
         ("credential_id", U),
         ("owner_id", U),
@@ -1044,7 +1045,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_quota", "(owner_id)"),
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
-        ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0050
+        ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0051
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040

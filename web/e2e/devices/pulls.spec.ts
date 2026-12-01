@@ -106,8 +106,9 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   expect(await layoutProblems(page)).toEqual([]);
   await row.getByTestId('pulls.fix').click();
   await expect(row.getByTestId('pulls.fix.sent')).toBeVisible();
-  // the situation view offers the same button on the task's entry
+  // the start page offers the same button on the task's entry (the task runs: the list of the tile "Running")
   await openNav(page, 'home');
+  await page.getByTestId('overview.count.working').click();
   const entry = page.getByTestId('attention.item').filter({ hasText: 'Write the release notes' }).first();
   const line = entry.getByTestId('attention.pull');
   await expect(line).toHaveAttribute('data-conflict', 'conflict');

@@ -1,4 +1,4 @@
--- 0050_subscription_need: what a subscription needs before it can be measured again (05-runner.md section 10.6a;
+-- 0051_subscription_need: what a subscription needs before it can be measured again (05-runner.md section 10.6a;
 -- 02-data-model.md section 2.7; 2026-12-01).
 --
 -- The device that measures a subscription sends its need with the readings: the cause (`token_expiring`,

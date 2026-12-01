@@ -25,7 +25,7 @@ async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
-  await expect(page.getByTestId('attention.screen')).toBeVisible();
+  await expect(page.getByTestId('overview')).toBeVisible();
 }
 
 /** The task's main session, started and working (as the runner reports it). */
@@ -74,9 +74,9 @@ test('groups the situation by person with the agents, their handles, identities 
   await page.getByTestId('agents.switch.person').click();
   await expect(page).toHaveURL(/\?by=person$/);
   await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
-  // the counters stay, the groups give way to the people
-  await expect(page.getByTestId('attention.counters')).toBeVisible();
-  await expect(page.getByTestId('attention.group.working')).toHaveCount(0);
+  // the tiles of the one overview stay, the list gives way to the people
+  await expect(page.getByTestId('overview.counts')).toBeVisible();
+  await expect(page.getByTestId('attention.group.needs_decision')).toHaveCount(0);
   const me = page.locator(`[data-testid="agents.person"][data-owner="${api.userId}"]`);
   await expect(page.getByTestId('agents.person').first()).toHaveAttribute('data-owner', api.userId);
   await expect(me.getByTestId('agents.person.name')).toHaveText('You');

@@ -1,6 +1,6 @@
-// The subscriptions that need their owner, at the top of "Needs your decision" on the home page (2026-12-01: "Die
-// Anfrage erscheint sofort und dauerhaft in „Braucht deine Entscheidung“"): one entry per subscription that asks for a
-// login or a check for humans (`ownerRequests`, the longest waiting first) – its name, what is to be done with the link to
+// The subscriptions that need their owner, at the top of the list of the tile "Needs a decision" on the home page
+// (2026-12-01: "Die Anfrage erscheint sofort und dauerhaft in „Braucht deine Entscheidung“"): one entry per
+// subscription that asks for a login or a check for humans (`ownerRequests`, the longest waiting first) – its name, what is to be done with the link to
 // it and since when (`NeedLine`). The entry stays as long as the hub names the need: it never expires by itself; one click
 // opens the login on "My subscriptions" at once, and a new login starts a new check when the provider's one ran out.
 import { ownerRequests, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
