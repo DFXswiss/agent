@@ -659,6 +659,11 @@
     "body": "Die Anmeldeerklärung konnte nicht geprüft werden.",
     "action": "Starte die Anmeldung noch einmal."
   },
+  "subscription_duplicate_account": {
+    "title": "Bereits ein Abo der Organisation",
+    "body": "Dieses Claude-Konto ist bereits ein Abo einer deiner Organisationen. Als eigenes Abo würde es dasselbe Kontingent doppelt verbrauchen.",
+    "action": "Nichts zu tun: Deine Sessions nutzen das Abo der Organisation. Melde dich mit einem anderen Konto an, um ein eigenes Abo zu speichern."
+  },
   "time_skew": {
     "title": "Uhr nicht synchron",
     "body": "Die Uhr dieses Geräts weicht zu stark vom Server ab.",

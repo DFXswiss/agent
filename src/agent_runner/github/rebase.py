@@ -28,11 +28,14 @@ Executor:
    moved** then (the objects created so far stay unreferenced). A commit whose change the new line already holds is
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
    line's tree as `base_tree`; GitHub's SHA must equal the local one, `tree_mismatch`) and the commit (`POST
-   /git/commits`: the original message and author with its time, the committer identity now, signed like
-   `github.commit`);
-3. the lease: the branch is read again and must still be at the head the pre-check saw (else `non_fast_forward`);
-   then `PATCH /repos/{repo}/git/refs/heads/{branch} {sha, force: true}`. A refused update is settled like
-   `github.push`: at the new head means an earlier attempt won, anything else is `non_fast_forward`.
+   /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
+   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits);
+3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
+   the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
+   at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
+   at the head the pre-check saw (else `non_fast_forward`); then `PATCH /repos/{repo}/git/refs/heads/{branch} {sha,
+   force: true}`. A refused update is settled like `github.push`: at the new head means an earlier attempt won,
+   anything else is `non_fast_forward`.
 
 Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url}` (`commits`: the commits written
 again). The upstream's tip must be readable in the fork (forks share their network's objects at GitHub); a compare
@@ -92,6 +95,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             raise CheckFailed("merge_unsupported", message=OTHER_UPSTREAM)
         head = await push.head(github, repo, branch)
         url = ops.text(info.get("html_url"), ops.URL_RE)
+        when = int(github.wall())
     if head is None:
         raise CheckFailed("not_found", message=NO_BRANCH)
     if params.get("expected_sha", head) != head:
@@ -101,7 +105,8 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     if head not in own:
         raise CheckFailed("not_found", message=NOT_OWN)
     return PrecheckResult(
-        data={"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution},
+        # `when`: the committer time of every attempt, so a repeated attempt writes the same commits (executor step 3)
+        data={"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution, "when": when},
     )
 
 
@@ -221,7 +226,7 @@ async def _replay(
     tree = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     found = ctx.data["commit"]
     author = _author(item["commit"])
-    committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(github.wall()))
+    committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(ctx.data["when"]))
     message = item["commit"].get("message")
     if not isinstance(message, str):
         raise ops.invalid()
@@ -233,7 +238,7 @@ async def _replay(
         "committer": committer.api(),
     }
     if found["signing"] == "key":
-        seed = await commit.signing_seed(ctx, found["signer"])
+        seed = await commit.signing_seed(ctx, found["signer"], found.get("account"))
         body["signature"] = signing.sign(seed, signing.commit_text(tree, [parent], author, committer, message))
     answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
     return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE), tree
@@ -281,7 +286,15 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
         files = merged
         replayed += 1
-    if await push.head(github, repo, branch) != head:
+    if replayed == 0:
+        # every change is on the upstream already: the branch is not moved (never onto a commit the task did not write)
+        return {**result, "new_sha": head, "commits": 0, "up_to_date": True}
+    found = await push.head(github, repo, branch)
+    if found == current:
+        # an earlier attempt moved the branch and its answer was lost: the same commits (fixed time, deterministic
+        # signature), so the branch is where this attempt would move it
+        return {**result, "new_sha": current, "commits": replayed, "up_to_date": False}
+    if found != head:
         raise OperationFailed("non_fast_forward", message=LEASE)
     try:
         await github.request(

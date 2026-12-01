@@ -70,6 +70,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.encoding import b64u_decode
@@ -112,6 +113,7 @@ UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
 NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
 NO_KEY = "The committer identity holds no signing key."
+OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
     " it, or check the repository out again to drop it."
@@ -311,14 +313,18 @@ async def _person(
     }
 
 
-async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int) -> bool:
-    """The record of `data` opens, names GitHub account `account` and holds a signing key."""
+async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int, version: int) -> bool:
+    """The record of `data` opens, names GitHub account `account`, holds a signing key, and its token is that
+    account's at GitHub (`identity.check_account`, as for the committer itself)."""
     try:
         async with ops.identity_body(request.context, request.operation, data) as body:
             named = people.login_of(body)
-            return named is not None and named[0] == account and isinstance(body.get("signing_key"), dict)
-    except ops.NotConnected:
+            if named is None or named[0] != account or not isinstance(body.get("signing_key"), dict):
+                return False
+        await identity.check_account(request.context, request.operation, data, version)
+    except (ops.NotConnected, CheckFailed):
         return False
+    return True
 
 
 async def account_signer(
@@ -331,7 +337,7 @@ async def account_signer(
     registered at that account, so GitHub verifies the commit as that account's. None when there is none."""
     context, user, org = request.context, resolved.acting_user, request.session.org_id
     own = await identity.primary(context, request.operation)
-    if own is not None and await _keyed(request, own.data(), account):
+    if own is not None and await _keyed(request, own.data(), account, own.version):
         return own.data()
     companies = dict.fromkeys(owner for owner in (org, identity.operator_org(context)) if owner is not None)
     owners = [user]
@@ -352,7 +358,7 @@ async def account_signer(
                 "identity_kind": found.owner_kind,
                 "identity_primary": False,
             }
-            if await _keyed(request, data, account):
+            if await _keyed(request, data, account, found.version):
                 return data
         return None
 
@@ -397,6 +403,7 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         "co_authors": co_authors,
         "signing": choice,
         "signer": committer["data"] if signer is None else signer,
+        "account": committer["account"],  # the signer's key must belong to it, also at execution (`signing_seed`)
     }
 
 
@@ -528,10 +535,21 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if merge is not None:
             await merge_prep.committed(conn, str(data["prep_id"]), commit)
         digest = data.get("workspace_digest")
+        directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
             known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
-            directory = checkout.directory(str(ctx.params["repo"]))
             await merge_prep.remember(conn, ctx.session.id, directory, known)
+        # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
+        await gittree.record_commit(
+            conn,
+            ctx.session.id,
+            directory=directory,
+            repo=repo,
+            branch=str(ctx.params["branch"]),
+            parent=parent,
+            commit=commit,
+            entries=entries,
+        )
     if merge is not None:
         result["merge_parent"] = merge
     if forked is not None:
@@ -547,11 +565,15 @@ def full_message(message: str, co_authors: Sequence[Mapping[str, str]]) -> str:
     return message + ("\n" if message.endswith("\n") else "\n\n") + lines
 
 
-async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any]) -> bytes:
-    """The signing seed of the signer record (`identity_unavailable` when it is gone or not valid); also used by
-    `github.rebase`."""
+async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any], account: object) -> bytes:
+    """The signing seed of the signer record (`identity_unavailable` when it is gone or not valid, or when the record
+    opened now names another GitHub account than `account`, the committer's: a newer version of a cached record never
+    lends its key to another account); also used by `github.rebase`."""
     try:
         async with ops.identity_body(ctx.context, ctx.operation, signer) as body:
+            named = people.login_of(body)
+            if named is None or not identity.same_account(named[0], account):
+                raise OperationFailed("identity_unavailable", message=OTHER_SIGNER)
             key = body.get("signing_key")
             return b64u_decode(key.get("seed") if isinstance(key, dict) else None, signing.SEED_BYTES)
     except (ops.NotConnected, CryptoError):
@@ -568,7 +590,7 @@ async def _attributed(
     message = full_message(body["message"], found["co_authors"])
     out = {**body, "message": message, "author": author.api(), "committer": committer.api()}
     if found["signing"] == "key":
-        seed = await signing_seed(ctx, found["signer"])
+        seed = await signing_seed(ctx, found["signer"], found.get("account"))
         text = signing.commit_text(body["tree"], list(body["parents"]), author, committer, message)
         out["signature"] = signing.sign(seed, text)
     return out

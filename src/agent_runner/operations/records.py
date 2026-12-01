@@ -226,12 +226,13 @@ async def key_conflict(conn: AsyncConnection[Any], op: Operation, *, epoch: int,
 
 async def task_commits(conn: AsyncConnection[Any], task_id: str) -> set[str]:
     """Commit SHAs created by succeeded `github.commit` operations of the task on this device (`github.push`), and the
-    new heads its succeeded `github.rebase` operations created (FIX-02)."""
+    new heads its succeeded `github.rebase` operations wrote (FIX-02; only a rebase that wrote commits: one that wrote
+    none names the old head, never an upstream commit)."""
     cur = await conn.execute(
         "SELECT result->>'commit_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.commit'"
         " AND state = 'succeeded' AND result ? 'commit_sha'"
         " UNION SELECT result->>'new_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.rebase'"
-        " AND state = 'succeeded' AND result ? 'new_sha'",
+        " AND state = 'succeeded' AND result ? 'new_sha' AND (result->>'commits')::int > 0",
         (task_id, task_id),
     )
     return {str(row[0]) for row in await cur.fetchall()}

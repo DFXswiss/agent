@@ -125,6 +125,10 @@ class HubFake:
         self.wraps: list[Json] = []
         self.events: dict[str, list[Json]] = {}
         self.credentials: dict[tuple[str, str], Json] = {}
+        self.org_accounts: set[str] = set()
+        """`account_ref`s that are subscriptions of an organization of every user (HOT-39)."""
+        self.account_refs: dict[tuple[str, str], str | None] = {}
+        """The `account_ref` the last write of a record named (HOT-39)."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
@@ -684,7 +688,10 @@ class HubFake:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:
             return 400, {"error": "request_invalid"}
+        if body.get("account_ref") in self.org_accounts:
+            return 409, {"error": "subscription_duplicate_account"}
         self.credentials[(user.id, kind)] = {"record": record, "version": header["version"]}
+        self.account_refs[(user.id, kind)] = body.get("account_ref")
         return 200, {"version": header["version"]}
 
     def r_devices(self, request: Request, body: Any) -> tuple[int, Any]:

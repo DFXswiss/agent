@@ -53,8 +53,9 @@ without the installation permission ``403 Resource not accessible by integration
 token (``gho_``, the device flow of the OAuth App or a seeded one) reaches every repository of its user; an
 organisation's OAuth App restriction and classic-token policy answer ``403`` with GitHub's messages (KOR-65).
 Unknown routes answer ``404``, are journaled and are
-failures; so are invalid JSON bodies, forced ref updates (the runner never forces) and a codeload request that
-carries an ``Authorization`` header (a token forwarded across the redirect).
+failures; so are invalid JSON bodies, forced ref updates outside a fork (the runner forces only the task's own fork
+branch, `github.rebase` of FIX-02; there ``force: true`` moves the branch to any commit, as at GitHub) and a codeload
+request that carries an ``Authorization`` header (a token forwarded across the redirect).
 
 Every API answer carries the rate-limit headers (``x-ratelimit-limit``/``-remaining``/``-used``/``-reset``/
 ``-resource``) per user; faults (`agent_doubles.github.faults`) inject errors, rate limits, delays and disconnects.
@@ -1154,13 +1155,14 @@ class _Handler(DoubleHandler):
         body = call.json_body()
         repo = call.the_repo
         name = f"refs/{call.params['ref']}"
-        if body.get("force", False) is not False:
+        forced = body.get("force", False)
+        if forced is not False and (forced is not True or repo.parent is None):
             self.double.fail(f"{call.route.key}: forced ref update of {name}")
             raise unprocessable("Forced updates are refused by the double")
         if name not in repo.refs:
             raise unprocessable("Reference does not exist")
         sha = self._commit_sha(call, body.get("sha"))
-        if repo.refs[name] not in repo.ancestors(sha):
+        if not forced and repo.refs[name] not in repo.ancestors(sha):
             raise unprocessable("Update is not a fast forward")
         repo.refs[name] = sha
         return 200, render.ref(self.double.urls, repo, name, sha), []

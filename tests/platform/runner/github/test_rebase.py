@@ -225,7 +225,7 @@ def context(git: Git, params: dict[str, Any], data: dict[str, Any] | None = None
         operation=SimpleNamespace(id="op", type="github.rebase"),  # type: ignore[arg-type]
         session=SimpleNamespace(),  # type: ignore[arg-type]
         params={"repo": FORK, "branch": "feat", "onto": "develop", **params},
-        data={**found, "commit": ATTRIBUTION, **(data or {})},
+        data={**found, "commit": ATTRIBUTION, "when": WHEN, **(data or {})},
         attempt=1,
         env=None,
     )
@@ -247,7 +247,7 @@ def fails(git: Git, **kw: Any) -> OperationFailed:
 
 @pytest.fixture(autouse=True)
 def seed(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def signing_seed(_ctx: Any, _signer: Any) -> bytes:
+    async def signing_seed(_ctx: Any, _signer: Any, _account: Any) -> bytes:
         return SEED
 
     monkeypatch.setattr(commit, "signing_seed", signing_seed)
@@ -308,6 +308,45 @@ def test_a_change_already_on_the_upstream_is_dropped() -> None:
     result = run(git)
     assert result["commits"] == 1  # only Second. is written again
     assert git.commits[result["new_sha"]]["parents"] == [same]
+
+
+def test_a_rebase_that_writes_no_commit_moves_nothing() -> None:
+    """Every commit dropped, or a branch with no commit of its own behind the upstream: the branch stays where it is
+    and the result names its head - never the upstream tip, which the task did not write."""
+    git, c = world()
+    both = git.commit({"a": "1\n2\nthree\n", "b": "y\n", "c": "new\n"}, [c["u1"]], "Both changes.")
+    git.refs[(UPSTREAM, "develop")] = both
+    result = run(git)
+    assert (result["new_sha"], result["commits"], result["up_to_date"]) == (c["c2"], 0, True)
+    assert (git.refs[(FORK, "feat")], git.patches) == (c["c2"], [])
+    behind, c = world()
+    behind.refs[(FORK, "feat")] = c["base"]
+    result = run(behind, data={"head_sha": c["base"]})
+    assert (result["new_sha"], result["commits"], result["up_to_date"]) == (c["base"], 0, True)
+    assert behind.patches == []
+
+
+def test_a_retry_after_a_lost_answer_of_the_moved_branch_succeeds() -> None:
+    """The update reached GitHub, its answer did not (a 5xx): the next attempt writes the same commits (the committer
+    time of the pre-check, a deterministic signature) and finds the branch at them - success, nothing moved twice."""
+    git, c = world()
+    git.patch_error = 502
+    original = git._patch
+
+    def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
+        git.moved_by_patch = body["sha"]
+        return original(repo, branch, body)
+
+    git._patch = patch  # type: ignore[method-assign]
+    with pytest.raises(GitHubError):
+        run(git, data={"head_sha": c["c2"]})
+    moved = git.refs[(FORK, "feat")]
+    assert moved != c["c2"]
+    patches = len(git.patches)
+    again = run(git, data={"head_sha": c["c2"]})
+    assert (again["new_sha"], again["commits"], again["up_to_date"]) == (moved, 2, False)
+    assert len(git.patches) == patches  # not moved a second time
+    assert git.commits[moved]["signature"] is not None
 
 
 @pytest.mark.parametrize("kind", ["text", "binary"])
@@ -515,6 +554,7 @@ def test_the_precheck_names_the_head_the_upstream_and_the_attribution(monkeypatc
         "upstream": UPSTREAM,
         "html_url": f"https://github.example/{FORK}",
         "commit": ATTRIBUTION,
+        "when": WHEN,  # the committer time of every attempt
     }
 
 

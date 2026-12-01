@@ -5,13 +5,20 @@ possible (KOR-50, ADR-081 section 2).
 whose access can run out (`access_key`: `own:<owner_id>` for the owner's own subscription, `operator:<file>` for a
 file of the operator's pool, `dfxkey:<device_id>` for the DFX key of an org device):
 
-- a successful record (`2xx`) ends the access's streak;
+- a successful record (`2xx`) ends the access's streak and its repeated reads;
 - **trigger** `429` of a subscription access: the check runs in a task of its own (never inside the journal's
   transaction), and the record joins the access's streak - for an operator file only when the pool holds it against
   the file (`operator.Pool.observe`), so a streak counts against the ADR-052 limit of the session that completed it:
   * *readable quota* - the usage endpoint is read with the access's token at once, at most once per access per
     `limits.CHECK_S`; a full window of the whole subscription marks the access used up until the provider's release
-    time (`limits.apply`);
+    time (`limits.apply`). A read the endpoint does not answer (another status - its own `429` too -, a malformed
+    document, a transport error) is repeated by `recheck` (the reconcile step `model_fallback`) until it is answered
+    or `limits.PROBE_S` passed since the first unanswered read: Claude Code ends its turn after one refused request,
+    so the next `429` - and with it the next read - may only come with the next prompt. Every read of an access, also
+    the one after a further `429`, keeps the wait the endpoint demands (`reader.ask`: after its own `429`
+    `max(Retry-After, 300 s)`, the rule of the quota polls; else `limits.CHECK_S`): that time (`not_before`) ends
+    only when it passed or a read was answered - a successful request, the end of the repeats or a streak mark leave
+    it in place;
   * *streak* - otherwise (not readable, or below 100 % because the figures lag) `limits.STREAK` records within
     `limits.STREAK_S` without a successful one in between mark it until `now + limits.PROBE_S`. A single `429` marks
     nothing (Claude Code retries it); an access that is marked already is not marked again by a streak;
@@ -46,10 +53,14 @@ KIND = "claude_subscription"
 
 @dataclass
 class Watch:
-    """Per daemon: the streak of each access, the time of its last check and the running checks."""
+    """Per daemon: the streak of each access, the time of its last check, the time of its first read the endpoint did
+    not answer (`unanswered`, repeated by `recheck`), the earliest time of its next read (`not_before`) and the running
+    checks."""
 
     streaks: dict[str, list[float]] = field(default_factory=dict)
     checked_at: dict[str, float] = field(default_factory=dict)
+    unanswered: dict[str, float] = field(default_factory=dict)
+    not_before: dict[str, float] = field(default_factory=dict)
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 
@@ -90,6 +101,7 @@ def observe(env: Any, status: object, key: str | None, counts: bool = True) -> N
     found = watch_for(context)
     if 200 <= code < 300:
         found.streaks.pop(key, None)
+        found.unanswered.pop(key, None)
         return
     now = limits.limits_for(context).wall()
     if code == LIMITED and not key.startswith(limits.DFX_KEY):
@@ -154,13 +166,18 @@ async def confirm(env: Any, key: str) -> None:
         known = await limits.load(context)
         now = known.wall()
         marked: Limit | None = None
-        if now - found.checked_at.get(key, float("-inf")) >= limits.CHECK_S:
+        if due(found, key, now):
             found.checked_at[key] = now
             token = await token_of(context, key)
-            reading = None if token is None else await reader.read(context, token, now)
+            reading, wait = (None, None) if token is None else await reader.ask(context, token, now)
             if reading is not None:
+                found.unanswered.pop(key, None)
+                found.not_before.pop(key, None)
                 note_quota(context, key, reading)
                 marked = await limits.apply(context, key, reading)
+            elif token is not None:
+                found.unanswered.setdefault(key, now)
+                found.not_before[key] = now + max(limits.CHECK_S, wait or 0.0)
         streak = [at for at in found.streaks.get(key, []) if now - at < limits.STREAK_S]
         if marked is None and len(streak) >= limits.STREAK and known.active(key, now) is None:
             marked = Limit(key=key, kind=limits.EXHAUSTED, until=now + limits.PROBE_S, readable=False, limited_at=now)
@@ -168,6 +185,7 @@ async def confirm(env: Any, key: str) -> None:
         if marked is None:
             return
         found.streaks.pop(key, None)
+        found.unanswered.pop(key, None)
         assert marked.until is not None
         _line(
             context,
@@ -175,6 +193,31 @@ async def confirm(env: Any, key: str) -> None:
         )
         if key.startswith(limits.OWN):
             await report_own(env, key[len(limits.OWN) :], marked)
+
+
+def due(found: Watch, key: str, now: float) -> bool:
+    """The usage endpoint may be read for `key` now: at most once per `limits.CHECK_S`, and not before the wait it
+    demanded after an unanswered read (module docstring)."""
+    waited = now >= found.not_before.get(key, now)
+    return waited and now - found.checked_at.get(key, float("-inf")) >= limits.CHECK_S
+
+
+async def recheck(env: Any) -> None:
+    """Repeat the reads the usage endpoint did not answer (module docstring): each access whose next read is due is
+    checked again (`confirm`) until `limits.PROBE_S` passed since its first unanswered read. A check that fails is
+    logged and leaves the other accesses and the caller's run alone (like a check in a task of its own, `schedule`);
+    an entry a record ended while an earlier check ran is skipped."""
+    context = env.context
+    found = watch_for(context)
+    now = (await limits.load(context)).wall()
+    for key, since in list(found.unanswered.items()):
+        if now - since >= limits.PROBE_S:
+            found.unanswered.pop(key, None)
+        elif key in found.unanswered and due(found, key, now):
+            try:
+                await confirm(env, key)
+            except Exception as exc:
+                _line(context, f"exhaustion_check_failed error={type(exc).__name__}")
 
 
 async def mark_dfx_key(context: Any, key: str) -> None:

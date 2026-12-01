@@ -48,6 +48,8 @@ GITHUB_OPTIONAL = frozenset({"source", "name", "signing_key"})
 
 Guard = Callable[[Mapping[str, Any], object, Mapping[str, Any] | None], dict[str, Any] | None]
 """`guard(new body, stored record or None, stored body or None)`: a result to return instead of writing, or None."""
+Fields = Callable[[], Mapping[str, Any]]
+"""Further plaintext fields of the `PUT` body, asked for only when the record is written (`account_ref`, HOT-39)."""
 
 
 # --- bodies ---
@@ -218,11 +220,14 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     return record, body
 
 
-def _put(account: Account, kind: str, body: dict[str, Any], guard: Guard | None) -> dict[str, Any]:
+def _put(
+    account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None
+) -> dict[str, Any]:
     record, current = read_record(account, kind)
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
         return skipped
+    extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
     record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
@@ -237,15 +242,18 @@ def _put(account: Account, kind: str, body: dict[str, Any], guard: Guard | None)
         ts=format_time(datetime.now(UTC)),
     )
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
-    answer = account.call("PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version})
+    answer = account.call("PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version, **extra})
     return {"stored": True, "version": answer.get("version")}
 
 
-def put_record(account: Account, kind: str, body: dict[str, Any], guard: Guard | None = None) -> dict[str, Any]:
-    """Store a new version of the user's record of `kind`; one retry after `409 version_conflict`."""
+def put_record(
+    account: Account, kind: str, body: dict[str, Any], guard: Guard | None = None, plain: Fields | None = None
+) -> dict[str, Any]:
+    """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
+    only when it is written); one retry after `409 version_conflict`."""
     try:
-        return _put(account, kind, body, guard)
+        return _put(account, kind, body, guard, plain)
     except PlatformError as error:
         if error.fields.get("hub_error") != "version_conflict":
             raise
-    return _put(account, kind, body, guard)
+    return _put(account, kind, body, guard, plain)

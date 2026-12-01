@@ -129,7 +129,14 @@ upstream with the three-way merge of `merge3` (no `git` binary, ADR-015); any co
 new commit keeps its author and message and is signed by the committer identity; the branch is moved with
 `force: true` only while it is still at the head the pre-check read (a lease, optionally pinned by `expected_sha`).
 Merge commits on the branch and more than 100 commits are refused. Its new head counts as a commit of the task, so the
-next push or rebase of the branch is allowed.
+next push or rebase of the branch is allowed - only the head of a rebase that wrote commits: a rebase that writes none
+(every change on the upstream already) leaves the branch where it is and names its old head, so an upstream commit
+never becomes a commit of the task. The committer time is fixed by the pre-check and the signature is deterministic,
+so a repeated attempt after a lost answer writes the same commits and finds the branch at them (success).
+
+The signing key: `commit.account_signer` takes another record only when it names the committer's account and its
+token is that account's at GitHub (`identity.check_account`); at execution `signing_seed` opens the record again and
+uses its key only when it still names the committer's account (pre-check data `account`), else `identity_unavailable`.
 
 ## 8. Measurement
 

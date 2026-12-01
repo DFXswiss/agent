@@ -3,7 +3,8 @@
 Status: Accepted (2026-11-24, after a review of the draft with fresh context). Amends ADR-010 (selection), ADR-052 §4, §6 and Consequences (operator subscriptions:
 exhaustion moves running sessions, blocks survive a restart, the operator's subscriptions are polled), ADR-062 §1 and
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
-attention reasons).
+attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
+subscription.
 
 ## Context
 - Rule [E-02](../KONZEPT.md#e-02): the platform grows with devices **and model accesses** and reports clearly when
@@ -51,7 +52,13 @@ attention reasons).
     `CHECK_S` = 60 s): the access is exhausted when one of the windows of the whole subscription (`five_hour`,
     `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself) reports
     `used_percent >= 100` with `resets_at` in the future; it is exhausted **until the latest `resets_at` of those full
-    windows** (the provider's own release time).
+    windows** (the provider's own release time). A read the endpoint does not answer (another status – its own `429`
+    too –, a malformed document, a transport error) is repeated by the step `model_fallback` until it is answered or
+    `PROBE_S` passed since the first unanswered read; every read of the access keeps the wait the endpoint demands –
+    after its own `429` `max(Retry-After, 300 s)`, the rule of the quota polls (05 §10.6), else `CHECK_S` (added
+    2026-11-30: Claude Code ends its turn after one refused request, so the next `429` – and with it the next read –
+    could otherwise only come with the next prompt; the session kept getting the provider's limit error although its
+    subscription was used up).
   - *streak* – otherwise (the quota is not readable, KOR-40, or it reads below 100 % because the figures lag): the
     access is exhausted after `STREAK` = 3 `429` records of it within `STREAK_S` = 300 s without a successful record
     in between, until `now + PROBE_S` (900 s); when the time is up the access is tried again (the next start or resume
@@ -122,11 +129,20 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    this – and waits with the task line "no subscription with access to <model> free" (audit cause
    `model_unavailable`, once per wait) until a file that serves the model is usable or the refusal's time passed. An
    own subscription that refuses the model waits the same way (the crossing rule of §1 is not lifted for it).
+9. **Removed own access** (added 2026-11-30): when the owner's own record (subscription or API key) is deleted while a
+   main session runs on it (`working`, `idle`), its gateway's credential is withdrawn as before (05 §2.6), but the
+   session does not fail with `model_access_unavailable` when another access is allowed now: without an own credential
+   the owner no longer belongs to `own` (§1), so the operator pool and `platform` need no crossing rule. It is moved
+   like point 2 (a `switch` pause without `until`), and an interrupted turn gets the removal sentence (§5); the audit
+   `session.model_switched` names the cause `unusable`. Without another access, for a subagent and for a session that
+   is still starting it fails as before.
 
 ### 5. The human and the session are told
 - **Session**: one sentence as the continuation prompt, `"The platform switched this session's model access from
   <from> to <to> because <from> is used up until <time>. Continue the interrupted work."` or, without a change,
   `"The model quota is available again. Continue the interrupted work."` (no user text; stable prompt ID per pause);
+  after a removed own access (§4 point 9) `"The platform switched this session's model access from <from> to <to>
+  because <from> was removed. Continue the interrupted work."`;
   after a refused access (§4 point 7) `"The platform renewed this session's model access; the last request was
   refused with the former access. Continue the interrupted work."`.
 - **Refused access**: the continuation writes `session.model_switched` with the cause `renewed` (towards a hub with
@@ -229,6 +245,43 @@ operator needs one of an organization account.)
 - **Operator subscriptions stay on platform devices** (open question F2; ADR-052 §2): no token of the operator's pool
   ever reaches an org device.
 
+### 8. No own subscription of an organization's account (HOT-39, amended 2026-11-30)
+An own subscription comes first in the order (§3). When the Claude account behind it is already a subscription of one
+of the owner's organizations (ADR-090 §3), the copy spends the same quota twice and before the organization's sessions
+do: one local `claude sync` emptied the shared five-hour window in 30 minutes and the organization's sessions stood
+still. The hub never sees a token, so whoever holds one names its account:
+- **Account reference**: the provider's profile endpoint (`GET …/api/oauth/profile`, the headers of the usage endpoint)
+  names the account of an OAuth token; `account_ref` = hex SHA-256 of `claude-account:` and the lower-case account
+  UUID. Two records of one account have the same reference; the reference reveals neither the account ID nor the
+  address. `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
+  named none, so a late reading of a replaced token cannot name the old account again).
+- **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
+  mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
+- **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
+  the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
+  write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`, every setup token)
+  is stored without a reference, any other failure stores nothing (`claude_account_unreadable`). `claude watch` reports a refusal once and
+  then sends neither that token nor that account again until Claude Code is signed in with another account - no
+  error loop, also under the service's restart policy; `claude service install` syncs once first and installs nothing
+  for such an account.
+- **Recognised at the next measurement**: the measuring device reads the profile once per record version after a
+  successful reading (`quota.account_ref`, towards a hub with `subscriptions.api >= 3`), for the primary and every
+  further subscription. A copy of a token with the profile scope (a Claude Code login token) stored before this rule,
+  by an older tool or by a client that sends no reference is thereby recognised within one poll interval (900 s).
+- **Residual risk: setup tokens**: a setup token carries only the inference scope; the profile endpoint and the usage
+  endpoint both refuse it (`401`/`403`, 05-runner.md §10.6), so its account is never named. A copy made by `agent-platform
+  claude setup-token`, or by a device `claude.login` without `subscription_id` (it stores `kind: "setup_token"` through
+  `PUT /v1/device/credentials/{owner}/claude_subscription`), is therefore neither refused nor recognised, marked or
+  skipped. No clean way names the account before such a token is stored: the program prints only the token, and a
+  second token of the same computer (the Claude Code login) need not belong to the same account. Accepted: the guide
+  tells agents not to make a setup token of an organization's account; the owner removes such a copy.
+- **Skipped and marked**: the device state lists such owners in `subscriptions.duplicates`; `model.access` treats their
+  own subscription as missing, so their sessions take the organization's subscription from the pool (§1: the owner
+  then belongs to `own` only through an own API key). A running session stays on its access until its next start or
+  resume (§4 point 5). `GET /v1/me/subscriptions` marks the record `duplicate: true`; `agent-platform subscriptions
+  list` shows it with `remove` as its next step. Nothing is deleted by the platform: the owner removes the copy.
+- An own subscription of an account that is no organization's subscription is stored and used as before.
+
 ## Consequences
 - New runner tables `runner.access_limit`, `runner.model_pause`, `runner.dfx_key`; new hub
   tables `hub.quota_limit`, `hub.operator_quota`, `hub.dfx_key`, columns for the session wait, the task's consent and
@@ -244,6 +297,12 @@ operator needs one of an organization account.)
   against the device's enrolment).
 - Each device learns an exhaustion itself (one provider check at its first `429`); the limits are not shared through
   the hub.
+- §8: hub migration 0047 (`hub.subscription_account`), the error `subscription_duplicate_account`, the request field
+  `account_ref`, the outbox field `quota.account_ref`, `subscriptions.api: 3` with `duplicates`, `duplicate` in the
+  list; all additive (an older runner sends no reference, an older tool none either - then only the measurement finds
+  a copy of a login token; a setup-token copy stays unfound, see above). One more provider request per record version on the measuring device and per tool write. Residual risk:
+  the reference is chosen by its sender; a user can only hide or claim the account of their own record, and the
+  measurement of the device, which holds the token, names it again.
 
 ## Alternatives considered
 Moving rate-limited sessions on every `429` (drains every window in turn, ADR-052 §6); a fixed waiting time after a

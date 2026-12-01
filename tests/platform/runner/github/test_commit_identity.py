@@ -165,7 +165,10 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         kit = Kit(r)
         await kit.key(ORG_A)
         other = identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, signing_key=signing_key())
-        kit.hub.add(other, owner=ORG_A, kind="org")
+        bot = kit.hub.add(other, owner=ORG_A, kind="org")
+        # claims the committer's account, but its token is another account's at GitHub (`identity.check_account`)
+        claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key())
+        kit.hub.add(claimed, owner=ORG_A, kind="org")
         sid = await r.session()
         await kit.checkout(sid)
         kit.change(sid)
@@ -186,6 +189,15 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         assert (verification.verified, verification.reason) == (True, "valid")
         assert op.checked is not None
         assert op.checked["data"]["commit"]["signer"]["github_identity"] == keyed
+        # at execution the signer record is opened again: one that names another account now never signs
+        signer = op.checked["data"]["commit"]["signer"]
+        assert op.checked["data"]["commit"]["account"] == 101
+        nothing: Any = None
+        ctx = OperationContext(r.ok.env.context, op, nothing, {}, {}, 1, None)
+        assert await commit.signing_seed(ctx, signer, 101) == SEED
+        with pytest.raises(OperationFailed) as changed:
+            await commit.signing_seed(ctx, {**signer, "github_identity": bot}, 101)
+        assert changed.value.code == "identity_unavailable"
         kit.change(sid)  # the key is cached now: found without listing at the hub again
         op = await r.run(sid, "github.commit", COMMIT)
         assert op.result is not None
@@ -298,7 +310,7 @@ def test_a_signing_key_that_is_gone_at_execution_is_identity_unavailable(
             nothing: Any = None
             ctx = OperationContext(r.ok.env.context, operation_of(ALICE, "github.commit"), nothing, {}, {}, 1, None)
             with pytest.raises(OperationFailed) as failed:
-                await commit.signing_seed(ctx, signer)
+                await commit.signing_seed(ctx, signer, 101)
             assert failed.value.code == "identity_unavailable"
 
     run10(store_dsn, github, tmp_path, body)

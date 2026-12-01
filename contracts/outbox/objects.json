@@ -466,6 +466,11 @@
             },
             "limited": {
               "$ref": "#/$defs/quota_limited"
+            },
+            "account_ref": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "HOT-39, ADR-081 section 8: the account behind the measured token, the hex SHA-256 of claude-account: and the lower-case account UUID of the provider's profile endpoint; only towards a hub with subscriptions.api >= 3"
             }
           },
           "required": [

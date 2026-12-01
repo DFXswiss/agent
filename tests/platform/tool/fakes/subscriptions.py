@@ -48,6 +48,8 @@ class Subscriptions:
     usage: Json | None = None
     """The answer of `GET /v1/me/subscriptions/usage` (ADR-103), sent as it is; None answers no subscription."""
     usage_queries: list[dict[str, str]] = field(default_factory=list)
+    duplicates: set[str] = field(default_factory=set)
+    """Record IDs the list marks `duplicate` (HOT-39)."""
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -87,6 +89,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "created_at": now_ms_text(),
                 "updated_at": now_ms_text(),
                 "reading": reading,
+                "duplicate": record["header"]["id"] in found.duplicates,
                 "record": record,
             }
             for record, primary, reading in listed
