@@ -19,8 +19,33 @@ def test_every_type_has_the_class_of_the_contract() -> None:
     assert set(CLASSES.values()) <= set(data["classes"]) == set(model.CLASS_NAMES)
 
 
+# one type of every forbidden group of the owner's decision of 2026-12-01 (ADR-320 section 3)
+FORBIDDEN_GROUPS = {
+    "GitHub": ["github.create_issue", "github.create_pull_request", "github.merge", "review.verdict", "github.comment"],
+    "workspace": ["github.checkout", "github.commit", "github.push"],
+    "work VM, browser, tests, scans": ["workvm.request", "browser.open", "test.run", "security.report"],
+    "mail and dfx.debug": ["mail.find", "dfx.debug"],
+    "subagents": ["subagent.request", "subagent.instruct"],
+    "questions as operations": ["human.question", "human.approval"],
+    "task title": ["task.set_title"],
+}
+
+
+def test_the_orchestrator_allows_no_operation_type() -> None:
+    """ADR-320 section 3: it only captures tasks and manages other sessions through its agent tool; every operation
+    type is refused, one of every forbidden group checked by name, all of them by the empty set."""
+    orchestrator = BUILTIN[model.ORCHESTRATOR]
+    assert orchestrator.operations == frozenset()
+    assert orchestrator.as_json() == {"name": "orchestrator", "operations": [], "reads": "all"}
+    for types in FORBIDDEN_GROUPS.values():
+        assert not any(allows(orchestrator, name) for name in types)
+    assert not any(allows(orchestrator, name) for name in OPERATION_TYPES)
+    # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator
+    assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
+
+
 def test_roles_are_derived_from_the_classes() -> None:
-    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis"}
+    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis", "orchestrator"}
     read_only = BUILTIN["read_only"].operations
     assert "github.get_pull_request" in read_only
     assert "subagent.request" in read_only

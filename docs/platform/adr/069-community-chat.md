@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §5, §8
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
 - Summary: Community: one group chat of all users under a shared community key with anonymous key requests; moderation at the hub
 

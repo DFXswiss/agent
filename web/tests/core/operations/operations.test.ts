@@ -454,6 +454,7 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('subagent.stop', { session_id: 's1' })).toBe('s1');
     expect(subjectOf('task.set_title', { title: 'T' })).toBe('T');
     expect(subjectOf('human.question', { question: 'Which branch?' })).toBe('Which branch?');
+    expect(subjectOf('person.request', { person: 'p', title: 'Release window', text: 'When?' })).toBe('Release window');
     expect(subjectOf('human.approval', { question: 'Deploy?' })).toBe('Deploy?');
     expect(subjectOf('github.list_repositories', {})).toBeNull();
     expect(subjectOf('github.checkout', { repo: 'a/b' })).toBe('a/b');

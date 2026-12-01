@@ -31,10 +31,14 @@ the further subscription or, without `subscription_id`, for the owner's primary 
 (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
 the next measurement.
 
-Without it, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's
-subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A report without
-it that was fetched after the stored limit was observed releases it: its `until` becomes the fetch time unless it lies
-earlier, and the time of the limit stays visible.
+Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
+owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
+(`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit).
+
+Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
+the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
+report without it that was fetched after the stored limit was observed releases it: its `until` becomes the fetch time
+unless it lies earlier, and the time of the limit stays visible.
 """
 
 from __future__ import annotations
@@ -44,10 +48,11 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.errors import HubError
+from agent_hub.notifications.rules import publish_rows
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, need
 from agent_hub.subscriptions.store import store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
@@ -136,9 +141,21 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if not polls_for(item.connection, item.device, body.owner_id, item.now, binding.online_window()):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
+    subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.account_ref is not None:
-        subscription = None if body.subscription_id is None else UUID(body.subscription_id)
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
+    wanted = None if body.need is None else (body.need.cause, body.need.blocker)
+    notices = need.store(
+        item.connection,
+        owner=UUID(body.owner_id),
+        subscription=subscription,
+        need=wanted,
+        fetched_at=fetched,
+        device=item.device,
+        now=item.now,
+    )
+    if notices:
+        item.after.append(lambda: publish_rows(notices))
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(

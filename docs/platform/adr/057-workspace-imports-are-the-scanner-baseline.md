@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §10
+- [KONZEPT](../KONZEPT.md): [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
 - Summary: Platform imports (`files/import`: checkout, work-VM results) are the workspace scanner's baseline; dependency and build directories are not scanned; bulk passes and changes beyond a per-session window become one `session.file` summary
 

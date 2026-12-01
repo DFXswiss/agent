@@ -41,7 +41,15 @@ the session's last turn (`credentials.acting.continuation`, cause `branch`), so 
 that person. A suspended session is resumed for it, as for the continuations of `model.retry`; while a credit or model
 pause holds the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
 
-A failing candidate is logged and the others go on; no repository, branch or path is logged.
+**The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
+its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
+steps a person waits for keep the rest. Its requests are counted as `keeper` (`quota.CALLER`); a base tip it already
+acted on and told the session about costs one ref read per round, which GitHub answers with `304` and does not count
+while the ref is unchanged (`quota.ResponseCache`); the contents of a merge come from the base's kept archive when more
+than a few are missing (`merge_base.fill`).
+
+A failing candidate is logged and the others go on; no repository, branch or path is logged (a GitHub refusal names
+its kind: `skipped reason=rate_limited` or `github_<kind>`).
 """
 
 from __future__ import annotations
@@ -60,6 +68,7 @@ from urllib.parse import quote
 
 from psycopg import AsyncConnection
 
+from agent_runner import bulkio
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
@@ -75,6 +84,7 @@ from agent_runner.github import (
     ops,
     pull_status,
     pulls,
+    quota,
     snapshot,
     tarsafe,
 )
@@ -251,20 +261,20 @@ async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
     return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common)
 
 
-async def compute(client: GitHubClient, repo: str, pull: Pull, head: Files, scratch: Path) -> Computed:
+async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
     """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
-    export of the workspace) are not read again."""
+    export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
     o = await merge_base.tree_files(client, repo, pull.merge_base_sha)
     b = await merge_base.tree_files(client, repo, pull.base_sha)
     plan = await asyncio.to_thread(merge3.merge_entries, o, head, b)
-    store = merge_base.Store(scratch / "blobs")
+    store = await bulkio.run(merge_base.Store, scratch / "blobs")
     wanted: set[str] = set()
     for path in plan.content:
         wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
-    missing = sorted(wanted - store.known)
-    if len(missing) > merge_base.MAX_BLOB_READS:
-        raise Skip("too_many_blobs")
-    await merge_base._read_blobs(client, repo, missing, store)
+    try:
+        await merge_base.fill(context, client, repo, (pull.base_sha,), wanted=wanted, store=store)
+    except merge_base.TooManyBlobs:
+        raise Skip("too_many_blobs") from None
     labels = merge3.Labels(pull.branch, pull.base_ref)
     outcome = await asyncio.to_thread(lambda: merge_base.resolve(plan, o, head, b, store=store, labels=labels))
     return Computed(head, b, outcome.result, outcome.conflicts, store)
@@ -366,13 +376,16 @@ async def act(
     """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths)`."""
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     clean = await workspace_is_head(env, session, item.repo, head, scratch)
-    found = await compute(client, item.repo, pull, head, scratch)
+    found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts)
-    wanted = set(merge_base.workspace_view(found.result).values()) - found.store.known
-    if not clean or len(wanted) > merge_base.MAX_BLOB_READS:
+    if not clean:
         return BEHIND, None, []
-    await merge_base._read_blobs(client, item.repo, sorted(wanted), found.store)
+    wanted = set(merge_base.workspace_view(found.result).values())
+    try:
+        await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
+    except merge_base.TooManyBlobs:
+        return BEHIND, None, []
     sha = await merge_commit(client, item.repo, pull, found)
     files = merge_base.workspace_view(found.result)
     known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
@@ -476,11 +489,14 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
     operation, data, settings = await _client_data(env, session, actor)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")
+    caller = quota.CALLER.set(("keeper", item.session_id))
     try:
         async with ops.identity_client(env.context, operation, data) as client:
             return await _keep(deliverer, session, item, client, settings)
     except ops.NotConnected:
         raise Skip("not_connected") from None
+    finally:
+        quota.CALLER.reset(caller)
 
 
 async def _unchanged(client: GitHubClient, item: Candidate, known: tuple[str, str] | None) -> bool:
@@ -496,6 +512,8 @@ async def _keep(
     deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, settings: WorkgroupSettings
 ) -> str | None:
     env: SessionEnv = deliverer.env
+    if client.low():
+        raise Skip("quota_low")  # steps a person waits for keep the rest of the account's quota (HOT-52)
     memory = seen(env.context)
     if await _unchanged(client, item, memory.get(item.key())):
         return None
@@ -511,13 +529,16 @@ async def _keep(
     if row is not None:
         if not row.notified:
             await _hand_over(deliverer, item, pull, row)
+        else:
+            # acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
+            memory[item.key()] = (pull.base_ref, pull.base_sha)
         return None
     name = f"keeper-{item.session_id}-{item.number}"
-    scratch = snapshot.fresh(env.context, name)
+    scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
         outcome, sha, paths = await act(env, session, item, client=client, pull=pull, scratch=scratch)
     finally:
-        snapshot.remove(env.context, name)
+        await bulkio.run(snapshot.remove, env.context, name)
     async with env.transaction() as conn:
         await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)
         row = await stored(conn, item, pull.base_sha)
@@ -538,5 +559,8 @@ async def run_once(deliverer: Any) -> None:
                 await keep(deliverer, item)
         except Skip as skip:
             _line(env, f"skipped session_id={item.session_id} reason={skip}")
-        except (GitHubError, OperationFailed, RunnerError, GuestError) as exc:
+        except GitHubError as exc:
+            reason = "rate_limited" if exc.kind == "rate_limited" else f"github_{exc.kind}"
+            _line(env, f"skipped session_id={item.session_id} reason={reason}")
+        except (OperationFailed, RunnerError, GuestError) as exc:
             _line(env, f"failed session_id={item.session_id} error={type(exc).__name__}")

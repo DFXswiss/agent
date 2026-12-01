@@ -210,7 +210,10 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
 SPEC_ATTENTION = {
-    "needs_decision": ("since_asc", "question approval connection_missing credit_empty device_missing quota_choice"),
+    "needs_decision": (
+        "since_asc",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned",  # ADR-351
+    ),
     "blocked": (
         "since_desc",
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
@@ -384,7 +387,7 @@ def test_session_states(contracts: Contracts) -> None:
         assert after in transitions[before]
     assert {"idle"} <= set(transitions["working"])
     assert {"working", "suspended"} <= set(transitions["idle"])
-    assert transitions["suspended"][0] == "resuming"
+    assert "resuming" in transitions["suspended"]
     assert {"working", "suspended"} <= set(transitions["resuming"])
     assert transitions["stopping"] == ["stopped", "failed"]
     for state in states:

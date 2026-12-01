@@ -19,7 +19,9 @@
    asked for a model at its start keeps it as a required model, `Desired.model_required`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
-   then `PUT .../credential`, which starts the agent.
+   then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
+   request (the rights profile, E-48: before, a resumed session's guest lost its profile, and with it the tool lock
+   of the orchestrator after every pause).
 
 A resume waits for its turn in the daemon's queue of starts and resumes (`sessions.gate`, at most `STARTS_AT_ONCE` at
 once). A store that gives no connection in time (`PoolTimeout`, a peak) fails nothing: the resume answers `retry`
@@ -216,11 +218,12 @@ class Resumer:
             }
             if amend is not None:
                 await amend(session, request)
-            if moved:
-                # nothing to resume there: the amenders restore the conversation (or take the emergency path)
-                for amender in env.amenders:
+            # moved: nothing to resume there, the amenders restore the conversation (or take the emergency path);
+            # on its own VM only those that hold for every start (the rights profile, E-48)
+            for amender in env.amenders:
+                if moved or amender.on_resume:
                     await amender.amend(env.context, session, request)
-            elif session.claude_session_id is not None:
+            if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
             await self._create(guest, session, request)
             if moved:

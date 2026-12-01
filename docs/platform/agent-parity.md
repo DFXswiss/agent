@@ -170,7 +170,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-waiting | screens/task (held operations: the waiting card that asks the person who gave the instruction to connect GitHub, ADR-066, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
-| session-terminal | screens/session (terminal) | `session terminal --session --after` | done |
+| session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
 | local-session-input | screens/task (Claude Code of a local session: its starter's keys and paste into the screen, E-47, ADR-308 §8) | `local open` (on the session's Mac the keys go straight into its terminal, as the line below the web's screen says) | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
@@ -201,6 +201,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | credit-balance | shell (header item "Credit": the balance, "Credit used up") | `billing --org` | done |
 | diagnose | – (agent only) | `diagnose` | done |
 | session-orchestrator | screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6) | (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4) | n/a |
+| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the user's hosted orchestrator, its task, session and agent; ADR-320) | `api GET /v1/me/orchestrator` | done |
+| hosted-orchestrator-start | screens/orchestrator (creates the hosted orchestrator's task in the private organization and approves its session in the background with the unlocked identity of the browser; ADR-320 §2) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
 | error-pages | screens/errors, screens/notfound | (no action: every failure of the tool is one JSON object with error and next) | n/a |
 | ui-health-report | shell (the browser's automatic, anonymous UI health report, ADR-086 section 5) | (no action: a browser measures its own main-thread blocks; nothing a person does or reads) | n/a |
 | agent-profiles | screens/wg-settings (rights profiles of the workgroup and the organization, ADR-094) | `profile list --wg`, `profile set --wg\|--org --name --operation --reads`, `profile delete --wg\|--org --name` | done |
@@ -235,6 +237,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
 | `GET /v1/me/agents` | agents-list |
+| `GET /v1/me/orchestrator` | hosted-orchestrator-open, hosted-orchestrator-start |
 | `POST /v1/me/agents` | agents-pair, agents-confirm |
 | `DELETE /v1/me/agents` | agents-revoke |
 | `DELETE /v1/me/agents/{agent}` | agents-revoke |

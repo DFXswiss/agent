@@ -28,7 +28,7 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the six work VM start counters (13-work-vm.md section 7) + the session placements and room checks (HOT-32)
     # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
     # session starts (HOT-42)
-    assert len(names) == 67
+    assert len(names) == 68
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
     assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text
     assert values(text, "agent_runner_device_vms_broken") == [0]

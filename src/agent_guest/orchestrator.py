@@ -30,6 +30,15 @@ session users (and Claude Code) can neither read the key nor start the tool.
   a suspended session's orchestrator, and the runner never suspends it when idle), when the runner ends it
   (``end_pairing``, ``POST /v1/sessions/{id}/orchestrator/end``: revoked at the hub, or the session ended while it was
   suspended), and when a control process starts while the recorded session no longer runs.
+* a pause (ADR-320 section 4): a control process that starts while the claimed orchestrator's session is
+  ``suspended`` or ``resuming`` (the VM was stopped and started again, its disk kept) keeps it and serves the tool
+  again once the session runs (``check``); the hub keeps the hosted orchestrator of a suspended session.
+* the move to another VM (ADR-320 section 4): ``export(session_id)`` (``POST /v1/sessions/{id}/orchestrator/export``)
+  gives the runner the claimed orchestrator's state directory as ``{pairing_id, files}`` (``state_conflict`` unless
+  claimed for that session); ``import_state(session_id, data)``
+  (``POST /v1/sessions/{id}/orchestrator/import``) writes it into this VM's state directory for the running main
+  session, serves the tool and reloads the agent once idle (the same orchestrator again: unchanged). The runner seals
+  the exported state under the task owner's credential key and keeps it only on its device.
 
 ``Tool`` is the boundary to the operating system (``LinuxTool``: ``runuser``, ``systemd-run``, ``systemctl``); the
 tests replace it.
@@ -37,8 +46,11 @@ tests replace it.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -60,6 +72,8 @@ MCP_CONFIG = "/opt/agent-guest/mcp-orchestrator.json"
 META_KEY = "orchestrator"
 RUNNING_STATES = frozenset({"working", "idle"})
 ENDING_STATES = frozenset({"stopping", "stopped", "failed"})
+PAUSED_STATES = frozenset({"suspended", "resuming"})
+"""States of a paused session whose claimed orchestrator stays (ADR-320 section 4)."""
 PHASES = ("keys", "handover", "claimed", "failed")
 RELAY_PHASES = frozenset({"handover", "claimed"})
 RELAY_ERRORS = frozenset({"refused", "hub_unreachable", "too_large"})
@@ -137,6 +151,51 @@ class Tool(Protocol):
 
     def stop(self) -> None: ...
 
+    def export_state(self) -> dict[str, str]: ...
+
+    def import_state(self, files: Mapping[str, str]) -> None: ...
+
+
+STATE_MAX_FILES = 64
+STATE_MAX_BYTES = 1024 * 1024
+"""Bounds of the tool's state the guest exports or imports (its keys, pinned keys and a few small records)."""
+
+
+def state_files(root: Path) -> dict[str, str]:
+    """Every regular file below ``root`` as ``{relative path: b64u content}`` (``ToolFailed("state_too_large")`` beyond
+    the bounds; symlinks and other kinds are left out)."""
+    found: dict[str, str] = {}
+    total = 0
+    for path in sorted(root.rglob("*")) if root.is_dir() else []:
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        total += len(data)
+        if len(found) >= STATE_MAX_FILES or total > STATE_MAX_BYTES:
+            raise ToolFailed("state_too_large")
+        found[path.relative_to(root).as_posix()] = b64u_encode(data)
+    return found
+
+
+def safe_relative(name: str) -> bool:
+    """A relative path of plain segments (no absolute path, no ``..``, no empty or hidden-dot-only segment)."""
+    parts = name.split("/")
+    return bool(name) and not name.startswith("/") and all(part not in ("", ".", "..") for part in parts)
+
+
+def b64u_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def b64u_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def account_ids(name: str) -> tuple[int, int]:
+    """User and group ID of the system account ``name``."""
+    entry = pwd.getpwnam(name)
+    return entry.pw_uid, entry.pw_gid
+
 
 def tool_output(code: int, stdout: str) -> dict[str, Any]:
     """The result object of one tool command (``ToolFailed`` with the tool's error code otherwise)."""
@@ -162,6 +221,8 @@ class LinuxTool:
     state_dir: str = STATE_DIR
     account: str = ACCOUNT
     run_command: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    owner: Callable[[str], tuple[int, int]] = account_ids
+    chown: Callable[[Path, tuple[int, int]], None] = field(default=lambda path, ids: os.chown(path, *ids))
 
     def _env(self) -> dict[str, str]:
         return {**SYSTEM_ENV, "AGENT_PLATFORM_HOME": self.state_dir, "AGENT_PLATFORM_RELAY": self.relay_socket}
@@ -232,6 +293,24 @@ class LinuxTool:
         except (OSError, subprocess.SubprocessError):
             return -1
         return done.returncode
+
+    def export_state(self) -> dict[str, str]:
+        return state_files(Path(self.state_dir))
+
+    def import_state(self, files: Mapping[str, str]) -> None:
+        """Write ``files`` into the emptied state directory, owned by the account, ``0700``/``0600``."""
+        self.stop()
+        root = Path(self.state_dir)
+        owner = self.owner(self.account)
+        for name, content in sorted(files.items()):
+            target = root / name
+            for parent in reversed(target.relative_to(root).parents[:-1]):
+                folder = root / parent
+                folder.mkdir(mode=0o700, exist_ok=True)
+                self.chown(folder, owner)
+            target.write_bytes(b64u_decode(content))
+            target.chmod(0o600)
+            self.chown(target, owner)
 
 
 def _spawn(target: Callable[[], None]) -> None:
@@ -424,11 +503,88 @@ class Orchestrator:
                 self._end(record)
 
     def check(self) -> None:
-        """At the start of the control process: an orchestrator whose session no longer runs ends."""
+        """At the start of the control process: an orchestrator whose session ended (or is unknown) ends; a claimed one
+        whose session is paused (``suspended``, ``resuming``: the VM was stopped and started again) is kept and serves
+        again once its session runs (ADR-320 section 4); any other one whose session does not run ends."""
         with self._lock:
             record = self.record()
-            if record is not None and self._session_state(record.session_id) not in RUNNING_STATES:
+            if record is None:
+                return
+            state = self._session_state(record.session_id)
+            if record.phase == "claimed" and state in PAUSED_STATES:
+                kept: Record = record
+                self.spawn(lambda: self._serve_when_running(kept))
+                return
+            if state not in RUNNING_STATES:
                 self._end(record)
+
+    def _serve_when_running(self, record: Record) -> None:
+        """Serve the tool's MCP server again once the paused session runs, then reload its agent when idle."""
+        deadline = self.monotonic() + RELOAD_MAX_SECONDS
+        while self.monotonic() < deadline:
+            with self._lock:
+                if self.record() != record:
+                    return
+                state = self._session_state(record.session_id)
+                if state in RUNNING_STATES:
+                    try:
+                        self.tool.serve()
+                    except ToolFailed:
+                        return
+                    break
+                if state not in PAUSED_STATES:
+                    return
+            self.sleep(RELOAD_POLL_SECONDS)
+        else:
+            return
+        self._reload_when_idle(record)
+
+    # -- the move to another VM (runner, ADR-320 section 4) ---------------------------------------------------------
+
+    def export(self, session_id: str) -> dict[str, Any]:
+        """``{pairing_id, files}`` of the claimed orchestrator of ``session_id`` (``state_conflict`` otherwise)."""
+        with self._lock:
+            record = self.record()
+            if record is None or record.session_id != session_id or record.phase != "claimed":
+                raise OrchestratorError("state_conflict")
+            try:
+                files = self.tool.export_state()
+            except (ToolFailed, OSError):
+                raise OrchestratorError("unavailable") from None
+            return {"pairing_id": record.pairing_id, "files": files}
+
+    def import_state(self, session_id: str, data: Mapping[str, Any]) -> None:
+        """Put the exported state of a claimed orchestrator into this VM for the running main ``session_id``: the tool
+        serves again and the session's agent is reloaded once idle. The same orchestrator again is accepted unchanged;
+        another orchestrator of a running session is ``state_conflict``, a path outside the state directory
+        ``request_invalid``."""
+        pairing_id, files = str(data["pairing_id"]), data["files"]
+        if not isinstance(files, Mapping) or not all(
+            isinstance(name, str) and safe_relative(name) and isinstance(value, str) for name, value in files.items()
+        ):
+            raise OrchestratorError("request_invalid")
+        with self._lock:
+            state = self._session_state(session_id)
+            if state is None or state in INACTIVE_STATES:
+                raise OrchestratorError("not_found")
+            if state not in RUNNING_STATES or not self._main(session_id):
+                raise OrchestratorError("state_conflict")
+            current = self.record()
+            if current is not None and current.session_id == session_id and current.pairing_id == pairing_id:
+                if current.phase == "claimed":
+                    return
+            elif current is not None and self._session_state(current.session_id) in RUNNING_STATES:
+                raise OrchestratorError("state_conflict")
+            claimed = Record(session_id, "claimed", {"pairing_id": pairing_id})
+            try:
+                self.tool.import_state(files)
+                self.tool.serve()
+            except (ToolFailed, OSError, ValueError):
+                self.tool.stop()
+                self._save(None)
+                raise OrchestratorError("unavailable") from None
+            self._save(claimed)
+        self.spawn(lambda: self._reload_when_idle(claimed))
 
     def _end(self, record: Record) -> None:
         self.tool.stop()

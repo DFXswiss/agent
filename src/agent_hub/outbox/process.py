@@ -20,9 +20,10 @@
    savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`). A content refusal (`HubError` with a
    status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
    that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
-   acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`); the
-   sequence continues. A single item's content never fails the whole push; a failure of the hub's own state (any other
-   exception, also a plain `ValueError`) always does.
+   acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
+   `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
+   with both states, HOT-44); the sequence continues. A single item's content never fails the whole push; a failure
+   of the hub's own state (any other exception, also a plain `ValueError`) always does.
 4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030), one `outbox.rejected` audit row per
    rejected item, and `device_stream.last_origin_seq` = the last stored item - all in the same transaction.
 
@@ -52,6 +53,7 @@ from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.transitions import TransitionRefused
 
 LOG = logging.getLogger("agent_hub.outbox")
 RESEAL_CODE = "epoch_stale"
@@ -96,17 +98,28 @@ class Planned:
 
 @dataclass(frozen=True)
 class Result:
-    """One entry of `results`."""
+    """One entry of `results`; `state` is the hub's state of the session of a refused `session_transition` (HOT-44)."""
 
     origin_seq: int
     status: str
     error: str | None = None
+    state: str | None = None
 
     def json(self) -> dict[str, Any]:
         found: dict[str, Any] = {"origin_seq": self.origin_seq, "status": self.status}
         if self.error is not None:
             found["error"] = self.error
+        if self.state is not None:
+            found["state"] = self.state
         return found
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """The content refusal of one item: its code and, for a refused session transition, the hub's state."""
+
+    code: str
+    state: str | None = None
 
 
 @dataclass
@@ -254,17 +267,29 @@ def store_events(push: PushContext, new: Sequence[Planned]) -> EventPhase:
     return phase
 
 
-def run_item(item: ItemContext, raw: RawItem) -> str | None:
-    """Rule 3 for one item: None when its chain applied, else the code of its content refusal."""
+def run_item(item: ItemContext, raw: RawItem) -> Refusal | None:
+    """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
+    logged with the hub's and the reported state and the code (IDs and states only, HOT-44)."""
     try:
         body = parse(raw.item_kind, raw.body)
         with item.connection.transaction():
             for handler in chains()[raw.item_kind]:
                 handler(item, body)
+    except TransitionRefused as error:
+        code = _content_refusal(error)
+        LOG.warning(
+            "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
+            item.device,
+            item.origin_seq,
+            error.current,
+            error.new,
+            code,
+        )
+        return Refusal(code, error.current)
     except HubError as error:
-        return _content_refusal(error)
+        return Refusal(_content_refusal(error))
     except DATA_REFUSALS as error:
-        return _poison(item.device, item.origin_seq, raw.item_kind, error)
+        return Refusal(_poison(item.device, item.origin_seq, raw.item_kind, error))
     return None
 
 
@@ -306,17 +331,19 @@ def process(
             outcome.results.append(Result(seq, "reseal"))
             break
         code = phase.rejected.get(seq)
-        if code is None:
+        refusal = None if code is None else Refusal(code)
+        if refusal is None:
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=phase.stored.get(seq))
-            code = run_item(item, entry.item)
-            if code is None:
+            refusal = run_item(item, entry.item)
+            if refusal is None:
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
-        if code is None:
+        code = None if refusal is None else refusal.code
+        if refusal is None:
             outcome.results.append(Result(seq, "ok"))
         else:
-            outcome.results.append(Result(seq, "rejected", code))
-            rejected.append((entry, code))
+            outcome.results.append(Result(seq, "rejected", refusal.code, refusal.state))
+            rejected.append((entry, refusal.code))
         receipts.append(
             (device, seq, entry.item.item_kind, entry.digest, "ok" if code is None else "rejected", code, now)
         )
