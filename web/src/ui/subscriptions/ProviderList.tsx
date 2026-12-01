@@ -5,10 +5,11 @@
 // 1. Per provider ONE line: how many subscriptions ("10 subscriptions"), "net 30% free" with a bar – the mean of the
 //    one figure of its subscriptions (`providerGroups`, `accountFree`: per subscription the product of its counted
 //    windows; unreadable ones counted apart, one only to look at not counted) –, "usable now: x of y" and the next
-//    release.
+//    release (both without the ones only to look at, which are counted apart as "n view only").
 // 2. A click opens the list of its subscriptions: per subscription ONE line – its name, "usable" or "not usable", when
 //    it is usable again (not usable) or its tightest window resets (usable) as time of day and time to it, a bar and
-//    "net x% free" (0 % while it cannot be used).
+//    "net x% free" (0 % while it cannot be used). One only to look at ("measure only", `viewOnly`) carries the mark
+//    "view only" in place of "usable", with what is left and when it resets; it is never red.
 // 3. A click on a subscription opens its details: the counted windows one by one (5 hours, week; a token file its
 //    binding one), each with what is left, a bar and its reset as time of day and time to it, and the source and age of
 //    its measurement.
@@ -26,6 +27,7 @@ import {
   type QuotaWindow,
   type SubscriptionRow,
   untilParts,
+  viewOnly,
 } from '../../core/subscriptions/subscriptions';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
@@ -114,17 +116,30 @@ export function Bar({
   );
 }
 
-/** "usable" or "not usable" and when (module comment): the text of the one figure of a subscription. */
+/** "usable" or "not usable" and when (module comment): the text of the one figure of a subscription. One only to look
+ *  at (`only`, `viewOnly`) is never "usable": its time is when its quota resets. */
 export function useWhen() {
   const { t, release } = useTexts();
-  return (figure: AccountFree, now: number): string =>
-    figure.usable
-      ? figure.at === null
+  return (figure: AccountFree, now: number, only = false): string =>
+    figure.at === null
+      ? figure.usable || only
         ? ''
-        : release('subscriptions.resets', figure.at, now)
-      : figure.at === null
-        ? t('subscriptions.again.open')
-        : release('subscriptions.again', figure.at, now);
+        : t('subscriptions.again.open')
+      : release(figure.usable || only ? 'subscriptions.resets' : 'subscriptions.again', figure.at, now);
+}
+
+/** The mark of a subscription only to look at ("measure only", `viewOnly`): shown, never used, never counted. */
+export function ViewOnlyMark({ testId }: { readonly testId: string }) {
+  const { t } = useTexts();
+  return (
+    <span
+      className="inline-block rounded border border-gray-500 bg-gray-100 px-1.5 text-xs font-semibold whitespace-nowrap text-gray-800"
+      title={t('subscriptions.view-only.hint')}
+      data-testid={testId}
+    >
+      {t('subscriptions.view-only')}
+    </span>
+  );
 }
 
 /** Level 3: one counted window of a subscription with what is left and its reset. */
@@ -170,13 +185,16 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
   const read = row.reading?.fetchedAt ?? null;
   const name = rowName(row);
   const old = read !== null && now - read > OLD_MS;
+  // one only to look at is never "usable" and never red: it shows what is left and when it resets
+  const only = viewOnly(row);
   return (
     <li
       data-testid="subscriptions.account"
       data-key={row.key}
       data-status={row.status}
-      data-usable={figure === null ? 'unknown' : figure.usable ? 'yes' : 'no'}
+      data-usable={only ? 'view-only' : figure === null ? 'unknown' : figure.usable ? 'yes' : 'no'}
       data-exhausted={row.usage?.state === 'exhausted' ? 'yes' : 'no'}
+      data-view-only={only ? 'yes' : 'no'}
     >
       <details
         className="group/account"
@@ -184,7 +202,7 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
         data-testid="subscriptions.account.details"
       >
         <summary
-          className={`${GRID} ${SUMMARY} rounded py-1 ${figure !== null && !figure.usable ? 'bg-red-50' : ''}`}
+          className={`${GRID} ${SUMMARY} rounded py-1 ${only ? 'bg-gray-100' : figure !== null && !figure.usable ? 'bg-red-50' : ''}`}
           data-testid="subscriptions.account.summary"
         >
           <span className="flex min-w-0 items-start gap-x-2 pl-5 text-sm">
@@ -195,6 +213,12 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
               <span>
                 <span className="font-medium">{name}</span>
                 {row.email !== null && <span className="text-gray-600"> {row.email}</span>}
+                {only && (
+                  <>
+                    {' '}
+                    <ViewOnlyMark testId="subscriptions.account.view-only" />
+                  </>
+                )}
                 {old && read !== null && (
                   <span className="font-semibold text-red-800" data-testid="subscriptions.account.old">
                     {' '}
@@ -202,7 +226,12 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
                   </span>
                 )}
               </span>
-              {figure !== null && (
+              {figure !== null && only && (
+                <span className="text-gray-700" data-testid="subscriptions.account.when">
+                  {when(figure, now, true)}
+                </span>
+              )}
+              {figure !== null && !only && (
                 <span>
                   <span
                     className={`font-semibold ${figure.usable ? 'text-green-800' : 'text-red-800'}`}
@@ -283,13 +312,21 @@ function Provider({ group, now }: { readonly group: ProviderGroup; readonly now:
           <span className="shrink-0 text-sm text-gray-700" data-testid="subscriptions.provider.total">
             {total}
           </span>
-          <span
-            className={`shrink-0 text-sm font-semibold ${group.usable === 0 ? 'text-red-800' : 'text-green-800'}`}
-            data-testid="subscriptions.provider.usable"
-            data-usable={group.usable}
-          >
-            {t('subscriptions.usable', { n: group.usable, total: group.rows.length })}
-          </span>
+          {/* subscriptions only to look at are never "usable": they count neither in X nor in N */}
+          {group.counted > 0 && (
+            <span
+              className={`shrink-0 text-sm font-semibold ${group.usable === 0 ? 'text-red-800' : 'text-green-800'}`}
+              data-testid="subscriptions.provider.usable"
+              data-usable={group.usable}
+            >
+              {t('subscriptions.usable', { n: group.usable, total: group.counted })}
+            </span>
+          )}
+          {group.viewOnly > 0 && (
+            <span className="shrink-0 text-xs text-gray-700" data-testid="subscriptions.provider.view-only">
+              {t('subscriptions.view-only.count', { n: group.viewOnly })}
+            </span>
+          )}
           {group.unreadable > 0 && (
             <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.unreadable">
               {t('subscriptions.unreadable', { n: group.unreadable })}
