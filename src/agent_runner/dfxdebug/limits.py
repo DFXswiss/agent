@@ -10,7 +10,7 @@ session asks through the tool `dfx_debug` or through `request_operation`:
 
 Admission is decided one query at a time per owner: the check takes a transaction lock on the owner
 (`pg_advisory_xact_lock`), counts the owner's admitted queries - in whatever order they were created or committed - and
-marks the query admitted (`runner.operation.dfx_admitted_at`, migration 0047) in the same transaction, so a query
+marks the query admitted (`runner.operation.dfx_admitted_at`, migration 0046) in the same transaction, so a query
 checked later always sees every query admitted before it. Only a query that passed the access check and this check is
 admitted: a query the guest refused (`local_error`), the access check refused (`rights_denied`, ...) or this check
 refused never counts, also while it waits for the hub's decision; neither does an admitted query refused afterwards
