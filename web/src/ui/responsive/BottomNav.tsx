@@ -16,8 +16,8 @@ import { Sheet } from './Sheet';
 export const BAR_IDS = ['home', 'orchestrator', 'tasks'];
 
 const ITEM =
-  'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs aria-[current=page]:font-semibold ' +
-  'aria-[current=page]:text-blue-800';
+  'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-gray-600 ' +
+  'aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
 
 function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: string; onClose: () => void }) {
   const { app } = useAppEnv();
