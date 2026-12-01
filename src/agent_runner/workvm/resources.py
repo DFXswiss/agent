@@ -1,0 +1,705 @@
+"""Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-388).
+
+The size of a work VM comes from the script itself: the script a job runs states how many CPUs and how much memory
+(and optionally disk) it needs, and the runner picks the smallest work VM size that gives it - for the implicit start
+of `workvm_exec`, for `workvm.request` with a `command` and for `test.run`.
+
+**Declaration** - one line, the same in every language:
+
+    agent-resources: cpus=8 memory=16GiB disk=100GiB
+
+- in a script file (shell, Python, JS/TS, Ruby, ...; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`): a
+  comment line within the first `HEADER_LINES` lines. The line starts with a comment marker (`#`, `//`, `--`, `;`, `%`,
+  `/*`, `*`, `<!--`, `'`, `rem`), then `agent-resources:`; a closing `*/` or `-->` at its end is allowed. A shebang may
+  come first. Lines further down are not read.
+- in a `package.json`: the top-level key `"agent-resources"`, an object from script name to the same text,
+  `{"test": "cpus=8 memory=16GiB"}`.
+- in a Makefile: a comment line in the comment block directly above the target's rule line. A declaration in the first
+  `HEADER_LINES` lines whose comment block is not directly above a rule applies to every target without its own.
+
+`cpus` (1-256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4 TiB) are required, `disk` (`<n>GiB`, at most 64 TiB) is
+optional; every key at most once, nothing else on the line. **Strict**: a declaration line that does not follow this
+format, two declarations in one header or comment block, or an `agent-resources` entry of a `package.json` that is not
+a text in this format is an error that names the file and the line (`DeclarationError`); it is never ignored.
+
+**Resolution** (`declared`): the command of the job is split like the shell splits it (`shlex`, operators `;`, `&&`,
+`||`, `|`, `&`, sub-shells, redirections dropped); `cd` (and `pushd`) moves the working directory of the following
+commands (inside a sub-shell only until it closes). Prefixes are skipped (`VAR=value`, `sudo`, `env`, `time`, `nice`,
+`nohup`, `exec`, `command`, `timeout`, `uv run`, `poetry run`, `pipenv run`, `pdm run`, `npx`). Then per simple
+command, as far as it can be resolved deterministically:
+
+- `bash|sh|zsh|dash|ksh FILE` and `python FILE`, `node|tsx|ts-node|bun|deno run|ruby|perl|php|Rscript|lua|pwsh FILE`:
+  the header of FILE; `bash -c TEXT` resolves TEXT;
+- a command word with a `/` (`./run.sh`, `scripts/ci.py`): the header of that file;
+- `npm|yarn|pnpm run NAME` (also `npm test`, `npm start`, `yarn NAME`, `--prefix`/`-C`/`--dir`/`--cwd`): the
+  `agent-resources` entry of NAME in `package.json`, else the script's own command, resolved the same way;
+- `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
+  default goal (`.DEFAULT_GOAL`, else the first rule);
+- `pytest` and `python -m pytest`: the header of the `-c`/`--config-file` file, else of the configuration file pytest
+  finds from the working directory upwards (`pytest.ini`, `.pytest.ini`, `pyproject.toml` with
+  `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]`).
+
+Anything else (a program on the PATH, inline code, a path outside `/workspace`) has no declaration. Several commands
+with declarations need the largest value of each (`Need.merge`). Files are read from the workspace (the work VM's
+`/workspace`); a file the workspace does not have has no declaration.
+
+**Choice** (`choose`): the smallest size of `SIZE_ORDER` that gives every declared value; no declaration: `standard`,
+recorded and shown as such (`not_declared`); a declaration no size of the device can give fails (`TooLarge`).
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+import shlex
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+HEADER_LINES = 20
+"""Lines of a file read for its declaration."""
+READ_LIMIT = 1024 * 1024
+"""Bytes of a file read at most."""
+MAX_DEPTH = 4
+"""How deep wrappers are followed (`npm run` of a script that runs `bash x.sh` is depth 2)."""
+MAX_SOURCES = 16
+MESSAGE_LIMIT = 1024
+"""Characters of a `resources` message and of a tool error sentence (`mcp/objects.json#/$defs/tool_error`)."""
+WORKSPACE = "/workspace"
+MAX_CPUS = 256
+MAX_MEMORY_MIB = 4 * 1024 * 1024
+MAX_DISK_GIB = 64 * 1024
+DECLARED = "declared"
+NOT_DECLARED = "not_declared"
+ENLARGED = "enlarged"
+KEYWORD = "agent-resources"
+
+Read = Callable[[Sequence[str]], Awaitable[Mapping[str, bytes]]]
+"""Reads workspace files (paths relative to the workspace root); a missing file is absent from the answer."""
+
+_MARKERS = ("<!--", "/*", "//", "--", "#", ";", "%", "*", "'")
+_NO_COLON = "\0"
+_REM = re.compile(r"(?i)rem(?=\s)")
+_ITEM = re.compile(r"^([a-z]+)=([0-9]+)([A-Za-z]*)$")
+_RULE = re.compile(r"^([^\s:=#][^:=]*?)\s*::?(?!=)")
+_GOAL = re.compile(r"^\.DEFAULT_GOAL\s*[:?+]?=\s*(\S+)")
+_PYTHON = re.compile(r"^(python|pypy)[0-9.]*$")
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+_INTERPRETERS = frozenset(
+    {"node", "nodejs", "tsx", "ts-node", "bun", "deno", "ruby", "perl", "php", "Rscript", "lua", "pwsh"}
+)
+_INLINE = frozenset({"-e", "-p", "--eval", "--print", "-c", "-Command", "-command"})
+_WITH_ARGUMENT = frozenset({"-r", "--require", "--import", "--loader", "-I", "-W", "-X"})
+_PREFIXES = frozenset({"sudo", "env", "time", "nice", "nohup", "exec", "command", "timeout", "npx", "pnpx"})
+_RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm"})
+_ARGUMENTS: Mapping[str, frozenset[str]] = {
+    "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
+    "env": frozenset({"-u", "-C", "-S", "--unset", "--chdir"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "run": frozenset({"--with", "--python", "-p", "--project", "--directory", "--extra", "--group", "--env-file"}),
+}
+"""The options of a prefix that take the next word (`sudo -u USER`, `nice -n 10`, `uv run --with PACKAGE`)."""
+_NPM_ALIASES = {"run": None, "run-script": None, "rum": None, "urn": None, "test": "test", "t": "test", "tst": "test"}
+_NPM_LIFECYCLE = frozenset({"start", "stop", "restart"})
+_YARN_BUILTINS = frozenset(
+    {"add", "remove", "install", "i", "ci", "upgrade", "up", "dlx", "exec", "create", "init", "info", "why", "link"}
+)
+_PYTEST_CONFIGS = (
+    ("pytest.ini", None),
+    (".pytest.ini", None),
+    ("pyproject.toml", "[tool.pytest.ini_options]"),
+    ("tox.ini", "[pytest]"),
+    ("setup.cfg", "[tool:pytest]"),
+)
+
+
+class DeclarationError(Exception):
+    """A declaration that does not follow the format: the file and the line are named."""
+
+    def __init__(self, path: str, line: int, detail: str) -> None:
+        self.path, self.line, self.detail = path, line, detail
+        super().__init__(f"Invalid resource declaration in {path}:{line}: {detail}")
+
+
+class TooLarge(Exception):
+    """A declaration that no work VM size of the device can give."""
+
+
+@dataclass(frozen=True)
+class Need:
+    """What the declarations of a job ask for; `sources` names each as `path:line`."""
+
+    cpus: int
+    memory_mib: int
+    disk_gib: int | None
+    sources: tuple[str, ...]
+
+    def merge(self, other: Need) -> Need:
+        """The largest value of each (a job runs every command it names)."""
+        disks = [disk for disk in (self.disk_gib, other.disk_gib) if disk is not None]
+        sources = tuple(dict.fromkeys(self.sources + other.sources))[:MAX_SOURCES]
+        return Need(max(self.cpus, other.cpus), max(self.memory_mib, other.memory_mib), max(disks, default=None), sources)
+
+    def text(self) -> str:
+        """The declaration as it is written (`cpus=8 memory=16GiB disk=100GiB`)."""
+        memory = f"{self.memory_mib // 1024}GiB" if self.memory_mib % 1024 == 0 else f"{self.memory_mib}MiB"
+        disk = "" if self.disk_gib is None else f" disk={self.disk_gib}GiB"
+        return f"cpus={self.cpus} memory={memory}{disk}"
+
+    def body(self) -> dict[str, Any]:
+        return {
+            "cpus": self.cpus,
+            "memory_mib": self.memory_mib,
+            "disk_gib": self.disk_gib,
+            "sources": list(self.sources),
+        }
+
+
+@dataclass(frozen=True)
+class Choice:
+    """The size a job gets and why (`declared`, `not_declared`, `enlarged`), with the sentence shown for it."""
+
+    size: str
+    reason: str
+    need: Need | None
+    cpus: int
+    memory_mib: int
+    previous: str | None = None
+    """The size of the VM that was too small (`enlarged`)."""
+
+    def message(self) -> str:
+        given = f"{self.size} {self.cpus} CPU / {_gib(self.memory_mib)} GiB"
+        if self.need is None:
+            return f"No resource declaration - {given}."
+        declared = f"Resource declaration {', '.join(self.need.sources)}: {self.need.text()}"
+        if self.reason == ENLARGED:
+            return f"{declared} - the {self.previous} work VM was too small; a {given} VM is used instead."
+        return f"{declared} - {given}."
+
+    def body(self) -> dict[str, Any]:
+        """The `resources` object of the contracts (`ops/objects.json#/$defs/workvm_resources`)."""
+        return {
+            "declared": None if self.need is None else self.need.body(),
+            "size": self.size,
+            "reason": self.reason,
+            "message": printable(self.message()),
+        }
+
+
+def printable(text: str) -> str:
+    """A sentence for a tool error or a `resources` message: printable ASCII only (any other character, such as one of
+    a file name, becomes `?`), at most `MESSAGE_LIMIT` characters."""
+    cleaned = "".join(char if " " <= char <= "~" else "?" for char in text)
+    return cleaned if len(cleaned) <= MESSAGE_LIMIT else cleaned[: MESSAGE_LIMIT - 3] + "..."
+
+
+def _gib(memory_mib: int) -> str:
+    return str(memory_mib // 1024) if memory_mib % 1024 == 0 else f"{memory_mib / 1024:.1f}"
+
+
+# -- the format ------------------------------------------------------------------------------------------------------
+
+
+def parse(text: str, path: str, line: int) -> Need:
+    """The declaration text after `agent-resources:` (`cpus=8 memory=16GiB [disk=100GiB]`), strictly."""
+    values: dict[str, int] = {}
+    items = text.split()
+    if not items:
+        raise DeclarationError(path, line, "it names no value; write cpus=<n> memory=<n>GiB")
+    for item in items:
+        match = _ITEM.fullmatch(item)
+        if match is None:
+            raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=8, memory=16GiB, disk=100GiB)")
+        key, number, unit = match.group(1), int(match.group(2)), match.group(3)
+        if key in values:
+            raise DeclarationError(path, line, f"{key} is given twice")
+        values[key] = _value(key, number, unit, path, line)
+    for key in ("cpus", "memory"):
+        if key not in values:
+            raise DeclarationError(path, line, f"{key} is missing")
+    return Need(values["cpus"], values["memory"], values.get("disk"), (f"{path}:{line}",))
+
+
+def _value(key: str, number: int, unit: str, path: str, line: int) -> int:
+    """One checked value: cpus a count, memory in MiB, disk in GiB."""
+    if key == "cpus":
+        if unit or not 1 <= number <= MAX_CPUS:
+            raise DeclarationError(path, line, f"cpus must be a whole number from 1 to {MAX_CPUS}")
+        return number
+    if key == "memory":
+        if unit not in ("MiB", "GiB"):
+            raise DeclarationError(path, line, "memory needs the unit MiB or GiB (memory=16GiB)")
+        memory = number * 1024 if unit == "GiB" else number
+        if not 1 <= memory <= MAX_MEMORY_MIB:
+            raise DeclarationError(path, line, "memory must be from 1MiB to 4096GiB")
+        return memory
+    if key == "disk":
+        if unit != "GiB" or not 1 <= number <= MAX_DISK_GIB:
+            raise DeclarationError(path, line, f"disk must be from 1GiB to {MAX_DISK_GIB}GiB (disk=100GiB)")
+        return number
+    raise DeclarationError(path, line, f"unknown key {key} (allowed: cpus, memory, disk)")
+
+
+def _declaration(raw: str) -> str | None:
+    """The text after `agent-resources:` of a comment line, or None when the line is no declaration."""
+    rest = raw.strip()
+    marker = next((marker for marker in _MARKERS if rest.startswith(marker)), None)
+    if marker is not None:
+        rest = rest[len(marker) :]
+    elif _REM.match(rest):
+        rest = rest[3:]
+    else:
+        return None
+    rest = rest.lstrip("#/;%*-!' \t")
+    if not rest.startswith(KEYWORD):
+        return None
+    rest = rest[len(KEYWORD) :]
+    if not rest.startswith(":"):
+        # `agent-resources cpus=8 ...` is a declaration without its colon; `agent-resources-x` is another word
+        return _NO_COLON if rest == "" or rest[0].isspace() else None
+    rest = rest[1:].strip()
+    for closing in ("*/", "-->"):
+        rest = rest.removesuffix(closing).rstrip()
+    return rest
+
+
+def _lines(data: bytes) -> list[str]:
+    return data[:READ_LIMIT].decode("utf-8", errors="replace").splitlines()
+
+
+def _one_of(path: str, lines: Sequence[tuple[int, str]]) -> Need | None:
+    """The declaration among `lines` (`(number, text)`); two are an error."""
+    found: Need | None = None
+    first = 0
+    for number, raw in lines:
+        text = _declaration(raw)
+        if text is None:
+            continue
+        if text == _NO_COLON:
+            raise DeclarationError(path, number, f"write {KEYWORD}: followed by the values (a colon is missing)")
+        if found is not None:
+            raise DeclarationError(path, number, f"a second declaration (the first is line {first})")
+        found, first = parse(text, path, number), number
+    return found
+
+
+def header(path: str, data: bytes) -> Need | None:
+    """The declaration in the first `HEADER_LINES` lines of a file."""
+    lines = _lines(data)[:HEADER_LINES]
+    return _one_of(path, list(enumerate(lines, start=1)))
+
+
+def package(path: str, data: bytes, script: str) -> tuple[Need | None, str | None]:
+    """The `agent-resources` entry of `script` in a `package.json` (every entry is checked) and the script's command;
+    a file that is not a JSON object has neither."""
+    text = data[:READ_LIMIT].decode("utf-8", errors="replace")
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return None, None
+    if not isinstance(document, dict):
+        return None, None
+    scripts = document.get("scripts")
+    command = scripts.get(script) if isinstance(scripts, dict) else None
+    command = command if isinstance(command, str) else None
+    entries = document.get(KEYWORD)
+    if entries is None:
+        return None, command
+    line = _line_of(text, f'"{KEYWORD}"')
+    if not isinstance(entries, dict):
+        raise DeclarationError(path, line, f'"{KEYWORD}" must be an object from script name to declaration text')
+    found: Need | None = None
+    for name, value in entries.items():
+        entry_line = _line_of(text, json.dumps(name), after=line)
+        if not isinstance(value, str):
+            raise DeclarationError(path, entry_line, f'the entry "{name}" must be a text like "cpus=8 memory=16GiB"')
+        need = parse(value, path, entry_line)
+        if name == script:
+            found = need
+    return found, command
+
+
+def _line_of(text: str, needle: str, after: int = 1) -> int:
+    """The number of the first line at or after `after` that holds `needle` (`after` when none does)."""
+    for number, line in enumerate(text.splitlines(), start=1):
+        if number >= after and needle in line:
+            return number
+    return after
+
+
+def makefile(path: str, data: bytes, targets: Sequence[str]) -> Need | None:
+    """The declarations of `targets` of a Makefile (none: the default goal), merged (module docstring)."""
+    lines = _lines(data)
+    rules: dict[str, int] = {}
+    goal: str | None = None
+    for index, line in enumerate(lines):
+        if line.startswith("\t"):
+            continue
+        if goal is None and (found := _GOAL.match(line)):
+            goal = found.group(1)
+        rule = _RULE.match(line)
+        if rule is None:
+            continue
+        for name in rule.group(1).split():
+            rules.setdefault(name, index)
+    if not targets:
+        first = next((name for name in rules if not name.startswith(".") and "%" not in name), None)
+        targets = [name for name in (goal or first,) if name is not None]
+    # the comment block above a special target (`.PHONY: ...`) belongs to the file, not to a target
+    default = _make_default(path, lines, {index for name, index in rules.items() if not name.startswith(".")})
+    need: Need | None = None
+    for target in targets or [""]:
+        index = rules.get(target)
+        own = None if index is None else _one_of(path, _block_above(lines, index))
+        chosen = own or default
+        if chosen is not None:
+            need = chosen if need is None else need.merge(chosen)
+    return need
+
+
+def _block_above(lines: Sequence[str], index: int) -> list[tuple[int, str]]:
+    """The comment lines directly above line `index` (0-based), as `(number, text)`."""
+    block: list[tuple[int, str]] = []
+    cursor = index - 1
+    while cursor >= 0 and lines[cursor].lstrip().startswith("#"):
+        block.insert(0, (cursor + 1, lines[cursor]))
+        cursor -= 1
+    return block
+
+
+def _make_default(path: str, lines: Sequence[str], rule_lines: set[int]) -> Need | None:
+    """The declaration in the first `HEADER_LINES` lines that does not sit in the comment block above a rule."""
+    attached: set[int] = set()
+    for index in rule_lines:
+        attached.update(number for number, _text in _block_above(lines, index))
+    head = [(number, text) for number, text in enumerate(lines[:HEADER_LINES], start=1) if number not in attached]
+    return _one_of(path, head)
+
+
+# -- the command -----------------------------------------------------------------------------------------------------
+
+
+def relative(cwd: str) -> str | None:
+    """The workspace path of a working directory of the work VM (`""`: the root), None outside `/workspace`."""
+    if cwd != WORKSPACE and not cwd.startswith(WORKSPACE + "/"):
+        return None
+    rest = posixpath.normpath(cwd[len(WORKSPACE) :].lstrip("/") or ".")
+    return "" if rest == "." else rest
+
+
+def join(base: str | None, path: str) -> str | None:
+    """`path` seen from the workspace directory `base`, as a workspace path; None outside the workspace."""
+    if base is None or not path or path.startswith("~") or "$" in path:
+        return None
+    if path.startswith("/"):
+        return relative(path)
+    joined = posixpath.normpath(posixpath.join(base, path))
+    if joined == ".":
+        return ""
+    return None if joined == ".." or joined.startswith("../") else joined
+
+
+def _tokens(command: str) -> list[str] | None:
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()<>")
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:  # an open quote: the shell refuses it as well
+        return None
+
+
+def _operator(token: str) -> bool:
+    return bool(token) and all(char in ";&|()<>" for char in token)
+
+
+def _strip(words: list[str]) -> list[str]:
+    """The words of a simple command without its prefixes (module docstring)."""
+    while words:
+        head = posixpath.basename(words[0])
+        if "=" in words[0] and not words[0].startswith(("=", "-")):
+            words = words[1:]
+        elif head in _RUNNERS and len(words) > 1 and words[1] == "run":
+            words = _options(words[2:], _ARGUMENTS["run"])
+        elif head in _PREFIXES:
+            words = _options(words[1:], _ARGUMENTS.get(head, frozenset()))
+            if head == "timeout":
+                words = words[1:]  # the duration
+        else:
+            break
+    return words
+
+
+def _options(words: list[str], with_argument: frozenset[str]) -> list[str]:
+    """`words` without leading options; an option of `with_argument` takes the next word along."""
+    while words and words[0].startswith("-"):
+        words = words[2:] if words[0] in with_argument else words[1:]
+    return words
+
+
+class _Resolver:
+    def __init__(self, read: Read) -> None:
+        self.read = read
+
+    async def files(self, paths: Sequence[str]) -> Mapping[str, bytes]:
+        return await self.read(list(dict.fromkeys(paths)))
+
+    async def command(self, command: str, cwd: str | None, depth: int) -> Need | None:
+        tokens = _tokens(command)
+        if tokens is None or depth > MAX_DEPTH:
+            return None
+        need: Need | None = None
+        stack: list[str | None] = []
+        words: list[str] = []
+        skip = False
+        for token in [*tokens, ";"]:
+            if skip:
+                skip = False
+                continue
+            if _operator(token) and ("<" in token or ">" in token):
+                # a redirection and its target (`> out.log`, `2>&1`: the descriptor before it goes as well)
+                if words and words[-1].isdigit():
+                    words.pop()
+                skip = True
+                continue
+            if not _operator(token):
+                words.append(token)
+                continue
+            cwd, found = await self._simple(words, cwd, depth)
+            need = _merged(need, found)
+            words = []
+            for char in token:
+                if char == "(":
+                    stack.append(cwd)
+                elif char == ")" and stack:
+                    cwd = stack.pop()
+        return need
+
+    async def _simple(self, words: list[str], cwd: str | None, depth: int) -> tuple[str | None, Need | None]:
+        """One simple command: the working directory after it and its declaration."""
+        words = _strip(words)
+        if not words:
+            return cwd, None
+        head = words[0]
+        if head in ("cd", "pushd"):
+            return (join(cwd, words[1]) if len(words) > 1 else None), None
+        return cwd, await self._program(words, cwd, depth)
+
+    async def _program(self, words: list[str], cwd: str | None, depth: int) -> Need | None:
+        head = posixpath.basename(words[0])
+        rest = words[1:]
+        if head in _SHELLS:
+            return await self._shell(rest, cwd, depth)
+        if _PYTHON.fullmatch(head):
+            return await self._python(rest, cwd, depth)
+        if head in _INTERPRETERS:
+            return await self._interpreter(head, rest, cwd)
+        if head in ("npm", "yarn", "pnpm"):
+            return await self._package(head, rest, cwd, depth)
+        if head in ("make", "gmake"):
+            return await self._make(rest, cwd)
+        if head in ("pytest", "py.test"):
+            return await self._pytest(rest, cwd)
+        if "/" in words[0]:
+            return await self._file(words[0], cwd)
+        return None
+
+    async def _file(self, path: str, cwd: str | None) -> Need | None:
+        found = join(cwd, path)
+        if found is None:
+            return None
+        data = (await self.files([found])).get(found)
+        return None if data is None else header(found, data)
+
+    async def _shell(self, rest: list[str], cwd: str | None, depth: int) -> Need | None:
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            if word in ("-o", "+o", "-O", "+O"):
+                index += 2
+            elif word.startswith("-") and not word.startswith("--") and "c" in word[1:]:
+                return await self.command(rest[index + 1], cwd, depth + 1) if index + 1 < len(rest) else None
+            elif word.startswith(("-", "+")):
+                index += 1
+            else:
+                return await self._file(word, cwd)
+        return None
+
+    async def _python(self, rest: list[str], cwd: str | None, depth: int) -> Need | None:
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            if word == "-m":
+                module = rest[index + 1] if index + 1 < len(rest) else ""
+                return await self._pytest(rest[index + 2 :], cwd) if module == "pytest" else None
+            if word in ("-c", "-"):
+                return None
+            if not word.startswith("-"):
+                return await self._file(word, cwd)
+            index += 2 if word in _WITH_ARGUMENT else 1
+        return None
+
+    async def _interpreter(self, head: str, rest: list[str], cwd: str | None) -> Need | None:
+        if head in ("deno", "bun") and rest[:1] == ["run"]:
+            rest = rest[1:]
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            if word in _INLINE:
+                return None
+            if not word.startswith("-"):
+                return await self._file(word, cwd)
+            index += 2 if word in _WITH_ARGUMENT else 1
+        return None
+
+    async def _package(self, tool: str, rest: list[str], cwd: str | None, depth: int) -> Need | None:
+        directory = cwd
+        script: str | None = None
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            option, _, value = word.partition("=")
+            if option in ("--prefix", "-C", "--dir", "--cwd"):
+                if not value and index + 1 < len(rest):
+                    value = rest[index + 1]
+                    index += 1
+                directory = join(cwd, value)
+            elif option in ("--workspace", "-w", "--filter", "-F", "--workspaces", "-ws", "-r", "--recursive"):
+                return None  # another package than the one in the directory
+            elif not word.startswith("-"):
+                if word in _NPM_ALIASES:
+                    script = _NPM_ALIASES[word] or next((w for w in rest[index + 1 :] if not w.startswith("-")), None)
+                elif word in _NPM_LIFECYCLE or (tool != "npm" and word not in _YARN_BUILTINS):
+                    script = word
+                break
+            index += 1
+        if script is None or directory is None:
+            return None
+        path = posixpath.join(directory, "package.json") if directory else "package.json"
+        data = (await self.files([path])).get(path)
+        if data is None:
+            return None
+        need, command = package(path, data, script)
+        if need is not None or command is None:
+            return need
+        return await self.command(command, directory, depth + 1)
+
+    async def _make(self, rest: list[str], cwd: str | None) -> Need | None:
+        directory, file, targets = cwd, None, []
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            following = rest[index + 1] if index + 1 < len(rest) else ""
+            if word in ("-C", "--directory", "-f", "--file", "--makefile") and following:
+                if word in ("-C", "--directory"):
+                    directory = join(directory, following)
+                else:
+                    file = following
+                index += 2
+                continue
+            option, _, value = word.partition("=")
+            if option in ("--directory",) and value:
+                directory = join(directory, value)
+            elif option in ("--file", "--makefile") and value:
+                file = value
+            elif word.startswith("-C") and len(word) > 2:
+                directory = join(directory, word[2:])
+            elif word.startswith("-f") and len(word) > 2:
+                file = word[2:]
+            elif word in ("-o", "-W", "-I", "--old-file", "--what-if", "--include-dir") or (
+                word in ("-j", "-l", "--jobs", "--load-average") and following.isdigit()
+            ):
+                index += 1
+            elif not word.startswith("-") and "=" not in word:
+                targets.append(word)
+            index += 1
+        names = [file] if file is not None else ["GNUmakefile", "makefile", "Makefile"]
+        candidates = [path for path in (join(directory, name) for name in names) if path is not None]
+        found = await self.files(candidates)
+        path = next((path for path in candidates if path in found), None)
+        return None if path is None else makefile(path, found[path], targets)
+
+    async def _pytest(self, rest: list[str], cwd: str | None) -> Need | None:
+        for index, word in enumerate(rest):
+            option, _, value = word.partition("=")
+            if option in ("-c", "--config-file"):
+                value = value or (rest[index + 1] if index + 1 < len(rest) else "")
+                return await self._file(value, cwd) if value else None
+        if cwd is None:
+            return None
+        directories = [cwd]
+        while directories[-1]:
+            directories.append(posixpath.dirname(directories[-1]))
+        candidates = [
+            (posixpath.join(directory, name) if directory else name, marker)
+            for directory in directories
+            for name, marker in _PYTEST_CONFIGS
+        ]
+        found = await self.files([path for path, _marker in candidates])
+        for path, marker in candidates:
+            data = found.get(path)
+            if data is not None and (marker is None or any(line.strip() == marker for line in _lines(data))):
+                return header(path, data)
+        return None
+
+
+def _merged(first: Need | None, second: Need | None) -> Need | None:
+    if first is None:
+        return second
+    return first if second is None else first.merge(second)
+
+
+async def declared(command: str, cwd: str, read: Read) -> Need | None:
+    """The declaration of the scripts `command` runs in the work VM directory `cwd` (module docstring); raises
+    `DeclarationError` for an invalid one."""
+    return await _Resolver(read).command(command, relative(cwd), 0)
+
+
+# -- the size --------------------------------------------------------------------------------------------------------
+
+
+def smallest(need: Need, sizes: Mapping[str, tuple[int, int, int]], order: Sequence[str]) -> str | None:
+    """The smallest size of `order` that gives every value of `need`, None when none does."""
+    for size in order:
+        cpus, memory_mib, disk_gib = sizes[size]
+        if cpus >= need.cpus and memory_mib >= need.memory_mib and disk_gib >= (need.disk_gib or 0):
+            return size
+    return None
+
+
+def choose(
+    need: Need | None,
+    sizes: Mapping[str, tuple[int, int, int]],
+    order: Sequence[str],
+    *,
+    max_size: str,
+    floor: str | None = None,
+) -> Choice:
+    """The size for `need` on a device whose largest size is `max_size`; at least `floor` (a size the caller asked for
+    or the VM it already has: never smaller). `TooLarge` when the device cannot give the declaration."""
+    allowed = list(order[: order.index(max_size) + 1])
+    base = floor or order[0]
+    if need is None:
+        cpus, memory_mib, _disk = sizes[base]
+        return Choice(base, NOT_DECLARED, None, cpus, memory_mib)
+    size = smallest(need, sizes, allowed)
+    if size is None:
+        largest = sizes[allowed[-1]]
+        raise TooLarge(
+            f"The resource declaration {', '.join(need.sources)} ({need.text()}) needs more than this device can give:"
+            f" its largest work VM is {allowed[-1]} ({largest[0]} CPU / {_gib(largest[1])} GiB / {largest[2]} GiB disk)."
+        )
+    if order.index(base) > order.index(size):
+        size = base
+    cpus, memory_mib, _disk = sizes[size]
+    return Choice(size, DECLARED, need, cpus, memory_mib)
+
+
+def enlarged(choice: Choice, previous: str) -> Choice:
+    """`choice` as the replacement of a VM of size `previous` that was too small."""
+    return Choice(choice.size, ENLARGED, choice.need, choice.cpus, choice.memory_mib, previous)
+
+
+def larger(size: str, than: str, order: Sequence[str]) -> bool:
+    return order.index(size) > order.index(than)
