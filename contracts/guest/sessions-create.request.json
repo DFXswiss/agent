@@ -34,7 +34,7 @@
         },
         "personal_rules": {
           "type": "string",
-          "description": "the task owner's personal harness rules, verbatim (ADR-344; guest 0.16.0 and later): the guest renders them as the last block of the harness file. An older guest gets them inside context_markdown instead",
+          "description": "the task owner's personal harness rules, verbatim (ADR-344; guest 0.17.0 and later): the guest renders them as the last block of the harness file. An older guest gets them inside context_markdown instead",
           "minLength": 1,
           "maxLength": 20000
         }

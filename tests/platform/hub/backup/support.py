@@ -222,6 +222,11 @@ class Estate:
                 (self.task, now, writer.id),
             ),
             (
+                # the hosted orchestrator of the writer (ADR-320): exported with its task
+                "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+                (writer.id, self.task, now),
+            ),
+            (
                 "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
                 " subagents_total, subagents_active, updated_at)"
                 " VALUES (%s, %s, %s, %s, 'working', 'working', %s, 1, 0, 0, %s)",
@@ -427,6 +432,12 @@ class Estate:
                 "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
                 " VALUES (%s, %s, %s, %s, 'measured')",
                 (self.subscription, writer.id, "a" * 64, now),
+            ),
+            # what it needs before it can be measured again (SUB-NEED)
+            (
+                "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at,"
+                " device_id) VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
+                (self.subscription, writer.id, now, now, device.id),
             ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (

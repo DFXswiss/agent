@@ -1,5 +1,5 @@
 """Platform guest agent inside each Lima VM; standard library only (docs/platform/spec/05-runner.md section 5)."""
 
-__version__ = "0.16.0"
-CONTRACTS_DIGEST = "fdbbfb6c773c52f301bf4d3cae13d7c70ce02897d193f5ad60c42a9baadefb46"
+__version__ = "0.17.0"
+CONTRACTS_DIGEST = "5a9cd7498a8ecc893164f01bd72eca611b0c63b6c88ae789ead454ba23d0ddea"
 """The digest of the contracts this version validates against (`scripts/guest_version.py`, HOT-43)."""

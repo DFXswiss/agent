@@ -52,6 +52,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
+    # the hosted orchestrator of a user (ADR-320, migration 0053)
+    "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -290,6 +292,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
+        ("request_operation_id", U),  # ADR-351, migration 0054
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -602,6 +605,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("seen_at", TS),
         ("source", T),
     ],
+    # what a subscription needs before it can be measured again (SUB-NEED, migration 0052)
+    "subscription_need": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("cause", T),
+        ("blocker", T),
+        ("since", TS),
+        ("fetched_at", TS),
+        ("device_id", U),
+    ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
         ("owner_id", U),
@@ -854,6 +867,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "hosted_orchestrator": ("user_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -1045,6 +1059,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_quota", "(owner_id)"),
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
+        ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
@@ -1126,7 +1141,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("platform_role", "role", ["inviter", "operator", "support"]),
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
-        ("task_attention", "ref_kind", ["operation", "session"]),
+        ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-351
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1147,6 +1162,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.release",
                 "support.access",
                 "support.people",
+                "subscription.attention",
+                "task.reply",  # ADR-351
             ],
         ),
         (

@@ -187,6 +187,8 @@ export interface PreparedTask {
     readonly github_identity?: string;
     /** Scope and period of an analysis task (ADR-097 section 1); absent for every other task. */
     readonly analysis?: TaskAnalysis;
+    /** The user's hosted orchestrator (ADR-320, `core/agents/hosted.ts`); absent for every other task. */
+    readonly orchestrator?: boolean;
   };
 }
 

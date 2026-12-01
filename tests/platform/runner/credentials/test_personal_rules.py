@@ -1,7 +1,7 @@
 """U-RUN-rules: every session start carries the owner's personal rules (ADR-344 section 3, rule E-48).
 
 The amender `rules.personal` opens the owner's `personal_rules` record through the real credential cache against the
-hub double: a guest from 0.16.0 gets the text as `harness.personal_rules`, an older one quoted in the context block;
+hub double: a guest from 0.17.0 gets the text as `harness.personal_rules`, an older one quoted in the context block;
 rules that cannot be used start the session without them and log the reason, never the text.
 """
 
@@ -85,7 +85,7 @@ def test_a_current_guest_gets_the_rules_verbatim(store_dsn: str) -> None:
         found = request()
         await session_request.amend(env.context, local(), found)  # no VM yet: a clone of the current golden
         assert found == {"harness": {"context_markdown": CONTEXT, "personal_rules": RULES}}
-        vm = await vm_with_guest(env, "0.16.0")
+        vm = await vm_with_guest(env, "0.17.0")
         again = request()
         await session_request.amend(env.context, local(vm_id=vm), again)
         assert again["harness"]["personal_rules"] == RULES

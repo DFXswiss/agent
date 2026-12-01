@@ -33,6 +33,7 @@
   "reason.device_missing": "No computer is assigned to this workgroup",
   "reason.quota_choice": "Your subscription is used up – continue with DFX access?",
   "reason.quota_choice.at": "Your subscription is used up until {time} – continue with DFX access?",
+  "reason.assigned": "Waiting for the person it is assigned to",
   "reason.session_failed": "The agent stopped with an error",
   "reason.guest_error": "The agent's computer had a problem",
   "reason.device_unreachable": "The computer is not reachable",

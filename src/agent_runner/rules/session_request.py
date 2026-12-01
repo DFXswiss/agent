@@ -31,7 +31,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents.guest_features import current_guest
 
 KIND = "personal_rules"
-RULES_GUEST = (0, 16, 0)
+RULES_GUEST = (0, 17, 0)
 """The first guest version that takes `harness.personal_rules` (ADR-344)."""
 FETCH_TIMEOUT_S = 0.5
 RULES_MAX_CHARS = 20000

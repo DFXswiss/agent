@@ -329,6 +329,18 @@ agent-platform task overview --overview no-agent   # open tasks: working | waiti
 # and urgency (counts); the same filters, --search and --order work for task list --wg|--org
 ```
 
+**Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
+tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+complete the task. Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
+findings and decisions about the content of a pull request.
+
+```sh
+agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -
+agent-platform task replies --task <task_id> --wait 600          # answered: someone else wrote, or completed
+agent-platform whiteboard add --org <org_id> --task <task_id> --text "Morning or afternoon?"   # a follow-up question
+agent-platform task replies --task <task_id> --after <next_after> --wait 600
+```
+
 Status is `todo` (captured), `inProgress` (an agent was started, or set by hand) or `completed` (the task is closed;
 `completed` closes it, `todo`/`inProgress` reopen it without an agent). Title, description, organisation, repository
 and topic names are encrypted here; the hub sees only status, urgency, the person's ID and the topic's ID.

@@ -32,6 +32,7 @@ UIDS = [
     "agent-runner-vm-broken",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
+    "agent-runner-subscription-unmeasurable",
 ]
 
 

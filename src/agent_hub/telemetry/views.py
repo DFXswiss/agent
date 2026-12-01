@@ -32,6 +32,7 @@ VIEWS = (
     "pulls",
     "wg-settings",
     "monitoring",
+    "monitoring.unassigned",
     "audit",
     "settings",
     "platform-invites",

@@ -53,6 +53,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "human.approval": ASK,
         "human.question": ASK,
         "mail.find": READ,
+        "person.request": ASK,
         "review.verdict": REVIEW,
         "security.report": SCAN,
         "subagent.instruct": DELEGATE,
@@ -85,6 +86,12 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
 
 ANALYSIS = "analysis"
 
+ORCHESTRATOR = "orchestrator"
+"""The built-in profile of the user's hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it
+captures tasks and manages other sessions through its agent tool and does nothing else, so it allows **no** operation
+type at all - no GitHub operation, no work VM, browser or test run, no mail, no `dfx.debug`, no subagent and no question
+as an operation (it asks in its own chat)."""
+
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
 
@@ -112,7 +119,10 @@ def of_classes(classes: Iterable[str]) -> frozenset[str]:
 
 
 BUILTIN: Mapping[str, Profile] = MappingProxyType(
-    {name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()}
+    {
+        **{name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()},
+        ORCHESTRATOR: Profile(ORCHESTRATOR, frozenset(), REACH_ALL),
+    }
 )
 
 

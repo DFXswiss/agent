@@ -11,7 +11,8 @@ this area:
   transaction (RUN-05: `prompt_accepted`/`prompt_refused` -> `prompt_delivery`).
 - `<area>/session_request.py:AMENDERS`: sequence of `RequestAmender(name, amend)`; `amend(context, session, request)`
   may change the `POST /v1/sessions` request of a session start before it is sent (RUN-05: the harness hint of a
-  restarted main session, 03-api.md section 4.6.3).
+  restarted main session, 03-api.md section 4.6.3); one with `on_resume` also amends the request of a session resumed
+  on its own VM (E-48: the rights profile holds for every start of the agent).
 """
 
 from __future__ import annotations
@@ -62,6 +63,9 @@ class StateObserver:
 class RequestAmender:
     name: str
     amend: Amend
+    on_resume: bool = False
+    """Also amend the request of a session resumed on its own VM (`prompts.resume`): what must hold for every start
+    of the agent, such as the rights profile (E-48); the others run only for a new or moved session."""
 
 
 async def no_first_prompt(_context: Any, _session: LocalSession) -> InitialPrompt | None:

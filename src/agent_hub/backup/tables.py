@@ -121,6 +121,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
+    # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
+    TableRule("hosted_orchestrator", TASK_ROWS),
     # the attention records (ADR-076): a projection whose `since` and `seq` keep the history of the occasions, so it is
     # exported rather than derived again (a missing row is derived by the job `attention.backfill`)
     TableRule("task_attention", ORG_ROWS),
@@ -153,6 +155,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_quota", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
+    TableRule("subscription_need", "owner_id = ANY(%(users)s)"),  # SUB-NEED, 05-runner.md section 10.6a
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
