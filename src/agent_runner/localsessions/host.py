@@ -1,6 +1,7 @@
 """The private tmux server of local sessions on the own Mac (ADR-308 section 4), shared by the agent tool
 (`agent_platform/local.py`, which creates the tmux sessions) and the runner (`localsessions.adopt`, which adopts,
-records and types into them). Both run as the Mac's owner account (ADR-074), so both reach the same server.
+reads the text log of and types into them). Both run as the Mac's owner account (ADR-074), so both reach the same
+server.
 
 - `socket_path(uid)`: `/tmp/dfx-agent-<uid>/tmux`; `ensure_dir(path)` creates its directory 0700 and refuses a link,
   a directory of another account or one that group or others may enter (`LocalError("socket_dir_unsafe")`).
@@ -10,6 +11,9 @@ records and types into them). Both run as the Mac's owner account (ADR-074), so 
   guest's `s-<session_id>` (`agent_guest.tmux.session_name`).
 - `options(terminal, name)`: the session options `@dfx_task` and `@dfx_user` the agent tool sets when it creates the
   session; None when the session does not exist.
+- `session_path(terminal, name)` and `config_dir(terminal, name, home)`: where Claude Code of the session writes its
+  transcript (`<config dir>/projects/<cwd key>/<session_id>.jsonl`, the agent tool starts it with `--session-id`).
+- `type_text(terminal, name, text)`: a text message of the starter, pasted (bracketed) and sent with Enter.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ TMUX_CANDIDATES = ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tm
 TASK_OPTION = "@dfx_task"
 USER_OPTION = "@dfx_user"
 COMMAND_FILE = "DFX Agent.command"
+CONFIG_VARIABLE = "CLAUDE_CONFIG_DIR"
 
 
 class LocalError(RuntimeError):
@@ -83,11 +88,35 @@ def options(terminal: tmux.Tmux, name: str) -> tuple[str, str] | None:
     return found[0], found[1]
 
 
-def pane_size(terminal: tmux.Tmux, name: str) -> tuple[int, int] | None:
-    """Columns and rows of the session's pane; None when tmux cannot tell."""
-    result = terminal.command("display-message", "-p", "-t", f"={name}:", "#{pane_width} #{pane_height}")
-    parts = result.stdout.split()
-    if result.returncode != 0 or len(parts) != 2 or not all(part.isdigit() for part in parts):
-        return None
-    cols, rows = int(parts[0]), int(parts[1])
-    return (cols, rows) if cols > 0 and rows > 0 else None
+def session_path(terminal: tmux.Tmux, name: str) -> str | None:
+    """The working directory the agent tool started the session in (`new-session -c`); None when tmux cannot tell."""
+    result = terminal.command("display-message", "-p", "-t", f"={name}:", "#{session_path}")
+    path = result.stdout.strip()
+    return path if result.returncode == 0 and path.startswith("/") else None
+
+
+def config_dir(terminal: tmux.Tmux, name: str, home: str) -> str:
+    """Claude Code's configuration directory of the session: `CLAUDE_CONFIG_DIR` of the session's environment (the
+    tmux server inherits the user's), else `<home>/.claude`."""
+    result = terminal.command("show-environment", "-t", f"={name}", CONFIG_VARIABLE)
+    prefix = f"{CONFIG_VARIABLE}="
+    found = result.stdout.strip()
+    if result.returncode != 0 or not found.startswith(prefix) or not found[len(prefix) :].startswith("/"):
+        # the session's environment may not name it; then the server's global one may
+        result = terminal.command("show-environment", "-g", CONFIG_VARIABLE)
+        found = result.stdout.strip()
+    if result.returncode == 0 and found.startswith(prefix) and found[len(prefix) :].startswith("/"):
+        return found[len(prefix) :]
+    return os.path.join(home, ".claude")
+
+
+def type_text(terminal: tmux.Tmux, name: str, text: str) -> None:
+    """Writes `text` into the session as one bracketed paste (line breaks stay inside the message) and presses Enter."""
+    buffer = f"dfx-{name}"
+    for args in (
+        ("set-buffer", "-b", buffer, "--", text),
+        ("paste-buffer", "-p", "-d", "-b", buffer, "-t", f"={name}:"),
+    ):
+        if terminal.command(*args).returncode != 0:
+            raise tmux.TmuxError(f"tmux {args[0]} failed")
+    terminal.send_keys(name, "Enter")

@@ -1,4 +1,5 @@
-"""Inbox consumer of the keys typed into a local session in the browser (`session.input`, ADR-308 sections 6 and 7).
+"""Inbox consumer of the text messages the starter of a local session writes in the browser (`session.input`, ADR-308
+sections 6 and 7).
 Only verified events arrive here (E1-E5: a user with write access to the workgroup at `lh`); `LocalSessions.type_input`
 decides the rest."""
 

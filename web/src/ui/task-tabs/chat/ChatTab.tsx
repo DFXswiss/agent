@@ -2,8 +2,9 @@
 // countdowns), the queue of waiting instructions (ADR-083, `PromptQueue.tsx`) and – for writers – the composer with the
 // session controls; readers see "You have read access" and no controls (section 1: controls the rights do not allow
 // are not rendered). A main session that failed for want of model access shows the card that starts the connection
-// (`ModelAccessCard`, ADR-079). While the main session is a live local session (ADR-308) there is no composer: it
-// takes keys in the tab "Claude Code", not prompts.
+// (`ModelAccessCard`, ADR-079). While the main session is a live local session (ADR-308) the timeline is its text log
+// and the composer writes text messages to it – only for its starter; every other reader sees a line saying so
+// (KONZEPT E-46: text only, no terminal).
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
@@ -35,6 +36,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
   );
   const { state, userId } = useOrgView(task.org_id);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, task.wg_id);
+  const local = localSession(main, userId);
   return (
     <section className="flex flex-col gap-4" aria-label={t('task.chat.label')} data-testid="chat">
       <UsageSlot orgId={task.org_id} taskId={task.task_id} />
@@ -59,7 +61,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
       />
       <ModelAccessCard task={task} main={main} userId={userId} />
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {localSession(main, userId).live ? (
+      {local.live && !local.typing ? (
         <p className="rounded bg-gray-100 p-3 text-sm" data-testid="chat.local-session">
           {t('task.chat.local-session')}
         </p>
