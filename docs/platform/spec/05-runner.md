@@ -227,7 +227,14 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
   keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
-  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped.
+  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
+  item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
+  to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
+  `agent_runner_device_outbox_rejected_total`, alert `agent-runner-outbox-rejected`). After a refused
+  `session_transition` the runner reports the session's full current state from `runner.session` as a
+  `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
+  session), which the hub takes from every state that has not begun to end. Hub and runner allow the same
+  transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
   with the highest `origin_seq` always stays; nothing while the hub's position is unknown); `prompt_event` rows whose
   delivery is final and unchanged for 24 h are deleted.

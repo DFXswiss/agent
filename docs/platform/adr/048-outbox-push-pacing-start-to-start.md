@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more)
 
-- KONZEPT: §6, §14.6
+- [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
 - Summary: Outbox pushes are paced start to start (100 ms); the hub paces each device with a token bucket
 

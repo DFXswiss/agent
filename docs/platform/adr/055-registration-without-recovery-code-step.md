@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §5, §14.1
+- [KONZEPT](../KONZEPT.md): §5, §14.1
 - Deviates from DESIGN.md: no
 - Summary: Passkeys must deliver PRF (refused at registration, when added and in a recovery, the registration withdrawn); the registration has no recovery-code step (unset recovery slot)
 
