@@ -292,6 +292,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
+        ("request_operation_id", U),  # ADR-351, migration 0054
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -1140,7 +1141,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("platform_role", "role", ["inviter", "operator", "support"]),
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
-        ("task_attention", "ref_kind", ["operation", "session"]),
+        ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-351
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1162,6 +1163,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.access",
                 "support.people",
                 "subscription.attention",
+                "task.reply",  # ADR-351
             ],
         ),
         (

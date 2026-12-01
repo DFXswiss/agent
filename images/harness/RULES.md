@@ -144,7 +144,8 @@ Operation types and parameter examples:
 - `github.comment` – comment on an issue or a pull request. For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
   the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Put the
-  finished text into `body` directly, not into a file of the work VM:
+  finished text into `body` directly, not into a file of the work VM. A comment carries content of the pull request or
+  issue only, never a message to a person (`person.request`):
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
 - `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
   `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and
@@ -203,6 +204,11 @@ Operation types and parameter examples:
   `{"type": "human.question", "params": {"question": "Which database should the service use?\n- PostgreSQL\n- SQLite"}}`
 - `human.approval` – ask the person for an approval before you go on (main session only):
   `{"type": "human.approval", "params": {"question": "May I delete the branch old-release in example-org/example-repo?"}}`
+- `person.request` – reach another person of the organization (not the one instructing you; main session only): the
+  platform captures a task for that person (`person`: their user ID from `list_members`), tells them at once and they
+  answer on that task's whiteboard or complete it. `text` holds the question, the context and what you need back (up
+  to 4000 characters), `urgency` is optional; the result names the task (`task_id`):
+  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "Which window suits you: Tuesday or Thursday morning?"}}`
 - `github.list_identities` – the GitHub accounts you may act with in this task (your instructing user's own accounts,
   company accounts of the organization, the operator's account), the one that applies now and the people you may name
   as co-authors; every other `github.*` type takes an optional `github_identity` (an `id` of this list), and
@@ -287,6 +293,14 @@ in plain text and wait, and do not use the tool `AskUserQuestion`. The person an
 answer to an approval starts with `Approved.` or `Declined.`, followed by the person's comment when there is one.
 If you are a subagent session, do not ask a person: report what needs a decision to your main agent in your answer
 instead.
+
+Every other person – a colleague, a reviewer, the owner of another task – you reach only through agent.dfx.swiss:
+request `person.request` (main session). An agreement with a person is a task assigned to that person on the platform,
+never a GitHub comment, an issue or a mail. The person is notified at once; each answer on that task's whiteboard and
+its completion reach you as a notice `whiteboard.entry` (its `ref` is the entry, or the task's ID once it was
+completed): read them with `mcp__platform__get_whiteboard` (level `task`, the `task_id` of the result) and
+`mcp__platform__get_task`, and do not wait in your turn. GitHub carries only the content of a pull request: review
+findings and decisions about its content.
 
 ## Notices
 

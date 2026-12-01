@@ -28,6 +28,8 @@ export const NOTIFICATION_KINDS = [
   'support.people',
   // a subscription of the user needs a login or a check for humans (2026-12-01)
   'subscription.attention',
+  // an answer or follow-up question on a task captured for another person, or its close (ADR-351)
+  'task.reply',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md

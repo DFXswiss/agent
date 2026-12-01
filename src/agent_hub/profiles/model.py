@@ -53,6 +53,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "human.approval": ASK,
         "human.question": ASK,
         "mail.find": READ,
+        "person.request": ASK,
         "review.verdict": REVIEW,
         "security.report": SCAN,
         "subagent.instruct": DELEGATE,
