@@ -4,10 +4,11 @@
 
 1. **Where the active org comes from.** A page outside `/o/:org` opened directly starts without an active org. The
    shell (`ui/shell/layout.tsx`) now makes the landing org active once the browser is unlocked and none is active,
-   for every such page, not only `/settings`; so the credit badge of the header and every section of the active org
-   have one. The landing org is the last one used on this browser, else the first that is **not private**, else the
-   first (`AppSession.landingOrg`, also the target of `/`): a team organization is where model access and credit
-   usually matter.
+   for every such page, including `/settings`. The credit badge and every section of the active org use that
+   selection. The badge is in More on phones, in the top bar on tablets and in the sidebar footer on desktop
+   ([06-web.md §12.1](../spec/06-web.md#121-layout)). The landing org is the last one used on this browser, else the
+   first that is **not private**, else the first (`AppSession.landingOrg`, also the target of `/`). A team organization
+   is where model access and credit usually matter.
 2. **Choice in place.** "Model access of the organization" and "Credit and usage" name the active org in a select of
    the user's orgs (`ui/settings/ActiveOrg.tsx`); choosing one activates it and makes it the last used. A section
    keeps its answer together with the org it belongs to and shows nothing of another org after a change. Without any

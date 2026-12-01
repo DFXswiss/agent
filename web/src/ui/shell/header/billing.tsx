@@ -1,6 +1,6 @@
-// Header item "Credit" (12-billing.md section 9, ADR-062 section 7): the active organization's balance, in red with
-// "Credit used up" when it is exhausted; a link to the section "Credit and usage". Read when the organization changes
-// and every `REFRESH_MS`; hidden while billing is inactive or the hub has no billing (an older release).
+// The shell links the active organization's balance to "Credit and usage" (12-billing.md section 9, ADR-062 section 7).
+// It shows "Credit used up" in red when exhausted. The badge refreshes on organization changes and every `REFRESH_MS`.
+// It appears when billing is active.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd, loadOrgBilling, type OrgBilling } from '../../../core/billing/billing';
