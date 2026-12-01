@@ -9,11 +9,7 @@ function installViewport(width: number): void {
     (query: string) =>
       ({
         matches:
-          query === '(min-width: 768px)'
-            ? width >= 768
-            : query === '(min-width: 1024px)'
-              ? width >= 1024
-              : false,
+          query === '(min-width: 768px)' ? width >= 768 : query === '(min-width: 1024px)' ? width >= 1024 : false,
         media: query,
         onchange: null,
         addListener: vi.fn(),
@@ -25,16 +21,23 @@ function installViewport(width: number): void {
   );
 }
 
-function rejectNavigationModules() {
+function observeNavigationModules() {
   const sidebar = vi.fn();
   const bottom = vi.fn();
+  // This unit only observes which lazy module factory runs; the production chunks and their refusal path are exercised
+  // by e2e/devices/lazy-unavailable.spec.ts.
   vi.doMock('../../src/ui/shell/Sidebar', () => {
     sidebar();
-    throw new TypeError('Failed to fetch dynamically imported module');
+    return {
+      Sidebar: () => <aside data-testid="shell.sidebar.imported" />,
+    } satisfies typeof import('../../src/ui/shell/Sidebar');
   });
   vi.doMock('../../src/ui/responsive/BottomNav', () => {
     bottom();
-    throw new TypeError('Failed to fetch dynamically imported module');
+    return {
+      BottomNav: () => <nav data-testid="shell.bottom.imported" />,
+      BAR_IDS: ['home', 'tasks', 'monitoring'],
+    } satisfies typeof import('../../src/ui/responsive/BottomNav');
   });
   return { sidebar, bottom };
 }
@@ -89,30 +92,26 @@ afterEach(() => {
 
 describe('layout lazy navigation imports', () => {
   it.each([
-    { viewport: 'phone', width: 412, failed: 'bottom' as const },
-    { viewport: 'tablet', width: 820, failed: null },
-    { viewport: 'desktop', width: 1280, failed: 'sidebar' as const },
-  ])('mounts only the $viewport navigation and keeps the route when its chunk rejects', async ({ width, failed }) => {
+    { viewport: 'phone', width: 412, imported: 'bottom' as const },
+    { viewport: 'tablet', width: 820, imported: null },
+    { viewport: 'desktop', width: 1280, imported: 'sidebar' as const },
+  ])('imports only the $viewport navigation and keeps the current route', async ({ width, imported }) => {
     installViewport(width);
-    const imports = rejectNavigationModules();
+    const imports = observeNavigationModules();
     const graph = await loadGraph();
     const harness = await renderOnboarded(graph);
 
     expect(await screen.findByTestId('settings.page')).toBeVisible();
     expect(harness.router.state.location.pathname).toBe('/settings');
-    if (failed === null) {
+    if (imported === null) {
       expect(await screen.findByTestId('shell.nav')).toBeVisible();
-      expect(screen.queryByTestId('shell.navigation.bottom.failed')).toBeNull();
-      expect(screen.queryByTestId('shell.navigation.sidebar.failed')).toBeNull();
     } else {
-      const status = await screen.findByTestId(`shell.navigation.${failed}.failed`);
-      expect(status).toHaveAttribute('role', 'status');
-      expect(status).toHaveTextContent('Navigation could not be loaded.');
-      expect(screen.getByTestId(`shell.navigation.${failed}.reload`)).toHaveTextContent('Reload');
-      expect(screen.getByTestId('settings.page')).toBeVisible();
+      expect(await screen.findByTestId(`shell.${imported}.imported`)).toBeVisible();
     }
-    expect(imports.bottom).toHaveBeenCalledTimes(failed === 'bottom' ? 1 : 0);
-    expect(imports.sidebar).toHaveBeenCalledTimes(failed === 'sidebar' ? 1 : 0);
+    expect(imports.bottom).toHaveBeenCalledTimes(imported === 'bottom' ? 1 : 0);
+    expect(imports.sidebar).toHaveBeenCalledTimes(imported === 'sidebar' ? 1 : 0);
+    expect(screen.queryByTestId('shell.navigation.bottom.failed')).toBeNull();
+    expect(screen.queryByTestId('shell.navigation.sidebar.failed')).toBeNull();
     expect(screen.queryByTestId('shell.bottom')).toBeNull();
     expect(screen.queryByTestId('shell.sidebar')).toBeNull();
   });

@@ -157,19 +157,22 @@ describe('lazy screens', () => {
     expect(onReload).toHaveBeenCalledOnce();
   });
 
-  it.each(['sidebar', 'bottom'] as const)('dispatches one reload from the %s navigation failure status', (placement) => {
-    const onReload = vi.fn();
-    render(
-      <I18nProvider value={createI18n('de')}>
-        <NavigationUnavailable placement={placement} onReload={onReload} />
-      </I18nProvider>,
-    );
-    expect(screen.getByTestId(`shell.navigation.${placement}.failed`)).toHaveTextContent(
-      'Die Navigation konnte nicht geladen werden.',
-    );
-    fireEvent.click(screen.getByTestId(`shell.navigation.${placement}.reload`));
-    expect(onReload).toHaveBeenCalledOnce();
-  });
+  it.each(['sidebar', 'bottom'] as const)(
+    'dispatches one reload from the %s navigation failure status',
+    (placement) => {
+      const onReload = vi.fn();
+      render(
+        <I18nProvider value={createI18n('de')}>
+          <NavigationUnavailable placement={placement} onReload={onReload} />
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId(`shell.navigation.${placement}.failed`)).toHaveTextContent(
+        'Die Navigation konnte nicht geladen werden.',
+      );
+      fireEvent.click(screen.getByTestId(`shell.navigation.${placement}.reload`));
+      expect(onReload).toHaveBeenCalledOnce();
+    },
+  );
 
   it('reloads the document by default from a navigation failure status', () => {
     render(

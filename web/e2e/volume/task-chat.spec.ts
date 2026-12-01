@@ -128,6 +128,9 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
       .first()
       .waitFor({ timeout: 15_000 })
       .catch(() => undefined);
+    await expect(
+      page.locator('[data-testid="chat.item"][data-kind="session.input"]').first().getByTestId('chat.prompt.text'),
+    ).toHaveText(/^Session input \d+: continue$/, { timeout: 15_000 });
     for (const kind of KINDS) {
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
