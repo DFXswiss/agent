@@ -4263,6 +4263,20 @@
       },
       {
         "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "empty",
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "session.input",
+        "right": "wg_write",
+        "scope": "wg"
+      },
+      {
+        "authors": [
           "device"
         ],
         "header": {

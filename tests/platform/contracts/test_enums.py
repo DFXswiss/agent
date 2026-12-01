@@ -45,6 +45,8 @@ SPEC_ERRORS: dict[int, str] = {
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
+    # ADR-308 (contracts/changes/E-47.md)
+    " input_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
@@ -58,6 +60,8 @@ SPEC_ERRORS: dict[int, str] = {
     " not_watched"
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
+    # ADR-308 (contracts/changes/E-47.md)
+    " session_ended session_local"
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs",
     410: "invite_expired",
@@ -243,6 +247,7 @@ SPEC_EVENT_MATRIX = [
     ("task.meta", "wg", "device", "device_assigned_wg"),
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
+    ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
     ("session.output", "wg", "device", "device_assigned_wg_session"),
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),
@@ -265,6 +270,7 @@ SPEC_EVENT_MATRIX = [
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
     "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
+    " session.input"
     " whiteboard.entry"
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"

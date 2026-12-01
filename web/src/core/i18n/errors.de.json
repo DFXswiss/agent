@@ -244,6 +244,11 @@
     "body": "Es gibt kein Konto mit dieser Kennung oder ID, das direkt aufgenommen werden kann.",
     "action": "Prüfe die Kennung oder sende stattdessen einen Einladungslink."
   },
+  "input_forbidden": {
+    "title": "Nur wer sie gestartet hat, tippt hier",
+    "body": "In das Terminal dieser lokalen Session kann nur die Person tippen, die sie gestartet hat.",
+    "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
+  },
   "invite_code_invalid": {
     "title": "Ungültiger Einladungscode",
     "body": "Der Einladungscode ist nicht gültig.",
@@ -649,10 +654,20 @@
     "body": "Jemand anderes hat die Mitgliedschaften inzwischen geändert.",
     "action": "Versuche es noch einmal; der neueste Stand wird geladen."
   },
+  "session_ended": {
+    "title": "Session beendet",
+    "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
+    "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
+  },
   "session_expired": {
     "title": "Sitzung abgelaufen",
     "body": "Deine Sitzung ist abgelaufen.",
     "action": "Melde dich erneut an."
+  },
+  "session_local": {
+    "title": "Lokale Session",
+    "body": "Dieser Task läuft als lokale Session, die Tasten statt Prompts annimmt.",
+    "action": "Tippe im Tab Claude Code."
   },
   "signature_invalid": {
     "title": "Ungültige Signatur",

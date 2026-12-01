@@ -104,13 +104,14 @@ SESSION_FIELDS = (
     "failover_of",
     "agent_profile",
     "agent_path",
+    "local_session",
 )
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     " CASE WHEN interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at THEN interrupted_at END,"
-    " failover_of, agent_profile, agent_path"
+    " failover_of, agent_profile, agent_path, local_session"
 )
 USAGE_FIELDS = (
     "requests",
