@@ -151,6 +151,11 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
     single("agent_runner_device_vm_memory_used_bytes", "VM memory in use from the budget.", capacity.used_mib * MIB)
     single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
     single("agent_runner_device_capacity_low", "1 when less than 10 % of the VM slots are free.", capacity.capacity_low)
+    single(
+        "agent_runner_device_vms_broken",
+        "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
+        device.vms_broken,
+    )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
         metric.add(counter.labels, device.counters[counter.key])

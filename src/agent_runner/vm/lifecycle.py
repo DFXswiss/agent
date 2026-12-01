@@ -29,6 +29,19 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    it until the golden is ready; the refusal only covers the time before that heartbeat;
 5. else `capacity_exhausted` (the hub places the next attempt).
 
+A VM whose restart failed (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that never became
+healthy for its workgroup) is **set aside** (HOT-34, `runner.vm_broken`): it stays stopped with its disk for the
+analysis and is never chosen again - neither as a preference nor as a stopped VM, and the switch to a newer golden
+(which would delete it) leaves it alone. The request that hit the failure goes on with the next step of the order
+above, so the session starts on another VM of the workgroup or on a new one (pool, else clone; there is no fixed
+number of VMs per workgroup); the sessions of the VM set aside move there with their next prompt and continue from
+their checkpoints (`prompts.resume`, `contexts.restore`). A failed replacement ends the request with `vm_set_aside`
+(a clear reason instead of `vm_start_failed`); no slot (`capacity_exhausted`) and no ready golden wait as before.
+Setting aside is logged (`runner.alert vm_broken`, once per VM) and shown in the metric
+`agent_runner_device_vms_broken`, which the alert `agent-runner-vm-broken` watches. The VM goes only when the
+operator deleted its instance after the analysis (`limactl delete`; the reconciliation then marks it `deleted`) or
+its workgroup is removed.
+
 A VM whose guest is below the minimum this runner supports (`vm.guest_stand`, HOT-38) takes part in none of these
 steps once a supported golden is ready (logged `vm.guest_unsupported`): a session never starts or resumes on it - it
 would hang there - but gets a running, stopped or new VM of a current guest; a resumed session moves to it like after a
@@ -98,6 +111,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import NoReturn
 
 from agent_runner.admission import SESSION, Demand
 from agent_runner.errors import RunnerError
@@ -143,6 +157,11 @@ class Placement:
 
 async def _ignore(_row: VmRow) -> None:
     return None
+
+
+def _aside_reason(vm_id: str, aside: set[str]) -> dict[str, str]:
+    """The log detail of a preference skipped because its VM was set aside (HOT-34)."""
+    return {"reason": "broken"} if vm_id in aside else {}
 
 
 class InstanceLost(RunnerError):
@@ -279,7 +298,12 @@ class VmManager:
         parent's VM for a subagent, its own for a resume), else a fresh VM of the current golden - from the pool or a
         clone, never a VM another session used - made for this task. No room check: the VM is the task's alone."""
         env = self.env
-        mine = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id == task_id]
+        aside = {item.vm_id for item in await records.broken(env.db)}  # never again a VM set aside (HOT-34)
+        mine = [
+            row
+            for row in await records.of_workgroup(env.db, wg_id)
+            if row.dedicated_task_id == task_id and row.id not in aside
+        ]
         own = {row.id: row for row in await self._supported(mine)}
         placement.reason = "preferred"
         for vm_id in prefer:
@@ -288,8 +312,12 @@ class VmManager:
                 await self.touch(found.id)
                 return found
             if found is not None and found.state in STOPPED_STATES:
-                with contextlib.suppress(InstanceLost):  # its instance is gone: a fresh VM of the task's own below
+                try:
                     return await self._restart(found)
+                except InstanceLost:
+                    pass  # its instance is gone: a fresh VM of the task's own below
+                except RunnerError as exc:
+                    await self._unless_aside(exc, found)  # set aside: a fresh VM of the task's own below
         golden = await records.ready_golden(env.db)
         if golden is None:
             raise RunnerError("capacity_exhausted", "golden")
@@ -310,22 +338,18 @@ class VmManager:
     async def _choose_once(self, org_id: str, wg_id: str, prefer: Sequence[str], placement: Placement) -> VmRow:
         env = self.env
         settings = env.settings
-        # never a VM made for one task (ADR-112), never a guest below the minimum (HOT-38)
+        # never a VM made for one task (ADR-112), never a guest below the minimum (HOT-38), never again a VM set aside
+        # after a failed restart (HOT-34)
+        aside = {item.vm_id for item in await records.broken(env.db)}
         shared = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id is None]
-        live = await self._supported(shared)
-        by_id = {row.id: row for row in live}
+        usable = [row for row in shared if row.id not in aside]
+        lost = len(shared) - len(usable)
+        live = await self._supported(usable)
         placement.reason = "preferred"
-        for vm_id in prefer:
-            found = by_id.get(vm_id)
-            if found is not None and found.state == "running":
-                # the work of the task lives there (its workspace, its parent): taken even when full, never refused;
-                # measured so the log shows a preferred VM that runs full (05-runner.md section 3.3.1)
-                placement.room = await env.session_room(found)
-                await self.touch(found.id)
-                return found
-            if found is not None and found.state in STOPPED_STATES:
-                return await self._restart(found)
-            env.log("vm.preference_skipped", {"vm_id": vm_id, "wg_id": wg_id})
+        found, gone = await self._preferred(prefer, live, wg_id, aside, placement)
+        if found is not None:
+            return found
+        lost += gone
         # Room check before every placement (HOT-32): no fixed number of sessions per VM, the running VM's own measured
         # resources decide (`vm.room`); a VM of an older size takes no new session, it keeps the ones it has.
         for row in sorted((row for row in live if row.state == "running"), key=lambda row: row.id):
@@ -341,9 +365,16 @@ class VmManager:
             placement.check(env, row.id, "full" if room.measured else "unmeasured")
         golden = await records.ready_golden(env.db)
         stopped = [row for row in live if row.state in STOPPED_STATES]
-        for row in stopped:
+        for row in list(stopped):
             if settings.current_size(row):
-                chosen = await self._from_stopped(row, golden)
+                try:
+                    chosen = await self._from_stopped(row, golden)
+                except RunnerError as exc:
+                    await self._unless_aside(exc, row)
+                    # set aside (HOT-34): the session goes on with the next VM
+                    stopped.remove(row)
+                    lost += 1
+                    continue
                 placement.reason = "restart" if chosen.id == row.id else "replaced"
                 return chosen
         for row in stopped:
@@ -357,7 +388,60 @@ class VmManager:
         if golden is None:
             raise RunnerError("capacity_exhausted", "golden")
         placement.reason = "new_vm"
-        return await self._new_vm(golden, org_id, wg_id)
+        if not lost:
+            return await self._new_vm(golden, org_id, wg_id)
+        return await self._replacement_of_lost(golden, org_id, wg_id)
+
+    async def _preferred(
+        self, prefer: Sequence[str], live: list[VmRow], wg_id: str, aside: set[str], placement: Placement
+    ) -> tuple[VmRow | None, int]:
+        """Step 1: the first preferred VM that runs or restarts, and how many preferred VMs were lost on the way (set
+        aside by their failed restart or gone, HOT-34); those are removed from `live`."""
+        by_id = {row.id: row for row in live}
+        lost = 0
+        for vm_id in prefer:
+            found = by_id.get(vm_id)
+            if found is not None and found.state == "running":
+                # the work of the task lives there (its workspace, its parent): taken even when full, never refused;
+                # measured so the log shows a preferred VM that runs full (05-runner.md section 3.3.1)
+                placement.room = await self.env.session_room(found)
+                await self.touch(found.id)
+                return found, lost
+            if found is not None and found.state in STOPPED_STATES:
+                try:
+                    return await self._restart(found), lost
+                except RunnerError as exc:
+                    await self._unless_aside(exc, found)
+                # set aside: the session goes on on another VM of the workgroup
+                del by_id[found.id]
+                live.remove(found)
+                lost += 1
+                continue
+            self.env.log("vm.preference_skipped", {"vm_id": vm_id, "wg_id": wg_id, **_aside_reason(vm_id, aside)})
+        return None, lost
+
+    async def _unless_aside(self, exc: RunnerError, row: VmRow) -> None:
+        """Raise `exc` again unless the failed restart set the VM aside (HOT-34) or its row went away meanwhile; a VM
+        whose instance is gone (`InstanceLost`, HOT-38) always raises: the choice starts again without it."""
+        if isinstance(exc, InstanceLost) or exc.code != "vm_start_failed":
+            raise exc
+        current = await records.get(self.env.db, row.id)
+        gone = current is None or current.state == "deleted"
+        if not gone and not await records.is_broken(self.env.db, row.id):
+            raise exc
+
+    async def _replacement_of_lost(self, golden: GoldenRef, org_id: str, wg_id: str) -> VmRow:
+        """A new VM for a workgroup whose VM was set aside (or gone); a failure is `vm_set_aside` (HOT-34)."""
+        env = self.env
+        try:
+            new = await self._new_vm(golden, org_id, wg_id)
+        except RunnerError as exc:
+            if exc.code != "vm_start_failed":
+                raise
+            env.log("vm.broken_replace_failed", {"wg_id": wg_id})
+            raise RunnerError("vm_set_aside", "replace") from None
+        env.log("vm.broken_replaced", {"wg_id": wg_id, "new_vm_id": new.id})
+        return new
 
     async def _supported(self, live: list[VmRow]) -> list[VmRow]:
         """The VMs of `live` whose guest this runner supports (`vm.guest_stand`, HOT-38): no session starts or resumes
@@ -432,6 +516,7 @@ class VmManager:
         env = self.env
         assert old.org_id is not None
         assert old.wg_id is not None
+        await self._refuse_set_aside(old, "replacement")
         recorded = await records.switched_to(env.db, old.id)
         found = None if recorded is None else await records.get(env.db, recorded)
         if found is not None and found.state == "running":
@@ -447,7 +532,14 @@ class VmManager:
 
     async def restart_for_switch(self, row: VmRow) -> VmRow:
         """Start a stopped VM so its checkpoints can be taken (no other workgroup's VM is stopped for it)."""
+        await self._refuse_set_aside(row, "restart")
         return await self._restart(row, evict=False)
+
+    async def _refuse_set_aside(self, row: VmRow, step: str) -> None:
+        """A VM set aside after a failed restart is neither replaced (deleted) nor started for the golden switch: it
+        keeps its disk for the analysis (HOT-34). Checked here as well, so no caller can do it by mistake."""
+        if await records.is_broken(self.env.db, row.id):
+            raise RunnerError("vm_set_aside", step)
 
     async def stop_for_switch(self, row: VmRow) -> VmRow:
         """Stop a running VM; the retire hooks take the final checkpoints of its sessions first."""
@@ -508,22 +600,55 @@ class VmManager:
         async with self._slot(row.wg_id, evict=evict):
             try:
                 await self._start_assigned(row)
+            except (RunnerError, GuestError) as exc:
+                # `limactl start` failed twice or the guest never became healthy: the VM is set aside (HOT-34)
+                await self._restart_failed(row, exc, set_aside=True)
+            try:
                 running = await env.set_state(row, "running", expect=("stopped", "stopping"), last_session_at=env.now())
             except (RunnerError, GuestError) as exc:
-                env.log("vm.restart_failed", {"vm_id": row.id, "code": exc.code})
-                if isinstance(exc, LimaNotFound):
-                    # The instance is gone (HOT-38): the row goes, its sessions continue elsewhere; the caller's choice
-                    # goes on with the next candidate or a fresh VM (`InstanceLost`).
-                    await self._lost(row)
-                    raise InstanceLost from None
-                else:
-                    with contextlib.suppress(LimaError):
-                        await env.blocking(env.lima.stop, row.lima_name)
-                    if row.state != "stopped":
-                        await env.set_state(row, "stopped")
-                raise RunnerError("vm_start_failed") from None
+                # the row was changed meanwhile: nothing is wrong with the VM itself
+                await self._restart_failed(row, exc, set_aside=False)
         self._failures.pop(row.id, None)
         return running
+
+    async def _restart_failed(self, row: VmRow, exc: RunnerError | GuestError, *, set_aside: bool) -> NoReturn:
+        env = self.env
+        env.log("vm.restart_failed", {"vm_id": row.id, "code": exc.code})
+        if isinstance(exc, LimaNotFound):
+            # The instance is gone (HOT-38): the row goes, its sessions continue elsewhere; the caller's choice goes on
+            # with the next candidate or a fresh VM (`InstanceLost`). Nothing is left to analyse: never set aside.
+            await self._lost(row)
+            raise InstanceLost from None
+        with contextlib.suppress(LimaError):
+            await env.blocking(env.lima.stop, row.lima_name)
+        if row.state != "stopped":
+            await env.set_state(row, "stopped")
+        if set_aside:
+            await self._set_aside(row, exc.code)
+        raise RunnerError("vm_start_failed") from None
+
+    async def _set_aside(self, row: VmRow, code: str) -> None:
+        """The restart failed: the VM keeps its disk for the analysis but gets no session any more (HOT-34)."""
+        env = self.env
+        self._forget(row.id)
+        if not await records.mark_broken(env.db, row.id, code, env.now()):
+            return
+        sessions = await records.sessions_on(env.db, row.id)
+        # the runner's alert line (08-monitoring.md section 5); the metric `agent_runner_device_vms_broken` follows
+        env.log(
+            "alert vm_broken",
+            {
+                "vm_id": row.id,
+                "lima_name": row.lima_name,
+                "wg_id": row.wg_id or "",
+                "code": code,
+                "sessions": len(sessions),
+            },
+        )
+
+    async def broken(self) -> list[records.BrokenVm]:
+        """The VMs set aside after a failed restart (metric `agent_runner_device_vms_broken`)."""
+        return await records.broken(self.env.db)
 
     async def _start_assigned(self, row: VmRow) -> None:
         """`limactl start` (one retry), then health: assigned to the row's workgroup (assigned again if needed)."""
@@ -711,7 +836,9 @@ class VmManager:
             if golden is None:
                 break
             async with self.lock(old.wg_id):
-                if any(row.dedicated_task_id is None for row in await records.of_workgroup(env.db, old.wg_id)):
+                aside = {item.vm_id for item in await records.broken(env.db)}  # takes no session (HOT-34)
+                others = await records.of_workgroup(env.db, old.wg_id)
+                if any(row.dedicated_task_id is None and row.id not in aside for row in others):
                     # a session start made a VM for the workgroup meanwhile: its sessions continue there
                     del self._rebuild[old_id]
                     env.log("vm.rebuild_unneeded", {"vm_id": old_id})
@@ -780,6 +907,8 @@ class VmManager:
                 again = {item.id: item for item in await records.dedicated_done(env.db, before)}.get(row.id)
                 if again is None:
                     continue  # a session of its task came back meanwhile
+                if await records.is_broken(env.db, again.id):
+                    continue  # set aside after a failed restart: its disk stays for the analysis (HOT-34)
                 if again.state == "running":
                     await self.retire.flush(again)
                 self._forget(again.id)
