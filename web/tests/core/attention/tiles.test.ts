@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { localMidnight } from '../../../src/core/attention/load';
+import { situationList } from '../../../src/core/attention/situation';
 import {
   FIRST_TILE,
   isTile,
@@ -59,7 +60,7 @@ function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSumma
 
 /** The tile of a record by the list each tile shows (null: in no open tile). */
 function tilesOf(row: AttentionRow): string[] {
-  return OPEN_TILES.filter((tile) => inList(tileList(tile, Date.parse(at(0))).category, row));
+  return OPEN_TILES.filter((tile) => inList(tileList(tile, 'u', Date.parse(at(0))).category, row));
 }
 
 describe('the one overview of all tasks', () => {
@@ -119,10 +120,12 @@ describe('the one overview of all tasks', () => {
     expect(isTile('done')).toBe(true);
     expect(isTile('blocked')).toBe(false);
     expect(isTile(null)).toBe(false);
-    expect(tileList('waiting', now)).toEqual({ category: 'needs_decision', filter: NO_FILTER });
-    expect(tileList('no_agent', now)).toEqual({ category: 'no_agent', filter: NO_FILTER });
-    expect(tileList('working', now)).toEqual({ category: 'working', filter: NO_FILTER });
-    expect(tileList('done', now)).toEqual({
+    expect(tileList('waiting', 'u', now)).toEqual({ category: 'needs_decision', filter: NO_FILTER });
+    expect(tileList('no_agent', 'u', now)).toEqual({ category: 'no_agent', filter: NO_FILTER });
+    expect(tileList('working', 'u', now)).toEqual({ category: 'working', filter: NO_FILTER });
+    // "Finished today" is the situation filter "done": every owner, since local midnight
+    expect(tileList('done', 'u', now)).toEqual(situationList('done', 'u', now));
+    expect(tileList('done', 'u', now)).toEqual({
       category: 'done',
       filter: { owner: null, after: formatTime(localMidnight(now)) },
     });

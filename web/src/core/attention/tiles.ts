@@ -8,13 +8,20 @@
 //   that is not closed also counts in "No agent".
 // - "Stuck" (`blocked`) is only a part of "No agent" (every `blocked` record is open), shown as "of which …".
 // - The numbers are summed over every organization of the user whose counters are known.
-// - A tile names the list that shows exactly its tasks of one organization (`tileList`).
-import { formatTime } from '../encoding/time';
-import { type AttentionSummary, type GroupFilter, type ListKind, NO_FILTER } from '../store/slices/attention';
-import { localMidnight } from './load';
+// - A tile names the list that shows exactly its tasks of one organization (`tileList`): an open tile the list of its
+//   overview (`OVERVIEW_LIST`), "Finished today" the list of the situation filter "done" (`situationList`).
+import {
+  type AttentionSummary,
+  type GroupFilter,
+  type ListKind,
+  NO_FILTER,
+  type Overview,
+  OVERVIEW_LIST,
+} from '../store/slices/attention';
+import { situationList } from './situation';
 
-/** The tiles of the open tasks in their order: what needs a person first. */
-export const OPEN_TILES = ['waiting', 'no_agent', 'working'] as const;
+/** The tiles of the open tasks (the overviews of the hub) in their order: what needs a person first. */
+export const OPEN_TILES = ['waiting', 'no_agent', 'working'] as const satisfies readonly Overview[];
 /** Every tile (also the values of `?show=`). */
 export const TILES = [...OPEN_TILES, 'done'] as const;
 export type Tile = (typeof TILES)[number];
@@ -53,10 +60,10 @@ export function tileCounts(
   if (known.length === 0) return null;
   const sum = (field: keyof AttentionSummary) => known.reduce((total, summary) => total + summary[field], 0);
   const counts = {
-    waiting: sum('open_waiting'),
-    no_agent: sum('open_no_agent'),
-    working: sum('open_working'),
-    done: sum('done_since'),
+    waiting: sum(TILE_FIELD.waiting),
+    no_agent: sum(TILE_FIELD.no_agent),
+    working: sum(TILE_FIELD.working),
+    done: sum(TILE_FIELD.done),
     blocked: sum('blocked'),
   };
   return { ...counts, open: counts.waiting + counts.no_agent + counts.working };
@@ -64,11 +71,13 @@ export function tileCounts(
 
 /** The open tasks of one org's counters (the sum of its open tiles). */
 export const openCount = (summary: AttentionSummary): number =>
-  summary.open_waiting + summary.open_no_agent + summary.open_working;
+  OPEN_TILES.reduce((total, tile) => total + summary[TILE_FIELD[tile]], 0);
 
-/** The list of one org that shows exactly the tasks of `tile` at `now`. */
-export function tileList(tile: Tile, now: number): { readonly category: ListKind; readonly filter: GroupFilter } {
-  if (tile === 'waiting') return { category: 'needs_decision', filter: NO_FILTER };
-  if (tile === 'done') return { category: 'done', filter: { owner: null, after: formatTime(localMidnight(now)) } };
-  return { category: tile, filter: NO_FILTER };
+/** The list of one org that shows exactly the tasks of `tile` for `userId` at `now`. */
+export function tileList(
+  tile: Tile,
+  userId: string,
+  now: number,
+): { readonly category: ListKind; readonly filter: GroupFilter } {
+  return tile === 'done' ? situationList('done', userId, now) : { category: OVERVIEW_LIST[tile], filter: NO_FILTER };
 }

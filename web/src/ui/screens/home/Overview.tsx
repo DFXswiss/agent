@@ -138,12 +138,12 @@ export function Overview({ org, show, onShow, by, onBy }: OverviewProps) {
     for (const other of others) refreshSummary(app.tasks, other);
   });
   const counts = tileCounts(orgs, summaries);
-  // by person the list shows the people of this org; the other orgs are named for the open tasks
+  // the other orgs whose counters are known; by person (the list shows the people of this org) named for the open tasks
   const elsewhere = others
+    .filter((other) => other in summaries)
     .map((other) => {
-      const summary = summaries[other];
-      const count = summary === undefined ? 0 : by === 'person' ? openCount(summary) : summary[TILE_FIELD[show]];
-      return { org: other, count };
+      const summary = summaries[other]!;
+      return { org: other, count: by === 'person' ? openCount(summary) : summary[TILE_FIELD[show]] };
     })
     .filter((item) => item.count > 0);
   const stuck =

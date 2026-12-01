@@ -542,11 +542,11 @@ workgroup merged with per-workgroup cursors (a row is shown only when no unloade
 
 **Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
 "Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
-value is ignored). The start page no longer has counters of its own for them: its one overview (§4.0) lists a tile's
-tasks itself. Chosen, the list shows exactly the tasks its counter counts: the hub's attention list of
-that category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished today" with `since` = local
-midnight) with the entries, actions and paging of §4.0, and the other filters give way to it. "All tasks" returns to
-the full list.
+value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
+("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
+hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
+today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
+it. "All tasks" returns to the full list.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier

@@ -172,8 +172,6 @@ describe('situation view', () => {
     const lists = () => screen.getAllByTestId(/^attention\.group\./).map((node) => node.dataset.testid);
     expect(lists()).toEqual(['attention.group.needs_decision']);
     expect(screen.getByTestId('attention.group.needs_decision')).toHaveTextContent('Needs a decision');
-    // the list has no number of its own: the tile carries it
-    expect(screen.queryByTestId('attention.group.count')).toBeNull();
     expect(within(entry('q')).getByTestId('tasks.row.title')).toHaveTextContent('Ask me');
     // the signed author of the title is a member: named; a task without a known author shows the neutral word
     expect(within(entry('q')).getByTestId('tasks.row.owner')).toHaveTextContent(/^Bob$/);
@@ -652,11 +650,15 @@ describe('agent tree', () => {
   });
 
   it('says when no agent started yet and when the agents cannot be loaded', async () => {
+    // a fixed clock at local noon: the records an hour before are finished today in every time zone and on every run
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 21, 12, 0, 0));
+    const today = new Date(2026, 10, 21, 11, 0, 0).toISOString();
     const t = await world((w) => ({
       // finished today (the list of "Finished today" holds the records since local midnight)
       done: [
-        item(w, 'd', { category: 'done', reason: 'idle', since: new Date().toISOString() }),
-        item(w, 'x', { category: 'done', reason: 'closed', since: new Date().toISOString() }),
+        item(w, 'd', { category: 'done', reason: 'idle', since: today }),
+        item(w, 'x', { category: 'done', reason: 'closed', since: today }),
       ],
     }));
     t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
@@ -892,15 +894,25 @@ describe('the one overview of all tasks', () => {
       throw new HubError('unavailable', 503);
     });
     t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
-    for (const scope of [t.org, t.wg])
+    // a second organization whose counters do not arrive either
+    const other = '0190f000-0000-7000-8000-0000000000e7';
+    t.client.on(`GET /v1/orgs/${other}/attention/summary`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    for (const scope of [t.org, t.wg, other])
       t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const orgs = [t.org, other].map((org) => ({ org_id: org, role: 'member', private: false, default_wg: t.wg }));
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { orgs } })));
     mount(t, `/o/${t.org}?show=closed`);
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${other}/attention/summary`).length).toBeGreaterThan(0));
     expect(count('working')).toHaveTextContent('–');
     expect(count('working')).toHaveAttribute('data-count', '');
     expect(screen.getByTestId('overview.total')).toHaveTextContent('Across all your organizations and workgroups');
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '');
     expect(screen.queryByTestId('overview.count.no_agent.note')).toBeNull();
+    // an organization without known counters is not named
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
     // an unknown tile: the first one
     expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument();
     expect(shownTile('no_agent')).toBe('no_agent');

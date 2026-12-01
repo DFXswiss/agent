@@ -81,7 +81,7 @@ export function HomeScreen() {
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
   const wgName = (id: string) =>
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
-  const list = tileList(show, now);
+  const list = tileList(show, userId, now);
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"
