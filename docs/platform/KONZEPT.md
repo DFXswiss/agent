@@ -1112,6 +1112,41 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – Aufzeichnung in Gast, Runner, Hub und Web entfernen, vorhandene Aufzeichnungen löschen,
   Prüfung gegen Rückfall (eigener PR).
 
+<a id="e-47"></a>
+
+### E-47 – Lokaler Agent per Desktop-Icon: dieselbe tmux-Session lokal und auf agent.dfx.swiss steuerbar
+
+- **Datum:** 2026-11-30
+- **Regel:** Ein Icon auf dem macOS-Schreibtisch startet einen lokalen Agenten: Jeder Doppelklick legt eine neue,
+  unabhängige tmux-Session an, startet darin Claude Code auf dem eigenen Rechner, öffnet das lokale Terminal und
+  meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist. Lokal und auf agent.dfx.swiss wird dieselbe
+  tmux-Session beobachtet und interaktiv gesteuert. Das Schließen des Terminalfensters beendet Claude Code nicht;
+  bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine Auswahl bestehender Sessions
+  beim Start gehört nicht zu V1.
+- **Wortlaut:**
+  > ## 1. Local Agent Desktop Launcher – V1
+  >
+  > - Auf dem macOS-Desktop befindet sich ein Icon zum Starten eines lokalen Agents.
+  > - Jeder Doppelklick erstellt eine neue, unabhängige tmux-Session und startet darin Claude Code.
+  > - Die Session wird automatisch bei `agent.dfx.swiss` registriert und ist dort sichtbar.
+  > - Die Ausführung erfolgt vollständig auf dem lokalen Rechner.
+  > - Das lokale Terminal öffnet sich automatisch.
+  > - Die Session kann sowohl lokal als auch über `agent.dfx.swiss` überwacht und interaktiv gesteuert werden. Beide
+  >   Oberflächen greifen auf dieselbe tmux-Session zu.
+  > - Beim Schliessen des lokalen Terminalfensters läuft Claude Code im Hintergrund weiter.
+  > - Bestehende Sessions können jederzeit wieder geöffnet werden.
+  > - Mehrere Sessions können parallel ausgeführt werden.
+  > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
+  >   Session.
+- **Bezug:** löst für lokal gestartete Sessions die Nur-lesen-Regel von [§6 Punkt 7](#k-6-b7) und
+  [E-43](#e-43) ab (Terminal nur lesbar, kein Tastaturweg; [ADR-016](adr/016-stored-read-only-terminal.md),
+  [ADR-105](adr/105-claude-code-view-as-task-default.md)); ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+  [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
+  Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
+  Plattform-VMs gelten §6 Punkt 7, E-43 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
+  lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
+- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
