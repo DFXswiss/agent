@@ -134,9 +134,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
+| `/o/:org/monitoring/unassigned` | monitoring entries not assigned to a listed device or VM (§9.1) | org:member |
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
+| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
@@ -1516,9 +1518,16 @@ stored credentials (§8.2) shows the record with its length.
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
   disk, network, runtime, charts).
+- Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
+  without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
+  monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
+  device", with the same rows, charts and live values (the same overview and `metrics` frames) and a link back. The
+  monitoring page reaches it through one quiet link with their number, "Not assigned (N)", absent while N = 0. View
+  type of the UI health report: `monitoring.unassigned`.
 - Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it, then the entries not linked to a listed device or VM) and shown as the windowed list `monitoring.tree`: 100 rows at first,
-  50 per move, at most 200 rendered; rows are memoized on their content. The ages ("Updated 5 s ago") count in their
+  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+  content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
   `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
@@ -1654,11 +1663,12 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 ### 12.1 Layout
 
 - Mobile-first Tailwind uses breakpoints `sm` 640, `md` 768 and `lg` 1024 px. Below `md`, a slim brand-and-bell top bar
-  also shows the joined notice. Bottom navigation offers Home, Tasks (the overview of §5.1a), Notifications,
-  Monitoring and More. Screens are full-width and drawers open as full-screen sheets. The organization switcher,
-  credit and platform-invitation controls are reachable
-  from More; without an active organization the organization switcher, every applicable header control and Settings
-  stay in the top bar because there is no bottom navigation or More sheet. From `md` to `lg`: a
+  also shows the joined notice. Bottom navigation offers Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks
+  (the overview of §5.1a), Notifications and More, with Monitoring under More. Screens are full-width and drawers open
+  as full-screen sheets. Every other discovered navigation entry, the organization switcher, credit and
+  platform-invitation controls, and the security page are reachable from More; without an active organization the
+  organization switcher, every applicable header control and Settings stay in the top bar because there is no bottom
+  navigation or More sheet. From `md` to `lg`: a
   slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
   plus content, with the bell in the brand row; `Arbeit`, `Workgroups` and `Organisation` navigation groups; and a
   footer for billing, joined and platform-invitation notices, the person, organization switcher

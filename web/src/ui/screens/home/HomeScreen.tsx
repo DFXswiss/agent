@@ -5,6 +5,8 @@
 //   "Needs a decision", "No agent", "Running" and "Finished today". A tile is a switch
 //   (`?show=waiting|no_agent|working|done`, with "Needs a decision" as the default) and the one list directly below it
 //   contains exactly its tasks of this org. "By person" (`?by=person`) replaces that list with one row per person.
+// - The list of "Needs a decision" starts with the user's subscriptions that need a login or a human check. They count
+//   in that tile, but not in the open-task sum, because they are not tasks.
 // - The DFX Work page head, welcome state and composer keep the approved native interaction: organization/workgroup,
 //   device placement, suggestions and process analysis. The welcome identifies a private org only for its founder.
 // - The organization's quota and the user's subscriptions follow the work area. Live `attention` frames update the
@@ -25,6 +27,8 @@ import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/mainagent';
 import { useAppEnv } from '../../shell/context';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
+import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
+import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import { useTaskCounts } from '../tasks/TaskCounters';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AttentionGroup } from './AttentionGroup';
@@ -151,6 +155,8 @@ export function HomeScreen() {
     app.store,
   );
   const now = useNow(true, 30_000);
+  // loaded once for the card "My subscriptions" and for "Needs a decision"
+  const subscriptions = useSubscriptions();
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -286,7 +292,7 @@ export function HomeScreen() {
         </div>
       </header>
       <div className="dw-start-wrap" data-testid="home.content">
-        <Overview org={org} show={show} onShow={choose} by={by} />
+        <Overview org={org} show={show} onShow={choose} by={by} requests={requests} />
         <div className={by === 'person' ? 'dw-card dw-groups' : undefined} data-testid="attention.screen">
           {by === 'person' ? (
             <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
@@ -303,6 +309,10 @@ export function HomeScreen() {
               directory={directory}
               now={now}
               {...(show === 'done' && { extra: allTasks })}
+              {...(show === 'waiting' && {
+                lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
+                leading: requests,
+              })}
             />
           )}
         </div>
@@ -372,7 +382,7 @@ export function HomeScreen() {
         <div className="flex min-w-0 flex-col gap-4">
           <QuotaCounter org={org} />
           <div className="dw-subs">
-            <SubscriptionsCard />
+            <SubscriptionsCard state={subscriptions} />
           </div>
         </div>
       </div>
