@@ -34,7 +34,9 @@ from agent_runner.crypto.log.wraps import CRED, WrapSlot
 
 ATTEMPTS = 3
 DISPLAY_NAME_MAX = 80
-PRIVATE_NAMES = {"en": {"org": "Private", "wg": "Default"}, "de": {"org": "Privat", "wg": "Standard"}}
+PRIVATE_NAMES = {"en": {"org": "Private"}, "de": {"org": "Privat"}}
+# The names earlier clients gave every default workgroup (per locale); the default workgroup is named like its org now.
+LEGACY_WG_NAMES = frozenset({"Default", "Standard"})
 EXPIRY_HOURS_MAX = 720
 VM_ID = re.compile(r"^vm-[0-9a-f]{8}$")
 
@@ -259,8 +261,8 @@ def org_create(account: Account, name: str, given_display_name: str | None) -> d
 
 def genesis(account: Account, org_name: str, member_name: str, platform_invite: str | None = None) -> dict[str, Any]:
     """A new organization with this user as its founder; with `platform_invite` the private organization of a
-    registration through that platform invitation (04-crypto.md section 5.3)."""
-    names = PRIVATE_NAMES[locale(account)]
+    registration through that platform invitation (04-crypto.md section 5.3). The default workgroup is named like the
+    organization."""
     org, wg = uuid7(), uuid7()
     first = {"type": "genesis", "subject": account.user_id, "pub": account.user_pub, "default_wg": wg}
     built = build_batch(
@@ -276,7 +278,7 @@ def genesis(account: Account, org_name: str, member_name: str, platform_invite: 
     key = built.new_keys[(ORG, org, 1)]
     events = [
         profile_event(account, org, key, "org.profile", {"name": org_name}, epoch=1, lh=0),
-        profile_event(account, org, key, "wg.profile", {"name": names["wg"]}, epoch=1, lh=0, wg=wg),
+        profile_event(account, org, key, "wg.profile", {"name": org_name}, epoch=1, lh=0, wg=wg),
         profile_event(
             account, org, key, "member.profile", {"display_name": member_name}, epoch=1, lh=0, ref=account.user_id
         ),

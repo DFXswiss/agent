@@ -399,7 +399,8 @@ describe('private organization', () => {
     );
     expect(opened.map((event) => [event.header.kind, event.header.lh, event.header.epoch, event.body])).toEqual([
       ['org.profile', 0, 1, { name: PRIVATE_NAMES.de.org }],
-      ['wg.profile', 0, 1, { name: 'Standard' }],
+      // the default workgroup is named like the org, never "Default"/"Standard"
+      ['wg.profile', 0, 1, { name: PRIVATE_NAMES.de.org }],
       ['member.profile', 0, 1, { display_name: 'Grüezi' }],
     ]);
     expect(opened[1]!.header.wg).toBe(prepared.defaultWg);
@@ -418,7 +419,7 @@ describe('private organization', () => {
       displayName: 'A',
       platformInviteId: 'AAAAAAAAAAAAAAAAAAAAAA',
     });
-    expect(PRIVATE_NAMES.en).toEqual({ org: 'Private', wg: 'Default' });
+    expect(PRIVATE_NAMES.en).toEqual({ org: 'Private' });
     const ok = vi.fn(async () => ({ org_id: prepared.org, default_wg: prepared.defaultWg }));
     await createOrg(ok, prepared);
     expect(ok).toHaveBeenCalledWith('POST', '/v1/orgs', { body: prepared.body });

@@ -100,7 +100,8 @@ def test_org_list_create_show(tool: Tool, hub: HubFake, account: User) -> None:
         }
     ]
     assert shown["own_name"] == "present"
-    assert [wg["name"] for wg in shown["workgroups"]] == ["Default"]
+    assert shown["default_wg_name"] == "kept"
+    assert [wg["name"] for wg in shown["workgroups"]] == ["Acme"]
     assert hub.orgs[org].log.state.founder == account.identity.public()["sig"]
 
 
@@ -115,9 +116,10 @@ def test_org_create_needs_a_display_name(tool: Tool, hub: HubFake) -> None:
 
 
 def test_org_create_in_german(tool: Tool, hub: HubFake, account: User) -> None:
+    # the default workgroup is named like the organization in every locale, never "Default"/"Standard"
     account.settings["locale"] = "de"
     org = team(tool)
-    assert tool.run("wg", "list", "--org", org)[1]["workgroups"][0]["name"] == "Standard"
+    assert tool.run("wg", "list", "--org", org)[1]["workgroups"][0]["name"] == "Acme"
 
 
 def test_org_create_answer_must_match(tool: Tool, hub: HubFake, account: User) -> None:
