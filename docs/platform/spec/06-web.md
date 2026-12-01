@@ -1785,9 +1785,10 @@ and `agents`, which only lazily loaded parts use, are lazily added as well, and 
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
 HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
 
-The `invite` texts are likewise registered only at the lazy invitation, recovery and settings boundaries. The shell
-loads `core/account/own-name`, `core/org/device-names` and `core/org/orgname` only after an unlocked verified
-membership is active.
+The `invite` texts are likewise registered only at the lazy invitation, recovery and settings boundaries. The shell's
+own-name, device-label and organization-name jobs follow the deferred import and ordering contract of section 7.2;
+none of their modules is loaded eagerly by the signed-in shell.
+
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
@@ -1817,10 +1818,10 @@ sidebar with medium neutral links and a static blue marker plus a `blue-50` surf
 
 `src/index.css` owns the DFX Work pod tokens as custom properties and the namespaced `dw-` component layer. Shared
 cards, page heads, tables, segments, KPI toggles, list cards, composers, avatars, counts, buttons and
-sidebar parts use these primitives; `src/ui/design/` exports only `KpiToggle`, `ListCard` and `Seg` as shared React
-components. Global pod element selectors
-are not imported: Tailwind remains responsible for screen composition, and every pod primitive is scoped below a
-`dw-` class so existing controls keep their behavior and the `md`/`lg` shell contract above.
+sidebar parts use these primitives; `src/ui/design/` exports only `KpiButton`, `KpiToggle`, `ListCard` and `Seg` as
+shared React components. Global pod element selectors are not imported: Tailwind remains responsible for screen
+composition, and every pod primitive is scoped below a `dw-` class so existing controls keep their behavior and the
+`md`/`lg` shell contract above.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the

@@ -5,6 +5,7 @@
   "nav.label": "Main navigation",
   "settings": "Settings",
   "naming.failed": "Names could not be loaded.",
+  "navigation.failed": "Navigation could not be loaded.",
   "signin": "Sign in",
   "live": "Live",
   "reconnecting": "Reconnecting… ({seconds} s)",

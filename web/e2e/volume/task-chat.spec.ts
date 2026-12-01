@@ -19,6 +19,7 @@ const KINDS = [
   'session.error',
   'session.file',
   'session.hook',
+  'session.input',
   'session.output',
   'session.status',
   'session.tool',

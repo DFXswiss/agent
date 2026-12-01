@@ -8,7 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChunkUnavailable } from '../../src/core/assets/integrity';
 import { createI18n } from '../../src/core/i18n';
 import { I18nProvider } from '../../src/ui/i18n';
-import { lazyScreen, NamingUnavailable, preloadScreens, ScreenUnavailable } from '../../src/ui/lazy/screen';
+import {
+  lazyScreen,
+  NamingUnavailable,
+  NavigationUnavailable,
+  preloadScreens,
+  ScreenUnavailable,
+} from '../../src/ui/lazy/screen';
 import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../src/ui/router';
 
 afterEach(() => vi.restoreAllMocks());
@@ -149,6 +155,49 @@ describe('lazy screens', () => {
     expect(screen.getByTestId('shell.naming.failed')).toHaveAttribute('role', 'status');
     fireEvent.click(screen.getByTestId('shell.naming.reload'));
     expect(onReload).toHaveBeenCalledOnce();
+  });
+
+  it.each(['sidebar', 'bottom'] as const)('dispatches one reload from the %s navigation failure status', (placement) => {
+    const onReload = vi.fn();
+    render(
+      <I18nProvider value={createI18n('de')}>
+        <NavigationUnavailable placement={placement} onReload={onReload} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId(`shell.navigation.${placement}.failed`)).toHaveTextContent(
+      'Die Navigation konnte nicht geladen werden.',
+    );
+    fireEvent.click(screen.getByTestId(`shell.navigation.${placement}.reload`));
+    expect(onReload).toHaveBeenCalledOnce();
+  });
+
+  it('reloads the document by default from a navigation failure status', () => {
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <NavigationUnavailable placement="bottom" />
+      </I18nProvider>,
+    );
+    const jsdom = (
+      globalThis as typeof globalThis & {
+        jsdom: {
+          virtualConsole: {
+            on(event: 'jsdomError', listener: (error: { readonly message?: string }) => void): void;
+            off(event: 'jsdomError', listener: (error: { readonly message?: string }) => void): void;
+          };
+        };
+      }
+    ).jsdom;
+    const navigationErrors: { readonly message?: string }[] = [];
+    const onError = (error: { readonly message?: string }) => {
+      if (error.message === 'Not implemented: navigation to another Document') navigationErrors.push(error);
+    };
+    jsdom.virtualConsole.on('jsdomError', onError);
+    try {
+      fireEvent.click(screen.getByTestId('shell.navigation.bottom.reload'));
+      expect(navigationErrors).toHaveLength(1);
+    } finally {
+      jsdom.virtualConsole.off('jsdomError', onError);
+    }
   });
 
   it('reloads the document by default from the naming failure status', () => {

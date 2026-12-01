@@ -13,7 +13,8 @@ export interface ListCardProps {
 export function ListCard({ title, fact, children, empty, foot, testId }: ListCardProps) {
   const rows = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
-  const hasRows = Children.count(children) > 0;
+  const visibleChildren = Children.toArray(children);
+  const hasRows = visibleChildren.length > 0;
   useLayoutEffect(() => {
     const node = rows.current;
     if (node === null || typeof ResizeObserver === 'undefined') {
@@ -33,7 +34,7 @@ export function ListCard({ title, fact, children, empty, foot, testId }: ListCar
         {fact !== undefined && <span>{fact}</span>}
       </header>
       <div ref={rows} className={`dw-lc-rows${scrolls ? ' dw-scrolls' : ''}`} data-testid={`${testId}.rows`}>
-        {hasRows ? children : empty}
+        {hasRows ? visibleChildren : empty}
       </div>
       {foot !== undefined && <footer className="dw-lc-foot">{foot}</footer>}
     </section>

@@ -48,25 +48,85 @@ export function ScreenUnavailable({ onReload = () => window.location.reload() }:
   );
 }
 
-/** A naming module failed to load; the page stays usable and offers a full reload. */
-export function NamingUnavailable({ onReload = () => window.location.reload() }: { readonly onReload?: () => void }) {
+function ReloadStatus({
+  message,
+  className,
+  statusTestId,
+  reloadTestId,
+  onReload,
+}: {
+  readonly message: string;
+  readonly className: string;
+  readonly statusTestId: string;
+  readonly reloadTestId: string;
+  readonly onReload: () => void;
+}) {
   const { t } = useI18n();
   return (
-    <div
-      className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 text-sm"
-      role="status"
-      data-testid="shell.naming.failed"
-    >
-      <span>{t('shell.naming.failed')}</span>
+    <div className={className} role="status" data-testid={statusTestId}>
+      <span>{message}</span>
       <button
         type="button"
         className="min-h-11 min-w-11 underline"
         onClick={onReload}
-        data-testid="shell.naming.reload"
+        data-testid={reloadTestId}
       >
         {t('app.error.reload')}
       </button>
     </div>
+  );
+}
+
+/** A naming module failed to load; the page stays usable and offers a full reload. */
+export function NamingUnavailable({ onReload = () => window.location.reload() }: { readonly onReload?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <ReloadStatus
+      message={t('shell.naming.failed')}
+      className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 text-sm"
+      statusTestId="shell.naming.failed"
+      reloadTestId="shell.naming.reload"
+      onReload={onReload}
+    />
+  );
+}
+
+/** A navigation chunk failed to load; the current screen stays usable and offers a full reload. */
+export function NavigationUnavailable({
+  placement,
+  onReload = () => window.location.reload(),
+}: {
+  readonly placement: 'sidebar' | 'bottom';
+  readonly onReload?: () => void;
+}) {
+  const { t } = useI18n();
+  const status = (
+    <ReloadStatus
+      message={t('shell.navigation.failed')}
+      className={
+        placement === 'sidebar'
+          ? 'flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm'
+          : 'flex min-h-14 flex-wrap items-center justify-center gap-2 px-4 text-sm'
+      }
+      statusTestId={`shell.navigation.${placement}.failed`}
+      reloadTestId={`shell.navigation.${placement}.reload`}
+      onReload={onReload}
+    />
+  );
+  if (placement === 'sidebar') {
+    return (
+      <aside className="dw-side" aria-label={t('shell.nav.label')}>
+        {status}
+      </aside>
+    );
+  }
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border)] bg-[var(--surface)]"
+      aria-label={t('shell.bottom.label')}
+    >
+      {status}
+    </nav>
   );
 }
 

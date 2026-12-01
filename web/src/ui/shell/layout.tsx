@@ -19,7 +19,8 @@ import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
-import { NamingUnavailable } from '../lazy/screen';
+import { ChunkBoundary } from '../lazy/ChunkBoundary';
+import { NamingUnavailable, NavigationUnavailable } from '../lazy/screen';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
@@ -128,9 +129,11 @@ export function Layout() {
       <SkipLink />
       <div className="flex min-h-screen">
         {unlocked && viewport.desktop && (
-          <Suspense fallback={null}>
-            <Sidebar />
-          </Suspense>
+          <ChunkBoundary fallback={<NavigationUnavailable placement="sidebar" />}>
+            <Suspense fallback={null}>
+              <Sidebar />
+            </Suspense>
+          </ChunkBoundary>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
           {(!unlocked || !viewport.desktop) && <Header footer={viewport.medium} />}
@@ -145,10 +148,12 @@ export function Layout() {
           <Footer />
         </div>
       </div>
-      {docked && (
-        <Suspense fallback={null}>
-          <BottomNav />
-        </Suspense>
+      {docked && !viewport.medium && (
+        <ChunkBoundary fallback={<NavigationUnavailable placement="bottom" />}>
+          <Suspense fallback={null}>
+            <BottomNav />
+          </Suspense>
+        </ChunkBoundary>
       )}
     </div>
   );

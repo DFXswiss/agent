@@ -59,8 +59,7 @@ test('the active organization shell changes at both responsive boundaries withou
   await expect(nav).toBeVisible();
   await expect(nav.getByTestId('shell.nav.home')).toBeVisible();
   await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
-  await expect(bottom).toHaveCount(1);
-  await expect(bottom).toBeHidden();
+  await expect(bottom).toHaveCount(0);
 
   let navigations = 0;
   const countNavigation = (frame: ReturnType<typeof page.mainFrame>) => {
@@ -71,6 +70,7 @@ test('the active organization shell changes at both responsive boundaries withou
   await expect(page.getByTestId('shell.header')).toBeVisible();
   await expect(page.getByTestId('shell.nav')).toHaveCount(0);
   await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(bottom).toHaveCount(1);
   await expect(bottom).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
 
@@ -80,8 +80,7 @@ test('the active organization shell changes at both responsive boundaries withou
   await expect(sidebar).toBeVisible();
   await expect(sidebar.getByTestId('shell.nav')).toBeVisible();
   await expect(page.getByTestId('shell.nav')).toHaveCount(1);
-  await expect(bottom).toHaveCount(1);
-  await expect(bottom).toBeHidden();
+  await expect(bottom).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
   expect(navigations).toBe(0);
   page.off('framenavigated', countNavigation);

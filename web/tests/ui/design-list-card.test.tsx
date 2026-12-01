@@ -23,6 +23,27 @@ describe('ListCard', () => {
     expect(screen.getByTestId('design.list.rows').className).toBe('dw-lc-rows');
   });
 
+  it('treats null and boolean children as empty while preserving real children', () => {
+    globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+    const view = render(
+      <ListCard title="Tasks" empty={<p>Nothing here</p>} testId="design.list">
+        {null}
+        {false}
+        {true}
+      </ListCard>,
+    );
+    expect(screen.getByTestId('design.list.rows')).toHaveTextContent('Nothing here');
+    view.rerender(
+      <ListCard title="Tasks" empty={<p>Nothing here</p>} testId="design.list">
+        {null}
+        {false}
+        <p>One task</p>
+      </ListCard>,
+    );
+    expect(screen.getByTestId('design.list.rows')).toHaveTextContent('One task');
+    expect(screen.queryByText('Nothing here')).toBeNull();
+  });
+
   it('marks overflowing rows and follows resize changes', () => {
     let callback: () => void = () => undefined;
     class Observer {
