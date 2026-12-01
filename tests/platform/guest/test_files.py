@@ -52,11 +52,9 @@ def d(name: str) -> tuple[str, bytes, None]:
 
 
 @pytest.fixture(autouse=True)
-def quiet_capture(context: ControlContext, short_tmp: Path) -> Iterator[Capture]:
+def quiet_capture(context: ControlContext) -> Iterator[Capture]:
     """The capture an import attaches (``Capture.import_guard``) without a scan loop of its own; ended afterwards."""
-    created = capture_routes.install(
-        context, Capture(context, tmux.Tmux(scope=False), fifo_dir=str(short_tmp), scan_seconds=3600)
-    )
+    created = capture_routes.install(context, Capture(context, tmux.Tmux(scope=False), scan_seconds=3600))
     yield created
     for session_id in list(created.sessions):
         created.agent_ended(session_id)

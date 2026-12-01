@@ -246,7 +246,6 @@ SPEC_EVENT_MATRIX = [
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),
     ("session.file", "wg", "device", "device_assigned_wg_session"),
-    ("session.terminal", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
     ("operation.params", "wg", "device", "device_assigned_wg"),
@@ -268,7 +267,7 @@ SPEC_EVENT_KINDS = (
     " whiteboard.entry"
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
-    " session.terminal session.status session.error operation.params operation.result platform.read workvm.run"
+    " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state"
 )
 
@@ -440,7 +439,7 @@ def test_event_kind_matrix(contracts: Contracts) -> None:
     assert sorted(matrix) == sorted(SPEC_EVENT_MATRIX)
     assert set(document["rights"]) == {right for *_, right in SPEC_EVENT_MATRIX}
     assert document["notify_allowed"] == ["whiteboard.entry"]
-    assert document["size_limits"] == {"default_ct_bytes": 262144, "session.terminal": 65536}
+    assert document["size_limits"] == {"default_ct_bytes": 262144}
     kinds = sorted({row["kind"] for row in rows})
     assert kinds == sorted(SPEC_EVENT_KINDS.split())
     assert sorted(common_enum(contracts, "event_kind")) == kinds
