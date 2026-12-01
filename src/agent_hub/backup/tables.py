@@ -101,6 +101,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("wg_device", WG_ROWS),
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
+    TableRule("wg_vm_policy", WG_ROWS),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org

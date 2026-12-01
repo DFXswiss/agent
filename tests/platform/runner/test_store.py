@@ -67,6 +67,8 @@ TABLES = {
         "created_at",
         "assigned_at",
         "last_session_at",
+        # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
+        "dedicated_task_id",
     ],
     "session": [
         "id",
@@ -290,6 +292,8 @@ TABLES = {
     # 0037 (HOT-24): the switch's attempts and the requests it took over survive restarts
     "golden_switch_attempt": ["vm_id", "kind", "count", "reason", "next_at"],
     "golden_switch_request": ["vm_id", "requested_at"],
+    # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
+    "vm_replace_request": ["vm_id", "requested_at"],
     "context_object": [
         "object_id",
         "task_id",

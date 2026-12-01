@@ -74,6 +74,8 @@ STRANDED = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 STRANDED_START = frozenset({"agent_starting", "prompt_delivering"})
 """Of those, the start states: the hub's state machine leads them only forward (`agent_hub.sessions.derive.step`)."""
 DEVICE_RESTART = "device_restart"
+VM_LOST = "vm_lost"
+"""Reason of a session suspended because the instance of its VM is gone (HOT-38, `vm_lost`)."""
 NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 """Desired states for which a missing local session is expected: not started yet (`requested`, started by
 `schedule_start`) or ended."""
@@ -237,6 +239,31 @@ class SessionService:
         async with self.env.transaction() as conn:
             for session in await records.listed(conn, vm_id=row.id):
                 await fail(conn, self.env.outbox, session.id, "guest_unreachable", at=self.env.at())
+
+    async def vm_lost(self, row: VmRow) -> int:
+        """The VM's instance is gone (HOT-38; `VmManager` rebuilds the VM): its sessions continue from their
+        checkpoints on another VM of the workgroup. A suspended session, one being resumed right now (it moves) and a
+        resting child are left as they are; a
+        working or idle main session is suspended like in a stopped VM (`vms_stopped`, reason `vm_lost`); only a
+        session still starting, or a child that was not resting (it lives in its parent's VM and never moves), fails
+        `guest_unreachable`. Returns the number of sessions changed."""
+        env = self.env
+        ended: list[tuple[str, str]] = []
+        async with env.transaction() as conn:
+            for session in await records.listed(conn, vm_id=row.id):
+                if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
+                    continue  # resting, or being resumed right now (on another VM: `prompts.resume`)
+                if session.depth == 0 and session.state in ("working", "idle"):
+                    if session.state == "working":
+                        await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
+                    await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=VM_LOST)
+                    ended.append((session.id, f"suspended reason={VM_LOST}"))
+                else:
+                    await fail(conn, env.outbox, session.id, "guest_unreachable", at=env.at())
+                    ended.append((session.id, "failed reason=guest_unreachable"))
+        for session_id, outcome in ended:
+            env.line(f"vm_lost session_id={session_id} state={outcome}")
+        return len(ended)
 
     async def vms_lost(self) -> int:
         """Fail the sessions whose VM is gone after the startup VM reconciliation (module docstring); their number."""
@@ -411,5 +438,6 @@ def service_for(context: Any) -> SessionService | None:
     )
     vms = cast(Any, env.vms)
     vms.on_unreachable = service.vm_unreachable
+    vms.on_lost = service.vm_lost
     setattr(context, ATTRIBUTE, service)
     return service

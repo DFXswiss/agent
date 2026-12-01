@@ -33,6 +33,8 @@
   "placement.note": "New tasks of this workgroup run on this device unless someone chooses another one. A device that is no longer assigned to the workgroup counts as automatic.",
   "placement.loading": "Loading the devices…",
   "placement.save": "Save",
+  "placement.vm_per_task": "Test workgroup: a VM of its own per task",
+  "placement.vm_per_task_note": "Every task runs in a fresh VM of the current version that it shares with no other session and that is deleted after the task. For tests such as the operational test of a release.",
   "placement.cancel": "Cancel",
   "placement.auto": "Automatic",
   "placement.line": "Default device: {device}",

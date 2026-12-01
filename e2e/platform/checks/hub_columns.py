@@ -251,6 +251,7 @@ wg: logs | id:uuid@ids org_id:uuid is_default:flag created_seq:number archived_s
 wg_access: logs | wg_id:uuid user_id:uuid access:code granted_seq:number revoked_seq:number inherited:flag
 wg_device: logs | wg_id:uuid device_id:uuid assigned_seq:number unassigned_seq:number
 wg_placement: tasks | wg_id:uuid device_id:uuid vm_id:code set_by:uuid set_at:time
+wg_vm_policy: tasks | wg_id:uuid vm_per_task:flag set_by:uuid set_at:time
 whiteboard_entry: events | id:uuid@ids org_id:uuid level:code wg_id:uuid task_id:uuid author_id:uuid
   created_event_id:uuid latest_event_id:uuid created_at:time updated_at:time deleted:flag notify:flag@notifications
 """

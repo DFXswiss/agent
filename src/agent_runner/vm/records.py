@@ -38,7 +38,7 @@ from agent_runner.vm.capacity import Candidate
 
 COLUMNS = (
     "id, lima_name, golden_version, wg_id::text AS wg_id, org_id::text AS org_id, state, control_token_hash, cpus,"
-    " memory_mib, created_at, assigned_at, last_session_at"
+    " memory_mib, created_at, assigned_at, last_session_at, dedicated_task_id::text AS dedicated_task_id"
 )
 # Session states that keep a VM busy (03-api.md session states without suspended and the terminal ones).
 ACTIVE_SESSION_STATES = (
@@ -70,6 +70,8 @@ class VmRow:
     created_at: datetime
     assigned_at: datetime | None
     last_session_at: datetime | None
+    dedicated_task_id: str | None = None
+    """The task this VM was made for (a test workgroup, ADR-112); None: a shared workgroup VM."""
 
 
 @dataclass(frozen=True)
@@ -282,6 +284,21 @@ async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
     return [SessionOnVm(**row) for row in rows]
 
 
+async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
+    """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
+    `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once
+    the guest took it -, oldest first."""
+    rows = await _rows(
+        db,
+        f"SELECT {COLUMNS} FROM runner.vm v WHERE v.state <> 'deleted' AND v.dedicated_task_id IS NOT NULL"
+        " AND GREATEST(v.created_at, v.assigned_at, v.last_session_at) < %s"
+        " AND NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.vm_id = v.id AND s.state NOT IN ('stopped', 'failed'))"
+        " ORDER BY created_at, id",
+        (before,),
+    )
+    return [VmRow(**row) for row in rows]
+
+
 async def golden_built_at(db: Any, version: str) -> datetime | None:
     rows = await _rows(db, "SELECT built_at FROM runner.golden WHERE version = %s", (version,))
     return rows[0]["built_at"] if rows else None
@@ -421,6 +438,16 @@ async def mark_reported(db: Any, vm_id: str, keys: Sequence[tuple[str, str]], at
             " AND (reason, session_key) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
             (at, vm_id, [key[0] for key in keys], [key[1] for key in keys]),
         )
+
+
+async def replace_requests(db: Any) -> list[str]:
+    """The VMs an operator asked to replace (`agent-runner vm replace`, HOT-38), oldest request first."""
+    rows = await _rows(db, "SELECT vm_id FROM runner.vm_replace_request ORDER BY requested_at, vm_id")
+    return [str(row["vm_id"]) for row in rows]
+
+
+async def forget_replace(db: Any, vm_id: str) -> None:
+    await _execute(db, "DELETE FROM runner.vm_replace_request WHERE vm_id = %s", (vm_id,))
 
 
 async def switched_to(db: Any, old_vm_id: str) -> str | None:
