@@ -88,8 +88,8 @@ agent-platform guide --topic connect        # one section of this guide (`topics
 agent-platform task create --help           # the options of one command, its purpose and an example
 ```
 
-Commands whose output grows (lists, `task show`, `task follow`, `session terminal`, `audit`, `notifications list`)
-take `--limit N` (at most N items; for a chat or terminal the newest) and `--fields a,b` (only these keys of each
+Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
+take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
 the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
@@ -298,6 +298,8 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # of model access goes on by itself once `claude connect` stored the subscription
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
+agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf   # save an attached file
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, next_after
@@ -380,12 +382,7 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session terminal --session <session_id> [--after <next_after>]   # the terminal output as text
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
-agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
-agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
-agent-platform local list                        # the local sessions of this Mac
-agent-platform local open <session_id>           # attach a terminal to a local session again
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted

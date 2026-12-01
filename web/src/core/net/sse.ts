@@ -6,15 +6,16 @@
 // A missing heartbeat (the hub sends a comment every 15 s), an ended stream or a failed pull reconnect with backoff
 // 1 s → 30 s and jitter. Frames are handled strictly in order, one at a time.
 //
-// Watched terminals (`terminal=`, at most `MAX_TERMINALS`) change with `setTerminals`: a running connection is reopened
-// with the new list (the cursors stay in memory, so the hub replays only what the client lacks). The hub refuses the
-// whole stream (`404 not_found`) when a watched session is not readable; the channel then drops the newest watched
-// session, reports it with the frame `terminals_refused {sessions}` and connects again at once (one by one, so a
-// refused new session does not end the others; with no terminal left the refusal is fatal as before).
+// The platform stores and transmits text only (KONZEPT E-46): the stream has no terminal recording – no `terminal=`
+// parameter and no `terminal` frame; a frame of that name would be handed on like any unknown frame, never read as an
+// event.
 // Watched browsers (`browser=`, at most `MAX_BROWSERS`, with one `browser_kbps`; 06-web.md section 5.4b) change with
-// `setBrowsers` the same way; their frames `browser_action` and `browser_live` go to `handlers.frame` (a
-// `browser.action` is never put into the event cursors: it is read by the record view, not stored). A refused stream
-// drops the newest watched browser first and reports it with `browsers_refused {sessions}`.
+// `setBrowsers`: a running connection is reopened with the new list (the cursors stay in memory, so the hub replays
+// only what the client lacks). Their frames `browser_action` and `browser_live` go to `handlers.frame` (a
+// `browser.action` is never put into the event cursors: it is read by the record view, not stored). The hub refuses
+// the whole stream (`404 not_found`) when a watched session is not readable; the channel then drops the newest watched
+// browser, reports it with the frame `browsers_refused {sessions}` and connects again at once (one by one, so a
+// refused new session does not end the others; with no browser left the refusal is fatal as before).
 // After `resync` (the hub dropped frames, ADR-086 section 2) the channel pulls only `resyncKinds` (the non-bulk kinds:
 // titles, whiteboards, profiles, prompts, operations) from each cursor up to the head, without skipping ahead, and
 // moves the cursor to the head; the `resync` frame then makes the mounted views read their newest page
@@ -39,8 +40,6 @@ export const PAGE_LIMIT = 1000;
 export const MAX_BACKFILL = 5000;
 /** A gap is repaired by a pull at most this long after the frame that revealed it. */
 export const REPAIR_DELAY_MS = 1000;
-/** Watched terminal sessions per stream (03-api.md section 5). */
-export const MAX_TERMINALS = 3;
 /** Watched browser sessions per stream (03-api.md section 5). */
 export const MAX_BROWSERS = 3;
 /** Errors after which reconnecting cannot help (the UI asks for a new sign-in or leaves the org). */
@@ -153,7 +152,6 @@ export interface LiveOptions {
   readonly org: string;
   readonly cursors: Cursors;
   readonly handlers: LiveHandlers;
-  readonly terminals?: readonly string[];
   readonly browsers?: readonly string[];
   readonly browserKbps?: number;
   readonly monitoring?: boolean;
@@ -179,9 +177,6 @@ export function backoff(attempt: number, random: number): number {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isSeq = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-/** The stream parameters that watch a session, newest watch first in a refusal. */
-const WATCHES = ['browser', 'terminal'] as const;
-type Watch = (typeof WATCHES)[number];
 
 function parseData(text: string): unknown {
   try {
@@ -191,7 +186,7 @@ function parseData(text: string): unknown {
   }
 }
 
-/** `{scope_id, scope_seq, event}` of an `event`/`terminal` frame; null if malformed. */
+/** `{scope_id, scope_seq, event}` of an `event` frame; null if malformed. */
 function eventData(data: unknown): { scopeId: string; seq: number; event: unknown } | null {
   if (!isRecord(data) || typeof data.scope_id !== 'string' || !isSeq(data.scope_seq) || data.scope_seq < 1) return null;
   if (!isRecord(data.event)) return null;
@@ -234,18 +229,15 @@ export class LiveChannel {
   /** Seqs delivered beyond a gap, per scope (the cursor stays at the last contiguous seq until the repair). */
   readonly #ahead = new Map<string, Set<number>>();
   readonly #repairs = new Map<string, unknown>();
-  /** The watched sessions per stream parameter, newest last (at most three each: `MAX_TERMINALS`, `MAX_BROWSERS`). */
-  readonly #watched: Record<Watch, readonly string[]>;
+  /** The watched browser sessions, newest last (at most `MAX_BROWSERS`). */
+  #browsers: readonly string[];
   #browserKbps: number;
   #monitoring: boolean;
 
   constructor(options: LiveOptions) {
     this.#options = options;
     this.#monitoring = options.monitoring === true;
-    this.#watched = {
-      terminal: (options.terminals ?? []).slice(-MAX_TERMINALS),
-      browser: (options.browsers ?? []).slice(-MAX_BROWSERS),
-    };
+    this.#browsers = (options.browsers ?? []).slice(-MAX_BROWSERS);
     this.#browserKbps = options.browserKbps ?? 1000;
     this.#timers = options.timers ?? SYSTEM_TIMERS;
     this.#random = options.random ?? Math.random;
@@ -267,31 +259,20 @@ export class LiveChannel {
     this.#open();
   }
 
-  /** Watches the newest three of `sessions` with `param`; a running connection is reopened when anything changed. */
-  #watch(param: Watch, sessions: readonly string[], kbps: number): void {
-    const next = [...new Set(sessions)].slice(-MAX_TERMINALS);
-    if (next.join() === this.#watched[param].join() && kbps === this.#browserKbps) return;
-    this.#watched[param] = next;
+  /**
+   * The watched browser sessions (the newest `MAX_BROWSERS`) and the `browser_kbps` of their live pictures; a running
+   * connection is reopened when anything changed.
+   */
+  setBrowsers(sessions: readonly string[], kbps: number): void {
+    const next = [...new Set(sessions)].slice(-MAX_BROWSERS);
+    if (next.join() === this.#browsers.join() && kbps === this.#browserKbps) return;
+    this.#browsers = next;
     this.#browserKbps = kbps;
     if (this.#abort !== null) this.#open();
   }
 
-  /** The watched terminal sessions (the newest `MAX_TERMINALS`); a running connection is reopened with them. */
-  setTerminals(sessions: readonly string[]): void {
-    this.#watch('terminal', sessions, this.#browserKbps);
-  }
-
-  get terminals(): readonly string[] {
-    return this.#watched.terminal;
-  }
-
-  /** The watched browser sessions (the newest `MAX_BROWSERS`) and the `browser_kbps` of their live pictures. */
-  setBrowsers(sessions: readonly string[], kbps: number): void {
-    this.#watch('browser', sessions, kbps);
-  }
-
   get browsers(): readonly string[] {
-    return this.#watched.browser;
+    return this.#browsers;
   }
 
   get browserKbps(): number {
@@ -348,8 +329,8 @@ export class LiveChannel {
 
   #target(): string {
     const query = new URLSearchParams({ org: this.#options.org });
-    for (const param of WATCHES) for (const session of this.#watched[param]) query.append(param, session);
-    if (this.#watched.browser.length > 0) query.set('browser_kbps', String(this.#browserKbps));
+    for (const session of this.#browsers) query.append('browser', session);
+    if (this.#browsers.length > 0) query.set('browser_kbps', String(this.#browserKbps));
     const cursors = this.#options.cursors.query();
     if (cursors !== '') query.set('cursors', cursors);
     if (this.#monitoring) query.set('monitoring', '1');
@@ -379,15 +360,13 @@ export class LiveChannel {
   #failed(generation: number, error: unknown): void {
     if (generation !== this.#generation) return;
     const code = error instanceof HubError ? error.code : 'unavailable';
-    const param = WATCHES.find((name) => this.#watched[name].length > 0);
-    if (code === 'not_found' && param !== undefined && this.#state.status === 'connecting') {
-      // the newest watched session is the likely cause (the others were watched before; browsers are newer than
-      // terminals): drop it and try again; if the stream is refused for another reason, every watched session is
-      // dropped in turn and then the refusal is fatal
-      const list = this.#watched[param];
-      this.#watched[param] = list.slice(0, -1);
+    const list = this.#browsers;
+    if (code === 'not_found' && list.length > 0 && this.#state.status === 'connecting') {
+      // the newest watched session is the likely cause (the others were watched before): drop it and try again; if the
+      // stream is refused for another reason, every watched session is dropped in turn and then the refusal is fatal
+      this.#browsers = list.slice(0, -1);
       this.#open();
-      void this.#options.handlers.frame(`${param}s_refused`, { sessions: list.slice(-1) });
+      void this.#options.handlers.frame('browsers_refused', { sessions: list.slice(-1) });
       return;
     }
     if (FATAL_CODES.has(code)) {
@@ -464,7 +443,7 @@ export class LiveChannel {
     if (data === undefined) return;
     if (type === 'hello') return this.#hello(data, generation, signal);
     if (type === 'resync') return this.#resync(data, generation, signal);
-    if (type === 'event' || type === 'terminal') return this.#event(data, generation);
+    if (type === 'event') return this.#event(data, generation);
     await this.#options.handlers.frame(type, data);
   }
 
@@ -533,8 +512,9 @@ export class LiveChannel {
   }
 
   /**
-   * A gap is repaired by one pull per scope at most every `REPAIR_DELAY_MS`: unwatched `session.terminal` chunks
-   * leave gaps in the event seqs, and pulling for every following frame would exhaust the rate limit.
+   * A gap is repaired by one pull per scope at most every `REPAIR_DELAY_MS`: events the stream does not carry (a
+   * `browser.action`, a frame the hub dropped) leave gaps in the event seqs, and pulling for every following frame would
+   * exhaust the rate limit.
    */
   #scheduleRepair(scope: string, generation: number): void {
     if (this.#repairs.has(scope)) return;
@@ -588,7 +568,7 @@ export class LiveChannel {
         .map((item) => ({ scope_seq: item.scope_seq, received_at: item.received_at ?? null, event: item.event }));
       await this.#accept(scope, items, generation);
       if (page.next_after === null) {
-        // everything up to the head is held now (seqs the pull does not return are terminal chunks of others)
+        // everything up to the head is held now (seqs the pull does not return are events the client does not read)
         cursors.advance(scope, head);
         this.#cancelRepair(scope);
         const ahead = this.#ahead.get(scope);

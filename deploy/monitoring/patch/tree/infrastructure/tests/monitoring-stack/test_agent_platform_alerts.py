@@ -30,6 +30,7 @@ UIDS = [
     "agent-runner-hub-disconnected",
     "agent-hub-database-per-task",
     "agent-runner-vm-broken",
+    "agent-runner-reads-slow",
 ]
 
 

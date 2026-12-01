@@ -73,9 +73,11 @@ from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import (
     access,
+    artefacts,
     checkout,
     fork,
     gitobj,
+    heavy,
     identity,
     merge3,
     merge_base,
@@ -145,7 +147,8 @@ def new_tree(
 ) -> dict[str, tuple[str, str]]:
     """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3). Linear in the
     number of files (each path is compared with its ancestors only)."""
-    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path)}
+    left_out = artefacts.untracked(snap.files, base)
+    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path) and path not in left_out}
     present = set(files)
     skipped = {item["path"] for item in snap.skipped}
     new: dict[str, tuple[str, str]] = {}
@@ -250,7 +253,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest:
+        async with guest, heavy.slot(request.context, "commit_export"):
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -390,7 +393,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 merged = await asyncio.to_thread(merge_commit.plan, base, theirs, snap, prep, decisions)
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
-                upload = sorted({merged.new[path][1] for path in merged.counted})
+                upload = sorted({merged.new[path][1] for path in merged.upload})
             if found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (

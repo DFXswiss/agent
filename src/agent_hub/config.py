@@ -145,7 +145,6 @@ LIMITS: Mapping[str, int] = MappingProxyType(
         "event_batch_bytes": 4 * 1024 * 1024,
         "events_per_request": 100,
         "event_ct_bytes": 256 * 1024,
-        "terminal_ct_bytes": 64 * 1024,
         "whiteboard_text_bytes": 64 * 1024,
         "session_certificate_seconds": 43080,
         "invite_user_seconds": 72 * 3600,

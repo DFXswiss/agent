@@ -14,10 +14,12 @@ coalesced:
    counting an attempt until it runs again or is deleted (`store.due` leaves such requests out); a session that is
    unknown here, a subagent, or whose VM is deleted ends the request (`dropped`);
 2. the guest streams the archive (`POST /v1/sessions/{id}/context/export` with the workspace and transcript limits)
-   into a scratch file of the runner's `tmp/` (0700, removed afterwards);
+   into a scratch file of the runner's `tmp/` (0700, removed afterwards). The file is written in the threads of
+   `bulkio` (HOT-49): a blocking write in the event loop's thread held the whole daemon for seconds;
 3. `archive.inspect` checks it with the untrusted-archive rules - in a worker process (`offload`, HOT-40: in a thread
    its pure-Python walk over tens of thousands of members held the interpreter lock the event loop needs), the other
-   CPU or disk bound steps in worker threads (review no. 8) - and its `context.json` must name this session and
+   CPU or disk bound steps - sealing, reading cached chunks, removing the scratch directory and evicted objects - in
+   the threads of `bulkio` (review no. 8, HOT-49) - and its `context.json` must name this session and
    task; an archive whose transcript and workspace are unchanged (`Context.content_sha256`, review no. 11) ends
    here (`identical`);
 4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
@@ -74,6 +76,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner import bulkio
 from agent_runner.contexts import archive, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
@@ -211,7 +214,7 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        scratch = Path(tempfile.mkdtemp(dir=env.scratch, prefix="ctx-"))
+        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:
             tar = scratch / "context.tar"
             await self._export(due, vm, tar)
@@ -245,7 +248,7 @@ class Checkpointer:
             if bases:  # only what git does not hold (HOT-37)
                 sealed_tar = scratch / "reduced.tar"
                 reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
-            stored = await asyncio.to_thread(self._seal, session, key, sealed_tar)
+            stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
                     conn,
@@ -265,7 +268,7 @@ class Checkpointer:
                     at=env.now(),
                 )
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
         measured = f" {reduction.line()}" if reduction is not None else f" workspace_bytes={found.workspace_bytes}"
         env.line(
             f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
@@ -277,14 +280,13 @@ class Checkpointer:
         """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
         env = self.env
         try:
-            with tar.open("wb") as out:
-                async with await env.sessions.client(vm) as guest:
-                    await guest.export_context(
-                        due.session_id,
-                        out.write,
-                        workspace_max_bytes=env.workspace_bytes,
-                        transcript_max_bytes=env.transcript_bytes,
-                    )
+            async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
+                await guest.export_context(
+                    due.session_id,
+                    out.write,
+                    workspace_max_bytes=env.workspace_bytes,
+                    transcript_max_bytes=env.transcript_bytes,
+                )
         except GuestRefused as refused:
             why = f"export_refused error={refused.error}"
             if refused.error in RETRY_REFUSALS:
@@ -420,7 +422,7 @@ class Checkpointer:
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
-                data = await asyncio.to_thread(env.cache.read_chunk, oid, index)
+                data = await bulkio.run(env.cache.read_chunk, oid, index)
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
                 body: dict[str, str] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
@@ -533,11 +535,11 @@ class Checkpointer:
             total -= row.bytes
         if total > env.cache_bytes:
             env.line(f"cache_full bytes={total} limit={env.cache_bytes}")
-        await asyncio.to_thread(env.blobs.evict)
+        await bulkio.run(env.blobs.evict)
         for object_id in removed:
             async with env.sessions.transaction() as conn:
                 await store.delete_object(conn, object_id)
-            await asyncio.to_thread(env.cache.remove, object_id)
+            await bulkio.run(env.cache.remove, object_id)
         return removed
 
     # -- loop ----------------------------------------------------------------------------------------------------

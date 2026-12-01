@@ -68,7 +68,7 @@ NOTIFY_ALLOWED = ("whiteboard.entry",)
 SUPPORT_KINDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "whiteboard.delete"})
 """What a support person writes with a `write` release (ADR-096 section 4): prompts into existing tasks and the
 workgroup whiteboard - no task, no workgroup settings."""
-SIZE_LIMITS = {"default_ct_bytes": event_format.MAX_CT_BYTES, "session.terminal": event_format.MAX_TERMINAL_CT_BYTES}
+SIZE_LIMITS = {"default_ct_bytes": event_format.MAX_CT_BYTES}
 _EVENT_KEYS = frozenset({"header", "ct", "sig"})
 
 
@@ -133,7 +133,7 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),
     *(
         KindRule(f"session.{name}", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION)
-        for name in ("output", "tool", "hook", "file", "terminal", "status", "error")
+        for name in ("output", "tool", "hook", "file", "status", "error")
     ),
     KindRule("operation.params", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
     KindRule("operation.result", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),

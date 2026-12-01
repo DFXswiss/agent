@@ -1,14 +1,10 @@
 """Bounds of the display events a guest writes (ADR-086 section 3, ADR-057; 05-runner.md sections 5.2, 6.4 and 7).
 
 Every kind a busy session can produce in masses is bundled or summarised at the source; the content itself stays
-complete (the terminal in ``terminal.cast``, tools and outputs in the transcript, files in the workspace). The bounds
-are settings with generous defaults: each consumer takes its dataclass as a constructor argument (tests pass small
-values), the defaults below are what a guest runs with.
+complete (tools and outputs in the transcript, files in the workspace). The bounds are settings with generous
+defaults: each consumer takes its dataclass as a constructor argument (tests pass small values), the defaults below
+are what a guest runs with. The guest records no screen or terminal content (E-46): there is no terminal kind.
 
-* ``TerminalLimits`` (``recorder.py``): a ``session.terminal`` record is written once output has been quiet for
-  ``quiet_ms`` (100 ms: typing echoes and prompts appear at once); under sustained output a record grows until it is
-  ``max_age_ms`` old (1 s) or its **encoded** body (the JSON the runner encrypts, escapes counted) reaches
-  ``record_json`` bytes (60 KiB, below the 64 KiB ciphertext bound of E8). The same bytes in far fewer events.
 * ``HookLimits`` (``hook_summary.py``): ``allow``/``none`` records of ``PreToolUse``/``PostToolUse`` are counted per
   session and written as one ``session.hook`` summary at most every ``summary_seconds`` (10 s), before any other
   hook or state record of the session; 0 turns the summaries off.
@@ -25,15 +21,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 KIB = 1024
-
-
-@dataclass(frozen=True)
-class TerminalLimits:
-    """Bounds of the ``session.terminal`` records of one session (module docstring)."""
-
-    quiet_ms: int = 100
-    max_age_ms: int = 1000
-    record_json: int = 60 * KIB
 
 
 @dataclass(frozen=True)
@@ -54,7 +41,6 @@ class FileLimits:
     summary_paths: int = 20
 
 
-TERMINAL = TerminalLimits()
 HOOKS = HookLimits()
 FILES = FileLimits()
 
@@ -65,7 +51,6 @@ KIND_BOUNDS: Mapping[str, str] = {
     "session.hook": "allow/none of PreToolUse/PostToolUse: one summary per HookLimits.summary_seconds; others single",
     "session.tools_ready": "one per agent run (its first tools/list, toolsready.py): bounded by starts and resumes",
     "session.file": "FileLimits: bulk passes summarised, window of files and bytes per session",
-    "session.terminal": "TerminalLimits: quiet 100 ms, at most one record per second under sustained output or 60 KiB",
     "usage": "one per model request (<= 32 in flight); the runner merges a session's deltas over 10 s",
     "operation.request": "one per request_operation call (MCP wait per call; hub limits per operation type)",
     "platform.query": "one per platform query (MCP read bucket: burst 120, 2/s per session)",
