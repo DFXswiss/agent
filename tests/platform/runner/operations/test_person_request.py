@@ -1,0 +1,95 @@
+"""U-RUN-operations: `person.request` (ADR-113; 03-api.md section 9) through the real pipeline with the
+contract-checking hub: checked, registered with the `person_request` the hub captures the task from - a new task ID,
+the person, the urgency and a `task.meta` sealed by the device (the request never reaches the hub in plaintext) - and
+`succeeded` with the task's ID; a subagent's request a hub accepts anyway fails `rights_denied`; the hub's answer names
+the task."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.operations import register
+from agent_runner.operations.executors import EXECUTORS
+from agent_runner.operations.extensions import OperationFailed
+
+from ..reconcile.rig import Rig
+from .kit import run, setup
+
+PERSON = "01930000-0000-7000-8000-0000000000aa"
+PARAMS = {"person": PERSON, "title": "Release window", "text": "Tuesday or Thursday?", "urgency": "high"}
+
+
+def test_a_request_captures_a_task_for_the_person(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session()
+        op = await kit_.run(sid, "person.request", dict(PARAMS))
+        (registration,) = kit_.hub.requests
+        request = registration["person_request"]
+        assert (registration["type"], registration["local_check"], registration["dedupe"]) == (
+            "person.request",
+            "passed",
+            None,
+        )
+        assert (request["assignee_id"], request["urgency"]) == (PERSON, "high")
+        meta = request["meta_event"]["header"]
+        assert (meta["kind"], meta["task"], meta["session"], meta["scope"], meta["ref"]) == (
+            "task.meta",
+            request["task_id"],
+            "",
+            "wg",
+            "",
+        )
+        assert (op.state, op.result) == ("succeeded", {"task_id": request["task_id"]})
+        assert op.answer == {"operation_id": op.id, "status": "succeeded", "result": {"task_id": request["task_id"]}}
+        # neither the title nor the text reaches the hub in plaintext
+        assert "Thursday" not in str(kit_.hub.requests)
+        assert "Release window" not in str(kit_.hub.requests)
+
+    run(rig, body)
+
+
+def test_without_urgency_and_a_local_rejection_without_request(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session()
+        await kit_.run(sid, "person.request", {"person": PERSON, "title": "Hello", "text": "A question"})
+        kit_.hub.decisions.append({"state": "rejected", "error_code": "params_invalid"})
+        bad = await kit_.run(sid, "person.request", {"person": "someone", "title": "Hello", "text": "A question"})
+        assert (bad.state, bad.error_code) == ("rejected", "params_invalid")
+        first, second = kit_.hub.requests
+        assert "urgency" not in first["person_request"]
+        assert "person_request" not in second
+
+    run(rig, body)
+
+
+def test_a_subagent_request_a_hub_accepts_fails_rights_denied(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session(depth=1)
+        op = await kit_.run(sid, "person.request", dict(PARAMS))
+        assert (op.state, op.error_code) == ("failed", "rights_denied")
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("registration", [None, {}, {"person_request": {}}, {"person_request": "x"}])
+def test_an_operation_without_its_task_fails(registration: Any) -> None:
+    ctx = SimpleNamespace(session=SimpleNamespace(depth=0), operation=SimpleNamespace(registration=registration))
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(EXECUTORS["person.request"](ctx))
+    assert failed.value.code == "params_invalid"
+
+
+def test_the_answer_names_the_task() -> None:
+    task = "01930000-0000-7000-8000-0000000000bb"
+    decision = register.parse_decision({"state": "accepted", "request_task_id": task})
+    assert (decision.state, decision.request_task_id) == ("accepted", task)
+    assert register.parse_decision({"state": "accepted"}).request_task_id is None
+    with pytest.raises(ValueError, match="uuid"):
+        register.parse_decision({"state": "accepted", "request_task_id": "x"})

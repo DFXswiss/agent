@@ -1452,6 +1452,9 @@
           "$ref": "#/$defs/result_human_approval"
         },
         {
+          "$ref": "#/$defs/result_person_request"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -2321,6 +2324,55 @@
       },
       "required": [
         "question"
+      ],
+      "additionalProperties": false
+    },
+    "params_person_request": {
+      "type": "object",
+      "description": "person.request (ADR-113): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
+      "properties": {
+        "person": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); not the task's own user (human.question asks that one)"
+        },
+        "title": {
+          "type": "string",
+          "description": "the task's title: 1-120 characters, single line (no control characters, no line or paragraph separator); sealed in operation.params and in the task.meta of the captured task",
+          "pattern": "^[^\u0000-\u001f  ]{1,120}$"
+        },
+        "text": {
+          "type": "string",
+          "description": "the request: question, context and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "urgency": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
+        }
+      },
+      "required": [
+        "person",
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_person_request": {
+      "type": "object",
+      "description": "the captured task of the request: read its answers with get_whiteboard (level task) and get_task",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
       ],
       "additionalProperties": false
     },

@@ -74,6 +74,30 @@
             }
           ],
           "description": "for subagent.request: the profile the child is started with (ADR-094 section 1; plaintext, the name only); absent or null: the child works with its parent's rights"
+        },
+        "person_request": {
+          "type": "object",
+          "description": "for person.request (ADR-113), exactly then: the task the hub captures for the person when it accepts - its ID, the person (plaintext, as the task's assignee_id), the urgency and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
+          "properties": {
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "assignee_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "urgency": {
+              "$ref": "../common.json#/$defs/task_urgency"
+            },
+            "meta_event": {
+              "$ref": "../events/objects.json#/$defs/event_device"
+            }
+          },
+          "required": [
+            "task_id",
+            "assignee_id",
+            "meta_event"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -162,6 +186,30 @@
             }
           ],
           "description": "for subagent.request: the profile the child is started with (ADR-094 section 1; plaintext, the name only); absent or null: the child works with its parent's rights"
+        },
+        "person_request": {
+          "type": "object",
+          "description": "for person.request (ADR-113), exactly then: the task the hub captures for the person when it accepts - its ID, the person (plaintext, as the task's assignee_id), the urgency and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
+          "properties": {
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "assignee_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "urgency": {
+              "$ref": "../common.json#/$defs/task_urgency"
+            },
+            "meta_event": {
+              "$ref": "../events/objects.json#/$defs/event_device"
+            }
+          },
+          "required": [
+            "task_id",
+            "assignee_id",
+            "meta_event"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

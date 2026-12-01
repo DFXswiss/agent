@@ -4,7 +4,7 @@ Status: Accepted (2026-12-01)
 
 - Deviates from DESIGN.md: no
 - Summary: An agent reaches another person only through agent.dfx.swiss: it captures a task for that person
-  (`task capture --assignee`, ADR-107). Such a task waits for the person (`needs_decision/assigned`, ref the person):
+  (`task capture --assignee`, ADR-107; from a session the operation `person.request`). Such a task waits for the person (`needs_decision/assigned`, ref the person):
   the person is notified at once (`task.attention`) and finds it under "Waiting for me" and "Waiting for a question".
   Answers and follow-up questions are entries on the task's whiteboard; each one notifies the other side
   (`task.reply`), so does the close of the task. `task replies [--wait]` is the way back to the asking agent. GitHub
@@ -46,11 +46,25 @@ manages other sessions): an agreement with a person is one more kind of task it 
    the task's status and its whiteboard entries after a known one (`mine` marks the agent's own), `answered` once
    someone else wrote or the task is completed, and waits for that up to 3600 s. The agent's user also gets the
    `task.reply` notifications (`agent-platform notifications list`).
-5. **GitHub** carries only what belongs into a pull request: review findings and decisions about its content.
-   Agreements with people never go there. The guides name this rule (the session rules and the agent guide are
-   maintained outside this change).
-6. **Rollout.** Migration `0050_person_requests` widens `task_attention.ref_kind` by `user` and the notification kinds
-   by `task.reply`, and removes the records of the waiting tasks captured before, so that `attention.backfill`
+5. **From a session: the operation `person.request`** (class `ask`, main session only like `human.question`):
+   `{person, title, text, urgency?}`. The runner checks it, writes a new task ID and the task's `task.meta`
+   `{title, description}` sealed and signed by the device into the registration (`person_request`, plaintext:
+   task ID, `assignee_id`, urgency; a device-authored `task.meta` of the workgroup, 04-crypto.md section 4.3) and
+   the hub stores that event with the `operation.params`. The hub refuses it `params_invalid` without the request,
+   for the session's own person (`human.question` asks that one), or for anybody who is no active member or does
+   not read the workgroup. Accepted, it captures the task as `POST /v1/tasks` does (owner: the person the session
+   acts for; `task.request_operation_id` = the operation; audit `task.create {origin: device, captured: true}` by
+   the session on behalf of the owner) and answers `request_task_id`; the result is `{task_id}`. Every answer on
+   the task's whiteboard (also one sent with `notify`) and its close write a durable `session_ping` for the asking
+   session while it is active (kind `whiteboard.entry`, level `task`, `ref` the entry or, on the close, the task's
+   ID) and the `ping` hint names the session's own task, so its runner delivers it at once. The session reads the
+   answers with `get_whiteboard` (level task) and `get_task`.
+6. **GitHub** carries only what belongs into a pull request: review findings and decisions about its content.
+   Agreements with people never go there. The session rules of the harness (`images/harness/RULES.md`, "When only
+   a person can decide" and the operation list) say so for sessions on the platform; `docs/platform/agents.md` (the
+   guide of local agents with the agent tool, maintained by its owners) for the agent tool.
+7. **Rollout.** Migration `0050_person_requests` widens `task_attention.ref_kind` by `user` and the notification kinds
+   by `task.reply`, adds `task.request_operation_id`, and removes the records of the waiting tasks captured before, so that `attention.backfill`
    derives them again without notifying anybody. The contracts add the reason `assigned`, the ref kind `user`, the
    notification kind `task.reply` and its `ref` `completed`.
 
@@ -59,10 +73,13 @@ manages other sessions): an agreement with a person is one more kind of task it 
 - A ticket captured for a colleague now counts as "Waiting for a question" instead of "No agent".
 - A read-only member can be assigned but cannot write on the whiteboard; such a member answers by completing the
   task or through a person with write access.
-- Not part of this change: a session of a task (the platform's operation set) cannot capture a task for another
-  person - devices may author `task.meta` only for `task.set_title` (04-crypto.md section 4.3). Such a session asks
-  its own user (`human.question`); an orchestrator, a hosted orchestrator and the agent tool capture the task.
-- A hosted orchestrator learns of an answer by `task replies` or its notifications; it is not woken by a ping.
+- A device may now author the `task.meta` of a task it captures with `person.request` besides its own task's title;
+  the kind rule (device assigned to the workgroup) is unchanged, its note names both operations.
+- A session cannot write on the whiteboard; a follow-up question of a session is a new `person.request`. The person
+  and the asking user write on the task's whiteboard.
+- A refused request leaves its sealed `task.meta` in the workgroup's log without a task; no reader lists it.
+- A local agent or hosted orchestrator with the agent tool learns of an answer by `task replies` or its
+  notifications; a session on the platform by its ping.
 
 ## Specification and evidence
 - Hub: `agent_hub/attention/derive.py` (rule 6), `attention/store.py`, `attention/read.py` (`mine`),

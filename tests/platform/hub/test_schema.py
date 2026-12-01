@@ -290,6 +290,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
+        ("request_operation_id", U),  # ADR-113, migration 0050
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],

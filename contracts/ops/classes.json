@@ -37,6 +37,7 @@
     "human.approval": "ask",
     "human.question": "ask",
     "mail.find": "read",
+    "person.request": "ask",
     "review.verdict": "review",
     "security.report": "scan",
     "subagent.instruct": "delegate",

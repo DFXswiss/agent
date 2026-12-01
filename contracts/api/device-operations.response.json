@@ -27,6 +27,10 @@
             }
           ],
           "description": "the child's effective profile (ADR-094 section 3), only when the registration named child_profile"
+        },
+        "request_task_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "person.request (ADR-113): the task the hub captured for the person"
         }
       },
       "required": [

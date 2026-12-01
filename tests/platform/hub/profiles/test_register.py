@@ -35,7 +35,8 @@ def _child(ops: Ops, session: str, profile: str | None = None, **options: Any) -
 
 def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     _task, session = ops.session()
-    for op_type in sorted(OPERATION_TYPES - {SUBAGENT, "human.question", "human.approval"}):
+    # person.request needs its request (tests/platform/hub/operations/test_person_request.py, ADR-113)
+    for op_type in sorted(OPERATION_TYPES - {SUBAGENT, "human.question", "human.approval", "person.request"}):
         _operation, answer = ops.decide(session, op_type)
         assert answer == {"state": "accepted"}, op_type
     child = _child(ops, session)

@@ -112,6 +112,11 @@ transition `idle`. Indexes `task (wg_id, status, last_activity_at DESC, id DESC)
 assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE topic_id IS NOT NULL` bound the filtered
 lists.
 
+Agreements with people ([ADR-113](../adr/113-agreements-with-people-on-the-platform.md), migration
+`0050_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
+where set; its session is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
+the person a `todo` task captured for another person than its owner waits for), the notification kind `task.reply`.
+
 Device failure (KOR-58, ADR-087, migration `0031_device_failure`): `device.offline_since` (hub time the device went
 offline; cleared by a connect or heartbeat); `session.interrupted_at` (an active session of a failed device; it
 stays) and `interruption_ended_at` (its device was back before a move; interrupted while the first is newer),

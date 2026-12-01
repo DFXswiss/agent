@@ -76,7 +76,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings
 from agent_hub.stream.publish import Audience, publish
+from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
+from agent_hub.whiteboards.projection import TASK as TASK_LEVEL
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.notifications")
@@ -453,11 +455,35 @@ def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: dateti
     return written
 
 
+def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) -> bool:
+    """The durable ping of the session that captured the task with `person.request` (ADR-113), while it is active:
+    one `session_ping` row (kind `whiteboard.entry`, level `task`, `ref` = the entry or, on the close, the task), once
+    per session and reference; whether one was written."""
+    asking = requests.asking_session(connection, task_id)
+    if asking is None:
+        return False
+    session = asking[0]
+    known = connection.execute(
+        "SELECT 1 FROM hub.session_ping WHERE session_id = %s AND ref = %s", (session, ref)
+    ).fetchone()
+    if known is not None:
+        return False
+    connection.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at),
+    )
+    return True
+
+
 def notify_reply(connection: Connection, event: BoardEvent, *, broadcast: bool) -> list[Notification]:
     """`task.reply` for a new task-level whiteboard entry of a task assigned to another person (ADR-113): the owner
     and the assignee except the author hear of it, `ref` = the entry. Nothing for an entry sent with `notify:true`,
-    whose `whiteboard.entry` already reaches every reader of the workgroup."""
-    if broadcast or event.task_id is None:
+    whose `whiteboard.entry` already reaches every reader of the workgroup. The session that captured the task is
+    pinged in both cases (`ping_asker`)."""
+    if event.task_id is None:
+        return []
+    ping_asker(connection, event.task_id, str(event.ref), event.received_at)
+    if broadcast:
         return []
     return _reply(connection, event.task_id, event.author_id, event.received_at, str(event.ref))
 
@@ -480,6 +506,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
     ).fetchone()
     if found is None:
         return []
+    ping_asker(connection, task_id, str(task_id), found[0])
     return _reply(connection, task_id, found[1], found[0], COMPLETED_REF)
 
 
