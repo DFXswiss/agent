@@ -95,6 +95,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "wg_access": ("entity", "one per member of a workgroup"),
         "wg_device": ("entity", "one per device of a workgroup"),
         "wg_placement": ("entity", "one per placement rule of a workgroup"),
+        "wg_vm_policy": ("latest", "one row per test workgroup: a VM per task (ADR-112)"),
         "platform_role": ("entity", "one per role of the platform log"),
         "support_person": ("entity", "one per support person"),
         "support_release": ("entity", "one per support release of an org"),
