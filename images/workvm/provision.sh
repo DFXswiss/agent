@@ -44,6 +44,12 @@ fetch() {
 log "SSH over vsock"
 install -m 0644 "$FILES/etc/systemd/system/sshd-vsock.socket" /etc/systemd/system/sshd-vsock.socket
 install -m 0644 "$FILES/etc/systemd/system/sshd-vsock@.service" /etc/systemd/system/sshd-vsock@.service
+# HOT-45: the control channel (sshd over vsock, Lima's guest agent) keeps priority over the jobs
+install -m 0644 "$FILES/etc/systemd/system/workvm-control.slice" /etc/systemd/system/workvm-control.slice
+install -m 0644 "$FILES/etc/systemd/system/workvm-jobs.slice" /etc/systemd/system/workvm-jobs.slice
+install -d -m 0755 /etc/systemd/system/lima-guestagent.service.d
+install -m 0644 "$FILES/etc/systemd/system/lima-guestagent.service.d/workvm-control.conf" \
+  /etc/systemd/system/lima-guestagent.service.d/workvm-control.conf
 systemctl daemon-reload
 systemctl enable --now sshd-vsock.socket
 

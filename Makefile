@@ -49,8 +49,10 @@ platform-types:
 # files older than two hours are stale and removed (the work-package gates fetch fresh data before every run).
 # Workers of pytest-xdist (0 = one process, auto = one per core); `patch = subprocess` of .coveragerc-platform measures
 # every worker, `combine` merges their data with the main process and the Linux part (INF-01). LINUX_WAIT_SECONDS
-# bounds the wait for a Linux part that runs beside the tests.
-PLATFORM_TEST_WORKERS ?= 4
+# bounds the wait for a Linux part that runs beside the tests. The default leaves one core free (HOT-45: a worker per
+# core starved the control channel of the work VM): cores - 1, at least 1.
+CORES := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+PLATFORM_TEST_WORKERS ?= $(shell n=$(CORES); [ "$$n" -gt 1 ] 2>/dev/null && echo $$((n - 1)) || echo 1)
 LINUX_WAIT_SECONDS = 1800
 
 # $(call platform_tests,<test paths>,<extra coverage report options>)
