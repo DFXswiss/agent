@@ -51,7 +51,8 @@ describe('the Claude Code input', () => {
     show({ composer: composer() });
     const input = screen.getByTestId('terminal.input');
     expect(input).toHaveAttribute('data-rows', '1');
-    expect(input).toHaveStyle({ width: '100%', fontSize: '14px', lineHeight: '17px', background: THEME.background });
+    expect(input).toHaveClass('w-full');
+    expect(input).toHaveStyle({ fontSize: '14px', lineHeight: '17px', background: THEME.background });
     expect(screen.getByTestId('terminal.input.rule')).toHaveTextContent(RULE);
     expect(screen.getByTestId('terminal.input.rule')).toHaveStyle({ color: RULE_COLOR });
     expect(screen.getByTestId('terminal.input.marker')).toHaveTextContent(PROMPT_MARK);

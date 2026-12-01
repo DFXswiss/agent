@@ -326,9 +326,7 @@ describe('situation view', () => {
     t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
     mount(t);
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(1));
-    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)[0]?.target).toBe(
-      `/v1/orgs/${t.org}/tasks/counts`,
-    );
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)[0]?.target).toBe(`/v1/orgs/${t.org}/tasks/counts`);
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
     expect(screen.queryByTestId('home.suggestions')).toBeNull();
     expect(screen.queryByTestId('home.welcome')).toBeNull();

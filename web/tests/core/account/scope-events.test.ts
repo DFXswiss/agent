@@ -52,7 +52,7 @@ async function opened() {
   await app.client.request('POST', '/v1/orgs', { body: prepared.body });
   await app.installOrg(prepared);
   const events = hub.orgs.get(prepared.org)!.events;
-  events.push({ header: { kind: 'session.terminal', task: TASK, session: SESSION, ref: REF }, ct: 'aa', sig: 'bb' });
+  events.push({ header: { kind: 'browser.action', task: TASK, session: SESSION, ref: REF }, ct: 'aa', sig: 'bb' });
   return { hub, app, registration, prepared };
 }
 
@@ -61,7 +61,7 @@ const kindOf = (event: unknown): string =>
 
 describe('GET /v1/scopes/{scope}/events', () => {
   it('returns stored rows newest first and the profile pull names Ada', async () => {
-    const { hub, app, registration, prepared } = await opened();
+    const { app, registration, prepared } = await opened();
     try {
       const org = prepared.org;
       const all = await app.client.request('GET', `/v1/scopes/${org}/events?before=${NEWEST}&limit=1000`);
@@ -93,19 +93,19 @@ describe('GET /v1/scopes/{scope}/events', () => {
 
       const watched = await app.client.request(
         'GET',
-        `/v1/scopes/${org}/events?before=${NEWEST}&limit=10&kinds=session.terminal&task=${TASK}&session=${SESSION}&ref=${REF}`,
+        `/v1/scopes/${org}/events?before=${NEWEST}&limit=10&kinds=browser.action&task=${TASK}&session=${SESSION}&ref=${REF}`,
       );
       expect(watched).toMatchObject({ events: [{ scope_seq: 4 }], next_before: null, head: 4 });
       const wrong = await app.client.request(
         'GET',
-        `/v1/scopes/${org}/events?before=${NEWEST}&limit=10&kinds=session.terminal&task=${SESSION}&session=${TASK}&ref=${TASK}`,
+        `/v1/scopes/${org}/events?before=${NEWEST}&limit=10&kinds=browser.action&task=${SESSION}&session=${TASK}&ref=${TASK}`,
       );
       expect(wrong).toMatchObject({ events: [], next_before: null, head: 4 });
 
       const ascending = await app.client.request('GET', `/v1/scopes/${org}/events?after=0&limit=1`);
       expect(ascending).toMatchObject({ events: [{ scope_seq: 1 }], next_after: 1, head: 4 });
       expect(ascending).not.toHaveProperty('next_before');
-      const tail = await app.client.request('GET', `/v1/scopes/${org}/events?after=3&kinds=session.terminal`);
+      const tail = await app.client.request('GET', `/v1/scopes/${org}/events?after=3&kinds=browser.action`);
       expect(tail).toMatchObject({ events: [{ scope_seq: 4 }], next_after: null, head: 4 });
       expect(tail).not.toHaveProperty('next_before');
       const maxBefore = await app.client.request('GET', `/v1/scopes/${org}/events?before=9999999999999999&limit=1`);
@@ -128,9 +128,7 @@ describe('GET /v1/scopes/{scope}/events', () => {
     const { app, prepared } = await opened();
     try {
       const org = prepared.org;
-      expect(
-        await app.client.request('GET', `/v1/scopes/${prepared.defaultWg}/events?before=9&limit=1`),
-      ).toEqual({
+      expect(await app.client.request('GET', `/v1/scopes/${prepared.defaultWg}/events?before=9&limit=1`)).toEqual({
         events: [],
         next_after: null,
         head: 0,

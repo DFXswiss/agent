@@ -71,7 +71,7 @@ export class HubFailure {
 }
 
 /** Kinds a page omits unless `kinds` lists them (`agent_hub.events.watched`). */
-const WATCHED_KINDS = new Set(['session.terminal', 'browser.action']);
+const WATCHED_KINDS = new Set(['browser.action']);
 const EVENT_KINDS = new Set(KIND_RULES.map((rule) => rule.kind));
 const KINDS_PATTERN = /^[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,31}$/;
 const SEQ_PATTERN = /^(0|[1-9][0-9]{0,15})$/;
