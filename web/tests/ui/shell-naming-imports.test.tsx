@@ -304,6 +304,46 @@ describe('layout deferred naming imports', () => {
     else expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
   });
 
+  it('drops the deferred organization fallback and warning after the store generation changes', async () => {
+    const graph = await loadGraph();
+    const modules = mockNamingModules();
+    const { harness, org } = await renderOnboarded(graph);
+    await screen.findByTestId('settings.page');
+    await act(async () => harness.router.navigate(`/o/${org}`));
+    await Promise.all([
+      modules.ownName.requested.promise,
+      modules.devices.requested.promise,
+      modules.orgNames.requested.promise,
+    ]);
+    await act(async () => {
+      modules.ownName.release.resolve(undefined);
+      modules.devices.release.resolve(undefined);
+      modules.orgNames.release.resolve(undefined);
+      await Promise.all([
+        modules.ownName.finished.promise,
+        modules.devices.finished.promise,
+        modules.orgNames.finished.promise,
+      ]);
+      await vi.dynamicImportSettled();
+    });
+    await waitFor(() => expect(modules.ensureOwnName).toHaveBeenCalledTimes(1));
+    expect(modules.ensureNames).not.toHaveBeenCalled();
+
+    const generation = harness.app.store.generation;
+    await act(async () => {
+      // Settle the old callback after reset but before this act flush gives React a chance to run the effect cleanup.
+      harness.app.store.reset();
+      expect(harness.app.store.generation).toBe(generation + 1);
+      modules.ownNameResult.resolve('failed');
+      await modules.ownNameResult.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(modules.ensureNames).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
+  });
+
   it('abandons organization naming while own-name propagation is still pending', async () => {
     const graph = await loadGraph();
     const modules = mockNamingModules();

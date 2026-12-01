@@ -93,12 +93,14 @@ export function Layout() {
     // Load the naming jobs after membership verification. Plain module parameters preserve the integrity loader
     // (HOT-47). If a load or job fails, the next visit can try again.
     let current = true;
+    const generation = app.store.generation;
+    const isCurrent = () => current && app.store.generation === generation;
     const reportNamingFailure = () => {
-      if (current) setNamingFailure(namingAttempt);
+      if (isCurrent()) setNamingFailure(namingAttempt);
     };
     const ownNameSettled = import('../../core/account/own-name')
       .then(async (names) => {
-        if (!current) return undefined;
+        if (!isCurrent()) return undefined;
         const result = await names.ensureOwnNameOnce(app.tasks, org, orgs);
         if (result === 'failed') reportNamingFailure();
         return result;
@@ -109,14 +111,14 @@ export function Layout() {
       });
     void import('../../core/org/device-names')
       .then((names) => {
-        if (!current) return undefined;
+        if (!isCurrent()) return undefined;
         return names.labelUnnamedDevicesOnce(app.tasks, org);
       })
       .catch(reportNamingFailure);
     void import('../../core/org/orgname')
       .then(async (names) => {
         const ownName = await ownNameSettled;
-        if (!current) return;
+        if (!isCurrent()) return;
         if (ownName === 'failed') {
           await names.ensureNamesOnce(app.tasks, org, 'default-workgroup');
           return;
