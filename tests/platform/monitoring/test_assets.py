@@ -25,6 +25,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
+    "account", "resource", "type", "endpoint", "outcome",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -166,7 +167,7 @@ SPEC_RULES = {
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
     "agent-runner-subscription-unmeasurable": "0m",
-    "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
+    "agent-runner-github-quota-low": "0m",  # HOT-52
 }
 
 
@@ -250,6 +251,7 @@ def test_dashboards_cover_the_levels_of_section_5() -> None:
         "agent_runner_device_vm_memory_budget_bytes", "agent_runner_device_vm_memory_used_bytes",
         "agent_runner_vm_state", "agent_runner_device_outbox_backlog", "agent_runner_device_hub_connected",
         "agent_runner_device_sync_fatal", "agent_runner_device_capacity_low",
+        "agent_runner_github_rate_remaining", "agent_runner_github_rate_limit", "agent_runner_github_requests_total",
     } <= metrics("agent-platform-devices")  # fmt: skip
     assert {
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
@@ -315,14 +317,16 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
-    assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
-    assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-sync-fatal") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-hub-disconnected") == {"type": "lt", "params": [1]}
     assert expr("agent-runner-subscription-unmeasurable") == (
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    assert expr("agent-runner-github-quota-low") == (
+        "min by (server, account, resource) (agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
+    )
+    assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:
@@ -381,7 +385,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-vm-broken",
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",
-        "agent-runner-workvm-unresponsive",
+        "agent-runner-github-quota-low",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

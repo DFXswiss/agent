@@ -65,13 +65,13 @@ after a retryable failure for the next attempt; the snapshot never leaves the de
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
@@ -429,7 +429,7 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
 async def _marked(
     github: GitHubClient, repo: str, scratch: Any, merged: merge_commit.MergePlan, *, prep: merge_prep.Prep, sides: Any
 ) -> None:
-    bad, suspects = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep)
+    bad, suspects = await bulkio.run(merge_commit.marked,scratch, merged, prep)
     merge_commit.refuse_marked(bad)
     if not suspects:
         return
@@ -440,7 +440,7 @@ async def _marked(
             if path in files:
                 lines |= merge3.marker_lines(await merge_base.blob(github, repo, files[path][1]))
         known[path] = frozenset(lines)
-    bad, _ = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep, known)
+    bad, _ = await bulkio.run(merge_commit.marked,scratch, merged, prep, known)
     merge_commit.refuse_marked(bad)
 
 
@@ -459,16 +459,18 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
-        snapshot.sweep(context)
-        scratch = snapshot.fresh(context, op_id)
+        # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
+        # event loop's thread (HOT-52 point 6, `shutil.py rmtree <- github/snapshot.py`)
+        await bulkio.run(snapshot.sweep, context)
+        scratch = await bulkio.run(snapshot.fresh, context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
             if prep is None:
-                found = await asyncio.to_thread(plan, base, snap, request.params.get("paths"))
+                found = await bulkio.run(plan, base, snap, request.params.get("paths"))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await asyncio.to_thread(merge_commit.plan, base, theirs, snap, prep, decisions)
+                merged = await bulkio.run(merge_commit.plan, base, theirs, snap, prep, decisions)
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
@@ -479,10 +481,10 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 )
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
-            await asyncio.to_thread(scan, scratch, uploaded)
-            snapshot.trim(scratch, set(upload))
+            await bulkio.run(scan, scratch, uploaded)
+            await bulkio.run(snapshot.trim, scratch, set(upload))
         except BaseException:
-            snapshot.remove(context, op_id)
+            await bulkio.run(snapshot.remove, context, op_id)
             raise
     tracked = {**theirs, **base}
     data: dict[str, Any] = {
@@ -517,7 +519,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if entry["sha"] is None or (upload is not None and entry["sha"] not in upload):
             continue
         try:
-            content = snapshot.read_blob(scratch, entry["sha"])
+            content = await bulkio.run(snapshot.read_blob, scratch, entry["sha"])
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
         blob = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
@@ -606,15 +608,15 @@ async def _attributed(
 
 async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
-    if not scratch.is_dir():
+    if not await bulkio.run(scratch.is_dir):
         raise OperationFailed("not_found", message=SNAPSHOT_MISSING)
     try:
         result = await _create(ctx, github, scratch)
     except (GitHubError, OperationFailed) as error:
         if not error.retryable:
-            snapshot.remove(ctx.context, ctx.operation.id)
+            await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
         raise
-    snapshot.remove(ctx.context, ctx.operation.id)
+    await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
     return result
 
 

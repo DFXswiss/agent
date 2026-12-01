@@ -131,3 +131,18 @@ account with the person as co-author):
   devices; the table above is what the code does.
 - Next stage: the alarm below 20 % and its entry in the operations overview, and the accounts of section 6 once the
   owner decided.
+
+## Addendum (2026-12-02, stage 2)
+
+- **Alarm** (point 5): the Grafana rule `agent-runner-github-quota-low` (warning, no `for`) fires while
+  `agent_runner_github_rate_remaining / agent_runner_github_rate_limit` of an account and resource is below 0.2 - the
+  same reserve below which the branch keeper waits (section 4).
+- **Operations overview** (point 5): the dashboard "Agent platform: devices" shows two panels per device, "GitHub
+  quota" (the share left per account and resource, minimum in the legend) and "GitHub requests by type of work (15
+  min)" (counted requests per type of work and endpoint), so a low quota names who used it.
+- **Event loop** (point 6): the pre-check and the executor of `github.commit` make, trim and remove their scratch
+  directory, plan the tree, scan and read the stored blobs in the `bulkio` pool, like `github.checkout` and
+  `github.merge_base` since stage 1 (the stall `shutil.py rmtree <- github/snapshot.py`). The pool grows with the load
+  (review of HOT-43): no step waits for a thread.
+- **Still open**: the accounts of section 6 wait for the owner's decision. `git` over HTTPS and GraphQL batching
+  (section 2) stay not taken until the meter of section 1 shows that tarballs or many single reads still use the quota.

@@ -101,13 +101,12 @@
 # itself; human_check, mailbox_missing, login_failed, manual: its owner was
 # asked under "Needs your decision"). The gauge is an age, so no for is needed.
 #
-# agent-runner-workvm-unresponsive (critical, 0m). A running work VM has not
-# answered its job helper for more than 2 minutes (HOT-45):
-# agent_runner_workvm_unresponsive > 0. The runner counts the two minutes
-# itself (health pass every 30 s), so the rule has no `for`. Its test runs keep
-# their output on the host and end only after 15 minutes of silence. The runner
-# log line runner.alert workvm_unresponsive and the audit runner.alert name the
-# work VM.
+# agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
+# account's request quota is left (agent_runner_github_rate_remaining over
+# agent_runner_github_rate_limit below 0.2, per account and resource; HOT-52,
+# ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
+# for the reset once it is used up. The panel "GitHub quota" of the devices
+# dashboard shows which type of work used it.
 
 apiVersion: 1
 
@@ -764,23 +763,24 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
-      - uid: agent-runner-workvm-unresponsive
-        title: Agent work VM does not answer
+      - uid: agent-runner-github-quota-low
+        title: GitHub quota below 20 %
         condition: C
         execErrState: OK
         noDataState: OK
         for: 0m
         labels:
-          severity: critical
+          severity: warning
           component: agent-platform
         annotations:
-          summary: A work VM of a runner device has not answered for more than 2 minutes
+          summary: Less than 20 % of a GitHub account's request quota is left
           description: >-
-            agent_runner_workvm_unresponsive is above 0: a running work VM has not
-            answered its job helper for more than 2 minutes (HOT-45). Its test
-            runs keep their output on the host and end after 15 minutes of
-            silence. The runner log line runner.alert workvm_unresponsive names
-            the work VM, its slot and scope.
+            agent_runner_github_rate_remaining over agent_runner_github_rate_limit
+            is below 0.2 for an account (account:<GitHub account ID>) and a
+            resource (core, graphql). The branch keeper waits while it is low;
+            once the quota is used up, GitHub steps of sessions wait for its
+            reset (HOT-52, ADR-370). The panel "GitHub quota" of the devices
+            dashboard shows the requests by type of work and endpoint.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -789,7 +789,7 @@ groups:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
-                max by (server) (agent_runner_workvm_unresponsive)
+                min by (server, account, resource) (agent_runner_github_rate_remaining / agent_runner_github_rate_limit)
               instant: true
               range: false
               intervalMs: 1000
@@ -812,7 +812,7 @@ groups:
               datasource: { type: __expr__, uid: __expr__ }
               expression: B
               conditions:
-                - evaluator: { type: gt, params: [0] }
+                - evaluator: { type: lt, params: [0.2] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

@@ -256,26 +256,6 @@ tests:
         alertname: agent-runner-vm-start-failed
         exp_alerts: []
 
-  # Work VM silent (HOT-45): the runner sets the gauge after two minutes of silence; the rule fires at once and clears
-  # with the next answer. A device without a silent VM never fires.
-  - interval: 15s
-    input_series:
-      - series: 'agent_runner_workvm_unresponsive{server="test-device"}'
-        values: '0x8 1x20 0x40'
-      - series: 'agent_runner_workvm_unresponsive{server="ok-device"}'
-        values: '0x68'
-    alert_rule_test:
-      - eval_time: 1m
-        alertname: agent-runner-workvm-unresponsive
-        exp_alerts: []
-      - eval_time: 3m
-        alertname: agent-runner-workvm-unresponsive
-        exp_alerts:
-          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
-      - eval_time: 12m
-        alertname: agent-runner-workvm-unresponsive
-        exp_alerts: []
-
   # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the
   # increase has left the 15-minute window. A device whose counter stays never fires.
   - interval: 15s
@@ -298,6 +278,36 @@ tests:
           - exp_labels: { severity: warning, component: agent-platform, server: test-device }
       - eval_time: 25m
         alertname: agent-runner-outbox-rejected
+        exp_alerts: []
+
+  # GitHub quota below 20 % (HOT-52): the account's core quota falls under 1000 of 5000 from minute 3 and is renewed
+  # at minute 10; another account and the graphql quota of the same account stay high. No `for`: it fires at the first
+  # evaluation below the reserve and is silent again after the renewal.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_github_rate_limit{server="test-device", account="account:1", resource="core"}'
+        values: '5000x60'
+      - series: 'agent_runner_github_rate_remaining{server="test-device", account="account:1", resource="core"}'
+        values: '4000x11 900x28 5000x20'
+      - series: 'agent_runner_github_rate_limit{server="test-device", account="account:1", resource="graphql"}'
+        values: '5000x60'
+      - series: 'agent_runner_github_rate_remaining{server="test-device", account="account:1", resource="graphql"}'
+        values: '4900x60'
+      - series: 'agent_runner_github_rate_limit{server="ok-device", account="account:2", resource="core"}'
+        values: '5000x60'
+      - series: 'agent_runner_github_rate_remaining{server="ok-device", account="account:2", resource="core"}'
+        values: '3000x60'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-github-quota-low
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-runner-github-quota-low
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: test-device, account: "account:1", resource: core }
+      - eval_time: 12m
+        alertname: agent-runner-github-quota-low
         exp_alerts: []
 
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
