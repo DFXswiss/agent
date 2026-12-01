@@ -15,6 +15,35 @@ def _reason(error: pytest.ExceptionInfo[PlatformError]) -> object:
     return error.value.fields.get("reason")
 
 
+def test_task_replies_waits_for_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-113: `task replies --wait` polls until someone else answered and says `timed_out` when nobody did."""
+    task = "01930000-0000-7000-8000-000000000001"
+    answers = iter([False, False, True])
+    seen: list[str | None] = []
+
+    def once(_account: Any, found: str, after: str | None) -> dict[str, Any]:
+        assert found == task
+        seen.append(after)
+        return {"answered": next(answers)}
+
+    monkeypatch.setattr(tickets, "_replies_once", once)
+    clock = iter([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    pauses: list[float] = []
+    answered = tickets.task_replies(None, task, "e1", 60, clock=lambda: next(clock), sleep=pauses.append)  # type: ignore[arg-type]
+    assert answered == {"answered": True, "timed_out": False}
+    assert (seen, pauses) == (["e1", "e1", "e1"], [tickets.REPLIES_POLL_S, tickets.REPLIES_POLL_S])
+    monkeypatch.setattr(tickets, "_replies_once", lambda *_args: {"answered": False})
+    times = iter([0.0, 2.0, 2.0, 3.0])
+    late = tickets.task_replies(None, task, None, 3, clock=lambda: next(times), sleep=pauses.append)  # type: ignore[arg-type]
+    assert late == {"answered": False, "timed_out": True}
+    assert pauses[-1] == 1.0
+    assert tickets.task_replies(None, task, None, 0)["timed_out"] is False  # type: ignore[arg-type]
+    for wait in (-1, tickets.REPLIES_WAIT_MAX + 1):
+        with pytest.raises(PlatformError) as error:
+            tickets.task_replies(None, task, None, wait)  # type: ignore[arg-type]
+        assert _reason(error) == "wait_invalid"
+
+
 def test_checked_meta() -> None:
     assert tickets.checked_meta({"title": "  A title  "}) == {"title": "A title"}
     assert tickets.checked_meta({"github_repo": "Org/repo"}) == {"github_repo": "Org/repo", "github_org": "Org"}

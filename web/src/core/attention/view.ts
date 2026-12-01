@@ -21,7 +21,16 @@ import type { StoreState } from '../store/store';
 
 /** The reasons of each category, in the order of ADR-076 section 1. */
 export const REASONS: Readonly<Record<Category, readonly string[]>> = {
-  needs_decision: ['question', 'approval', 'connection_missing', 'credit_empty', 'device_missing', 'quota_choice'],
+  needs_decision: [
+    'question',
+    'approval',
+    'connection_missing',
+    'credit_empty',
+    'device_missing',
+    'quota_choice',
+    // a task captured for another person waits for that person (ADR-113); its next step is "Open task"
+    'assigned',
+  ],
   blocked: [
     'session_failed',
     'guest_error',

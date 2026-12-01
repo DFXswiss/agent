@@ -2,7 +2,9 @@
 
 - `event.appended` (events) of a `whiteboard.entry` with `notify` 1: the `notification` frames of the rows the storing
   transaction wrote and the `ping` hints to the devices of the pinged sessions;
-- `task.state` (sessions): `task.idle` / `task.failed` to the owner;
+- `event.appended` of a task-level `whiteboard.entry` with `notify` 0: the `notification` frames of the `task.reply`
+  rows the storing transaction wrote (ADR-113);
+- `task.state` (sessions): `task.idle` / `task.failed` to the owner; `closed`: `task.reply` (ADR-113);
 - `task.attention` (attention, KOR-39): `task.attention` to the owner; `operator.request` to the operators and
   `device.needed` to the admins (ADR-079);
 - `invite.accepted` (invites): `invite.accepted` to the inviting admin;
@@ -95,15 +97,32 @@ def _rows(produce: Callable[[Any, Any], list[rules.Notification]]) -> Work:
     return work
 
 
+def _reply(entry_id: UUID) -> Work:
+    def work(context: Any) -> None:
+        with transaction(context.pool) as connection:
+            rows = rules.reply_rows(connection, entry_id)
+        rules.publish_rows(rows)
+
+    return work
+
+
 def on_event(_name: str, ids: Mapping[str, Any]) -> None:
-    """`event.appended`: the live part of a notified whiteboard entry."""
-    if ids["kind"] == rules.WHITEBOARD and ids["notify"] == 1:
+    """`event.appended`: the live part of a notified whiteboard entry, and of the `task.reply` rows of a task-level
+    entry (ADR-113)."""
+    if ids["kind"] != rules.WHITEBOARD:
+        return
+    if ids["notify"] == 1:
         _queue(_whiteboard(UUID(ids["ref"]), ids["event_id"]))
+    elif "task_id" in ids:
+        _queue(_reply(UUID(ids["ref"])))
 
 
 def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
-    """`task.state` (`task_id`, `state`)."""
+    """`task.state` (`task_id`, `state`); `closed`: `task.reply` of a task assigned to another person (ADR-113)."""
     task, state = ids["task_id"], ids["state"]
+    if state == "closed":
+        _queue(_rows(lambda connection, _now: rules.closed_rule(connection, task)))
+        return
     _queue(_rows(lambda connection, _now: rules.task_rule(connection, task, state)))
 
 

@@ -14,16 +14,22 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
   wins); every member creates one. `--new-topic NAME` creates it while capturing or editing.
 - **Person** is a user of the organization (`me` is the user of this tool); **filters** by status, urgency, person
   and topic go to the hub, by GitHub organisation and repository are applied here to the opened `task.meta`.
+- **Agreements with people** (ADR-113): a task captured for another person is the request; the person is told by the
+  platform and answers on the task's whiteboard (`whiteboard add --org --task`) or completes it. `task replies` is the
+  way back to the asking agent: the messages after a known one, `answered` once someone else wrote or the task is
+  completed, and with `--wait` it waits for that (polling the task and its board).
 """
 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
@@ -376,6 +382,64 @@ def task_start(account: Account, task: str, text: str | None = None) -> dict[str
     org = find_org(account, wg)
     started = task_prompt(account, task, start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text))
     return {**started, "status": status_of(_task_row(account, task))}
+
+
+# --- agreements with people: the replies on a task captured for another person (ADR-113) ---
+
+REPLIES_WAIT_MAX = 3600
+REPLIES_POLL_S = 5.0
+
+
+def _replies_once(account: Account, task: str, after: str | None) -> dict[str, Any]:
+    """The task's status and its whiteboard entries after `after` (an entry ID; None: all), oldest first."""
+    row = _task_row(account, task)
+    wg = str(row["wg_id"])
+    org = find_org(account, wg)
+    board = whiteboards.read_board(account, whiteboards.Location("task", org, wg, task))
+    entries = sorted((draft for draft in board.entries.values() if not draft.deleted), key=lambda draft: draft.seq)
+    if after is not None:
+        known = [draft.id for draft in entries]
+        if after not in known:
+            raise PlatformError("not_found", reason="entry_unknown")
+        entries = entries[known.index(after) + 1 :]
+    names = account.names(org).members
+    own = {account.user_id, account.agent_id}
+    replies = [{**draft.item(names), "mine": draft.author in own} for draft in entries]
+    status = status_of(row)
+    return {
+        "task_id": task,
+        "org_id": org,
+        "wg_id": wg,
+        "status": status,
+        "state": row.get("state"),
+        "assignee_id": row.get("assignee_id"),
+        "replies": replies,
+        "answered": status == "completed" or any(not reply["mine"] for reply in replies),
+        "next_after": replies[-1]["entry_id"] if replies else after,
+    }
+
+
+def task_replies(
+    account: Account,
+    task: str,
+    after: str | None = None,
+    wait: int = 0,
+    *,
+    clock: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """`task replies`: the way back of an agreement with a person (ADR-113). The messages on the task's whiteboard
+    after `after` and whether the other side answered (a message of someone else, or the task completed); with
+    `wait` (0-3600 s) it waits for that answer, polling, and says `timed_out` when none came."""
+    if not 0 <= wait <= REPLIES_WAIT_MAX:
+        raise _invalid("wait_invalid")
+    now, pause = clock or time.monotonic, sleep or time.sleep
+    until = now() + wait
+    while True:
+        found = _replies_once(account, uuid_argument(task), after)
+        if found["answered"] or now() >= until:
+            return {**found, "timed_out": wait > 0 and not found["answered"]}
+        pause(max(0.0, min(REPLIES_POLL_S, until - now())))
 
 
 # --- the list ---

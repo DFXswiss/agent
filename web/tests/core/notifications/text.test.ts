@@ -10,11 +10,13 @@ import {
   agentChange,
   AGENT_ACTIONS,
   attentionOf,
+  COMPLETED_REF,
   type Names,
   notificationMessage,
   notificationNames,
   notificationTarget,
   OPERATOR_REASONS,
+  REPLY_KIND,
   switchedOf,
 } from '../../../src/core/notifications/text';
 import { notification } from './rows';
@@ -376,6 +378,40 @@ describe('model switches (ADR-081 section 5)', () => {
       params: { task: 'Fix the build', org: 'Acme' },
     });
     expect(notificationTarget(switched(null))).toBe(`/o/${ORG}/t/${TASK}`);
+  });
+});
+
+describe('agreements with people (ADR-113)', () => {
+  const ENTRY = '0190f000-0000-7000-8000-00000000000f';
+  const row = (kind: string, ref: string | null, task: string | null = TASK) =>
+    notification('n1', { kind, ref, org_id: ORG, wg_id: WG, task_id: task });
+
+  it('tells the person a task was assigned to them and leads to the task', () => {
+    const assigned = row('task.attention', 'needs_decision:assigned:2');
+    expect(notificationMessage(assigned, NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.task.assigned',
+      params: { task: 'Fix the build', org: 'Acme' },
+    });
+    expect(notificationTarget(assigned)).toBe(`/o/${ORG}/t/${TASK}`);
+    // without a task it stays at the situation view
+    expect(notificationTarget(row('task.attention', 'needs_decision:assigned:2', null))).toBe(`/o/${ORG}`);
+  });
+
+  it('names a new message and the completion, and leads to the board or the task', () => {
+    expect(notificationMessage(row('task.reply', ENTRY), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.task.reply',
+      params: { task: 'Fix the build', org: 'Acme' },
+    });
+    expect(notificationMessage(row('task.reply', COMPLETED_REF), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.task.reply.completed',
+      params: { task: 'a task', org: 'an organization' },
+    });
+    expect(notificationTarget(row(REPLY_KIND, ENTRY))).toBe(`/o/${ORG}/t/${TASK}?tab=whiteboard`);
+    expect(notificationTarget(row(REPLY_KIND, COMPLETED_REF))).toBe(`/o/${ORG}/t/${TASK}`);
+    expect(notificationTarget(notification('n1', { kind: REPLY_KIND, org_id: ORG, ref: ENTRY }))).toBe(`/o/${ORG}`);
+    expect(notificationTarget(notification('n1', { kind: REPLY_KIND, org_id: ORG, task_id: TASK, ref: ENTRY }))).toBe(
+      `/o/${ORG}/t/${TASK}`,
+    );
   });
 });
 

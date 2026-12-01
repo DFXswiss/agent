@@ -70,7 +70,8 @@ export interface AttentionRow {
   readonly task_id: string;
   readonly category: string;
   readonly reason: string;
-  readonly ref_kind: 'operation' | 'session' | null;
+  /** `user`: the person a task captured for another person waits for (`assigned`, ADR-113). */
+  readonly ref_kind: 'operation' | 'session' | 'user' | null;
   readonly ref_id: string | null;
   readonly since: string;
   readonly seq: number;
@@ -167,7 +168,10 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     isText(value.task_id) &&
     isCategory(value.category) &&
     isText(value.reason) &&
-    (value.ref_kind === null || value.ref_kind === 'operation' || value.ref_kind === 'session') &&
+    (value.ref_kind === null ||
+      value.ref_kind === 'operation' ||
+      value.ref_kind === 'session' ||
+      value.ref_kind === 'user') &&
     (value.ref_id === null || isText(value.ref_id)) &&
     isTime(value.since) &&
     isCount(value.seq) &&
@@ -198,11 +202,21 @@ export function isSummary(value: unknown): value is AttentionSummary {
 export const groupKey = (org: string, category: ListKind, filter: GroupFilter = NO_FILTER): string =>
   [org, category, filter.owner ?? '', filter.after ?? ''].join(' ');
 
+/** The reason of a task captured for another person: it waits for that person, its `ref_id` (ADR-113). */
+export const ASSIGNED = 'assigned';
+
+/** Whether `row` waits for `user` (the hub's `mine`): of a task `user` owns, except one captured for another person,
+ *  or of a task captured for `user` by another person (ADR-113). */
+export function waitsFor(row: AttentionRow, user: string, owners: AttentionState['owners']): boolean {
+  if (row.reason === ASSIGNED) return row.ref_id === user;
+  return owners[row.task_id] === user;
+}
+
 /** Whether `row` belongs into `group` (its list, and its filter with the known `owners`). */
 export function matches(group: AttentionGroup, row: AttentionRow, owners: AttentionState['owners']): boolean {
   if (!inList(group.category, row)) return false;
   const { owner, after } = group.filter;
-  if (owner !== null && owners[row.task_id] !== owner) return false;
+  if (owner !== null && !waitsFor(row, owner, owners)) return false;
   return after === null || parseTime(row.since) >= parseTime(after);
 }
 

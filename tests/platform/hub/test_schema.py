@@ -1115,7 +1115,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("platform_role", "role", ["inviter", "operator", "support"]),
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
-        ("task_attention", "ref_kind", ["operation", "session"]),
+        ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-113
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1136,6 +1136,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.release",
                 "support.access",
                 "support.people",
+                "task.reply",  # ADR-113
             ],
         ),
         (

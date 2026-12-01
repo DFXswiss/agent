@@ -15,7 +15,8 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
   while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5).
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
-  attention record entered an occasion of `needs_decision` or `blocked` and still is in it, once per occasion
+  attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
+  assigned` (a task captured for another person, ADR-113) to that person instead -, once per occasion
   (`ref` = `<category>:<reason>:<seq>`). Causes that concern the whole workgroup (`WG_WIDE`: no computer, computer
   unreachable, all busy) notify an owner once per workgroup and reason while an earlier such notification is unread
   (`ref` = `<category>:<reason>:wg`). A `blocked` record of a failed task is covered by `task.failed` and notifies
@@ -43,6 +44,11 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   (`agent_hub.tasks.service`), or pending on a device that went offline (`device.presence`, the subscriber of
   `agent_hub.notifications.signals`); `ref` = the prompt event. Once per prompt and author (a later wait of the same
   prompt notifies nobody again), and only while the author still reads the task's workgroup.
+- `task.reply` (`notify_reply`, `closed_rule`, ADR-113): on a task assigned to another person than its owner, the
+  answer and the follow-up question travel between the two: a new task-level whiteboard entry (inside the storing
+  transaction; `ref` = the entry, nothing for an entry sent with `notify:true`, which notifies every reader already)
+  and the close of the task (`ref` = `completed`, `created_at` = the close) reach the owner and the assignee except
+  the author or closer (the user of an agent), each only while it reads the task's workgroup, once per reference.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -64,7 +70,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import BLOCKED, NEEDS_DECISION, OCCASIONS, WG_WIDE
+from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, WG_WIDE
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -278,12 +284,13 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     if occasion.category == BLOCKED and occasion.task_state == "failed":
         return []
     found = connection.execute(
-        "SELECT a.org_id, a.wg_id, a.owner_id FROM hub.task_attention a"
-        " WHERE a.task_id = %s AND a.category = %s AND a.reason = %s AND a.seq = %s",
-        (occasion.task_id, occasion.category, occasion.reason, occasion.seq),
+        "SELECT a.org_id, a.wg_id, CASE WHEN a.reason = %s THEN a.ref_id ELSE a.owner_id END"
+        " FROM hub.task_attention a WHERE a.task_id = %s AND a.category = %s AND a.reason = %s AND a.seq = %s",
+        (ASSIGNED[1], occasion.task_id, occasion.category, occasion.reason, occasion.seq),
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
+    # the person who must act: the owner, or for a task captured for another person that person (ADR-113)
     org_id, wg_id, owner_id = found
     wide = occasion.reason in WG_WIDE
     ref = f"{occasion.category}:{occasion.reason}:{'wg' if wide else occasion.seq}"
@@ -414,6 +421,66 @@ def waiting_rule(connection: Connection, event_ids: Iterable[str], now: datetime
                 connection, author, WAITING_FOR_DEVICE, now, org_id=org, wg_id=wg, task_id=task, ref=str(event)
             )
     return written
+
+
+TASK_REPLY = "task.reply"
+COMPLETED_REF = "completed"
+
+
+def _parties(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID, UUID] | None:
+    """`(org, workgroup, owner, assignee)` of a task assigned to another person than its owner (ADR-113), else None."""
+    found = connection.execute(
+        "SELECT org_id, wg_id, owner_id, assignee_id FROM hub.task"
+        " WHERE id = %s AND assignee_id IS NOT NULL AND assignee_id <> owner_id",
+        (task_id,),
+    ).fetchone()
+    return None if found is None else (found[0], found[1], found[2], found[3])
+
+
+def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: datetime, ref: str) -> list[Notification]:
+    """`task.reply` to the owner and the assignee of the task except `actor` (each while it reads the workgroup)."""
+    parties = _parties(connection, task_id)
+    if parties is None:
+        return []
+    org_id, wg_id, owner, assignee = parties
+    acting = None if actor is None else acting_user(connection, actor)
+    written: list[Notification] = []
+    for recipient in (owner, assignee):
+        if recipient != acting and _wg_reader(connection, wg_id, recipient):
+            written += _write(
+                connection, recipient, TASK_REPLY, at, org_id=org_id, wg_id=wg_id, task_id=task_id, ref=ref, once=True
+            )
+    return written
+
+
+def notify_reply(connection: Connection, event: BoardEvent, *, broadcast: bool) -> list[Notification]:
+    """`task.reply` for a new task-level whiteboard entry of a task assigned to another person (ADR-113): the owner
+    and the assignee except the author hear of it, `ref` = the entry. Nothing for an entry sent with `notify:true`,
+    whose `whiteboard.entry` already reaches every reader of the workgroup."""
+    if broadcast or event.task_id is None:
+        return []
+    return _reply(connection, event.task_id, event.author_id, event.received_at, str(event.ref))
+
+
+def reply_rows(connection: Connection, entry_id: UUID) -> list[Notification]:
+    """The `task.reply` rows of an entry (sent after the commit)."""
+    rows = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.notification WHERE kind = %s AND ref = %s ORDER BY recipient_id",
+        (TASK_REPLY, str(entry_id)),
+    ).fetchall()
+    return [row(found) for found in rows]
+
+
+def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
+    """`task.reply` with `ref` `completed` when a task assigned to another person was closed (completed): to the owner
+    and the assignee except who closed it (ADR-113); `created_at` = the close."""
+    found = connection.execute(
+        "SELECT at, by_id FROM hub.task_transition WHERE task_id = %s AND state = 'closed' ORDER BY seq DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if found is None:
+        return []
+    return _reply(connection, task_id, found[1], found[0], COMPLETED_REF)
 
 
 def publish_rows(rows: Iterable[Notification]) -> None:

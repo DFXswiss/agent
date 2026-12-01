@@ -125,7 +125,9 @@ _INPUTS = (
     " OR EXISTS (SELECT 1 FROM hub.org_device o"
     " JOIN hub.org_member p ON p.org_id = o.org_id AND p.principal_id = o.device_id AND p.removed_seq IS NULL"
     " JOIN hub.device v ON v.id = o.device_id AND v.state = 'active'"
-    " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL))"
+    " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL)),"
+    # the person a `todo` task waits for when it is not its owner (ADR-113)
+    " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END"
     " FROM hub.task t"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -168,7 +170,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         connection.execute(_INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES)}).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
-    turn, prompt, main_working, subagent_working, total, active, running, device = row[10:]
+    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -199,6 +201,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         main_dfx_choice=bool(dfx_choice),
         model_consent=bool(consent),
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
+        assigned_to=assigned_to,
     )
     return Read(inputs, int(total), int(active), state_at)
 

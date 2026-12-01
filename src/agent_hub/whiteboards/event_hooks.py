@@ -3,7 +3,8 @@
 For the newly stored events of one `append_events` call it projects every whiteboard event in call order
 (`agent_hub.whiteboards.projection`) and, for an entry that this call created and that was sent with `notify:true`,
 writes the notification rows, the session pings and the audit row `whiteboard.notify`
-(`agent_hub.notifications.rules.notify_whiteboard`) - all in the storing transaction, so the projection, the
+(`agent_hub.notifications.rules.notify_whiteboard`), and for a new task-level entry of a task assigned to another
+person the `task.reply` rows (`notify_reply`, ADR-113) - all in the storing transaction, so the projection, the
 notifications and the event commit or roll back together. The live frames and `ping` hints follow after the commit
 (`agent_hub.notifications.signals`, signal `event.appended`).
 """
@@ -28,8 +29,11 @@ def project(connection: psycopg.Connection[Any], stored: list[StoredEvent]) -> N
         return
     for event in projection.board_events(connection, list(flags)):
         notify = flags[str(event.id)]
-        if projection.apply(connection, event, notify=notify) and notify:
+        if not projection.apply(connection, event, notify=notify):
+            continue
+        if notify:
             rules.notify_whiteboard(connection, event)
+        rules.notify_reply(connection, event, broadcast=notify)
 
 
 HOOKS: Sequence[Hook] = (project,)

@@ -7,7 +7,10 @@
 // | `task.idle` | "Task Y is waiting for you" | the task |
 // | `task.failed` | "Task Y failed" | the task |
 // | `task.attention` | "Task Y needs your decision: <reason>" / "Task Y is stuck: <reason>" (`ref` =
-//   `<category>:<reason>:<seq>` or `<category>:<reason>:wg`, KOR-39) | the situation view (the org's home) |
+//   `<category>:<reason>:<seq>` or `<category>:<reason>:wg`, KOR-39); `needs_decision:assigned:…`: "Task Y was
+//   assigned to you and waits for your answer" (ADR-113) | the situation view (the org's home); assigned: the task |
+// | `task.reply` | "New message in task Y" (`ref` = a whiteboard entry) / "Task Y was completed" (`ref` =
+//   `completed`), on a task captured for another person (ADR-113) | the task's whiteboard / the task |
 // | `prompt.waiting_for_device` | "Your instruction in task Y waits for the device of its session" (`ref` = the
 //   prompt event, ADR-083 section 3) | the task |
 // | `invite.accepted` | "Z accepted the invitation to X" | the org's members |
@@ -40,6 +43,7 @@ import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
 import { agentName } from '../store/slices/agents';
 import { ACCOUNT_KIND, OPERATOR_KIND, type NotificationRow } from '../store/slices/notifications';
+import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { boardPath, orgBoard, taskBoard, wgBoard } from '../whiteboards/location';
 
@@ -119,6 +123,11 @@ export function peopleChange(row: Pick<NotificationRow, 'ref'>): 'joined' | 'lef
   return change === 'joined' || change === 'left' ? change : null;
 }
 
+/** An answer or follow-up question on a task captured for another person; `ref` = the whiteboard entry, or
+ *  `completed` when the task was completed (ADR-113). */
+export const REPLY_KIND = 'task.reply';
+export const COMPLETED_REF = 'completed';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -155,6 +164,7 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     case 'task.attention': {
       const attention = attentionOf(row);
       if (attention === null) return { key: 'notifications.text.task.attention', params: { task, org } };
+      if (attention.reason === ASSIGNED) return { key: 'notifications.text.task.assigned', params: { task, org } };
       return {
         key: `notifications.text.task.attention.${attention.category}`,
         params: { task, org },
@@ -163,6 +173,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'prompt.waiting_for_device':
       return { key: 'notifications.text.prompt.waiting_for_device', params: { task, org } };
+    case REPLY_KIND:
+      return {
+        key: row.ref === COMPLETED_REF ? 'notifications.text.task.reply.completed' : 'notifications.text.task.reply',
+        params: { task, org },
+      };
     case 'invite.accepted':
       return { key: 'notifications.text.invite.accepted', params: { subject, org } };
     case 'rotation.required':
@@ -215,6 +230,18 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       if (row.task_id !== null && row.wg_id !== null) return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));
       if (row.wg_id !== null) return boardPath(wgBoard(row.org_id, row.wg_id));
       return boardPath(orgBoard(row.org_id));
+    case REPLY_KIND:
+      // the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-113)
+      if (row.task_id === null) return org;
+      if (row.ref !== COMPLETED_REF && row.wg_id !== null) {
+        return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));
+      }
+      return `${org}/t/${encodeURIComponent(row.task_id)}`;
+    case 'task.attention':
+      // a task assigned to the user opens at the task, where it is answered; every other occasion at the situation view
+      if (row.task_id !== null && attentionOf(row)?.reason === ASSIGNED)
+        return `${org}/t/${encodeURIComponent(row.task_id)}`;
+      return org;
     case 'task.idle':
     case 'task.failed':
     case 'model.switched':

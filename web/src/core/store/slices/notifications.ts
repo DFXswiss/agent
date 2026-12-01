@@ -26,6 +26,8 @@ export const NOTIFICATION_KINDS = [
   'support.release',
   'support.access',
   'support.people',
+  // an answer or follow-up question on a task captured for another person, or its close (ADR-113)
+  'task.reply',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
