@@ -367,11 +367,13 @@ class Director:
     # --- people (KOR-52) ---
 
     def seed_people(self, org: str, wg: str, count: int) -> list[str]:
-        """`count` people of `org` with read access to `wg` and one open task there each (module docstring)."""
+        """`count` people of `org` with read access to `wg` and one open task there each, started: with an idle main
+        session, since the people view counts only tasks with an agent (ADR-107 section 6; module docstring)."""
         owners = [str(uuid7()) for _ in range(count)]
         moment = now()
         with self.pool.connection() as connection, connection.transaction():
             for owner in owners:
+                task = str(uuid7())
                 connection.execute(
                     "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s)", (owner, moment)
                 )
@@ -387,7 +389,12 @@ class Director:
                 connection.execute(
                     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
                     " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
-                    (str(uuid7()), org, wg, owner, moment, moment, moment),
+                    (task, org, wg, owner, moment, moment, moment),
+                )
+                connection.execute(
+                    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+                    " VALUES (%s, %s, %s, %s, %s, 0, 'idle', %s)",
+                    (str(uuid7()), task, org, wg, owner, moment),
                 )
         return owners
 

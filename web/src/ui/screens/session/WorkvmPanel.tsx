@@ -32,6 +32,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/testrun';
 
 /** At most this many test runs (the newest) are listed (a long session must not grow the panel without bound). */
 export const PANEL_TESTS = 50;

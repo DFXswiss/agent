@@ -89,6 +89,16 @@ def test_a_checkpoint_pinned_or_no_longer_superseded_before_the_delete_stays(sto
     assert store.objects() == {second, third}
 
 
+def test_the_logs_of_a_closed_task_go_with_its_checkpoints(store: Store) -> None:
+    """HOT-37 part 2: the full outputs of test runs and work VM jobs follow the task's retention."""
+    session = store.session(store.task(closed_days=40))
+    log = store.checkpoint(session, kind="log", size=70)
+    open_log = store.checkpoint(store.session(), kind="log")
+    assert closed(store) == [log]
+    assert contexts.delete(store.hub.pool, contexts.closed(store.now() - timedelta(days=30)), [log]) == Pruned(1, 70)
+    assert store.objects() == {open_log}
+
+
 def test_closed_tasks_lose_their_checkpoints_after_the_retention(
     store: Store, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:

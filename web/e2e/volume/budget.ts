@@ -472,13 +472,14 @@ export async function isShown(page: Page, id: string): Promise<boolean> {
     return page
       .locator(`[data-list="${name}"] [data-shown]`)
       .evaluateAll((nodes) => nodes.some((node) => Number((node as HTMLElement).dataset.shown) > 0));
-  if (kind === 'tab' && name !== 'chat')
+  if (kind === 'tab' && name !== 'terminal')
     return (await page.locator(`[data-testid="task.tabs.${name}"][aria-current="page"]`).count()) > 0;
-  if (kind === 'session' && name !== 'terminal')
+  if (kind === 'session' && name !== 'chat')
     return (await page.locator(`[data-testid="session.tabs.${name}"][aria-current="page"]`).count()) > 0;
   if (kind === 'tab' || kind === 'session')
-    // the default tab: shown without `aria-current` on some layouts – its content must be there
-    return (await page.getByTestId(name === 'chat' ? 'chat.timeline' : 'terminal').count()) > 0;
+    // the default tab (the task's "Claude Code", the session's chat): shown without `aria-current` on some layouts –
+    // its content must be there
+    return (await page.getByTestId(kind === 'tab' ? 'task.terminal' : 'chat.timeline').count()) > 0;
   return true;
 }
 

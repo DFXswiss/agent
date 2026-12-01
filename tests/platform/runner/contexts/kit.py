@@ -15,7 +15,7 @@ import shutil
 import tarfile
 import tempfile
 import uuid
-from collections.abc import AsyncIterable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -105,12 +105,17 @@ class ContextGuest(PromptGuest):
     staged: dict[str, bytes] = field(default_factory=dict)
 
     async def export_context(
-        self, sid: str, write: Callable[[bytes], object], *, workspace_max_bytes: int, transcript_max_bytes: int
+        self,
+        sid: str,
+        write: Callable[[bytes], Awaitable[object]],
+        *,
+        workspace_max_bytes: int,
+        transcript_max_bytes: int,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         data = self.archives[sid]
         for start in range(0, len(data), 65536):
-            write(data[start : start + 65536])
+            await write(data[start : start + 65536])
 
     async def stage_context(self, sid: str, data: AsyncIterable[bytes], size: int) -> dict[str, Any]:
         self._call("stage_context", (sid, size))

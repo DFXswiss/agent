@@ -40,6 +40,7 @@ import pytest
 import agent_guest
 from agent_doubles.model import ModelDouble, packaged_scenario
 from agent_guest import delivery, sessions, tmux, toolsready
+from agent_guest import journal as journal_module
 from agent_guest.clock import uuid7
 from agent_guest.config import load_config
 from agent_guest.control import ControlContext, ControlService, run_startup, startup_hooks
@@ -440,7 +441,7 @@ def test_a_launcher_failure_fails_the_sandbox(make_rig: Callable[[str, tuple[str
     create(rig, sid)
     assert rig.manager.start(sid)
     wait_for(lambda: "failed" in states(rig.context, sid), 30, lambda: str(states(rig.context, sid)))
-    # other records (the agent's end, terminal capture, the refusal of the waiting initial prompt) may follow the
+    # other records (the agent's end, transcript capture, the refusal of the waiting initial prompt) may follow the
     # failure: read the session's failure record
     records, _ = rig.context.journal.read(after=0, limit=1000)
     own = [r["body"] for r in records if r["kind"] == "session.state" and r["session_id"] == sid]
@@ -731,32 +732,19 @@ def test_session_users_get_no_subordinate_id_ranges() -> None:
 # -- restart of the control process (KOR-02, AUD-01 A-05) -----------------------------------------------------
 
 
-def terminal_text(context: ControlContext, session_id: str) -> str:
-    records, _ = context.journal.read(after=0, limit=10000)
-    return "".join(
-        frame[2]
-        for record in records
-        if record["kind"] == "session.terminal" and record["session_id"] == session_id
-        for frame in record["body"]["frames"]
-    )
-
-
 def type_into(rig: Rig, session_id: str, text: str) -> None:
-    """Keys into the pane: the fake agent never reads them, the pty echoes them (terminal output of the session)."""
+    """Keys into the pane: the fake agent never reads them, the pty echoes them (shown in the pane, never recorded)."""
     pane = f"={tmux.session_name(session_id)}:"
     subprocess.run(rig.tmux.argv("send-keys", "-t", pane, "-l", "--", text), check=True, env=tmux.CLIENT_ENV)
 
 
 def crash(rig: Rig) -> None:
     """What a killed `agent-guest-control` leaves: no thread of it runs on and nothing is flushed; units, tmux and
-    the files on disk (journal, meta, cast file) stay. The process-wide objects are dropped from the context."""
+    the files on disk (journal, meta) stay. The process-wide objects are dropped from the context."""
     rig.manager.close()
     current = capture.capture(rig.context)
     for found in list(current.sessions.values()):
         found.stop.set()
-        if found.recorder is not None and found.recorder._thread is not None:
-            found.recorder._stop.set()
-            found.recorder._thread.join(5)
         if found.follower is not None:
             found.follower.stop()
     delivery.manager(rig.context).close()
@@ -764,7 +752,7 @@ def crash(rig: Rig) -> None:
         vars(rig.context).pop(name, None)
 
 
-def test_a_restarted_control_process_sees_the_agent_end_and_records_its_output(
+def test_a_restarted_control_process_sees_the_agent_end_and_captures_it_again(
     make_rig: Callable[[str, tuple[str, ...]], Rig], guest: Guest, sleeper: str
 ) -> None:
     rig = make_rig(sleeper, guest.exec_paths)
@@ -774,7 +762,7 @@ def test_a_restarted_control_process_sees_the_agent_end_and_records_its_output(
     started = time.monotonic()
     wait_active(rig, sid)
     type_into(rig, sid, "before-restart")
-    wait_for(lambda: "before-restart" in terminal_text(rig.context, sid), 10, lambda: rig.pane(sid))
+    wait_for(lambda: "before-restart" in rig.pane(sid), 10, lambda: rig.pane(sid))
     crash(rig)
 
     again = sessions.SessionManager(
@@ -791,9 +779,14 @@ def test_a_restarted_control_process_sees_the_agent_end_and_records_its_output(
     assert sid in again._running
     assert unit_property(sid, "ActiveState") == "active"
 
+    # the start-up hooks attached the text capture again (transcript follower and scanner); the pane is never piped
+    attached = capture.capture(rig.context).sessions[sid]
+    assert attached.follower is not None
     type_into(rig, sid, "after-restart")
-    wait_for(lambda: "after-restart" in terminal_text(rig.context, sid), 10, lambda: rig.pane(sid))
-    assert "recorder restarted" in terminal_text(rig.context, sid)  # the marker of the continued recording
+    wait_for(lambda: "after-restart" in rig.pane(sid), 10, lambda: rig.pane(sid))
+    records, _ = rig.context.journal.read(after=0, limit=10000)
+    assert not [r for r in records if r["kind"] not in journal_module.KINDS]
+    assert not Path(f"/srv/sessions/{sid}/terminal.cast").exists()
     # the end of the agent: its process is killed outside the control process; the re-attached watcher sees it and
     # counts the run from its start before the restart (beyond the start window: `agent_exited`)
     time.sleep(max(0.0, sessions.START_WINDOW_SECONDS + 0.5 - (time.monotonic() - started)))

@@ -18,7 +18,7 @@ import { knownPersonName } from '../names/names';
 import { useAuthorOverride, useSupportLabel } from '../names/support';
 import { PromptAttachments } from '../attachments/PromptAttachments';
 
-function Prompt({ item }: ChatItemProps) {
+export function Prompt({ item }: ChatItemProps) {
   const { at, author, body, eventId, seq } = item as TimelineItem;
   const { app } = useAppEnv();
   const { t } = useI18n();
