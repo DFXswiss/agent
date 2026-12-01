@@ -604,8 +604,10 @@ export class SimHub {
     const session = parseUuid(params.get('session'));
     const ref = parseUuid(params.get('ref'));
     const org = this.orgs.get(scopeId);
-    if (org === undefined) throw new HubFailure(404, 'not_found');
-    const rows: StoredRow[] = org.events.map((event, index) => ({
+    const isDefaultWg = [...this.orgs.values()].some((candidate) => candidate.defaultWg === scopeId);
+    if (org === undefined && !isDefaultWg) throw new HubFailure(404, 'not_found');
+    const events = org?.events ?? [];
+    const rows: StoredRow[] = events.map((event, index) => ({
       scope_seq: index + 1,
       received_at: formatTime(this.now),
       event,

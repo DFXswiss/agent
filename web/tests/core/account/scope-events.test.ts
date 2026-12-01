@@ -113,21 +113,6 @@ describe('GET /v1/scopes/{scope}/events', () => {
       const maxAfter = await app.client.request('GET', `/v1/scopes/${org}/events?after=9999999999999999`);
       expect(maxAfter).toMatchObject({ events: [], next_after: null, head: 4 });
 
-      hub.orgs.set(EMPTY, {
-        id: EMPTY,
-        defaultWg: EMPTY,
-        owner: registration.userId,
-        entries: [],
-        wraps: [],
-        events: [],
-      });
-      expect(await app.client.request('GET', `/v1/scopes/${EMPTY}/events?before=9&limit=1`)).toEqual({
-        events: [],
-        next_after: null,
-        head: 0,
-        next_before: null,
-      });
-
       const count = await pullEvents(app.tasks, org, org, { kinds: PROFILE_KINDS });
       expect(count).toBe(3);
       const directory = selectDirectory(org)(app.store.getState());
@@ -139,10 +124,23 @@ describe('GET /v1/scopes/{scope}/events', () => {
     }
   });
 
-  it('rejects a bad query and answers 404 for a scope that stores no events', async () => {
+  it('returns an empty prepared default scope, rejects bad queries, and rejects an unknown scope', async () => {
     const { app, prepared } = await opened();
     try {
       const org = prepared.org;
+      expect(
+        await app.client.request('GET', `/v1/scopes/${prepared.defaultWg}/events?before=9&limit=1`),
+      ).toEqual({
+        events: [],
+        next_after: null,
+        head: 0,
+        next_before: null,
+      });
+      expect(await app.client.request('GET', `/v1/scopes/${prepared.defaultWg}/events?after=0&limit=1`)).toEqual({
+        events: [],
+        next_after: null,
+        head: 0,
+      });
       const reject = (query: string) =>
         expect(app.client.request('GET', `/v1/scopes/${org}/events?${query}`)).rejects.toMatchObject({
           code: 'request_invalid',
@@ -160,9 +158,10 @@ describe('GET /v1/scopes/{scope}/events', () => {
       await reject('task=nope');
       await reject('session=nope');
       await reject('ref=nope');
-      await expect(
-        app.client.request('GET', `/v1/scopes/${prepared.defaultWg}/events?before=9&limit=1`),
-      ).rejects.toMatchObject({ code: 'not_found', status: 404 });
+      await expect(app.client.request('GET', `/v1/scopes/${EMPTY}/events?before=9&limit=1`)).rejects.toMatchObject({
+        code: 'not_found',
+        status: 404,
+      });
       await expect(app.client.request('GET', '/v1/scopes/%E0%A4%A/events')).rejects.toMatchObject({
         code: 'not_found',
         status: 404,

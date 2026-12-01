@@ -25,6 +25,7 @@ import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/mainagent';
 import { useAppEnv } from '../../shell/context';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
+import { useTaskCounts } from '../tasks/TaskCounters';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AttentionGroup } from './AttentionGroup';
 import { type GroupBy, Overview, useOrgs } from './Overview';
@@ -122,6 +123,18 @@ function Welcome(props: {
       </ul>
     </section>
   );
+}
+
+/** The welcome after the canonical all-time task count has proved that this organization never had a task. */
+function FirstSteps(
+  props: {
+    readonly wgs: readonly string[];
+  } & Parameters<typeof Welcome>[0],
+) {
+  const { wgs, ...welcome } = props;
+  const loaded = useTaskCounts([props.org], null, null, wgs);
+  if (loaded.failed || loaded.counts?.total !== 0) return null;
+  return <Welcome {...welcome} />;
 }
 
 export function HomeScreen() {
@@ -294,11 +307,13 @@ export function HomeScreen() {
           )}
         </div>
         {empty && (
-          <Welcome
+          <FirstSteps
+            key={org}
             org={org}
             personal={state.private && founder}
             canWrite={wg !== undefined}
             canInvite={canManage(state, userId)}
+            wgs={[...state.workgroups.keys()]}
           />
         )}
         <section className="dw-card dw-start-composer" id="composer-prompt" data-testid="attention.compose">
