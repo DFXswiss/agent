@@ -50,6 +50,21 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
     assert (default["is_default"], default["devices"]) == (True, [])
 
 
+def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
+    """`name_hint` (`agent_hub.device.name_hint`) in every list that names a device to the web; absent without one."""
+    desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", "Mac Studio M5 Ultra", desk.scene.device.id)
+    reader = desk.scene.reader.browser
+    lists = {
+        "workgroup": reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"],
+        "org": reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"],
+        "monitoring": reader.get(f"/v1/monitoring/overview?org={desk.org}").json()["devices"],
+    }
+    for name, devices in lists.items():
+        found = {item["device_id"]: item for item in devices}
+        assert found[desk.scene.device.id]["name_hint"] == "Mac Studio M5 Ultra", name
+        assert "name_hint" not in found[desk.scene.other_device.id], name
+
+
 def test_workgroup_rights(desk: Desk) -> None:
     for path in (f"/v1/workgroups/{desk.wg}", f"/v1/workgroups/{new_id()}", "/v1/workgroups/nope"):
         response = desk.scene.stranger.browser.get(path)

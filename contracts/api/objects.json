@@ -1253,6 +1253,9 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "name_hint": {
+          "$ref": "../common.json#/$defs/device_name_hint"
         }
       },
       "required": [
