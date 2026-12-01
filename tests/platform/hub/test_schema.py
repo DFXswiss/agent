@@ -52,7 +52,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
-    # the hosted orchestrator of a user (ADR-113, migration 0052)
+    # the hosted orchestrator of a user (ADR-113, migration 0050)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),

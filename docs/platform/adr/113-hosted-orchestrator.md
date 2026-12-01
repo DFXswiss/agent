@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01)
 
+- KONZEPT: [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
+- Deviates from DESIGN.md: no
+- Summary: The hosted orchestrator: the menu entry "Orchestrator" opens the user's one hosted orchestrator (a task with `orchestrator: true` in the private organization, `hub.hosted_orchestrator`), created and approved in the background without a dialog or a further passkey gesture (the owner's decision: the unlocked identity of the signed-in browser is the approval); the built-in profile `orchestrator` lets it only capture tasks and manage other sessions (no operation type, no file tools, no web search, only the orchestration routes at hub and runner, never changed); kept across a pause (no revocation at a suspend) and moved with a VM switch (its state sealed under the user's `CK`, kept only on the device)
+
 Builds on [Idee 34](../KONZEPT.md#k-idee-34) ("ein delegierter Hauptorchestrator pro Nutzer … auf DFX-Hardware oder
 lokal … nur kontrollierte Plattformoperationen"), [ADR-082](082-agent-own-identity.md) §6 and §9.6–§9.9 (a running main
 session of the user's own task in the user's private organization on a platform device becomes the main orchestrator)
@@ -157,7 +161,7 @@ session still writes no context checkpoint. Instead:
   runner reads the claimed orchestrator's state from the guest (`POST /v1/sessions/{id}/orchestrator/export`, the agent
   tool's state directory: its key pair, pinned keys and small records) and seals it **under the user's credential key
   `CK_epoch`** – the key of the user, not of a workgroup – bound by its AAD to the session, the pairing, the owner and
-  the epoch (`runner.orchestrator_state`, migration `0050`). The row stays on the device; it never goes to the hub. A
+  the epoch (`runner.orchestrator_state`, migration `0048`). The row stays on the device; it never goes to the hub. A
   paused orchestrator session whose state is kept is vouched for (`orchestrator.state` retire hook), so the golden
   switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's
@@ -174,17 +178,17 @@ session still writes no context checkpoint. Instead:
 `docs/platform/agents.md` and its copies are maintained by the owner; the lines for it are named in the pull request.
 
 ## Consequences
-- Hub: `hub.hosted_orchestrator` (migration `0052`), `agents/hosted.py`, `POST /v1/tasks` `orchestrator`,
+- Hub: `hub.hosted_orchestrator` (migration `0050`), `agents/hosted.py`, `POST /v1/tasks` `orchestrator`,
   `GET /v1/me/orchestrator` (read audit `read.me.orchestrator`), the profile lock, the gesture exception and the
   suspend rule, the route allow-list of the hosted orchestrator's agent (`agents.scope`). The built-in profile
   `orchestrator` (`profiles.model`, no operation type).
 - Guest: the file-tool lock of the profile `orchestrator`, the harness block, the pause rule, export and import.
-- Runner: `runner.orchestrator_state` (migration `0050`), `orchestrator.moves`, the retire hook `orchestrator.state`.
+- Runner: `runner.orchestrator_state` (migration `0048`), `orchestrator.moves`, the retire hook `orchestrator.state`.
 - Web: the menu entry, `/orchestrator` (lazy), `core/agents/hosted.ts`.
 - Rollout: hub first (an older runner ignores what it does not know; an older guest still gets the profile's
   operation lock from hub and runner, the file-tool lock needs the new golden), then runners, then the golden. An older
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
-- Rollback behind migration `0052`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
+- Rollback behind migration `0050`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
 
 ## Alternatives considered

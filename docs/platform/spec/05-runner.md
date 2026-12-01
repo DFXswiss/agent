@@ -2146,7 +2146,7 @@ a billing pause, a runner release). The VM is stopped and kept: the guest keeps 
 the agent with the second MCP server between turns.
 
 For a VM switch (ADR-093) the runner keeps the claimed orchestrator's state (`orchestrator.moves`, table
-`runner.orchestrator_state`, migration `0050`): at every reconcile after the claim and before a running VM is stopped or
+`runner.orchestrator_state`, migration `0048`): at every reconcile after the claim and before a running VM is stopped or
 deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrator/export`) and seals it as
 `nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
 AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
