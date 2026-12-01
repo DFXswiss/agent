@@ -150,6 +150,24 @@ def test_a_local_task_refuses_other_forms(desk: Desk, change: dict[str, Any]) ->
     assert response.json()["detail"]["pointers"] == ["/local"]
 
 
+def test_a_local_task_is_never_the_hosted_orchestrator(desk: Desk) -> None:
+    # the hosted orchestrator runs on a VM (ADR-320); a local session is never one: refused before anything is stored
+    writer = desk.scene.writer
+    task = new_id()
+    body = {
+        "task_id": task,
+        "wg_id": desk.wg,
+        "events": desk.task_events(writer, task)[:1],
+        "placement": {"device_id": desk.scene.device.id},
+        "local_session": True,
+        "orchestrator": True,
+    }
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["pointers"] == ["/orchestrator"]
+    assert desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
 def test_a_local_task_runs_only_on_a_device_the_caller_enrolled(desk: Desk) -> None:
     # not enrolled through an invitation at all, enrolled by somebody else, not assigned, not active
     response, _ = _local(desk, desk.scene.writer)

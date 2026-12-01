@@ -133,9 +133,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
+| `/o/:org/monitoring/unassigned` | monitoring entries not assigned to a listed device or VM (§9.1) | org:member |
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
+| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
@@ -317,7 +319,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   1. per provider ONE line: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
      the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
-     total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
+     total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
+     ("action needed: 1") –, "usable now: X
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
@@ -349,13 +352,27 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
   with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now", not readable with "Log in now" – both
-  for a further subscription –, cannot be opened), note, use, listed (record or token file), plan, free (the one
+  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
+  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
   figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
   reset (its time),
   measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
+  **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
+  be measured, or soon will not be, shows on the card, the page and in the table what is to be done, with its button
+  and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
+  being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
+  platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
+  for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
+  never marked old. The button opens the login on the page: automatic for a subscription with its own mailbox, so the
+  provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
+  in the settings (§8.2). `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
+  notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out. The
+  subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
+  home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
+  they are no task) as long as the hub names the need; a `subscription.attention`
+  notification arriving live (the stream is opened with `account=1`) loads them again at once.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
   `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
@@ -618,16 +635,14 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 ### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac and is text only on this page
-([E-46](../KONZEPT.md#e-46)): the tab shows no screen and no `ClaudeInput`, only a line – for the starter
-`task.terminal.local-session.reopen` (text log and input in the chat, `agent-platform local open <session>` reopens it
-locally), for every other reader `task.terminal.local-session.read-only`. The chat (§5.2) is the session's text log
-(`session.output`, `session.tool`; the starter's messages as `session.input` items shown like prompts). While the
-session has not ended, the chat composer of its starter sends text messages instead of prompts (`chat.composer`
-with `data-local`, placeholder `task.chat.local-session.placeholder`, no files): one `session.input` event per message
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters), which the runner writes into the
-session with Enter; Stop and End session as for every session. Every other reader sees `chat.local-session` instead of
-the composer. After the session ended the tabs are as for every task (a prompt starts a platform session).
+main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
+ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
+front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events
+(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters per event); a refusal shows as a
+red `⎿` line (`task.terminal.local-session.failed`). There is no `ClaudeInput` and no chat composer (the chat shows
+`chat.local-session`), Esc is a key of the terminal. A line below the screen names `agent-platform local open <session>`;
+every other reader sees the screen read-only with the line `task.terminal.local-session.read-only`. After the session ended the
+tab is as for every task (a prompt starts a platform session).
 
 The page is indistinguishable from Claude Code started locally (acceptance of E-43):
 
@@ -1218,9 +1233,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
   disk, network, runtime, charts).
+- Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
+  without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
+  monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
+  device", with the same rows, charts and live values (the same overview and `metrics` frames) and a link back. The
+  monitoring page reaches it through one quiet link with their number, "Not assigned (N)", absent while N = 0. View
+  type of the UI health report: `monitoring.unassigned`.
 - Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it, then the entries not linked to a listed device or VM) and shown as the windowed list `monitoring.tree`: 100 rows at first,
-  50 per move, at most 200 rendered; rows are memoized on their content. The ages ("Updated 5 s ago") count in their
+  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+  content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
   `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
@@ -1332,8 +1354,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Tasks (the overview of §5.1a),
-  Notifications, Monitoring, More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
+  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
   (orgs, workgroups) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -1377,10 +1399,13 @@ Code view) and `operations` (operations tab and operation cards) are lazily adde
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
+`connect` are lazily added as well, which brings it to 223.5 KiB.
 `connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
-default workgroup (#334) and the start page overview (#335) then took it to 227.1 KiB; the areas `countdown`,
-`guest-error`, `resume`, `testrun`, `names` and `agents`, which only lazily loaded parts use, are lazily added as
-well, which brings it to 222.2 KiB.
+default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
+(measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
+and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
+jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

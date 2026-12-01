@@ -123,10 +123,12 @@ describe('live channel', () => {
     expect(url.searchParams.get('org')).toBe(ORG);
     expect(url.searchParams.get('cursors')).toBe(`${SCOPE_A}:5,${SCOPE_B}:3`);
     expect(url.searchParams.get('monitoring')).toBe('1');
+    expect(url.searchParams.get('account')).toBe('1');
     const plain = setup();
     plain.channel.start();
     await settle();
-    expect(plain.client.last.target).toBe(`/v1/stream?org=${ORG}`);
+    // the account notifications (no org) always come along: a subscription that needs its owner arrives live
+    expect(plain.client.last.target).toBe(`/v1/stream?org=${ORG}&account=1`);
   });
 
   it('pulls behind cursors after hello, sets new scopes to their head and only then is live', async () => {

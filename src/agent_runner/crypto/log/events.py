@@ -126,7 +126,12 @@ KIND_RULES: tuple[KindRule, ...] = (
     ),
     KindRule("task.meta", "wg", (USER,), WG_WRITE, _WG_TASK),
     KindRule(
-        "task.meta", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, _WG_TASK, "only as result of the operation task.set_title"
+        "task.meta",
+        "wg",
+        (DEVICE,),
+        DEVICE_ASSIGNED_WG,
+        _WG_TASK,
+        "only as result of the operation task.set_title or person.request",
     ),
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),

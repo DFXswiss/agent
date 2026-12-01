@@ -42,6 +42,11 @@
    Flood limits per session: at most `HOLD_MAX` held at a time (more are rejected at once with `FULL_MESSAGES`), at
    most one `waiting` event per reason per `WAITING_EVERY_S` (a held operation whose event was left out gets it at a
    later scan). The state lives in the store, so a restarted daemon goes on with it.
+   **GitHub's quota** (HOT-52): a check that fails while the GitHub account's request quota is used up (the client
+   noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
+   failure: until `QUOTA_HOLD_S` after the request, checked again once the quota's reset has passed (no request to
+   GitHub before), then it goes on by itself. Nobody is asked to do anything, so there is no `waiting` event and no
+   `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -55,7 +60,9 @@
    with `limit_exceeded` gets a sentence with the current subagent limits, `subagents.limits.denied_message`).
 4. **Execution** (`_execute`): outbox `operation_transition executing`, then the executor of `EXECUTORS` with
    retries for retryable failures - at most 3 more attempts after 2 s, 8 s, 30 s (at least `retry_after`; a
-   `retry_after` above 60 s ends the retries) - then `failed` with `retryable:true`. Non-retryable failures end at
+   `retry_after` above 60 s ends the retries) - then `failed` with `retryable:true`. A retryable failure while the
+   GitHub account's quota is used up (noted by the client, HOT-52) waits until the quota's reset and runs again,
+   without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
    once; an executor that raises anything else is `upstream_error`. An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
    twice.
@@ -95,7 +102,7 @@ from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, reach
+from agent_runner.github import identity, quota, reach
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations import checks, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
@@ -164,6 +171,15 @@ WAITING_EVERY_S = 60.0
 """At most one `waiting` event per session and reason within this time."""
 HOLD_CODES = {"github_not_connected": "github_connection", "repo_not_accessible": "github_access"}
 """Check error code -> waiting reason of a held operation (`github_access`: KOR-65, rule E-29)."""
+QUOTA_REASON = "github_quota"
+QUOTA_HOLD_S = 7200.0
+"""An operation waits at most this long for GitHub's quota (HOT-52): two of GitHub's hourly windows."""
+QUOTA_MARGIN_S = 2.0
+"""Seconds after the quota's reset before the step runs again."""
+QUOTA_MIN_WAIT_S = 10.0
+"""The shortest wait of an executor for the quota (a reset GitHub named in the past never makes a busy loop)."""
+QUOTA_MESSAGE = "The GitHub account's request quota is used up; the operation waits for its reset."
+QUOTA_TIMEOUT = "The GitHub account's request quota stayed used up for two hours."
 TIMEOUT_MESSAGES = {
     "github_connection": "The person who gave this instruction did not connect GitHub within 15 minutes.",
     "github_access": "The person who gave this instruction did not give the GitHub connection access to the"
@@ -227,6 +243,8 @@ class Pipeline:
         self.prechecks = dict(prechecks or {})
         self._access_checked: dict[str, float] = {}
         """Monotonic time of the last check of each operation held for repository access (`_access_wait`)."""
+        self._quota_until: dict[str, float] = {}
+        """Wall-clock time until which the quota of each operation held for GitHub's quota is used up (HOT-52)."""
         self.notify = notify
         self.refresh = refresh
         self.sleep = sleep
@@ -423,16 +441,28 @@ class Pipeline:
                 step = op.held_next
                 assert step is not None
                 error = {"code": "repo_not_accessible", "message": reach.message(step, str(op.params.get("repo")))}
+            elif self._quota_wait(op):
+                error = {"code": "upstream_error", "message": QUOTA_MESSAGE}
             else:
+                self._quota_until.pop(op.id, None)
+                note = quota.Note()
+                tokens = quota.NOTE.set(note), quota.CALLER.set((op.type, op.session_id))
                 try:
                     checked = await self._check(op, session)
                 except CheckFailed as failed:
                     error, step = failed.error(), failed.next_step
+                    if note.seconds is not None:
+                        self._quota_until[op.id] = self.env.wall() + note.seconds
+                        error = {"code": "upstream_error", "message": QUOTA_MESSAGE}
+                finally:
+                    quota.NOTE.reset(tokens[0])
+                    quota.CALLER.reset(tokens[1])
                 self._access_checked[op.id] = self.env.clock()
             held = await self._hold(op, session, error, version, step)
             if held is None:
                 return None
             self._access_checked.pop(op.id, None)
+            self._quota_until.pop(op.id, None)
             op, error = held
         return op, error, checked
 
@@ -452,6 +482,22 @@ class Pipeline:
         last = self._access_checked.get(op.id)
         return last is not None and self.env.clock() - last < ACCESS_RECHECK_S
 
+    def _quota_wait(self, op: Operation) -> bool:
+        """Whether an operation held for GitHub's quota keeps waiting without a new check: the quota's reset (with
+        `QUOTA_MARGIN_S`) has not passed yet."""
+        until = self._quota_until.get(op.id)
+        held = op.held and op.held_reason == QUOTA_REASON
+        return held and until is not None and self.env.wall() < until + QUOTA_MARGIN_S
+
+    def _hold_reason(self, op: Operation, error: dict[str, Any] | None) -> str | None:
+        """The waiting reason of a failed check: GitHub's quota when the client noted it, else the reason of the
+        error's code for an operation with an acting user (`HOLD_CODES`); None: not held."""
+        if error is not None and op.id in self._quota_until:
+            return QUOTA_REASON
+        if acting.needs(op.type) is None or op.actor_id is None:
+            return None
+        return HOLD_CODES.get(str((error or {}).get("code")))
+
     async def _github_version(self, op: Operation) -> int | None:
         async with store_session(self.env.db) as conn:
             return await identities.generation(conn)
@@ -465,11 +511,7 @@ class Pipeline:
         step: dict[str, Any] | None = None,
     ) -> tuple[Operation, dict[str, Any] | None] | None:
         """Hold, keep holding (None) or release the operation after its checks (module docstring, step 1a)."""
-        reason = (
-            HOLD_CODES.get(str((error or {}).get("code")))
-            if acting.needs(op.type) is not None and op.actor_id is not None
-            else None
-        )
+        reason = self._hold_reason(op, error)
         now = self.now()
         if op.held and session.state in SESSION_ENDED:
             self.line(f"hold_session_ended operation_id={op.id} session_state={session.state}")
@@ -478,7 +520,7 @@ class Pipeline:
             reason = None  # an access refusal without a next step is never held (none is built without one)
         if reason is not None and op.held_until is not None and now >= op.held_until:
             assert error is not None
-            text = TIMEOUT_MESSAGES[reason]
+            text = QUOTA_TIMEOUT if reason == QUOTA_REASON else TIMEOUT_MESSAGES[reason]
             if reason == "github_access" and error.get("message"):
                 text = f"{text} {error['message']}"[:1024]
             error = {"code": error["code"], "message": text}
@@ -494,16 +536,29 @@ class Pipeline:
             if refused is not None:
                 return op, error
         elif op.held_reason != reason or op.held_next != step:
-            # another reason or another step: announced again (the flood limit per reason still applies)
+            # another reason or another step: announced again (the flood limit per reason still applies); a wait for
+            # GitHub's quota gets the longer limit of its reason
+            extra: dict[str, Any] = {}
+            if reason == QUOTA_REASON:
+                assert op.held_until is not None
+                start = datetime.fromtimestamp(self.env.wall() - self.elapsed(op), UTC)
+                extra["held_until"] = max(op.held_until, start + timedelta(seconds=QUOTA_HOLD_S))
             async with self.env.transaction() as conn:
                 await records.update(
-                    conn, op.id, held_reason=reason, held_next=step, held_credential=version, held_notified_at=None
+                    conn,
+                    op.id,
+                    held_reason=reason,
+                    held_next=step,
+                    held_credential=version,
+                    held_notified_at=None,
+                    **extra,
                 )
             self.line(f"hold_changed operation_id={op.id} reason={reason}")
         elif op.held_credential != version:
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, held_credential=version)
-        await self._waiting(op.id, session, reason, now)
+        if reason != QUOTA_REASON:  # nobody is asked to do anything for GitHub's quota
+            await self._waiting(op.id, session, reason, now)
         return None
 
     async def _end_hold(self, op: Operation, now: datetime) -> Operation:
@@ -526,14 +581,15 @@ class Pipeline:
         the next step of `github_access`."""
         reason, step = why
         repo = op.params.get("repo")
-        until = datetime.fromtimestamp(self.env.wall() - self.elapsed(op), UTC) + timedelta(seconds=HOLD_S)
+        limit = QUOTA_HOLD_S if reason == QUOTA_REASON else HOLD_S
+        until = datetime.fromtimestamp(self.env.wall() - self.elapsed(op), UTC) + timedelta(seconds=limit)
         async with self.env.transaction() as conn:
             await records.lock_session(conn, session.id)
             refused = (
                 HOLD_LATE
                 if until <= now
                 else HOLD_FULL
-                if await records.held_count(conn, session.id) >= HOLD_MAX
+                if reason != QUOTA_REASON and await records.held_count(conn, session.id) >= HOLD_MAX
                 else None
             )
             if refused is not None:
@@ -777,11 +833,14 @@ class Pipeline:
         params = checked.get("params", op.params)
         data = checked.get("data", {})
         attempt = 0
+        quota_waited = 0.0
         while True:
             attempt += 1
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, attempt=attempt)
             ctx = OperationContext(self.env.context, op, session, params, data, attempt, self.env)
+            note = quota.Note()
+            tokens = quota.NOTE.set(note), quota.CALLER.set((op.type, op.session_id))
             try:
                 result: object = await executor(ctx)
             except OperationFailed as failed:
@@ -793,8 +852,19 @@ class Pipeline:
                 if isinstance(result, dict):
                     return result, None
                 return None, OperationFailed("upstream_error")
+            finally:
+                quota.NOTE.reset(tokens[0])
+                quota.CALLER.reset(tokens[1])
             if not failure.retryable:
                 return None, failure
+            wait = None if note.seconds is None else max(note.seconds + QUOTA_MARGIN_S, QUOTA_MIN_WAIT_S)
+            if wait is not None and quota_waited + wait <= QUOTA_HOLD_S:
+                # GitHub's quota is used up: wait for its reset, which is no attempt of the operation (HOT-52)
+                quota_waited += wait
+                attempt -= 1
+                self.line(f"quota_wait operation_id={op.id} seconds={int(wait)}")
+                await self.sleep(wait)
+                continue
             retry_after = failure.retry_after or 0.0
             if attempt > len(RETRY_DELAYS) or retry_after > RETRY_AFTER_MAX_S:
                 return None, OperationFailed(failure.code, retryable=True, message=failure.message)

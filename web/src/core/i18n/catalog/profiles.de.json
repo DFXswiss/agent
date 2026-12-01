@@ -20,6 +20,7 @@
   "role.review": "Prüfung",
   "role.merge": "Freigabe",
   "role.analysis": "Analyse",
+  "role.orchestrator": "Orchestrator",
   "task.current": "Rechteprofil:",
   "task.none": "Alle Rechte (kein Profil)",
   "task.change": "Ändern"

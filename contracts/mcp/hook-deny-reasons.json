@@ -51,6 +51,12 @@
       "when": "Write/Edit path matches */.claude/*, */.claude.json, */.mcp.json, */CLAUDE.md, */.git/*, */.gitconfig"
     },
     {
+      "id": "write_orchestrator",
+      "rule": 5,
+      "text": "The orchestrator changes no files. Create a task for the change and instruct it through the orchestrator tools.",
+      "when": "Write/Edit of a session with the rights profile orchestrator (ADR-320 section 3)"
+    },
+    {
       "id": "read_outside_workspace",
       "rule": 6,
       "text": "Read, Glob and Grep are allowed only inside the session workspace and the session harness file.",

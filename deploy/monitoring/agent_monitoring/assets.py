@@ -33,6 +33,7 @@ RULE_UIDS = (
     "agent-runner-vm-broken",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
+    "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

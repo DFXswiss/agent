@@ -8,8 +8,10 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
+from agent_runner.sessions.extensions import RequestAmender
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, desired, session_id, wire
@@ -134,6 +136,40 @@ def test_a_follow_up_prompt_resumes_a_suspended_session_with_resume(rig: Rig) ->
         await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
         assert (await pk.session(sid)).state == "working"
         assert (await pk.row(event_id)).state == "accepted"
+
+    run(rig, body)
+
+
+def test_a_resume_on_the_own_vm_runs_the_amenders_that_hold_for_every_start(rig: Rig) -> None:
+    """E-48: the amenders marked `on_resume` (the rights profile) amend the request of a resume on the session's own
+    VM as well, the others (restore) only that of a moved session; before, the guest of a resumed session lost its
+    profile and with it the orchestrator's tool lock."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        seen: list[str] = []
+
+        async def every(_context: Any, session: Any, request: dict[str, Any]) -> None:
+            seen.append("every")
+            request["profile"] = {"name": "orchestrator", "operations": ["subagent.request"], "reads": "all"}
+
+        async def moved_only(_context: Any, session: Any, request: dict[str, Any]) -> None:
+            seen.append("moved")
+
+        pk.kit.session_env.amenders = [
+            RequestAmender("test.every", every, on_resume=True),
+            RequestAmender("test.moved", moved_only),
+        ]
+        sid = await pk.add_session(state="suspended")
+        event_id = add_prompt(env, 1, "follow", text="Und jetzt?")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        request = next(value for name, value in pk.guest.calls if name == "create_session")
+        assert request["resume_claude_session_id"] == CLAUDE_ID
+        assert request["profile"]["name"] == "orchestrator"
+        assert seen == ["every"]
+        assert [item.on_resume for item in profiles_request.AMENDERS] == [True]
 
     run(rig, body)
 
