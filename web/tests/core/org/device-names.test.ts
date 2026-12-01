@@ -246,6 +246,8 @@ describe('labelling devices without a label', () => {
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
     servePages(w, [{ header: { kind: 'task.meta', ref: a.dev2!.id } }, {}]);
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    servePages(w, [{ header: { kind: 'device.profile', ref: '' } }]);
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
     expect(w.hub.events).toEqual([]);
   });
 
@@ -299,6 +301,21 @@ describe('labelling devices without a label', () => {
     ]);
     expect(unnamed(w.store.getState(), w.org, rows, new Set())).toEqual([]);
     expect(profiled(w.store.getState(), 'no-events')).toEqual(new Set());
+    // an entry without an event object names nothing
+    putEvents(w.store, 'bare', [
+      {
+        org: w.org,
+        scopeId: 'bare',
+        scopeSeq: 1,
+        receivedAt: null,
+        event: null,
+        status: 'unverifiable',
+        code: 'header_invalid',
+        header: null,
+        body: null,
+      },
+    ]);
+    expect(profiled(w.store.getState(), 'bare')).toEqual(new Set());
   });
 
   it('runs once per org and sign-in, and again after a failure', async () => {

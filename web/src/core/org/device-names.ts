@@ -7,11 +7,9 @@
 // much as a verified one. More than `PROFILE_PAGES` pages, or an event whose header names no device, writes nothing.
 // Only an admin of the org writes, at most once per org and sign-in; a failure (no current org key, a refusal) is
 // tried again at the next open.
-import type { StoredEvent } from '../net/sse';
 import { DEVICE } from '../log/state';
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { isRecord } from '../registry';
-import { kindOf } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -23,17 +21,12 @@ export const MAX_PAGES = 50;
 /** Pages of `device.profile` events read at most (`PAGE_MAX` events each). */
 export const PROFILE_PAGES = 20;
 
-/** The `ref` of an unchecked event header, or null. */
-function rawRef(event: unknown): string | null {
-  const ref = isRecord(event) && isRecord(event.header) ? event.header.ref : null;
-  return typeof ref === 'string' && ref !== '' ? ref : null;
-}
-
-/** The device a stored `device.profile` event names in its unchecked header; null when it is no such event or names
- *  no device. */
-function profileRef(item: StoredEvent): string | null {
-  const header = isRecord(item.event) ? item.event.header : null;
-  return isRecord(header) && header.kind === DEVICE_PROFILE ? rawRef(item.event) : null;
+/** The device an event names as a `device.profile` in its unchecked header; null when the event has no header, is of
+ *  another kind or names no device. */
+function profileRef(event: unknown): string | null {
+  const header = isRecord(event) && isRecord(event.header) ? event.header : null;
+  if (header === null || header.kind !== DEVICE_PROFILE) return null;
+  return typeof header.ref === 'string' && header.ref !== '' ? header.ref : null;
 }
 
 /**
@@ -47,7 +40,7 @@ async function pullProfiles(context: TasksContext, org: string): Promise<Set<str
   for (let page = 0; page < PROFILE_PAGES; page += 1) {
     const read = await eventsBefore(context.client, org, { kinds: [DEVICE_PROFILE] }, before, PAGE_MAX);
     for (const item of read.events) {
-      const ref = profileRef(item);
+      const ref = profileRef(item.event);
       if (ref === null) return null;
       found.add(ref);
     }
@@ -63,7 +56,7 @@ export function profiled(state: StoreState, org: string): ReadonlySet<string> {
   const scope = state.events[org];
   const found = new Set<string>();
   for (const entry of scope === undefined ? [] : scope.entries.values()) {
-    const ref = kindOf(entry) === DEVICE_PROFILE ? rawRef(entry.event) : null;
+    const ref = profileRef(entry.event);
     if (ref !== null) found.add(ref);
   }
   return found;
