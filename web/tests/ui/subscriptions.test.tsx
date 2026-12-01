@@ -320,6 +320,14 @@ describe('the card of the home page', () => {
     expect(await screen.findByTestId('subscriptions.provider.none')).toHaveTextContent('no data');
     toggle(screen.getByTestId('subscriptions.provider'), true);
     expect(await screen.findByTestId('subscriptions.account.none')).toHaveTextContent('not readable');
+    cleanup();
+    // a reading with windows but no state of the hub yet: the account has no figure, its line says "no data"
+    t.client.on(LIST, () => ({
+      subscriptions: [item(1, { reading: measured([win('five_hour', 10, NOW + 60_000)]) })],
+    }));
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    toggle(await screen.findByTestId('subscriptions.provider'), true);
+    expect(await screen.findByTestId('subscriptions.account.none')).toHaveTextContent('no data');
   });
 });
 
@@ -983,6 +991,18 @@ describe('the page', () => {
     fireEvent.click(fable);
     expect(providers()).not.toHaveTextContent('Fable');
     expect(screen.getByTestId('subscriptions.provider.free')).toHaveTextContent('net 37% free');
+  });
+
+  it('shows no reset for a usable subscription whose windows name none', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [item(1, { reading: measured([win('seven_day', 10, null)]), state: state(true, 'seven_day') })],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    await screen.findByTestId('subscriptions.table');
+    await waitFor(() => expect(cells(1)[8]).toHaveTextContent('90% · usable'));
+    expect(cells(1)[9]).toHaveTextContent(/^—$/);
   });
 
   it('shows the table with every column and the login hint of a subscription that is not logged in', async () => {

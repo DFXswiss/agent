@@ -8,7 +8,7 @@ import asyncio
 import gzip
 import io
 import tarfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -142,8 +142,8 @@ def test_a_protected_head_branch(store_dsn: str, start_github: Any, tmp_path: Pa
     run10(store_dsn, github, tmp_path, body)
 
 
-def failing(error: Exception) -> Callable[[Callable[[bytes], object]], str]:
-    def export(_write: Callable[[bytes], object]) -> str:
+def failing(error: Exception) -> Callable[[Callable[[bytes], Awaitable[object]]], str]:
+    def export(_write: Callable[[bytes], Awaitable[object]]) -> str:
         raise error
 
     return export

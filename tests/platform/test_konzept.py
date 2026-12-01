@@ -53,6 +53,7 @@ ROW_RE = re.compile(r"^\| (R-\d+\.\d+|K-[\d.]+|E-\d{2}) \| ([^|]*) \|", re.MULTI
 # "KONZEPT §3", "KONZEPT §14.6", "KONZEPT Grundprinzip"; further numbers of the same list ("§3, §7, §14.6").
 SHORT_REF_RE = re.compile(r"KONZEPT (Grundprinzip|§\d+(?:\.\d+)?(?:, §\d+(?:\.\d+)?)*)")
 BARE_KONZEPT_RE = re.compile(r"\bKONZEPT\b(?!\.md)")
+INDEX_LABEL_RE = re.compile(r"^- KONZEPT:", re.MULTILINE)
 ANCHOR_SPAN_RE = re.compile(r'<a\s+(?:name|id)="[^"]+"></a>')
 ADR_NUMBER_RE = re.compile(r"^(\d{3})-")
 INTERPRETATION_RE = re.compile(r'^<a id="a-(\d+)"></a>\n- \*\*A(\d+) ' + DASH + r" \S", re.MULTILINE)
@@ -168,6 +169,8 @@ def adr_problems(adrs: Path, offered: set[str]) -> list[str]:
         assert numbered is not None
         number = int(numbered.group(1))
         prose = DOCS_RULES.strip_code(re.sub(r"\[[^\]]*\]\([^)]*\)", "", text))
+        # The index line `- KONZEPT: ...` of every ADR (#336, `ADR_HEADER` of test_docs.py) is a label, no citation.
+        prose = INDEX_LABEL_RE.sub("-", prose)
         if number > LAST_SHORT_VERSION_ADR:
             if BARE_KONZEPT_RE.search(prose):
                 problems.append(f"{path.name}: cites KONZEPT without a link to an anchor of KONZEPT.md")
@@ -331,10 +334,13 @@ def test_adr_problems_by_era(tmp_path: Path) -> None:
     (tmp_path / "017-old.md").write_text("KONZEPT §13 and KONZEPT §16 and [x](../KONZEPT.md#k-99)\n")
     (tmp_path / "057-new.md").write_text("See [E-01](../KONZEPT.md#e-01) and [KONZEPT §3](../KONZEPT.md#k-3).\n")
     (tmp_path / "058-new.md").write_text("KONZEPT §3 says so.\n")
+    (tmp_path / "059-new.md").write_text("Status: Accepted\n\n- KONZEPT: [E-01](../KONZEPT.md#e-01)\n")
+    (tmp_path / "060-new.md").write_text("Status: Accepted\n\n- KONZEPT: see KONZEPT E-01\n")
     assert adr_problems(tmp_path, offered) == [
         "017-old.md: ../KONZEPT.md#k-99 names no anchor of KONZEPT.md",
         "017-old.md: KONZEPT §16 (#k-kurzfassung-16) is no anchor of KONZEPT.md",
         "058-new.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
+        "060-new.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
     ]
 
 

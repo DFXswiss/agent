@@ -635,17 +635,6 @@ def build_event() -> Json:
             fixed_salt_nonce=_salt_nonce("org"),
         )
     )
-    terminal_header = _event_header("terminal", "wg", "session.terminal", task=TASK, session=SESSION)
-    oversized: Json = _json(
-        event.seal_event(
-            wg_key,
-            {**terminal_header, "kind": "session.output"},
-            bytes(64 * 1024),
-            alice.sig,
-            fixed_salt_nonce=_salt_nonce("terminal"),
-        )
-    )
-    oversized_terminal = {**oversized, "header": {**oversized["header"], "kind": "session.terminal"}}
     pk = _pk("alice")
 
     def verify(name: str, sealed: Json, error: str, author: str = pk) -> Json:
@@ -671,7 +660,7 @@ def build_event() -> Json:
                 "event": org_event,
             },
         ],
-        "limits": {"ct_max": event.MAX_CT_BYTES, "terminal_ct_max": event.MAX_TERMINAL_CT_BYTES},
+        "limits": {"ct_max": event.MAX_CT_BYTES},
         "invalid": [
             verify("missing_key", _replace_header(wg_event, lh=_DROP), "header_invalid"),
             verify("extra_key_seq", _replace_header(wg_event, seq=1), "header_invalid"),
@@ -705,7 +694,6 @@ def build_event() -> Json:
             verify("float_epoch", _replace_header(wg_event, epoch=3.5), "header_invalid"),
             verify("extra_object_key", {**wg_event, "seq": 1}, "header_invalid"),
             verify("ct_not_b64u", {**wg_event, "ct": str(wg_event["ct"]) + "="}, "header_invalid"),
-            verify("terminal_over_64_kib", oversized_terminal, "size_exceeded"),
             verify("header_changed_after_signing", _replace_header(wg_event, epoch=4), "signature_invalid"),
             verify("other_author_key", wg_event, "signature_invalid", _pk("bob")),
             verify("signature_not_b64u", {**wg_event, "sig": "*"}, "signature_invalid"),

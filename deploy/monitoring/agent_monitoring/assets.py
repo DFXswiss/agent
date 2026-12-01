@@ -29,7 +29,9 @@ RULE_UIDS = (
     "agent-runner-session-oom",
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
+    "agent-hub-database-per-task",
     "agent-runner-vm-broken",
+    "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

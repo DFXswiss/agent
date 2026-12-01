@@ -97,16 +97,18 @@ def subscription_state(
 ) -> datetime | None:
     """None while a subscription is usable, else its release (module docstring): a counted window (with `fable` also
     the week of Fable) at 100 % or more with a reset in the future (released when the last of them resets), or a latest
-    limit (`limited`) without a release (`until`, then `now`) or with one in the future."""
+    limit (`limited`) without a release (`until`, then `now`) or with one in the future. With `fable` a used-up window
+    without a known reset blocks too, and then the release is unknown (`now`, shown as none) whatever the others
+    reset."""
     used_up = [window for window in windows if _counted(window["window"], fable) and window["used_percent"] >= FULL]
+    if fable and any(window["resets_at"] is None for window in used_up):
+        # it blocks for an unknown time: a later reset of another used-up window is no release
+        return now
     releases = [
         moment
         for moment in (parse_time(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
         if moment > now
     ]
-    if fable and any(window["resets_at"] is None for window in used_up):
-        # for Fable a used-up window without a known reset blocks too, its release unknown (`now`, shown as none)
-        releases.append(now)
     if limited and (until is None or until > now):
         releases.append(until or now)
     return max(releases) if releases else None

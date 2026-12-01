@@ -25,6 +25,7 @@ from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
+from agent_runner.sessions import readwatch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import ATTRIBUTE as SYNC_RUNTIME
@@ -75,7 +76,9 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_device_outbox_rejected_total": 0, "agent_runner_vm_start_failures_total": 1,
                   "agent_runner_operator_github_connects_total": 0,
                   "agent_runner_operator_github_connect_failures_total": 0,
+                  "agent_runner_device_reads_slow_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
+                  "agent_runner_workvm_start_failures_total": 0,
                   "agent_runner_workvm_start_queue_seconds_total": 0.5,
                   "agent_runner_workvm_start_clone_seconds_total": 12.25,
                   "agent_runner_workvm_start_boot_seconds_total": 30.0,
@@ -146,7 +149,9 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_metrics_dropped_total", "agent_runner_device_outbox_rejected_total",
         "agent_runner_vm_start_failures_total", "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
+        "agent_runner_device_reads_slow_total",
         "agent_runner_workvm_starts_total", "agent_runner_workvm_cold_starts_total",
+        "agent_runner_workvm_start_failures_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
@@ -368,6 +373,7 @@ def test_sink_without_enrollment_stores_nothing_and_keeps_rows_when_the_outbox_f
 NO_STARTS = {
     "agent_runner_workvm_starts_total": 0,
     "agent_runner_workvm_cold_starts_total": 0,
+    "agent_runner_workvm_start_failures_total": 0,
     "agent_runner_workvm_start_queue_seconds_total": 0.0,
     "agent_runner_workvm_start_clone_seconds_total": 0.0,
     "agent_runner_workvm_start_boot_seconds_total": 0.0,
@@ -398,6 +404,7 @@ def test_device_counters_read_their_sources() -> None:
         **placement_values({}, {}),
         "agent_runner_operator_github_connects_total": 0,
         "agent_runner_operator_github_connect_failures_total": 0,
+        "agent_runner_device_reads_slow_total": 0,
         **NO_STARTS,
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
@@ -405,10 +412,11 @@ def test_device_counters_read_their_sources() -> None:
     vars(context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(env=env)
     operator_github.state_for(context).connects += 5
     operator_github.state_for(context).failures += 1
+    readwatch.watch_for(context).slow += 2
     # the work VMs without a daemon: only the admission they register with (`Deps.admission`) is needed here
     workvms = WorkVms(cast(Deps, SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}))))
     workvms.start_times = StartTimes(
-        starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}
+        starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}, failures=2
     )
     workvm_service.install(context, workvms)
     # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
@@ -421,8 +429,10 @@ def test_device_counters_read_their_sources() -> None:
         **placement_values({"room": 4, "new_vm": 1}, {"full": 1, "room": 4}),
         "agent_runner_operator_github_connects_total": 5,
         "agent_runner_operator_github_connect_failures_total": 1,
+        "agent_runner_device_reads_slow_total": 2,
         "agent_runner_workvm_starts_total": 3,
         "agent_runner_workvm_cold_starts_total": 1,
+        "agent_runner_workvm_start_failures_total": 2,
         "agent_runner_workvm_start_queue_seconds_total": 0.25,
         "agent_runner_workvm_start_clone_seconds_total": 12.346,
         "agent_runner_workvm_start_boot_seconds_total": 30.0,

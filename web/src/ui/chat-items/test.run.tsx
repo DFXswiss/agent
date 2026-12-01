@@ -25,6 +25,7 @@ import { useI18n } from '../i18n';
 import { EventLog } from '../logs/LogView';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { Invalid } from './workvm.run';
+import '../../core/i18n/lazy/testrun';
 
 const BADGE: Record<TestState, string> = {
   running: 'bg-blue-100 text-blue-900',
