@@ -1,4 +1,4 @@
-"""Reconcile step of the local sessions (ADR-112 section 7): the `local_sessions` of the desired state against the tmux
+"""Reconcile step of the local sessions (ADR-114 section 7): the `local_sessions` of the desired state against the tmux
 sessions of this Mac. Order 55, after the session step (50); it runs only with the desired state of an active device."""
 
 from __future__ import annotations

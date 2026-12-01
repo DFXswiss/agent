@@ -103,7 +103,7 @@ const xterm = vi.hoisted(() => {
       this.scrolls.push(listener);
       return { dispose: () => this.scrolls.splice(this.scrolls.indexOf(listener), 1) };
     }
-    /** What a local session's screen hands on as typed (ADR-112); read-only screens register nothing. */
+    /** What a local session's screen hands on as typed (ADR-114); read-only screens register nothing. */
     readonly typed: ((data: string) => void)[] = [];
     focused = false;
     onData(listener: (data: string) => void) {
@@ -235,7 +235,7 @@ describe('xterm screen', () => {
     expect(fake.writes).toEqual([HIDE]);
   });
 
-  it('takes the keyboard only with an input handler (a local session, ADR-112)', () => {
+  it('takes the keyboard only with an input handler (a local session, ADR-114)', () => {
     const typed: string[] = [];
     const screen = openScreen(document.createElement('div'), 80, 24, true, (data) => typed.push(data));
     const fake = screen.terminal as unknown as InstanceType<typeof xterm.FakeTerminal>;
@@ -725,18 +725,18 @@ describe('task tab "Claude Code" (KONZEPT E-43, ADR-105)', () => {
     expect(screen.getByTestId('terminal.unverifiable')).toHaveClass('text-gray-400');
   });
 
-  describe('a local session (KONZEPT E-46, ADR-112)', () => {
-    const local = (t: TaskWorld, extra: Record<string, unknown> = {}) => ({
-      session: { local: true, triggered_by: t.me.id, ...extra },
+  describe('a local session (KONZEPT E-46, ADR-114)', () => {
+    const localRow = (t: TaskWorld, extra: Record<string, unknown> = {}) => ({
+      session: { local_session: true, triggered_by: t.me.id, ...extra },
     });
 
     it('lets its starter type into the screen: keys become session.input events, refusals show as a line', async () => {
       const t = await taskWorld();
-      await taskPage(t, [chunk(1, [[0, tui(true)]])], local(t));
+      await taskPage(t, [chunk(1, [[0, tui(true)]])], localRow(t));
       await waitFor(() =>
-        expect(screen.getByTestId('task.terminal.local')).toHaveAttribute('data-typing', 'true'),
+        expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'true'),
       );
-      expect(screen.getByTestId('task.terminal.local')).toHaveTextContent(`agent-platform local open ${MAIN}`);
+      expect(screen.getByTestId('task.terminal.local-session')).toHaveTextContent(`agent-platform local open ${MAIN}`);
       // the TUI's own box takes the keys: no second input, no prompt composer
       expect(screen.queryByTestId('terminal.input')).toBeNull();
       expect(screen.queryByTestId('chat.read-only')).toBeNull();
@@ -759,41 +759,48 @@ describe('task tab "Claude Code" (KONZEPT E-43, ADR-105)', () => {
         throw new HubError('input_forbidden', 403);
       });
       act(() => front!.typed[0]!('x'));
-      expect(await screen.findByTestId('task.terminal.local.failed')).toHaveTextContent('Only the starter types here');
+      expect(await screen.findByTestId('task.terminal.local-session.failed')).toHaveTextContent(
+        'Only the starter types here',
+      );
       t.client.on(`POST /v1/sessions/${MAIN}/input`, () => ({ scope_seq: 4 }));
       act(() => front!.typed[0]!('y'));
-      await waitFor(() => expect(screen.queryByTestId('task.terminal.local.failed')).toBeNull());
+      await waitFor(() => expect(screen.queryByTestId('task.terminal.local-session.failed')).toBeNull());
     });
 
     it('is read-only for every other reader and once it ended; prompts come back after it ended', async () => {
       const t = await taskWorld();
-      await taskPage(t, [chunk(1, [[0, tui(true)]])], local(t, { triggered_by: 'someone-else' }));
+      await taskPage(t, [chunk(1, [[0, tui(true)]])], localRow(t, { triggered_by: 'someone-else' }));
       await waitFor(() =>
-        expect(screen.getByTestId('task.terminal.local')).toHaveAttribute('data-typing', 'false'),
+        expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'false'),
       );
-      expect(screen.getByTestId('task.terminal.local')).toHaveTextContent('only the person who started it');
+      expect(screen.getByTestId('task.terminal.local-session')).toHaveTextContent('only the person who started it');
       expect(screen.getByTestId('terminal.viewport')).toHaveAttribute('data-interactive', 'false');
       expect(screens()[0]!.options.disableStdin).toBe(true);
       // a live local session takes no prompts, also not from a writer
       expect(screen.queryByTestId('terminal.input')).toBeNull();
       expect(fireEvent.paste(screen.getByTestId('terminal.viewport'))).toBe(false);
       act(() =>
-        putSession(t.store, sessionRow(t, { state: 'stopped', local: true, triggered_by: t.me.id }) as never, [], 0),
+        putSession(
+          t.store,
+          sessionRow(t, { state: 'stopped', local_session: true, triggered_by: t.me.id }) as never,
+          [],
+          0,
+        ),
       );
       // ended: nobody types, the writer's prompt input is back (a prompt starts a platform session)
       await waitFor(() => expect(screen.getByTestId('terminal.input')).toBeInTheDocument());
-      expect(screen.getByTestId('task.terminal.local')).toHaveAttribute('data-typing', 'false');
+      expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'false');
     });
 
     it('shows no composer in the chat while it lives', async () => {
       const t = await taskWorld();
       t.client.on(`GET /v1/tasks/${TASK}`, () => ({
         task: taskRow(t),
-        sessions: [{ session: sessionRow(t, { state: 'working', ...local(t).session }), transitions: [] }],
+        sessions: [{ session: sessionRow(t, { state: 'working', ...localRow(t).session }), transitions: [] }],
       }));
       t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
       mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
-      expect(await screen.findByTestId('chat.local')).toHaveTextContent('type in the tab Claude Code');
+      expect(await screen.findByTestId('chat.local-session')).toHaveTextContent('type in the tab Claude Code');
       expect(screen.queryByTestId('chat.composer.prompt')).toBeNull();
     });
   });

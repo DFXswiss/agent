@@ -1,4 +1,5 @@
-"""The section `local_sessions` of `GET /v1/device/state` (ADR-112 section 6, `contracts/api/device-state.response.json`).
+"""The section `local_sessions` of `GET /v1/device/state` (ADR-114 section 6,
+`contracts/api/device-state.response.json`).
 
 The hub is untrusted (00-overview.md section 3, B2): each field is checked, a malformed list fails the step
 (`wire.ResponseInvalid`); a hub without the section lists none. Whether a session is adopted is decided by the tmux

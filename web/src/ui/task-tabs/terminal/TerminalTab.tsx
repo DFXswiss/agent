@@ -8,7 +8,7 @@
 // session. The model access card and the queue of waiting instructions appear as in the chat; readers see the TUI as
 // it is (its own box included) and a quiet "You have read access".
 //
-// A local session (KONZEPT E-46, ADR-112 section 8) runs on its starter's own Mac: for the starter the screen itself
+// A local session (KONZEPT E-46, ADR-114 section 8) runs on its starter's own Mac: for the starter the screen itself
 // takes the keyboard while the session lives (`InputQueue` → `session.input` events), there is no `ClaudeInput`, and a
 // line names the command that reopens it locally; every other reader sees it read-only with a line saying so.
 import { lazy, Suspense, useMemo, useState } from 'react';
@@ -132,13 +132,25 @@ function TerminalTaskView({ task }: { readonly task: TaskRow }) {
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
       {prompting && !boxed && <ClaudeInput composer={composer} placement="docked" layout={layout} />}
       {inputFailed !== null && (
-        <p className={muted} style={{ color: THEME.brightRed }} role="alert" data-testid="task.terminal.local.failed">
-          {`⎿ ${t('task.terminal.local.failed', { reason: error(inputFailed).title })}`}
+        <p
+          className={muted}
+          style={{ color: THEME.brightRed }}
+          role="alert"
+          data-testid="task.terminal.local-session.failed"
+        >
+          {`⎿ ${t('task.terminal.local-session.failed', { reason: error(inputFailed).title })}`}
         </p>
       )}
       {local && (
-        <p className={muted} style={{ color: RULE_COLOR }} data-testid="task.terminal.local" data-typing={typing}>
-          {typing ? t('task.terminal.local.reopen', { session: session! }) : t('task.terminal.local.read-only')}
+        <p
+          className={muted}
+          style={{ color: RULE_COLOR }}
+          data-testid="task.terminal.local-session"
+          data-typing={typing}
+        >
+          {typing
+            ? t('task.terminal.local-session.reopen', { session: session! })
+            : t('task.terminal.local-session.read-only')}
         </p>
       )}
       {!writer && !local && (

@@ -1,6 +1,6 @@
 // One read-only xterm.js screen (06-web.md section 5.5, ADR-016, ADR-019): input disabled (`disableStdin`), no
 // `onData`/`onKey`/`attachCustomKeyEventHandler` handler is registered – except on the screen of a local session for
-// its starter (ADR-112), which registers `onData` only –, the cursor is hidden (transparent cursor,
+// its starter (ADR-114), which registers `onData` only –, the cursor is hidden (transparent cursor,
 // no inactive outline, DECTCEM off). The renderer addon is loaded *before* `open()` – WebGL, or the canvas renderer
 // where WebGL2 is unavailable – because xterm's default DOM renderer injects `<style>` elements the CSP forbids
 // (decision WEB-01 19). When the WebGL context is lost for good (the addon waited for a restore in vain), the canvas
@@ -53,7 +53,7 @@ function webglRenderer(terminal: Terminal): WebglAddon {
 
 /**
  * A terminal of `cols` × `rows` opened in `host`, read-only unless `onInput` is given: only the terminal of a local
- * session takes the keyboard of its starter (KONZEPT E-46, ADR-112 section 8), and `onInput` gets what was typed.
+ * session takes the keyboard of its starter (KONZEPT E-46, ADR-114 section 8), and `onInput` gets what was typed.
  */
 export function openScreen(
   host: HTMLElement,

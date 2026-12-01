@@ -61,7 +61,7 @@ class CreateTaskRequest(BaseModel):
     urgency: str | None = None
     assignee_id: str | None = None
     topic_id: str | None = None
-    local: bool = False
+    local_session: bool = False
 
 
 class FieldsRequest(BaseModel):
@@ -135,7 +135,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         author=actor(principal).id,
         analysis=body.analysis,
         ticket=ticket,
-        local=body.local,
+        local=body.local_session,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 

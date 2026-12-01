@@ -1,4 +1,4 @@
-"""U-RUN-local (ADR-112, 05-runner.md section 18): the private tmux server, the section `local_sessions`, adopting,
+"""U-RUN-local (ADR-114, 05-runner.md section 18): the private tmux server, the section `local_sessions`, adopting,
 recording, typing and controlling the local sessions of the own Mac. tmux is a fake of the `run` seam of
 `agent_guest.tmux.Tmux` that keeps sessions and their options; the outbox records what it gets."""
 
@@ -98,7 +98,9 @@ class Recorder:
         if Recorder.fail:
             raise tmux.TmuxError("pipe-pane failed")
         with self.journal.transaction() as db:
-            self.journal.insert(db, "session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "hi"]], "cols": 160, "rows": 48})
+            self.journal.insert(
+                db, "session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "hi"]], "cols": 160, "rows": 48}
+            )
 
     def stop(self) -> None:
         self.stopped = True
@@ -214,13 +216,14 @@ def test_a_session_is_adopted_recorded_and_ends_with_its_tmux_session(tmp_path: 
         await found.pump()
         await found.pump()  # nothing new
         events = [body for kind, body in env.outbox.items if kind == "event"]
-        assert [event["kind"] for event in events] == ["session.terminal"]
+        assert [event["header"]["kind"] for event in events] == ["session.terminal"]
         assert (events[0]["body"]["cols"], events[0]["body"]["rows"]) == (120, 40)
-        assert events[0]["session"] == SESSION
+        assert events[0]["header"]["session"] == SESSION
         recorder = found.adopted[SESSION].recorder
         fake.sessions.clear()  # Claude Code exited
         await found.reconcile([item("working")])
-        assert recorder.stopped and SESSION not in found.adopted
+        assert recorder.stopped
+        assert SESSION not in found.adopted
         assert states(env) == [("working", None), ("stopped", None)]
 
     asyncio.run(run())
@@ -233,12 +236,13 @@ def test_a_session_whose_tmux_session_never_appears_fails(tmp_path: Path) -> Non
 
     async def run() -> None:
         await found.reconcile([item()])
-        assert states(env) == [] and any("reason=options" in line for line in env.lines)
+        assert states(env) == []
+        assert any("reason=options" in line for line in env.lines)
         clock.now = adopt.ADOPT_S
         await found.reconcile([item()])
         assert states(env) == [("failed", "agent_start_failed")]
         status = [body for kind, body in env.outbox.items if kind == "event"]
-        assert status[0]["kind"] == "session.status"
+        assert status[0]["header"]["kind"] == "session.status"
 
     asyncio.run(run())
 
@@ -251,7 +255,8 @@ def test_stopping_ends_the_tmux_session_and_unlisted_sessions_are_released(tmp_p
         await found.reconcile([item("working")])
         assert states(env) == []  # adopted again after a restart: no transition
         await found.reconcile([])
-        assert SESSION not in found.adopted and NAME in fake.sessions
+        assert SESSION not in found.adopted
+        assert NAME in fake.sessions
         await found.reconcile([item("stopping")])
         assert NAME not in fake.sessions
         assert states(env) == [("stopped", None)]
@@ -267,6 +272,7 @@ def test_without_tmux_nothing_is_adopted_and_a_failed_recording_is_reported(tmp_
     async def run() -> None:
         await found.reconcile([item("working")])
         assert found.adopted == {}
+        await found.reconcile([item("stopping")])  # nothing to end without tmux
         assert await found.control(SESSION, "stop") is False
 
     asyncio.run(run())
@@ -337,7 +343,8 @@ def test_control_interrupts_and_stops_an_adopted_session(tmp_path: Path) -> None
         fake.broken = True
         assert await found.control(SESSION, "interrupt") is True
         assert await found.control(SESSION, "stop") is True
-        assert NAME not in fake.sessions and states(env)[-1] == ("stopped", None)
+        assert NAME not in fake.sessions
+        assert states(env)[-1] == ("stopped", None)
 
     asyncio.run(run())
 
@@ -361,7 +368,7 @@ class Context:
 
 def test_the_step_the_consumer_and_the_task_reach_the_manager(tmp_path: Path) -> None:
     fake = FakeTmux({NAME: {host.TASK_OPTION: TASK, host.USER_OPTION: OWNER}})
-    found, env = manager(tmp_path, fake)
+    found, _ = manager(tmp_path, fake)
     context = Context(tmp_path, found)
     row = {"session_id": SESSION, "task_id": TASK, "org_id": ORG, "wg_id": WG, "state": "requested", "owner_id": OWNER}
 
@@ -379,10 +386,22 @@ def test_the_step_the_consumer_and_the_task_reach_the_manager(tmp_path: Path) ->
     assert adopt.manager_for(context) is found
 
 
-def test_a_context_without_enrollment_has_no_manager(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import agent_runner.sessions.service as service
+def test_the_task_pumps_until_the_daemon_stops(tmp_path: Path) -> None:
+    fake = FakeTmux({NAME: {host.TASK_OPTION: TASK, host.USER_OPTION: OWNER}})
+    found, env = manager(tmp_path, fake)
+    context = Context(tmp_path, found)
 
-    monkeypatch.setattr(service, "service_for", lambda _context: None)
+    async def run() -> None:
+        await found.reconcile([item()])
+        asyncio.get_running_loop().call_later(0.25, context.stopping.set)
+        await tasks.run_local(context)
+
+    asyncio.run(run())
+    assert [kind for kind, _ in env.outbox.items].count("event") == 1
+
+
+def test_a_context_without_enrollment_has_no_manager(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(adopt, "service_for", lambda _context: None)
     context = type("Ctx", (), {})()
     assert adopt.manager_for(context) is None
 
@@ -395,16 +414,16 @@ def test_a_context_without_enrollment_has_no_manager(monkeypatch: pytest.MonkeyP
 
 
 def test_build_uses_the_private_server_or_none(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import agent_runner.sessions.service as service
-
     env = Env()
-    monkeypatch.setattr(service, "service_for", lambda _context: type("S", (), {"env": env})())
+    monkeypatch.setattr(adopt, "service_for", lambda _context: type("S", (), {"env": env})())
     monkeypatch.setattr(host, "SOCKET_ROOT", tmp_path)
     monkeypatch.setattr(host, "socket_path", lambda uid: tmp_path / f"dfx-agent-{uid}" / "tmux")
     monkeypatch.setattr(host, "tmux_binary", lambda: "/bin/tmux")
     context = Context(tmp_path, None)
     built = adopt.build(context)
-    assert built is not None and built.terminal is not None and built.env is env
+    assert built is not None
+    assert built.terminal is not None
+    assert built.env is env
     monkeypatch.setattr(host, "tmux_binary", lambda: None)
     assert adopt.build(context).terminal is None  # type: ignore[union-attr]
     monkeypatch.setattr(host, "tmux_binary", lambda: "/bin/tmux")
@@ -414,4 +433,6 @@ def test_build_uses_the_private_server_or_none(monkeypatch: pytest.MonkeyPatch, 
 
     monkeypatch.setattr(host, "ensure_dir", unsafe)
     assert adopt.build(context).terminal is None  # type: ignore[union-attr]
+    fresh = Context(tmp_path, None)
+    assert adopt.manager_for(fresh) is fresh.local_sessions
     assert timedelta(seconds=adopt.FRESH_S) == timedelta(minutes=1)

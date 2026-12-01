@@ -346,6 +346,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("orchestrator_at", TS),  # KOR-57, migration 0032 (ADR-082 section 6)
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("agent_path", T),  # KOR-52, migration 0037 (ADR-095)
+        ("local_session", BOOL),  # LCL-01, migration 0051 (ADR-114)
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

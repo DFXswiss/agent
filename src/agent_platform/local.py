@@ -1,4 +1,4 @@
-"""Local sessions on the own Mac (KONZEPT E-46, ADR-112; 11-agent-access.md section 8.4).
+"""Local sessions on the own Mac (KONZEPT E-46, ADR-114; 11-agent-access.md section 8.4).
 
 - `local install`: puts `DFX Agent.command` on the desktop - a double click opens Terminal, which runs
   `agent-platform local start --attach`. What is missing is triggered, not explained (E-05): without tmux it runs
@@ -29,7 +29,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,7 +55,7 @@ class Local:
     machine: ownmac.Machine
     environ: Mapping[str, str]
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
-    execv: Callable[[str, Sequence[str]], Any] = os.execv
+    execv: Callable[..., Any] = os.execv
     exists: Callable[[str], bool] = os.path.exists
     which: Callable[[str], str | None] = shutil.which
     uid: Callable[[], int] = os.getuid
@@ -132,7 +132,8 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     task = uuid7()
     title = TITLE.format(time=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
     meta = _seal(account, (org, chosen, task), "task.meta", {"title": title})
-    body = {"task_id": task, "wg_id": chosen, "events": [meta], "placement": {"device_id": device}, "local": True}
+    placed = {"device_id": device}
+    body = {"task_id": task, "wg_id": chosen, "events": [meta], "placement": placed, "local_session": True}
     answer = account.call("POST", "/v1/tasks", body)
     session = answer.get("session")
     session_id = str(session.get("session_id", "")) if isinstance(session, dict) else ""
@@ -187,7 +188,7 @@ def local_open(local: Local, session: str) -> dict[str, Any]:
         _attach(local, binary, socket, name)
         return {"session_id": session, "opened": "attached"}
     command = shlex.join([local.program, "local", "open", session])
-    script = f"tell application \"Terminal\" to do script {json.dumps(command)}"
+    script = f'tell application "Terminal" to do script {json.dumps(command)}'
     local.run([OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
     return {"session_id": session, "opened": "terminal"}
 
@@ -199,7 +200,10 @@ def _brew(local: Local) -> str | None:
     return local.which("brew")
 
 
-COMMAND_TEXT = "#!/bin/sh\n# DFX Agent: every double click starts a new local session (agent.dfx.swiss, ADR-112)\nexec {program} local start --attach\n"
+COMMAND_TEXT = (
+    "#!/bin/sh\n# DFX Agent: every double click starts a new local session (agent.dfx.swiss, ADR-114)\n"
+    "exec {program} local start --attach\n"
+)
 
 
 def local_install(account: Account, local: Local) -> dict[str, Any]:
@@ -248,7 +252,7 @@ WORDS = "lokal lokaler agent desktop icon symbol tmux terminal session mac local
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("local", "local sessions on this Mac (ADR-112)")
+    group = tree.group("local", "local sessions on this Mac (ADR-114)")
     tree.command(
         group,
         "install",

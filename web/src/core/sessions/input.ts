@@ -1,4 +1,4 @@
-// Keys typed into a local session (KONZEPT E-46, ADR-112 sections 6 and 8): the terminal of a local session takes the
+// Keys typed into a local session (KONZEPT E-46, ADR-114 sections 6 and 8): the terminal of a local session takes the
 // keyboard of its starter. What xterm.js reports as typed (`onData`: text, control characters, escape sequences of
 // special keys, pasted text) is collected for at most `INPUT_DELAY_MS` and sent as one `session.input` event – a
 // `wg` event of the user naming the task and the session, sealed like a prompt (`sealWg`) – with
@@ -27,7 +27,7 @@ export function localSession(
   main: SessionEntry | null,
   userId: string | null,
 ): { readonly local: boolean; readonly live: boolean; readonly typing: boolean } {
-  const local = main !== null && main.row.local === true;
+  const local = main !== null && main.row.local_session === true;
   const live = local && !ENDED.has(main.row.state);
   const typing = live && userId !== null && main.row.triggered_by === userId;
   return { local, live, typing };
@@ -77,7 +77,7 @@ export class InputQueue {
   constructor(options: InputQueueOptions) {
     this.options = {
       delay: INPUT_DELAY_MS,
-      setTimer: (run, ms) => window.setTimeout(run, ms),
+      setTimer: (run, ms) => globalThis.setTimeout(run, ms),
       ...options,
     };
   }

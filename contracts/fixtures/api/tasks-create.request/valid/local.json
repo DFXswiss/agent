@@ -29,5 +29,5 @@
   "placement": {
     "device_id": "0193000d-0000-7000-8000-00000000000d"
   },
-  "local": true
+  "local_session": true
 }

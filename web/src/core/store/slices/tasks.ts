@@ -70,8 +70,8 @@ export interface SessionRow {
   readonly agent_path?: string | null;
   /** The GitHub identity the session acts with (ADR-078); absent from an older hub. */
   readonly github_identity?: string | null;
-  /** A local session on its starter's own Mac (ADR-112): the starter types into its terminal; absent: false. */
-  readonly local?: boolean;
+  /** A local session on its starter's own Mac (ADR-114): the starter types into its terminal; absent: false. */
+  readonly local_session?: boolean;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

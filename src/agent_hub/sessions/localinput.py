@@ -1,4 +1,4 @@
-"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-112 section 6; 03-api.md sections 4.6.1, 4.6.5).
+"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-114 section 6; 03-api.md sections 4.6.1, 4.6.5).
 
 - `require_own_device(connection, user, wg_id, device_id)`: a local session runs only on an active device of the
   workgroup's organization, assigned to the workgroup, that the caller enrolled (the creator of its enrollment
@@ -42,7 +42,8 @@ def require_own_device(connection: Connection, user: UUID, wg_id: UUID, device_i
 
 def live_local(connection: Connection, task_id: UUID) -> bool:
     row = connection.execute(
-        "SELECT local, state FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
+        "SELECT local_session, state FROM hub.session WHERE task_id = %s AND depth = 0"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
         (task_id,),
     ).fetchone()
     return row is not None and bool(row[0]) and row[1] not in FINAL
@@ -64,7 +65,7 @@ def add_input(context: HubContext, user: UUID, session_id: UUID, event: dict[str
     """`POST /v1/sessions/{session}/input` (module docstring); returns the stored events for the announcement."""
     with context.pool.connection() as connection, connection.transaction():
         found = connection.execute(
-            "SELECT id, task_id, wg_id, device_id, state, local, triggered_by FROM hub.session WHERE id = %s",
+            "SELECT id, task_id, wg_id, device_id, state, local_session, triggered_by FROM hub.session WHERE id = %s",
             (session_id,),
         ).fetchone()
         if found is None:

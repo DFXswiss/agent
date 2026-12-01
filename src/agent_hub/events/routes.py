@@ -33,6 +33,7 @@ MAX_EVENTS = 100
 MAX_SEQ = 10**16 - 1
 """The largest `after` of the contract (`q_seq`: up to 16 digits)."""
 KINDS = frozenset(rule.kind for rule in KIND_RULES)
+ROUTED_ONLY = "session.input"
 _KINDS_RE = re.compile(r"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,31}")
 
 
@@ -52,7 +53,13 @@ class EventsRequest(BaseModel):
 
 
 def _append(context: HubContext, author: str, body: EventsRequest) -> list[StoredEvent]:
-    """Store in one transaction, then announce after the commit (in the worker thread: subscribers may do I/O)."""
+    """Store in one transaction, then announce after the commit (in the worker thread: subscribers may do I/O). The
+    keys of a local session come only through `POST /v1/sessions/{session}/input`, which checks their starter
+    (ADR-114)."""
+    for index, item in enumerate(body.events):
+        header = item.event.get("header")
+        if isinstance(header, dict) and header.get("kind") == ROUTED_ONLY:
+            raise HubError("request_invalid", detail={"pointers": [f"/events/{index}/event/header/kind"]})
     with context.pool.connection() as connection, connection.transaction():
         stored = append_events(
             connection,

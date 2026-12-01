@@ -1,7 +1,7 @@
 # ADR-016: Stored, read-only terminal view
 
 Status: Accepted (2026-11-21); for local sessions on the user's own Mac superseded by
-[ADR-112](112-local-agent-desktop-launcher.md) (2026-11-30): there the session's starter types into the terminal.
+[ADR-114](114-local-agent-desktop-launcher.md) (2026-11-30): there the session's starter types into the terminal.
 
 ## Context
 - KONZEPT §6: an additional native Claude Code session view with complete live terminal output **and history**, explicitly read-only; prompts only via the chat view. §13: same for subagent sessions.

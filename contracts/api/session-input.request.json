@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/session-input.request.json",
   "title": "POST /v1/sessions/{session}/input request",
-  "description": "Body of POST /v1/sessions/{session}/input (03-api.md section 4.6, ADR-112): the session.input event of the keys the starter of a local session typed.",
+  "description": "Body of POST /v1/sessions/{session}/input (03-api.md section 4.6, ADR-114): the session.input event of the keys the starter of a local session typed.",
   "type": "object",
   "properties": {
     "event": {

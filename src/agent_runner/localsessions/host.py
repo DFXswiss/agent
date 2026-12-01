@@ -1,6 +1,6 @@
-"""The private tmux server of local sessions on the own Mac (ADR-112 section 4), shared by the agent tool
-(`agent_platform.local`, which creates the tmux sessions) and the runner (`localsessions.adopt`, which adopts, records and
-types into them). Both run as the Mac's owner account (ADR-074), so both reach the same server.
+"""The private tmux server of local sessions on the own Mac (ADR-114 section 4), shared by the agent tool
+(`agent_platform/local.py`, which creates the tmux sessions) and the runner (`localsessions.adopt`, which adopts,
+records and types into them). Both run as the Mac's owner account (ADR-074), so both reach the same server.
 
 - `socket_path(uid)`: `/tmp/dfx-agent-<uid>/tmux`; `ensure_dir(path)` creates its directory 0700 and refuses a link,
   a directory of another account or one that group or others may enter (`LocalError("socket_dir_unsafe")`).
@@ -14,6 +14,7 @@ types into them). Both run as the Mac's owner account (ADR-074), so both reach t
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import stat
@@ -47,10 +48,8 @@ def socket_path(uid: int, root: Path = SOCKET_ROOT) -> Path:
 def ensure_dir(socket: Path, uid: int) -> None:
     """The socket's directory, 0700 and owned by `uid` (created when missing)."""
     folder = socket.parent
-    try:
+    with contextlib.suppress(FileExistsError):
         os.mkdir(folder, 0o700)
-    except FileExistsError:
-        pass
     info = os.lstat(folder)
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
         raise LocalError("socket_dir_unsafe")

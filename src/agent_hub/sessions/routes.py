@@ -1,7 +1,7 @@
 """Routes of the sessions area (03-api.md section 4.6): `GET /v1/sessions/{session}` (`task:read`),
 `POST /v1/sessions/{session}/control` (`task:write`, `{action: "interrupt" | "stop"}`; the hint `session.control`
 reaches the device, the runner reports the resulting transitions) and `POST /v1/sessions/{session}/input`
-(`task:write`, `{event}`: the keys the starter of a local session typed, ADR-112; `agent_hub.sessions.local`)."""
+(`task:write`, `{event}`: the keys the starter of a local session typed, ADR-114; `agent_hub.sessions.localinput`)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from agent_hub.events import notify
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.sessions import local
+from agent_hub.sessions import localinput
 from agent_hub.tasks import read, service
 from agent_hub.tasks.routes import _run
 from agent_hub.workgroups.routes import path_id
@@ -63,7 +63,7 @@ async def control_session(
 
 
 def _input(context: HubContext, user: UUID, session: UUID, event: dict[str, Any], author: str) -> dict[str, Any]:
-    stored = local.add_input(context, user, session, event, author=author)
+    stored = localinput.add_input(context, user, session, event, author=author)
     notify.announce(stored)
     return {"scope_seq": stored[0].scope_seq}
 

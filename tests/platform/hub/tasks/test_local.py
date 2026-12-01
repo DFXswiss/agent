@@ -1,4 +1,4 @@
-"""U-HUB-tasks (local sessions, E-46, ADR-112): `POST /v1/tasks` with `local: true` on the caller's own Mac, the
+"""U-HUB-tasks (local sessions, E-46, ADR-114): `POST /v1/tasks` with `local: true` on the caller's own Mac, the
 device-state section `local_sessions`, `POST /v1/sessions/{session}/input` with the event kind `session.input`, and the
 prompts a live local session refuses."""
 
@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
@@ -44,7 +45,7 @@ def _local(desk: Desk, actor: Actor, *, task: str | None = None, device: Actor |
         "wg_id": desk.wg,
         "events": [meta],
         "placement": {"device_id": (device or desk.scene.device).id},
-        "local": True,
+        "local_session": True,
         **extra,
     }
     return actor.browser.post("/v1/tasks", json=body), meta
@@ -72,7 +73,7 @@ def test_a_local_task_starts_its_session_on_the_own_mac(desk: Desk, published: M
     session = body["session"]
     assert (session["state"], session["device_id"]) == ("requested", desk.scene.device.id)
     row = desk.session(session["session_id"])
-    assert (row["local"], row["triggered_by"]) == (True, desk.scene.writer.id)
+    assert (row["local_session"], row["triggered_by"]) == (True, desk.scene.writer.id)
     assert hints(published, desk.scene.device, "session.start") == [
         {"type": "session.start", "session_id": session["session_id"]}
     ]
@@ -88,7 +89,7 @@ def test_a_local_task_starts_its_session_on_the_own_mac(desk: Desk, published: M
             "wg_id": desk.wg,
             "events": [meta],
             "placement": {"device_id": desk.scene.device.id},
-            "local": True,
+            "local_session": True,
         },
     )
     assert (again.status_code, again.json()["replayed"]) == (200, True)
@@ -99,7 +100,7 @@ def test_a_local_task_starts_its_session_on_the_own_mac(desk: Desk, published: M
             "wg_id": desk.wg,
             "events": [meta],
             "placement": {"device_id": desk.scene.other_device.id},
-            "local": True,
+            "local_session": True,
         },
     )
     assert (other.status_code, other.json()) == (409, {"error": "id_conflict"})
@@ -134,7 +135,7 @@ def test_a_local_task_refuses_other_forms(desk: Desk, change: dict[str, Any]) ->
         "wg_id": desk.wg,
         "events": desk.task_events(writer, task)[:1],
         "placement": {"device_id": desk.scene.device.id},
-        "local": True,
+        "local_session": True,
     }
     if change.get("events") == "two":
         body["events"] = desk.task_events(writer, task)
@@ -162,9 +163,11 @@ def test_a_local_task_runs_only_on_a_device_the_caller_enrolled(desk: Desk) -> N
     assert (response.status_code, response.json()["error"]) == (403, "local_device_forbidden")
 
 
-def test_the_device_state_lists_local_sessions_apart(desk: Desk) -> None:
+def test_the_device_state_lists_local_sessions_apart(desk: Desk, fleet: Fleet) -> None:
     task, session = _started(desk)
-    state = desk.scene.device.device.get("/v1/device/state")
+    # bound to the org as an org enrollment stores it, so that it passes the device resolver
+    desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, desk.scene.device.id)
+    state = fleet.client(desk.scene.device).get("/v1/device/state")
     assert state.status_code == 200, state.text
     body = state.json()
     assert all(item["session_id"] != session for item in body["sessions"])
@@ -180,7 +183,7 @@ def test_the_device_state_lists_local_sessions_apart(desk: Desk) -> None:
     ]
     desk.transition(session, "working")
     desk.transition(session, "stopped")
-    assert desk.scene.device.device.get("/v1/device/state").json()["local_sessions"] == []
+    assert fleet.client(desk.scene.device).get("/v1/device/state").json()["local_sessions"] == []
 
 
 def test_the_starter_types_into_a_live_local_session(desk: Desk) -> None:
@@ -198,9 +201,7 @@ def test_input_is_refused_to_others_and_to_other_sessions(desk: Desk) -> None:
     task, session = _started(desk)
     # another writer of the workgroup: read-only for the local session
     admin = desk.scene.admin
-    response = admin.browser.post(
-        f"/v1/sessions/{session}/input", json={"event": _input(desk, admin, task, session)}
-    )
+    response = admin.browser.post(f"/v1/sessions/{session}/input", json={"event": _input(desk, admin, task, session)})
     assert (response.status_code, response.json()["error"]) == (403, "input_forbidden")
     # a reader may not write at all
     reader = desk.scene.reader

@@ -1,4 +1,4 @@
-// Keys typed into a local session (ADR-112 sections 6 and 8): pieces, who may type, the sealed `session.input` event
+// Keys typed into a local session (ADR-114 sections 6 and 8): pieces, who may type, the sealed `session.input` event
 // and the queue that sends typed keys in order.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -44,19 +44,23 @@ describe('localSession', () => {
   it('tells a local session, whether it lives and whether the user may type', () => {
     expect(localSession(null, ME)).toEqual({ local: false, live: false, typing: false });
     expect(localSession(entry({ triggered_by: ME }), ME)).toEqual({ local: false, live: false, typing: false });
-    expect(localSession(entry({ local: true, triggered_by: ME }), ME)).toEqual({ local: true, live: true, typing: true });
-    expect(localSession(entry({ local: true, triggered_by: 'other' }), ME)).toEqual({
+    expect(localSession(entry({ local_session: true, triggered_by: ME }), ME)).toEqual({
+      local: true,
+      live: true,
+      typing: true,
+    });
+    expect(localSession(entry({ local_session: true, triggered_by: 'other' }), ME)).toEqual({
       local: true,
       live: true,
       typing: false,
     });
-    expect(localSession(entry({ local: true, triggered_by: ME }), null)).toEqual({
+    expect(localSession(entry({ local_session: true, triggered_by: ME }), null)).toEqual({
       local: true,
       live: true,
       typing: false,
     });
     for (const state of ['stopped', 'failed']) {
-      expect(localSession(entry({ local: true, triggered_by: ME, state }), ME)).toEqual({
+      expect(localSession(entry({ local_session: true, triggered_by: ME, state }), ME)).toEqual({
         local: true,
         live: false,
         typing: false,

@@ -1,4 +1,4 @@
-# ADR-112: Local agent from a desktop icon, one tmux session operated locally and in the browser
+# ADR-114: Local agent from a desktop icon, one tmux session operated locally and in the browser
 
 Status: Accepted (2026-11-30)
 
@@ -9,7 +9,7 @@ of [§6 Punkt 7](../KONZEPT.md#k-6-b7) and [E-43](../KONZEPT.md#e-43) as decided
 session that runs on the user's own Mac outside a Lima VM next to [§3 Punkt 5](../KONZEPT.md#k-3-b5), and it is not
 a platform session in the sense of [§10](../KONZEPT.md#k-10): following [A3](../KONZEPT.md#a-3) the execution ban
 covers platform sessions, not the user's computer. Sessions in platform VMs keep §6 Punkt 7, E-43, ADR-016, ADR-105
-and §10 unchanged. (First drafted as ADR-110; that number went to another decision on `develop`.)
+and §10 unchanged. (First drafted as ADR-110; that number and ADR-112 went to other decisions on `develop`.)
 
 ## Context
 - The client wants an icon on the macOS desktop: every double click starts Claude Code in a new, independent tmux
@@ -45,7 +45,7 @@ and §10 unchanged. (First drafted as ADR-110; that number went to another decis
    1. the device of this Mac from the installation's public state (`state.json`), the workgroup (`--wg`; default: the
       organization's default workgroup when the device is assigned to it, else the only workgroup it is assigned to);
    2. `POST /v1/tasks` with only the sealed `task.meta` (title `Local session <local time>`), `placement:{device_id}`
-      and `local: true`; the hub answers task and main session;
+      and `local_session: true`; the hub answers task and main session;
    3. one tmux call on the private socket creates the detached session `s-<session_id>` running Claude Code in the
       current directory and sets the session options `@dfx_task` (task ID) and `@dfx_user` (the signed-in user);
    4. with `--attach` the process becomes `tmux attach-session` to it. Closing the Terminal window only ends this
@@ -60,16 +60,16 @@ and §10 unchanged. (First drafted as ADR-110; that number went to another decis
    Terminal window that attaches. Every session is its own tmux session, so any number run side by side, and one tmux
    session may have several clients. The task page names the reopen command.
 6. **Hub.**
-   - `POST /v1/tasks` with `local: true` needs exactly the `task.meta` event and `placement.device_id` without a VM
+   - `POST /v1/tasks` with `local_session: true` needs exactly the `task.meta` event and `placement.device_id` without a VM
      (`400 request_invalid`, pointer `/local`). The device must be an active org device assigned to the workgroup, and
      the caller must be the user who enrolled it (the creator of its enrollment invitation) – else
      `403 local_device_forbidden`. The task's main session is created `requested`, placed on that device without the
      scheduler, `local = true` (new column of `hub.session`), `triggered_by` the caller; no placement is stored on the
-     task; audit `task.create` with `local: true`; the device gets `session.start`. A replay must repeat `local` and
+     task; audit `task.create` with `local: true`; the device gets `session.start`. A replay must repeat `local_session` and
      the device.
    - Local sessions are not part of the device state's `sessions` (a runner without this package never starts a VM for
      one); the new section `local_sessions` lists the device's live local sessions
-     `{session_id, task_id, org_id, wg_id, state, owner_id}`. The session JSON carries `local`.
+     `{session_id, task_id, org_id, wg_id, state, owner_id}`. The session JSON carries `local_session`.
    - Event kind **`session.input`** (scope wg, author user, header `task` and `session` set like the device's
      `session.*` kinds, `ref` empty; body `{data}` with 1–4096 characters, the text a terminal emulator produces for
      typed keys). `POST /v1/sessions/{session}/input {event}` (`task:write`) stores it when the session is local, on a
@@ -113,10 +113,10 @@ and §10 unchanged. (First drafted as ADR-110; that number went to another decis
   every reader of the workgroup can read them, so a secret typed into the terminal is as visible as one in a prompt.
 
 ## Consequences
-- Contracts: `session.input` (event schema, kinds and author tables of hub, runner and web), `local` in
+- Contracts: `session.input` (event schema, kinds and author tables of hub, runner and web), `local_session` in
   `tasks-create.request` and the session row, `local_sessions` in `device-state.response`, the input route, four
   error codes; change note `contracts/changes/E-46.md`.
-- Hub migration `hub.session.local`.
+- Hub migration `hub.session.local_session`.
 - Specification: [03-api.md](../spec/03-api.md), [04-crypto.md](../spec/04-crypto.md),
   [05-runner.md](../spec/05-runner.md) §18, [06-web.md](../spec/06-web.md) §5.2a,
   [11-agent-access.md](../spec/11-agent-access.md).

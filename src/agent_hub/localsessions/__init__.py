@@ -1,2 +1,2 @@
-"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-112): the device-state section of the area; the
-writes live in `agent_hub.sessions.local`."""
+"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-114): the device-state section of the area; the
+writes live in `agent_hub.sessions.localinput`."""

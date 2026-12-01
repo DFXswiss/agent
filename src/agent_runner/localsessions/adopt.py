@@ -1,4 +1,4 @@
-"""Adopting, recording and typing into the local sessions of this Mac (ADR-112 section 7; 05-runner.md section 18).
+"""Adopting, recording and typing into the local sessions of this Mac (ADR-114 section 7; 05-runner.md section 18).
 
 `LocalSessions` (one per daemon context, `manager_for`) works on the private tmux server of the Mac's owner
 (`host.py`); it never creates a tmux session - only the owner's own `agent-platform local start` does (B2: a hostile hub
@@ -40,8 +40,9 @@ from agent_guest import tmux
 from agent_guest.recorder import TerminalRecorder
 from agent_runner.localsessions import host
 from agent_runner.localsessions.desired import DesiredLocal
-from agent_runner.sessions.records import LocalSession, transition_body
 from agent_runner.sessions.events import session_event
+from agent_runner.sessions.records import LocalSession, transition_body
+from agent_runner.sessions.service import service_for
 from agent_runner.sync.seal import split_terminal
 
 ATTRIBUTE = "local_sessions"
@@ -144,7 +145,7 @@ class LocalSessions:
         self.handled: dict[str, None] = {}
 
     def line(self, text: str) -> None:
-        self.env.log(f"runner.local {text}")
+        self.env.log(f"runner.local-sessions {text}")
 
     # -- reconcile -----------------------------------------------------------------------------------------------
 
@@ -271,7 +272,8 @@ class LocalSessions:
         while len(self.handled) > HANDLED_KEEP:
             self.handled.pop(next(iter(self.handled)))
         terminal = self.terminal
-        assert terminal is not None and isinstance(data, str)
+        assert terminal is not None
+        assert isinstance(data, str)
         try:
             await asyncio.to_thread(terminal.send_keys, tmux.session_name(session_id), data, literal=True)
         except tmux.TmuxError:
@@ -294,8 +296,6 @@ class LocalSessions:
 def build(context: Any) -> LocalSessions | None:
     """The manager of a daemon context (None while the device is not enrolled); without a usable tmux server it adopts
     nothing."""
-    from agent_runner.sessions.service import service_for
-
     service = service_for(context)
     if service is None:
         return None

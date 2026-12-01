@@ -168,7 +168,7 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `PUT /v1/tasks/{task}/placement` | task:write | `{device_id:uuid|null,vm_id:string|null}` → task: changes the chosen device/VM (`null` = automatic) for the waiting and later main sessions; same checks as `POST /v1/tasks`; audit `task.placement` (ADR-075 §6) |
 | `PUT /v1/tasks/{task}/fields` **(new, KOR-77)** | task:write | `{status?,urgency?,assignee_id?:uuid\|null,topic_id?:uuid\|null}` (at least one) → `{task}`: the ticket fields of ADR-107 §5; `completed` closes the task as `POST /v1/tasks/{task}/close` (audit `task.close`), `todo`/`inProgress` on a closed task reopen it without an agent (state `idle`); a value outside its list, a user that is no active member of the organization or a topic without a `topic.profile` in its org scope is `400 request_invalid` with the pointer; audit `task.fields` with the changed values |
 | `POST /v1/sessions/{session}/control` | task:write | `{action:"interrupt"|"stop"}` → `{}` |
-| `POST /v1/sessions/{session}/input` **(new, LCL-01)** | task:write | `{event}` (kind `session.input`, the session's workgroup, task and session in the header) → `{scope_seq}`: the keys the starter of a local session typed (ADR-112 §6); `403 input_forbidden` for a session that is not local or an author that is not its `triggered_by`, `409 session_ended` when it has no device or ended; a replay answers the stored `scope_seq`; the device pulls the event after the `events` hint |
+| `POST /v1/sessions/{session}/input` **(new, LCL-01)** | task:write | `{event}` (kind `session.input`, the session's workgroup, task and session in the header) → `{scope_seq}`: the keys the starter of a local session typed (ADR-114 §6); `403 input_forbidden` for a session that is not local or an author that is not its `triggered_by`, `409 session_ended` when it has no device or ended; a replay answers the stored `scope_seq`; the device pulls the event after the `events` hint |
 | `POST /v1/sessions/{session}/orchestrator`, `GET` the same | owner (browser session of the task owner only) | the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11 |
 | `GET /v1/sessions/{session}` | task:read | → session incl. transitions, usage, device, vm, parent, children |
 | `GET /v1/tasks/{task}/logs/{object}` / `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` **(new, KOR-43)** | task:read | → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete log** of the task (output of a `test.run` or a long work VM job, ADR-080 §3, `04-crypto.md` §4.12); read log `read.task.log` / `read.task.log.chunk`; a context object, an upload in progress, another task's log or a missing chunk is `404 not_found` |
@@ -206,14 +206,14 @@ one of the start page's three groups, read from the task's attention record (`ag
 waiting,no_agent}` (ignoring the `overview` filter). A captured task has the record `done/idle` and counts as
 `no_agent`.
 
-**Local sessions (LCL-01, ADR-112, E-46).** `POST /v1/tasks` with `local: true` takes only `events:[task.meta]` and
+**Local sessions (LCL-01, ADR-114, E-46).** `POST /v1/tasks` with `local_session: true` takes only `events:[task.meta]` and
 `placement:{device_id}` without `vm_id` (else `400 request_invalid`, pointer `/local`): the device must be an active org
 device assigned to the workgroup that the caller enrolled (the creator of its enrollment invitation), else
-`403 local_device_forbidden`. The main session is created `requested` with `local: true`, placed on that device without
+`403 local_device_forbidden`. The main session is created `requested` with `local_session: true`, placed on that device without
 the scheduler (no placement is stored on the task), audit `task.create` with `local: true`; a repetition must name
-`local` and the same device. The device state lists it in `local_sessions` (§6.1), never in `sessions`. While the
+`local_session` and the same device. The device state lists it in `local_sessions` (§6.1), never in `sessions`. While the
 task's newest main session is local and has not ended, `POST /v1/tasks/{task}/prompts` answers `409 session_local`.
-Session rows carry `local`.
+Session rows carry `local_session`.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
 place below its main agent, the handle `#<task number>.<agent_path>`; null for a main session; KOR-52, ADR-095 §1)
@@ -950,7 +950,7 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |
 | `prompt` | `{text,attachments}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); header `session=""`, `ref=""` (prompts address the task) |
-| `session.input` | `{data}` (1–4096 characters): the keys the starter of a local session typed, as a terminal emulator produces them (text, control characters, escape sequences, pasted text); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); typed into the tmux session by the runner of the starter's Mac (ADR-112, 05-runner.md §18) |
+| `session.input` | `{data}` (1–4096 characters): the keys the starter of a local session typed, as a terminal emulator produces them (text, control characters, escape sequences, pasted text); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); typed into the tmux session by the runner of the starter's Mac (ADR-114, 05-runner.md §18) |
 | `whiteboard.entry` | `{level,text}` (Markdown, ≤ 64 KiB) |
 | `whiteboard.edit` | `{text,base_event_id}` |
 | `whiteboard.delete` | `{base_event_id}` |

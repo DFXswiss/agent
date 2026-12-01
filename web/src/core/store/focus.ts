@@ -27,6 +27,8 @@ export const BULK_KINDS: ReadonlySet<string> = new Set([
   'test.run',
   // every action of a session's browser (ADR-085): read by the record view, never pulled
   'browser.action',
+  // the keys typed into a local session (ADR-114): one per 40 ms of typing
+  'session.input',
 ]);
 
 /** Every other event kind (contracts/enums/event-kinds.json without `BULK_KINDS`): what `resync` pulls. */

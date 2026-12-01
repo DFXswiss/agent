@@ -2050,7 +2050,7 @@ when the runner ends it). The runner deletes the row once the session ended, tog
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 
-## 18. Local sessions on the own Mac (LCL-01, ADR-112, KONZEPT E-46)
+## 18. Local sessions on the own Mac (LCL-01, ADR-114, KONZEPT E-46)
 
 A local session runs Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
 started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:
@@ -2071,7 +2071,7 @@ started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area 
   `sync.seal.split_terminal`); at shutdown the recordings stop and their last output is sent.
 - Inbox consumer `local-input` (`session.input`): typed with `tmux send-keys -l` only for an adopted session, an author
   equal to its owner, a signed time at most 60 s from the device clock and an event ID not typed before (in memory, at
-  most 4096); everything else is a fact line `runner.local input_dropped reason=…`.
+  most 4096); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
 - Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
   the tmux session (`stopped`); other sessions as before.
 - Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and

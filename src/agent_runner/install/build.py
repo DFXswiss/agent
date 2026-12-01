@@ -70,7 +70,8 @@ VERSIONS = "images/versions.json"
 GOLDEN_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 """The golden's sources an own device builds its image from (`vm/golden.py`): the guest, its contracts and the main
 orchestrator's agent tool with what it imports (05-runner.md section 17.4)."""
-PACKAGES = ("agent_runner", "agent_cli")
+PACKAGES = ("agent_runner", "agent_cli", "agent_guest")
+"""The runner imports the guest's tmux wrapper and terminal recorder for local sessions (ADR-114)."""
 LIBRARY = "python/lib/python3.12"
 SITE = LIBRARY + "/site-packages"
 MIN_MACOS = "14.0"

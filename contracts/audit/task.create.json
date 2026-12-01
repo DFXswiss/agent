@@ -32,7 +32,7 @@
       "enum": [
         true
       ],
-      "description": "a task whose main session is local on the caller's own Mac (ADR-112); absent for every other task"
+      "description": "a task whose main session is local on the caller's own Mac (ADR-114); absent for every other task"
     }
   },
   "required": [
