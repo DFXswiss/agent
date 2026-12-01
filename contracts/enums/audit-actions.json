@@ -402,6 +402,10 @@
       "group": "pr"
     },
     {
+      "action": "attachment.stored",
+      "group": "attachment"
+    },
+    {
       "action": "pr.unlinked",
       "group": "pr"
     },
@@ -638,6 +642,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },
@@ -755,6 +763,14 @@
     },
     {
       "action": "read.device.context.chunk",
+      "group": "read"
+    },
+    {
+      "action": "read.device.attachment.chunk",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.attachment.chunk",
       "group": "read"
     },
     {
@@ -926,6 +942,10 @@
       "group": "task"
     },
     {
+      "action": "task.fields",
+      "group": "task"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },
@@ -1072,6 +1092,10 @@
     {
       "action": "vnc.close",
       "group": "device_request"
+    },
+    {
+      "action": "dfx.read",
+      "group": "runner"
     }
   ]
 }

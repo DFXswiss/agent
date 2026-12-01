@@ -29,6 +29,8 @@ from agent_hub.device.access import device_view
 from agent_hub.device.features import HEADER as FEATURES_HEADER
 from agent_hub.device.features import parse_features
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.device.name_hint import HEADER as NAME_HEADER
+from agent_hub.device.name_hint import parse_name
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.readlog import read_row
@@ -116,7 +118,8 @@ async def device_ws(websocket: WebSocket, principal: ActiveDevice) -> None:
         await websocket.close(1012)
         return
     features = parse_features(websocket.headers.get(FEATURES_HEADER))
-    await service.run_device(websocket, cast(UUID, principal.principal_id), features)
+    name = parse_name(websocket.headers.get(NAME_HEADER))
+    await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name)
 
 
 class LiveRequest(BaseModel):

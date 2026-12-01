@@ -31,6 +31,7 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'operation_refused',
     'device_failed',
     'limit_reached',
+    'vm_set_aside',
   ],
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'quota_wait'],
   done: ['idle', 'closed'],
@@ -53,6 +54,8 @@ export const RETRY_REASONS: ReadonlySet<string> = new Set([
   'guest_error',
   'device_unreachable',
   'no_capacity',
+  // the runner makes the replacement of a VM set aside again (HOT-34)
+  'vm_set_aside',
 ]);
 
 export type Action =

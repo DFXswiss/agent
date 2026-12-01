@@ -339,7 +339,10 @@ class Run:
     def node_prechecks(self, ctx: Context) -> list[prechecks.Problem]:
         config = self.config
         found = [
-            prechecks.contracts_version(ctx.hub_node, str(config.core_src), ctx.runner_node, ctx.agent_src),
+            prechecks.contracts_version(
+                prechecks.Checkout(ctx.hub_node, str(config.core_src), self.tools.hub_python),
+                prechecks.Checkout(ctx.runner_node, ctx.agent_src, ctx.agent_python),
+            ),
             prechecks.budget(ctx.runner_node, config),
         ]
         hub_ports = [config.port(name) for name in ("control", "postgres", "hub", "browser")]

@@ -58,6 +58,7 @@ import { AgentCodeField, RemoteWarning, useAgentCode } from './AgentCode';
 import { takeConnectFragment } from './fragment';
 import { RequesterMessage } from './RequesterMessage';
 import { submitHandover } from './handover';
+import '../../../core/i18n/lazy/connect';
 
 type Status =
   | { readonly step: 'loading' }

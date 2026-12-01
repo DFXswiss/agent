@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25)
 
+- KONZEPT: Idee 44, §16 points 5 and 7, Idee 38, E-02, E-04, E-05, E-19
+- Deviates from DESIGN.md: no
+- Summary: Device failure: active sessions of a device away beyond a deadline are interrupted, the task moves deterministically to another suitable device (own hardware only to the organization's own) with the pinned checkpoint and the interrupted instruction repeated, the lost session is fenced by its session ID, test runs are cancelled and repeated by the session; with one device a restart continues instead of failing
+
 Implements [Idee 44](../KONZEPT.md#k-idee-44) (cloud sessions continue after a device failure on another device,
 with an interruption but without losing the last synchronised context; temporary test and browser VMs need no resume,
 they start again and their logs and results stay), [§16 point 5](../KONZEPT.md#k-16-b5) (a device failure may

@@ -674,6 +674,11 @@
     "body": "The sign-in statement could not be verified.",
     "action": "Start the sign-in again."
   },
+  "subscription_duplicate_account": {
+    "title": "Already an organization subscription",
+    "body": "This Claude account is already a subscription of one of your organizations. As your own subscription it would use the same quota twice.",
+    "action": "Nothing to do: your sessions use the organization's subscription. Log in with another account to store an own subscription."
+  },
   "time_skew": {
     "title": "Clock out of sync",
     "body": "The clock of this device differs too much from the server.",
@@ -728,6 +733,11 @@
     "title": "Changed meanwhile",
     "body": "This item was changed meanwhile.",
     "action": "Reload and apply your change again."
+  },
+  "vm_set_aside": {
+    "title": "Workgroup VM set aside",
+    "body": "The virtual machine of this workgroup would not start again and was set aside for the operator; a new one could not be made yet.",
+    "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
   },
   "vm_start_failed": {
     "title": "VM did not start",

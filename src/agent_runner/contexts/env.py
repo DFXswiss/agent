@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_runner.contexts.cache import Cache
+from agent_runner.contexts.gitpart import Blobs, blob_key
 from agent_runner.sessions.env import SessionEnv
 
 ATTRIBUTE = "context_env"
@@ -57,6 +58,15 @@ class ContextEnv:
     upload_wake: asyncio.Event = field(default_factory=asyncio.Event)
     """Set when an object was sealed (the upload loop runs at once)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    _blobs: Blobs | None = None
+
+    @property
+    def blobs(self) -> Blobs:
+        """The encrypted copies of the git blobs checkpoints leave out (`<cache>/blobs`, HOT-37), bounded like the
+        cache."""
+        if self._blobs is None:
+            self._blobs = Blobs(self.cache.root / "blobs", blob_key(self.sessions.storage_key), self.cache_bytes)
+        return self._blobs
 
     def session_lock(self, session_id: str) -> asyncio.Lock:
         """The lock of one session's checkpoints."""

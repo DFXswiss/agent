@@ -31,12 +31,15 @@ from agent_platform import (
     membership,
     modelaccess,
     names,
+    orgname,
     orgs,
     registry,
     relay,
     remote,
     session,
+    sessions,
     tasks,
+    tickets,
     upkeep,
 )
 from agent_platform.account import Account
@@ -266,7 +269,11 @@ def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, An
 
 
 def cmd_service_install(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    context.account(args).close()
+    account = context.account(args)
+    try:
+        claude.preflight(account, context.environ)  # HOT-39: no service for an organization's subscription
+    finally:
+        account.close()
     return claude.install_service(context.environ, args.interval, not args.no_load)
 
 
@@ -313,7 +320,18 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
         own_name = names.ensure_own_name(account, args.org)
     except PlatformError:
         own_name = "failed"
-    return {**orgs.org_show(account, args.org), "own_name": own_name}
+    # an admin's opening names a default workgroup still called "Default" like the org, and a private org still called
+    # "Private" (or after a new own name) "Privat <own name>", once (orgname.py)
+    try:
+        org_names = orgname.ensure_names(account, args.org)
+    except PlatformError:
+        org_names = "failed"
+    shown = orgs.org_show(account, args.org)
+    return {**shown, "own_name": own_name, "org_names": org_names}
+
+
+def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return orgname.org_rename(account, args.org, args.name)
 
 
 def cmd_org_invite(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -356,7 +374,8 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto)
+    per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
+    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto, vm_per_task=per_task)
 
 
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -367,15 +386,37 @@ def cmd_device_assign(account: Account, args: argparse.Namespace, context: Conte
     return orgs.device_assign(account, args.wg)
 
 
+def _list_query(args: argparse.Namespace) -> tasks.ListQuery:
+    """The state, ticket filters, order and title search of `task list`."""
+    return tasks.ListQuery(
+        state=args.state,
+        filters=sessions.dashboard_filters(args),
+        order=args.order or "activity",
+        search=args.search or "",
+    )
+
+
 def cmd_task_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    if args.org is not None:
-        if args.state is None or args.by_person:
+    query = _list_query(args)
+    if args.org is not None and (args.state in attention.CATEGORIES or args.state in attention.OVERVIEWS):
+        # the org's situation view by attention category (KOR-39), or one overview of its open tasks (HOME-COUNTS)
+        if args.by_person or query != tasks.ListQuery(state=args.state):
             raise PlatformError("invalid_argument")
         limit = attention.LIST_DEFAULT if args.limit is None else args.limit
         return attention.task_list(account, args.org, args.state, mine=args.mine, limit=limit)
-    if args.state not in (None, *tasks.STATES) or args.mine:
+    if args.mine or (args.org is not None and args.by_person):
         raise PlatformError("invalid_argument")
-    listed = tasks.task_list(account, args.wg, args.state)
+    if args.org is not None:
+        # every readable workgroup of the org with the filters: the task dashboard of one org (ADR-108)
+        dashboard = sessions.Dashboard(
+            org=args.org,
+            state=query.state,
+            search=query.search,
+            filters=query.filters,
+            order=query.order,
+        )
+        return sessions.task_overview(account, dashboard)
+    listed = tasks.task_list(account, args.wg, query)
     return mainagents.by_person(account, listed) if args.by_person else listed
 
 
@@ -389,6 +430,42 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
         github_identity=args.github_identity,
         modes=args.mode,
     )
+
+
+def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
+    """The ticket fields of `task capture` / `task edit`; `--description -` reads stdin."""
+    description = None if args.description is None else text_argument(args, context, "description")
+    return tickets.Ticket(
+        title=args.title,
+        description=description,
+        github_org=args.github_org,
+        github_repo=args.repo,
+        urgency=args.urgency,
+        assignee=args.assignee,
+        topic=args.topic,
+        new_topic=args.new_topic,
+        status=getattr(args, "status", None),
+    )
+
+
+def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.task_capture(account, args.wg, _ticket(args, context))
+
+
+def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.task_edit(account, args.task, _ticket(args, context))
+
+
+def cmd_task_start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.task_start(account, args.task, None if args.text is None else text_argument(args, context))
+
+
+def cmd_topic_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.topic_list(account, args.org)
+
+
+def cmd_topic_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.topic_create(account, args.org, args.name, args.topic)
 
 
 def cmd_task_prompt(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -594,11 +671,17 @@ def _task_commands(tree: Tree) -> None:
     where = sub.add_mutually_exclusive_group(required=True)
     where.add_argument("--wg", help="the tasks of a workgroup (--state open|closed)")
     where.add_argument(
-        "--org", help="one category of the org's situation view (--state needs-decision|...|waiting|no-agent)"
+        "--org",
+        help="every readable workgroup of the org with the filters, or one category of its situation view"
+        " (--state needs-decision|...|waiting|no-agent)",
     )
     sub.add_argument("--state", choices=[*tasks.STATES, *attention.CATEGORIES, *attention.OVERVIEWS])
-    sub.add_argument("--mine", action="store_true", help="with --org: only tasks the user owns")
+    sub.add_argument(
+        "--mine", action="store_true", help="with --org and a category or overview: only tasks the user owns"
+    )
     sub.add_argument("--by-person", action="store_true", help="with --wg: grouped by the responsible person")
+    _filter_arguments(sub)
+    _ticket_commands(tree, group)
     sub = tree.add(
         group,
         "create",
@@ -687,6 +770,104 @@ def _task_commands(tree: Tree) -> None:
     )
 
 
+def _filter_arguments(sub: Parser) -> None:
+    """The filters, order and search of `task list` and `task overview` (ADR-107, ADR-108)."""
+    sub.add_argument("--status", choices=tickets.STATUSES, help="only tasks with this status")
+    sub.add_argument("--urgency", choices=tickets.URGENCIES, help="only tasks with this urgency (prio)")
+    sub.add_argument("--assignee", help="only tasks of this person (a user ID, me, or none)")
+    sub.add_argument("--topic", help="only tasks of this topic (from `topic list`, or none)")
+    sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
+    sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
+    sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
+    sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
+    sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
+
+
+def _ticket_arguments(sub: Parser, *, edit: bool) -> None:
+    """The ticket fields of `task capture` and `task edit` (ADR-107)."""
+    sub.add_argument("--title", required=not edit, help="one line, at most 120 characters")
+    sub.add_argument("--description", help="free text, or - to read it from stdin" + (" ('' clears)" if edit else ""))
+    sub.add_argument(
+        "--assignee", help="the responsible person: a user ID of the org or me" + (", none" if edit else "")
+    )
+    topic = sub.add_mutually_exclusive_group()
+    topic.add_argument("--topic", help="a topic ID (`topic list`)" + (", or none" if edit else ""))
+    topic.add_argument("--new-topic", metavar="NAME", help="create this topic and use it")
+    sub.add_argument("--github-org", help="the GitHub organisation or account" + (" ('' clears)" if edit else ""))
+    sub.add_argument("--repo", help="the repository owner/name" + (" ('' clears)" if edit else ""))
+    sub.add_argument("--urgency", choices=tickets.URGENCIES, help="default normal" if not edit else None)
+    if edit:
+        sub.add_argument(
+            "--status", choices=tickets.STATUSES, help="completed closes the task; todo/inProgress reopen it"
+        )
+
+
+def _ticket_commands(tree: Tree, group: Any) -> None:
+    """`task capture`, `task edit`, `task start`, `topic list` and `topic create` (E-41, ADR-107)."""
+    sub = tree.add(
+        group,
+        "capture",
+        writing(cmd_task_capture),
+        "capture a task like a ticket, without starting an agent",
+        example='agent-platform task capture --wg <wg_id> --title "Look at topic xy" --assignee me --urgency high',
+        words=(
+            "erfassen ticket jira notieren vormerken thema zuordnen person dringlichkeit ohne agent später capture"
+            " backlog todo note assign urgency later"
+        ),
+        then="agent-platform task start --task <task_id>",
+    )
+    sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
+    _ticket_arguments(sub, edit=False)
+    sub = tree.add(
+        group,
+        "edit",
+        writing(cmd_task_edit),
+        "change a task's status, urgency, person, topic, title, description, GitHub organisation or repository",
+        example="agent-platform task edit --task <task_id> --status completed",
+        words=(
+            "ändern bearbeiten status erledigt zuweisen umhängen dringlichkeit thema repository edit change assign"
+            " done complete reopen urgency"
+        ),
+        then="agent-platform task show --task <task_id>",
+    )
+    sub.add_argument("--task", required=True)
+    _ticket_arguments(sub, edit=True)
+    sub = tree.add(
+        group,
+        "start",
+        writing(cmd_task_start),
+        "start the agent of a captured task (its first prompt; default title and description)",
+        example="agent-platform task start --task <task_id>",
+        words="starten agent beginnen loslegen übergeben ausführen start agent run begin hand over",
+        then="agent-platform task follow --task <task_id>",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
+    topics = tree.group("topic", "topics of captured tasks")
+    sub = tree.add(
+        topics,
+        "list",
+        with_account(cmd_topic_list),
+        "the topics of an organization",
+        example="agent-platform topic list --org <org_id>",
+        words="themen thema liste kategorien topics topic categories labels",
+        then="agent-platform task list --wg <wg_id> --topic <topic_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.add(
+        topics,
+        "create",
+        writing(cmd_topic_create),
+        "a new topic of an organization, or a new name of one (--topic)",
+        example='agent-platform topic create --org <org_id> --name "Payments"',
+        words="thema anlegen umbenennen kategorie topic create rename category label",
+        then="agent-platform task capture --wg <wg_id> --title … --topic <topic_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True, help="one line, at most 100 characters")
+    sub.add_argument("--topic", help="rename this topic instead of creating one")
+
+
 def _claude_commands(tree: Tree) -> None:
     group = tree.group("claude", "the Claude subscription")
     for name, handler in (("connect", cmd_claude_connect), ("sync", cmd_claude_sync)):
@@ -767,6 +948,16 @@ def _org_commands(tree: Tree) -> None:
         trim="first",
     )
     sub.add_argument("--org", required=True)
+    sub = tree.add(
+        group,
+        "rename",
+        writing(cmd_org_rename),
+        "rename an organization (admins); its default workgroup follows unless it was named otherwise",
+        example='agent-platform org rename --org <org_id> --name "Acme Labs"',
+        words="umbenennen organisation firma name rename organization company",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True)
     sub = tree.add(
         group,
         "invite",
@@ -875,7 +1066,8 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         writing(cmd_wg_placement),
         "the workgroup's default device and VM",
         example="agent-platform wg placement --wg <wg_id>",
-        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement",
+        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement test-workgroup"
+        " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
     sub.add_argument("--wg", required=True)
@@ -883,6 +1075,11 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
     choice.add_argument("--device", help="the default device for new tasks")
     choice.add_argument("--auto", action="store_true", help="choose automatically (clears the default)")
     sub.add_argument("--vm", help="the default VM on that device (needs --device)")
+    sub.add_argument(
+        "--vm-per-task",
+        choices=["on", "off"],
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
+    )
     group = tree.group("device", "execution devices")
     sub = tree.add(
         group,

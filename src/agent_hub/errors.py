@@ -107,6 +107,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "agent_batches_incomplete": (409,),
     "agent_gen_mismatch": (409,),
     "orchestrator_unavailable": (409,),
+    "subscription_duplicate_account": (409,),
 }
 
 # The detail keys of `contracts/common.json#/$defs/error` (closed).

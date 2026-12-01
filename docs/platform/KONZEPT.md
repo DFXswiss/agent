@@ -1012,7 +1012,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** erweitert [§2 Punkt 5](#k-2-b5) (Task mit ID, Kurzbeschreibung und Workgroup) um diese Felder und um das
   Erfassen ohne Agent; ändert [Idee 43](#k-idee-43) (jeder Task erhält seinen Hauptagenten) dahin, dass ein erfasster
   Task seinen Agenten erst beim Start bekommt; ergänzt [E-21](#e-21). Einzelheiten: Auslegung [A22](#a-22).
-- **Umsetzung:** offen – Bau als Aufgabe auf agent.
+- **Umsetzung:** gebaut – [ADR-107](adr/107-captured-tasks.md) (KOR-77); die Aufgabenübersicht als Dashboard über
+  alle Organisationen mit diesen Filtern und Zählern [ADR-108](adr/108-task-dashboard.md).
 
 <a id="e-42"></a>
 
@@ -1074,6 +1075,23 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und [E-08](#e-08) (Arbeits-VM auf Anforderung): Die automatische Wahl nimmt eine einheitliche kleine Größe, mehr
   Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)).
 - **Umsetzung:** nicht beauftragt – nur Konzept.
+
+<a id="e-45"></a>
+
+### E-45 – Prompts tragen Dateien und Bilder
+
+- **Datum:** 2026-11-27
+- **Regel:** Wer einem Agenten schreibt, kann dem Prompt – dem ersten eines Tasks wie jedem weiteren – Dateien und
+  Bilder anhängen, nicht nur Text. Die Anhänge sind Ende-zu-Ende verschlüsselt wie der Prompt selbst und werden als
+  eigene Objekte beim Hub abgelegt, damit sie in voller Größe und Qualität ankommen (Variante B, keine verkleinerten
+  Bilder im Prompt). Der Agent findet sie als Dateien in seinem Arbeitsbereich, der Prompt nennt ihre Pfade; im
+  Chatverlauf sieht jeder Leser des Tasks die Anhänge, Bilder als Bild.
+- **Wortlaut:** „ich hätte auf […] gern die option nicht nur mit text zu arbeiten sondern auch bilder hochzuladen“ und
+  auf die Frage nach der Variante „B, soll für Dateien und Bilder funktionieren“
+- **Bezug:** ergänzt [§6 Punkt 2](#k-6-b2) (Prompts als verschlüsselte Inhalte) um Anhänge; hebt die frühere
+  Festlegung „attachments reserved, empty in v1“ des Prompt-Inhalts ([spec/03-api.md](spec/03-api.md) §10) auf.
+- **Umsetzung:** gebaut – [ADR-109](adr/109-prompt-attachments.md) (ATT-01); Anhänge mit dem Agentenwerkzeug
+  ([E-04](#e-04)) folgen in einem eigenen Paket.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

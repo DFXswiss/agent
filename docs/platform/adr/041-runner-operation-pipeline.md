@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: §10, §11
+- Deviates from DESIGN.md: no
+
 ## Context
 05-runner.md §12 and 03-api.md §8.3/§9 define "register-then-execute" for every `request_operation`: formal checks on
 plaintext, a dedupe tag, registration at the hub, execution only after `accepted`, the encrypted result, the

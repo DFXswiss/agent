@@ -101,6 +101,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("wg_device", WG_ROWS),
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
+    TableRule("wg_vm_policy", WG_ROWS),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -151,6 +152,7 @@ RULES: tuple[TableRule, ...] = (
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
     TableRule("subscription_quota", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
+    TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -183,6 +185,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"),
     TableRule("pr_link", WG_ROWS),
+    # attachments of prompts (ADR-109): the chunks reference their object
+    TableRule("attachment_object", ORG_ROWS),
+    TableRule("attachment_chunk", "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"),
     # withdrawals of waiting prompts reference their task (KOR-46, ADR-083 section 3)
     TableRule("prompt_withdrawal", TASK_ROWS),
     TableRule("audit", ALL_ROWS, append_only=True),

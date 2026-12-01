@@ -33,7 +33,10 @@ DIGESTS = {
     "0.11.0": "4c441078a513b6a03c27f90109827bd8734197e1422984b2f73f229f6e391857",  # KOR-29: a work VM still starting
     # FIX-02: known export, a38_review, stop_error
     "0.12.0": "748478fd2d3aa7a4c84d34f9fea1d18b16b4df7907cfadec06ebd7f2c8d4a8fe",
-    "0.13.0": "c0ce17e907879b0e983b0012be1f658b763cc6a639f5d0134621adbbff89420f",  # KOR-75: the operation task.mode
+    "0.13.0": "0818adbbdacf961e22baaafe7cb53834c46f20eed5d4b36c5b0a8ab1e678d83e",  # DBG-01: the tool dfx_debug
+    # HOT-34: the session failure reason vm_set_aside (journal record; the guest itself never writes it)
+    "0.14.0": "eb3d378f9b8bd85fe4cf496a5a6e3a7eda64f85f8e7c9b2f0174e6d9b5a3de4b",
+    "0.15.0": "d665f71249efac14c73ec8a51d98e52f16a57bda6f1c4a0fb5c54d0fa5a452c3",  # KOR-75: the operation task.mode
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 

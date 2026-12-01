@@ -1,7 +1,7 @@
 // Workgroups (06-web.md section 7.2, route `/o/:org/workgroups`, right org:member, edit: admin): names (decrypted
 // `wg.profile`), my access, devices, archived flag. Admins create a workgroup (one batch: `wg_create`, grants for the
 // chosen members, assignments of chosen devices, WK_1 for every reader, `wg.profile`), rename it and archive it (never
-// the default workgroup). Writers of a workgroup set its default device (and VM) for new tasks, shown in its row
+// the default workgroup), and rename the organization (its default workgroup follows, `core/org/orgname.ts`). Writers of a workgroup set its default device (and VM) for new tasks, shown in its row
 // (`PUT /v1/workgroups/{wg}/placement`, 06-web.md section 7.3, ADR-075 section 6). Controls the user's verified rights
 // do not allow are not rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MAX_ROWS`
 // rendered), built once per log change; the members and devices of the create dialog are searchable pickers that
@@ -43,6 +43,7 @@ import {
   type WorkgroupRow,
   workgroupRows,
 } from '../../../core/org/workgroups';
+import { renameOrg } from '../../../core/org/orgname';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { useStore } from '../../hooks/useStore';
@@ -59,6 +60,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 
 export type Open =
   | { readonly kind: 'create' }
+  | { readonly kind: 'org-rename' }
   | { readonly kind: 'placement'; readonly row: WorkgroupRow }
   | { readonly kind: 'rename'; readonly row: WorkgroupRow }
   | { readonly kind: 'archive'; readonly row: WorkgroupRow }
@@ -264,6 +266,48 @@ function RenameDialog({
   );
 }
 
+/** Renames the organization; its default workgroup follows unless it was named otherwise (`renameOrg`). */
+function OrgRenameDialog({
+  org,
+  current,
+  onClose,
+}: {
+  readonly org: string;
+  readonly current: string;
+  readonly onClose: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const nameId = useId();
+  const [name, setName] = useState(current);
+  return (
+    <ActionDialog
+      title={t('workgroups.org-rename.title')}
+      testId="workgroups.org-rename"
+      confirmLabel={t('workgroups.org-rename.confirm')}
+      ready={workgroupName(name) !== null}
+      run={async () => {
+        await renameOrg(app.tasks, org, name);
+      }}
+      onDone={onClose}
+      onClose={onClose}
+    >
+      <label htmlFor={nameId} className="font-medium">
+        {t('workgroups.name')}
+      </label>
+      <input
+        id={nameId}
+        className="min-h-11 rounded border border-gray-300 px-2"
+        value={name}
+        maxLength={200}
+        onChange={(event) => setName(event.target.value)}
+        data-testid="workgroups.org-rename.name"
+      />
+      <p className="text-sm text-gray-700">{t('workgroups.org-rename.note')}</p>
+    </ActionDialog>
+  );
+}
+
 /** The default device of a workgroup: "Automatic" or a device and optionally a VM. */
 function PlacementDialog(props: {
   readonly org: string;
@@ -276,14 +320,16 @@ function PlacementDialog(props: {
   const { t, error } = useI18n();
   const devices = useWorkgroupDevices(row.id);
   const [picked, setPicked] = useState<{ value: Placement | null } | null>(null);
+  const [perTask, setPerTask] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const value = picked?.value ?? (devices === null ? null : validChoice(devices.devices, devices.placement));
+  const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const save = async () => {
     setBusy(true);
     setCode(null);
     try {
-      await setWorkgroupPlacement(app.tasks, row.id, value);
+      await setWorkgroupPlacement(app.tasks, row.id, value, vmPerTask);
       onSaved();
     } catch (failure) {
       setCode(actionErrorCode(failure));
@@ -304,6 +350,21 @@ function PlacementDialog(props: {
           testId="workgroups.placement"
           disabled={busy}
         />
+      )}
+      {devices !== null && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={vmPerTask}
+            disabled={busy}
+            onChange={(event) => setPerTask(event.target.checked)}
+            data-testid="workgroups.placement.vm_per_task"
+          />
+          <span>
+            <span className="font-medium">{t('workgroups.placement.vm_per_task')}</span>
+            <span className="block text-gray-700">{t('workgroups.placement.vm_per_task_note')}</span>
+          </span>
+        </label>
       )}
       {code !== null && (
         <p role="alert" className="text-red-800" data-testid="workgroups.placement.error" data-code={code}>
@@ -333,13 +394,17 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
   const { t } = useI18n();
   const name = useDeviceNames([org]);
   const placement = validChoice(devices.devices, devices.placement);
+  const hint = devices.devices.find((item) => item.device_id === placement?.device_id)?.name_hint;
   const text =
     placement === null
       ? t('workgroups.placement.auto')
-      : [name(placement.device_id), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
+      : [name(placement.device_id, hint), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
   return (
     <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
       {t('workgroups.placement.line', { device: text })}
+      {devices.vmPerTask && (
+        <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
+      )}
     </span>
   );
 }
@@ -621,14 +686,24 @@ export function WorkgroupsScreen() {
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="workgroups.screen">
       <h1 className="text-xl font-semibold">{t('workgroups.title')}</h1>
       {admin && (
-        <button
-          type="button"
-          className={`${PRIMARY} self-start`}
-          onClick={() => setOpen({ kind: 'create' })}
-          data-testid="workgroups.create.open"
-        >
-          {t('workgroups.create.open')}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={PRIMARY}
+            onClick={() => setOpen({ kind: 'create' })}
+            data-testid="workgroups.create.open"
+          >
+            {t('workgroups.create.open')}
+          </button>
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => setOpen({ kind: 'org-rename' })}
+            data-testid="workgroups.org-rename.open"
+          >
+            {t('workgroups.org-rename.open')}
+          </button>
+        </div>
       )}
       <WorkgroupList
         org={org}
@@ -683,6 +758,7 @@ export function WorkgroupsScreen() {
           <WithoutStateList upgrade={open.vm.upgrade} />
         </ActionDialog>
       )}
+      {open?.kind === 'org-rename' && <OrgRenameDialog org={org} current={directory.orgName ?? ''} onClose={close} />}
       {open?.kind === 'rename' && (
         <RenameDialog org={org} row={open.row} current={open.row.name ?? ''} onClose={close} />
       )}

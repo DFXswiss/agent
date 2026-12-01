@@ -3,11 +3,13 @@
 The first part comes from the former `agent` repository (`agent_cli`: a PostgreSQL database per test through
 `agent_cli.pg`, guard attribution patterns, recorded-names registry), the second part from the former `agent-core`
 repository (`agent_core`: record databases through `AGENT_CORE_TEST_POSTGRES`, hub clients). Both parts are unchanged
-apart from four points: `agent_cli.pg` is imported as a module (both parts define a `create_database`), the
+apart from five points: `agent_cli.pg` is imported as a module (both parts define a `create_database`), the
 per-test database of the agent part is not created for the test modules of the agent-core part
-(`CORE_LEGACY_TESTS`), the agent-core part falls back to the server of `AGENT_TEST_PG`, and this directory is put on
+(`CORE_LEGACY_TESTS`), the agent-core part falls back to the server of `AGENT_TEST_PG`, this directory is put on
 `sys.path` (the agent tests import their helpers as top-level modules; `tests/__init__.py` of the agent-core part
-makes the directory a package).
+makes the directory a package), and the setup and teardown of a record test database connect through the connect
+function bound at import (`_ADMIN_CONNECT`) with the libpq `PG*` variables of the start of the run (`admin_connect`),
+because the `monkeypatch` the autouse fixtures of the agent part request is undone only after that teardown.
 """
 
 from __future__ import annotations
@@ -235,10 +237,48 @@ def idle_record(keys: KeyRing, signer: HubSigner, clock: Clock) -> RecordRuntime
     )
 
 
+# The connect function of the driver, bound once at import. Setup and teardown of a record test database use it, so
+# a test that replaces `psycopg.connect` (a `no_connection` fixture) cannot keep its database and roles from being
+# dropped: the `monkeypatch` of the autouse fixtures above is undone only after the teardown of `record_db`.
+_ADMIN_CONNECT = psycopg.connect
+# The libpq variables (`PG*`: PGHOSTADDR, PGHOST, PGPORT, PGSSLMODE, PGOPTIONS, PGSERVICE, ...) of the environment the
+# run started with, taken once at import.
+# For the same reason, an administrator connection of `admin_connect` sees these and not the ones a test has set: a
+# test that sets PGHOSTADDR would otherwise send the teardown of its `record_db` to that address.
+_ADMIN_ENVIRONMENT = {name: value for name, value in os.environ.items() if name.startswith("PG")}
+
+
+@contextmanager
+def _environment_of_the_run() -> Iterator[None]:
+    """The `PG*` variables of `_ADMIN_ENVIRONMENT` in place of the current ones for the block, then the current ones."""
+    current = {name: value for name, value in os.environ.items() if name.startswith("PG")}
+    for name in current:
+        del os.environ[name]
+    os.environ.update(_ADMIN_ENVIRONMENT)
+    try:
+        yield
+    finally:
+        for name in [name for name in os.environ if name.startswith("PG")]:
+            del os.environ[name]
+        os.environ.update(current)
+
+
+def admin_connect(params: dict[str, Any]) -> psycopg.Connection[Any]:
+    """An autocommit administrator connection for the setup and teardown of a record test database.
+
+    It connects through `_ADMIN_CONNECT` with the libpq variables of the start of the run, so neither a replaced
+    `psycopg.connect` nor a `PG*` variable that a test sets redirects or breaks it.
+    The connection a test makes itself, `RecordDatabase.admin()` and the code under test included, keeps the normal
+    libpq behaviour.
+    """
+    with _environment_of_the_run():
+        return _ADMIN_CONNECT(**params, autocommit=True)
+
+
 @contextmanager
 def advisory_lock(params: dict[str, Any], number: int) -> Iterator[None]:
     """A session advisory lock on its own administrator connection, held for the block."""
-    with psycopg.connect(**params, autocommit=True) as holder:
+    with admin_connect(params) as holder:
         holder.execute("SELECT pg_advisory_lock(%s)", (number,))
         yield
 
@@ -358,7 +398,7 @@ def _record_database(locale: str | None) -> Iterator[RecordDatabase]:
     database = record_database_for(params, f"t_record_{suffix}", f"t_owner_{suffix}", f"t_writer_{suffix}", locale)
     with advisory_lock(params, DATABASES_LOCK):
         try:
-            with psycopg.connect(**params, autocommit=True) as admin:
+            with admin_connect(params) as admin:
                 if admin.info.server_version < 160000:
                     pytest.fail("the record tests need PostgreSQL 16 or later", pytrace=False)
                 create_roles_and_database(
@@ -370,7 +410,7 @@ def _record_database(locale: str | None) -> Iterator[RecordDatabase]:
                 )
             yield database
         finally:
-            with psycopg.connect(**params, autocommit=True) as admin:
+            with admin_connect(params) as admin:
                 drop_roles_and_database(admin, database.name, (database.writer_role, database.owner_role))
 
 

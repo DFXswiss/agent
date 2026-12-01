@@ -53,6 +53,13 @@
 # agent-runner-hub-disconnected (critical, 10m). The device WebSocket to the hub
 # has been closed for 10 minutes: the device takes no new work and its outbox
 # grows (agent_runner_device_outbox_backlog).
+#
+# agent-runner-vm-broken (critical, 0m). A stopped workgroup VM could not be
+# started again (limactl start failed twice, or its guest never became healthy)
+# and was set aside: agent_runner_device_vms_broken > 0. Its sessions move to a
+# new VM by themselves; the VM keeps its disk for the analysis until the
+# operator deletes its instance (runner log line runner.alert vm_broken names
+# it).
 
 apiVersion: 1
 
@@ -431,6 +438,61 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-broken
+        title: Agent runner VM set aside after a failed restart
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A workgroup VM of a runner device could not be started again and was set aside
+          description: >-
+            agent_runner_device_vms_broken is above 0: a stopped workgroup VM
+            failed its restart (limactl start twice, or its guest never became
+            healthy). It gets no session any more and its sessions move to a new
+            VM; it keeps its disk for the analysis. The runner log line
+            runner.alert vm_broken names the VM and the error. After the analysis
+            delete the instance with limactl delete.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_device_vms_broken)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

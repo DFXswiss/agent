@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §3, §4
+- Deviates from DESIGN.md: no
+- Summary: M0 measurements of the session start and LIVE-03 (addendum to 009 and 010)
+
 ## Context
 ADR-009 left the Claude Code start inside the sandbox and the clone path end to end unmeasured ("the clone path margin
 is thin") and asked M0 to measure them; `09-milestones.md` makes a clone path above 9 s a reason to revise the M1 plan.

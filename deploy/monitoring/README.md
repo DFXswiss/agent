@@ -9,7 +9,7 @@ This repository is public: no machine is named, the runner device is the placeho
 | Path | Content | Target in the infrastructure repository |
 |---|---|---|
 | `dashboards/agent-platform-{devices,vms,sessions}.json` | uids `agent-platform-*`, variables from `label_values(…)`; device (slots, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection, sync state, capacity low), VM (CPU, memory and disk against the limit, network, uptime, sessions, probe), session (CPU, memory against the limit, workspace, IO, OOM kills, hook and egress denies, model tokens) | `…/monitoring-stack/grafana/provisioning/dashboards/json/Agent platform/` |
-| `alerting/agent-platform.yaml` | the seven rules of 08 §5 (`apiVersion: 1`, folder `Infrastructure`, 1m, `execErrState`/`noDataState` OK, labels `severity` and `component="agent-platform"`, header comment per rule) | `…/grafana/provisioning/alerting/` |
+| `alerting/agent-platform.yaml` | the eight rules of 08 §5 (`apiVersion: 1`, folder `Infrastructure`, 1m, `execErrState`/`noDataState` OK, labels `severity` and `component="agent-platform"`, header comment per rule) | `…/grafana/provisioning/alerting/` |
 | `alerting/agent-platform.test.yaml` | `promtool test rules` cases: every rule fires in its failure case and stays silent when healthy | – (run by the test stack) |
 | `textfile-dir.md` | install step: the runner's own textfile directory and one root-owned symlink in the node_exporter textfile directory | section of the host README |
 | `inventory-tile.toml` | `[[servers]]` tile for a runner device that has none | `dashboard-inventory.toml` |
@@ -45,7 +45,7 @@ Guest ports stay in the VM unless `--forward-port PORT` (Prometheus on `127.0.0.
 `--check` runs `check.sh`: `promtool check metrics` on the textfile, `promtool check rules` and `promtool test rules`
 on the converted rules, no provisioning error in Grafana's journal, and `agent_monitoring.stack` (series of every
 textfile metric in Prometheus; dashboards in folder `Agent platform` with data for every panel and variable query
-through Grafana; seven rules in folder `Infrastructure`, evaluated without error; the `--expect-active` rules pending
+through Grafana; eight rules in folder `Infrastructure`, evaluated without error; the `--expect-active` rules pending
 or firing). E2E-17 runs the same scripts against the textfile of a real runner.
 
 Offline mode (hermetic E2E runs, `07-testing.md` §5.2): `test-stack/fetch.sh DIR` downloads the pinned archives once

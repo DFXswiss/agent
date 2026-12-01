@@ -26,6 +26,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner.contexts import gittree
 from agent_runner.github import access, fork, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -101,6 +102,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         await _settled(github, repo, branch, sha)
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
+        await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
     result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}"}
     return result if forked is None else {**result, "fork": forked}
 

@@ -10,7 +10,9 @@ fallback) and takes the first access this device can serve that is not used up (
   (`credentials.cache.opened`: cached record, else fetched on demand; verified, decrypted for this call only). A
   missing record skips the step; a record this device cannot open (no `CK`), a malformed body or a hub/transport
   failure while fetching makes it unusable for now (`owner_status`). The owner's own subscription is skipped while
-  `own:<owner_id>` is used up;
+  `own:<owner_id>` is used up, and counts as missing while the hub lists the owner in `subscriptions.duplicates`
+  (`duplicate`, HOT-39: the account is already a subscription of one of the owner's organizations, which serves the
+  owner's sessions from the pool; the copy would spend the same quota twice and first);
 - operator subscription (`model.operator`, KOR-23, ADR-052): a session of an organization the verified platform log
   (or `OPERATOR_SUBSCRIPTION_ORGS`) grants the pool takes a usable file that is not used up, the one with the most
   room first (`operator.Pool.choose`). It is reported as `subscription` like the owner's own; the session is bound to
@@ -42,8 +44,10 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
-A resume that moves a session to another access because its access was used up, could not be used, or was released
-again writes the audit `session.model_switched` (towards a hub with `model_fallback.api`).
+A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
+own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
+`session.model_switched` (towards a hub with `model_fallback.api`). A resolution is a new provisioning: a withdrawal
+of the session's former access (`model.gateways`) no longer applies to it.
 
 The result carries the `Choice` (kind, model, model environment of 05 section 10.3) and the body of `PUT
 .../credential` (`model.provision`), which holds the secret: it is handed to the guest and dropped, never logged or
@@ -270,6 +274,8 @@ class Walk:
     """A step that serves the required model was barred by the crossing rule."""
     budget: bool = False
     """A probe found the organization's platform budget spent."""
+    missing: set[str] = field(default_factory=set)
+    """The own steps (`subscription`, `api_key`) of the preference for which the owner has no record (removed)."""
 
     def wait(self, state: Any, org_id: str) -> Wait | None:
         if not self.releases:
@@ -457,6 +463,14 @@ def refusal(env: Any, desired: Desired, found: Walk) -> tuple[str, str] | None:
     return "model_not_allowed", f"No model access that serves the model {model} is available on this device."
 
 
+def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
+    """The hub lists the owner in `subscriptions.duplicates` of the desired state: the owner's own subscription is an
+    account that already is a subscription of one of the owner's organizations (HOT-39, ADR-081 section 8)."""
+    section = None if state is None else state.get("subscriptions")
+    listed = section.get("duplicates") if isinstance(section, Mapping) else None
+    return isinstance(listed, list) and owner in listed
+
+
 async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
@@ -484,8 +498,11 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     for step in plan(kinds):
         fits = serves(env, desired, step)
         if step not in DFX_STEPS:
+            if step == "subscription" and duplicate(env.desired, desired.owner_id):
+                continue  # the account is an organization's subscription already (HOT-39): it serves from the pool
             status = await owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[step])
             if status == MISSING:
+                found.missing.add(step)
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
             if fits:
@@ -541,12 +558,19 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         resolved = replace(await build(), wait=wait)
     if env.context is not None:
         provisions(env.context).stamps[desired.session_id] = resolved.stamp
+        # a new provisioning: a withdrawal of the former access no longer applies (`model.gateways`)
+        provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:
             await operator.unbind(env.context, desired.session_id)
-        await _audit(env, desired, previous, resolved, found.unusable)
+        await _audit(env, desired, previous, resolved, found.unusable, removed=previous_missing(previous, found))
         if resolved.wait is not None:
             await hold(env, desired, resolved)
     return resolved
+
+
+def previous_missing(previous: tuple[str, str | None, str | None] | None, found: Walk) -> bool:
+    """The session ran on an own access whose record the owner no longer has (removed: ADR-081 section 4 point 9)."""
+    return previous is not None and previous[0] in found.missing
 
 
 async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | None] | None:
@@ -561,10 +585,17 @@ async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | N
 
 
 async def _audit(
-    env: Any, desired: Desired, previous: tuple[str, str | None, str | None] | None, found: Resolved, unusable: bool
+    env: Any,
+    desired: Desired,
+    previous: tuple[str, str | None, str | None] | None,
+    found: Resolved,
+    unusable: bool,
+    *,
+    removed: bool = False,
 ) -> None:
     """`session.model_switched` when a resume moves the session to another access because its access was used up,
-    could not be used, or was released again (ADR-081 section 5); only towards a hub with `model_fallback.api`."""
+    could not be used (also: its own record was removed, `removed`), or was released again (ADR-081 section 5); only
+    towards a hub with `model_fallback.api`."""
     if previous is None or previous[0] == found.label:
         return
     label, key, model = previous
@@ -573,6 +604,8 @@ async def _audit(
         paused = await pauses.ever(conn, desired.session_id)
     if limit is not None:
         cause, until = "exhausted", limit.until
+    elif removed:
+        cause, until = "unusable", None
     elif paused:
         cause, until = "released", None
     elif unusable and label in ("subscription", "api_key"):

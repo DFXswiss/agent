@@ -1,0 +1,93 @@
+"""The Claude account behind a subscription record and the duplicates it reveals (HOT-39, ADR-081 section 8).
+
+The hub never sees a token; the agent tool that uploads a login and the device that measures a subscription name its
+account as `account_ref` (`agent_runner.quota.account`). `hub.subscription_account` keeps the newest naming per record
+(`account_ref` None when a write named none; the newer `seen_at` wins, so a late reading of a replaced token does not
+name the old account again).
+
+An account is **an organization's subscription for a user** when a further subscription record (of any owner) names
+it and the plaintext mirror of its use (`hub.subscription_use`) lists an organization the user is an active member of.
+An own subscription (the user's primary record) of such an account is a **duplicate**: it would come first in the
+selection (ADR-081 section 3) and spend the same quota twice.
+
+- `refuse_duplicate(connection, user, ref)`: `409 subscription_duplicate_account` when `ref` is an organization's
+  subscription for the user (the upload of `PUT /v1/me/credentials/claude_subscription`).
+- `uploaded(connection, owner, ref, now)`: the naming of the user's primary record after such an upload (None: the
+  client named no account).
+- `measured(connection, owner, subscription, ref, at)`: the naming of a measuring device (`quota.account_ref`): the
+  further subscription `subscription` of the owner, or the owner's primary record when it is None; a record that is
+  gone, or primary when a further one was named, is left alone.
+- `duplicate_owners(connection, owners)`: the owners among `owners` (all owners when None) whose primary record is a
+  duplicate.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.errors import HubError
+
+Connection = psycopg.Connection[Any]
+DUPLICATE = "subscription_duplicate_account"
+
+# a further subscription naming the account whose mirrored use lists an organization of the user (module docstring)
+_ORG_HOLDS = (
+    "SELECT 1 FROM hub.subscription_account h"
+    " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = 'claude_subscription' AND NOT hc.is_primary"
+    " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
+    " WHERE h.account_ref = {ref} AND u.orgs ?| ARRAY(SELECT m.org_id::text FROM hub.org_member m"
+    " WHERE m.principal_id = {user} AND m.removed_seq IS NULL)"
+)
+HOLDS = f"SELECT EXISTS ({_ORG_HOLDS.format(ref='%(ref)s', user='%(user)s')})"
+DUPLICATES = (
+    "SELECT p.owner_id FROM hub.subscription_account p"
+    " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = 'claude_subscription' AND c.is_primary"
+    " WHERE p.account_ref IS NOT NULL AND (%(owners)s::uuid[] IS NULL OR p.owner_id = ANY(%(owners)s::uuid[]))"
+    f" AND EXISTS ({_ORG_HOLDS.format(ref='p.account_ref', user='p.owner_id')}) ORDER BY p.owner_id"
+)
+NAME = (
+    "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+    " SELECT c.id, c.owner_id, %(ref)s, %(at)s, %(source)s FROM hub.credential c"
+    " WHERE c.owner_id = %(owner)s AND c.kind = 'claude_subscription'"
+    " AND ((%(id)s::uuid IS NULL AND c.is_primary) OR (c.id = %(id)s::uuid AND NOT c.is_primary))"
+    " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
+    " source = EXCLUDED.source WHERE hub.subscription_account.seen_at <= EXCLUDED.seen_at"
+)
+
+
+def org_holds(connection: Connection, user: UUID, ref: str) -> bool:
+    """`ref` is an organization's subscription for the user (module docstring)."""
+    row = connection.execute(HOLDS, {"ref": ref, "user": user}).fetchone()
+    return bool(row is not None and row[0])
+
+
+def refuse_duplicate(connection: Connection, user: UUID, ref: str | None) -> None:
+    """`409 subscription_duplicate_account` when the uploaded login is an organization's subscription for the user."""
+    if ref is not None and org_holds(connection, user, ref):
+        raise HubError(DUPLICATE)
+
+
+def _name(connection: Connection, owner: UUID, record: UUID | None, **naming: object) -> None:
+    connection.execute(NAME, {"owner": owner, "id": record, **naming})
+
+
+def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime) -> None:
+    """The naming of the owner's primary record by its upload (module docstring)."""
+    _name(connection, owner, None, ref=ref, at=now, source="upload")
+
+
+def measured(connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime) -> None:
+    """The naming of a record by the device that measured it (module docstring)."""
+    _name(connection, owner, subscription, ref=ref, at=at, source="measured")
+
+
+def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None) -> list[UUID]:
+    """The owners whose primary record is a duplicate, sorted (module docstring)."""
+    listed = None if owners is None else [str(owner) for owner in owners]
+    rows = connection.execute(DUPLICATES, {"owners": listed}).fetchall()
+    return [UUID(str(row[0])) for row in rows]

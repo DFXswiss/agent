@@ -674,6 +674,11 @@
     "body": "Die Anmeldeerklärung konnte nicht geprüft werden.",
     "action": "Starte die Anmeldung noch einmal."
   },
+  "subscription_duplicate_account": {
+    "title": "Bereits ein Abo der Organisation",
+    "body": "Dieses Claude-Konto ist bereits ein Abo einer deiner Organisationen. Als eigenes Abo würde es dasselbe Kontingent doppelt verbrauchen.",
+    "action": "Nichts zu tun: Deine Sessions nutzen das Abo der Organisation. Melde dich mit einem anderen Konto an, um ein eigenes Abo zu speichern."
+  },
   "time_skew": {
     "title": "Uhr nicht synchron",
     "body": "Die Uhr dieses Geräts weicht zu stark vom Server ab.",
@@ -728,6 +733,11 @@
     "title": "Zwischenzeitlich geändert",
     "body": "Dieser Eintrag wurde inzwischen geändert.",
     "action": "Lade neu und wende deine Änderung noch einmal an."
+  },
+  "vm_set_aside": {
+    "title": "VM der Workgroup ausgesondert",
+    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für den Betreiber beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
+    "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
   },
   "vm_start_failed": {
     "title": "VM nicht gestartet",

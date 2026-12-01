@@ -49,6 +49,7 @@ OPERATION_TYPES = frozenset(
         "security.report",
         "github.merge",
         "mail.find",
+        "dfx.debug",
         "task.mode",
     }
 )

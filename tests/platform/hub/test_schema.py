@@ -137,6 +137,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
+        ("name_hint", T),  # migration 0049: the hardware name the runner proposes
     ],
     "device_presence": [("device_id", U), ("hub_instance", T), ("connected_at", TS), ("last_heartbeat_at", TS)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
@@ -210,6 +211,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # resource choice (KOR-41, ADR-075, migration 0020)
     "org_device": [("org_id", U), ("device_id", U), ("assigned_seq", INT), ("unassigned_seq", INT)],
     "wg_placement": [("wg_id", U), ("device_id", U), ("vm_id", T), ("set_by", U), ("set_at", TS)],
+    # 0048 (HOT-38, ADR-112): a test workgroup runs every task in a VM of its own
+    "wg_vm_policy": [("wg_id", U), ("vm_per_task", BOOL), ("set_by", U), ("set_at", TS)],
     "platform_role": [("user_id", U), ("role", T), ("granted_seq", INT), ("revoked_seq", INT)],
     "platform_policy": [("name", T), ("on", BOOL), ("seq", INT)],  # 0023 (ADR-079)
     # support (KOR-56, ADR-096, migration 0038)
@@ -283,6 +286,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("number", BI),  # KOR-52, migration 0037 (ADR-095)
         ("analysis", J),  # KOR-53, migration 0039 (ADR-097)
+        ("status", T),  # KOR-77, migration 0044 (ADR-107)
+        ("urgency", T),
+        ("assignee_id", U),
+        ("topic_id", U),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -364,6 +371,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
+    # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
+    "attachment_object": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("author_id", U),
+        ("state", T),
+        ("chunks", INT),
+        ("size", BI),
+        ("digest", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("completed_at", TS),
+    ],
+    "attachment_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     "pr_link": [
         ("wg_id", U),
         ("epoch", INT),
@@ -584,6 +606,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("unreadable", BOOL),
         ("fetched_at", TS),
         ("device_id", U),
+    ],
+    # the Claude account behind each subscription record (HOT-39, migration 0047, ADR-081 section 8)
+    "subscription_account": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("account_ref", T),
+        ("seen_at", TS),
+        ("source", T),
     ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
@@ -867,6 +897,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
     "context_chunk": ("object_id", "chunk_index"),
+    "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -941,8 +972,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'hub'"
         " ORDER BY p.proname"
     ).fetchall()
-    # the append-only guard and the numbering triggers of the main agents (KOR-52, migration 0037)
-    assert functions == [("refuse_change",), ("session_agent_path",), ("task_number",)]
+    # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
+    # the ticket fields (KOR-77, migration 0044)
+    assert functions == [("refuse_change",), ("session_agent_path",), ("task_number",), ("task_status",)]
 
 
 def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connection[Any]) -> None:
@@ -1018,6 +1050,8 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
         ("subscription_quota", "(owner_id)"),
+        ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
+        ("subscription_account", "(owner_id)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
@@ -1029,6 +1063,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
+        ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
+        ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
+        ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1063,6 +1100,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("wg_access", "access", ["read", "write"]),
         ("scope_epoch", "scope", ["org", "wg", "cred"]),
         ("task", "state", ["scheduling", "starting", "working", "idle", "failed", "closed"]),
+        ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
+        ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
@@ -1083,6 +1122,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ),
         ("context_object", "state", ["uploading", "complete"]),
         ("context_object", "kind", ["context", "log"]),
+        ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),
         (
             "operation",
@@ -1140,7 +1180,9 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     definition = _check_values(owner, table, column)
     listed = re.findall(r"'([^']*)'::text", definition)
     assert set(values) <= set(listed)
-    assert set(listed) - set(values) <= {"session.state"}  # no other value is allowed
+    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107)
+    tied = {"closed", "completed"} if table == "task" else set()
+    assert set(listed) - set(values) <= {"session.state"} | tied
 
 
 def test_context_reasons_equal_the_contract(owner: psycopg.Connection[Any], repo_root: Any) -> None:
@@ -1167,6 +1209,8 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("user_settings", "model_access", "'auto'::text"),
         ("user_settings", "locale", "'en'::text"),
         ("session", "agent_kind", "'claude-code'::text"),
+        ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
+        ("task", "urgency", "'normal'::text"),
     ],
 )
 def test_defaults(owner: psycopg.Connection[Any], table: str, column: str, default: str) -> None:
@@ -1221,7 +1265,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert database_acl is not None
     assert not re.search(r"[{,]=", database_acl[0])
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
-    for function in ("refuse_change", "task_number", "session_agent_path"):
+    for function in ("refuse_change", "task_number", "session_agent_path", "task_status"):
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
         assert function_acl is not None
         assert function_acl[0] is not None

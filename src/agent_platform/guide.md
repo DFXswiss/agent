@@ -234,6 +234,12 @@ encrypted on this computer, in your user's account. The login token lives a few 
 agent-platform claude service install   # checks every five minutes in the background
 ```
 
+Only for an account of your user's own: when Claude Code on this computer is signed in with an account that is
+already a subscription of one of your user's organizations, do not run `claude connect`, `claude sync`, `claude watch`,
+`claude service install` or `claude setup-token` for it. The organization's subscription already serves your user's
+sessions; a copy as an own subscription comes first and spends the same quota twice. The tool refuses such an account
+(`subscription_duplicate_account`); stop there, do not retry and do not use `--replace`.
+
 For a token that lasts a year (recommended), run once:
 
 ```sh
@@ -243,7 +249,12 @@ agent-platform claude setup-token
 This opens a claude.ai page; your user clicks "Authorize" there. No code needs to be copied.
 
 `claude_login_missing`: Claude Code is not logged in on this computer – use `claude setup-token`.
-`claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token`.
+`claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token` (not for an account that
+is already an organization's subscription).
+`subscription_duplicate_account`: the account is already a subscription of one of your user's organizations; nothing
+was stored and nothing needs to be done – do not sync it again. `subscriptions list` marks an older copy `duplicate`;
+remove it with `subscriptions remove --id <id>`.
+`claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 
 ## 3. Set up the rest
 
@@ -252,10 +263,11 @@ agent-platform status                                   # what exists already
 agent-platform settings set --model-access subscription
 agent-platform org list
 agent-platform org create --name "Acme"                 # only when your user wants a team organization
+agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"
-agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name
+agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
 agent-platform wg create --org <org_id> --name "Research"
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)
@@ -295,6 +307,29 @@ agent-platform task list --wg <wg_id> [--state open|closed]
 Prompts and answers are encrypted on this computer; the hub never sees them. A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
+
+**Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
+at", capture it and start it later:
+
+```sh
+agent-platform task capture --wg <wg_id> --title "Look at topic xy" --assignee me --urgency high
+# more fields: --description - (stdin), --topic <topic_id> or --new-topic "Payments", --github-org, --repo owner/name
+agent-platform task list --wg <wg_id> --status todo [--assignee me] [--topic <id>|none] [--repo <owner/name>]
+agent-platform task edit --task <task_id> --status completed
+# or --urgency, --assignee <id>|me|none, --topic <id>|none, --title, --description, --github-org, --repo ('' clears)
+agent-platform task start --task <task_id>
+# the agent starts with the title and description as its first prompt (--text replaces them)
+agent-platform topic list --org <org_id>
+agent-platform topic create --org <org_id> --name "Payments"
+agent-platform task overview --status todo --urgency high --order urgency
+agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
+# the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
+# and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+```
+
+Status is `todo` (captured), `inProgress` (an agent was started, or set by hand) or `completed` (the task is closed;
+`completed` closes it, `todo`/`inProgress` reopen it without an agent). Title, description, organisation, repository
+and topic names are encrypted here; the hub sees only status, urgency, the person's ID and the topic's ID.
 
 **Your user's own Mac as an execution device** (optional; DFX devices are the default). When your user wants this
 Mac to run their tasks, connect it – your user never needs a terminal for it (ADR-074):
@@ -336,7 +371,7 @@ the text from stdin. Ids are the `*_id` values other commands return.
 **Tasks and sessions**
 
 ```sh
-agent-platform task overview --org <org_id> [--state working] [--mine] [--search "deploy"]   # all workgroups
+agent-platform task overview [--org <org_id>] [--state working] [--mine] [--search "deploy"] # all orgs, dashboard
 agent-platform task close --task <task_id>
 agent-platform task operations --task <task_id> [--operation <operation_id>]                 # pushes, PRs, results
 agent-platform task charges --task <task_id>                    # its costs per session (tokens, VM runtime), total
@@ -544,7 +579,7 @@ printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host ima
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
-agent-platform claude sync                                       # store the local Claude login again if it changed
+agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login                                      # Claude login through a device; then
@@ -635,6 +670,41 @@ for a sign-in mail and read its link:
 
 The answer is `{mailbox, messages: [{id, folder, from, to, subject, date, size, text, links}], waited_seconds,
 timed_out}`; the sign-in link is in `messages[0].links`.
+
+**DFX debug endpoint**
+
+```sh
+printf '%s' "$SIGNATURE" | agent-platform credentials set-dfx-debug --address <wallet address> --api-url https://api.example.com/v1 --release <wg_id>
+agent-platform credentials release-dfx-debug --wg <wg_id>        # only the release changes; --none: no workgroup
+```
+
+The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
+the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
+API's base URL with its version (`https` only). The record is sealed under your user's credential key like every credential: the hub, the
+sessions and the VMs never see address, signature or token. `--release` (repeatable, workgroup IDs) releases it; a new
+signature without `--release` keeps the release. Only sessions of your user's own tasks in a released workgroup use it,
+and only for a turn your user instructed; `credentials list` shows the API URL and the released workgroups.
+
+**Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
+arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,
+`select`, `where`, `groupBy`, `orderBy`, `limit` (required, 1-10000), `offset`; the endpoint's allowlist decides tables
+and columns (personal data are masked or left out). The device signs in, keeps the token only for the query and answers
+`{table, keys, rows, rows_total, truncated}`. It only reads: there is no `poll` or any other write. A column outside
+the allowlist is `params_invalid` with the endpoint's message; reading sensitive data of more persons per day than the
+endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (process `SupportDebug`) is
+`upstream_error`. Every query is audited as `dfx.read` (table, filter columns and operators, row count; no value).
+
+```json
+{
+  "type": "dfx.debug",
+  "params": {
+    "table": "buy_crypto",
+    "select": [{ "kind": "aggregate", "column": "id", "aggregate": "count", "as": "n" }],
+    "where": { "kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass" },
+    "limit": 1
+  }
+}
+```
 
 **Account**
 

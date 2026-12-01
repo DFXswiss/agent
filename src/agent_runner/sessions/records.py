@@ -17,9 +17,10 @@ Transition rules (`allowed(current, new)`):
 - from `stopping` only `stopped` and `failed`;
 - every other state (`working`, `idle`, `suspended`, `resuming`, `stopping`, `stopped`, `failed`) is accepted.
 
-Lock order: `advance` takes the outbox's transaction advisory lock (`sync.outbox.LOCK_ID`, which every outbox writer
-holds until its commit) **before** the row lock. A journal page writes outbox items first and may lock a session row
-later in the same transaction, so taking the two locks in the other order here would deadlock against it.
+Lock order: in a transaction that writes its outbox items at once, `advance` takes the outbox's transaction advisory
+lock (`sync.outbox.LOCK_ID`, which every outbox writer holds until its commit) **before** the row lock, so it never
+waits for the lock while holding a row another writer needs. A transaction of the session area writes its items at
+its end (`sync.outbox.deferred`, HOT-40) and takes the lock last, after all its row locks (`sync.outbox.order_lock`).
 
 The transition carries the device time (`at`), the reason, and - once known - `model_access`, `model_id`, the agent
 version (the Claude Code version of the VM's golden image, ADR-021: `agent_kind` is always `claude-code`, the hub's
@@ -38,7 +39,7 @@ from typing import Any, Protocol
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
-from agent_runner.sync.outbox import LOCK_ID
+from agent_runner.sync.outbox import order_lock
 
 START_CHAIN = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
 FINAL = frozenset({"stopped", "failed"})
@@ -47,6 +48,7 @@ FAILURE_REASONS = frozenset(
     {
         "model_access_unavailable",
         "vm_start_failed",
+        "vm_set_aside",
         "guest_unreachable",
         "sandbox_failed",
         "agent_start_failed",
@@ -222,7 +224,7 @@ async def advance(
     when the state does not change. `now` stamps `ready_at` (first `prompt_delivering`) and `ended_at`.
     """
     reason = check_reason(state, reason)
-    await conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+    await order_lock(conn)
     session = await get(conn, session_id, lock=True)
     if session is None:
         return None

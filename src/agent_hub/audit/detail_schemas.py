@@ -208,6 +208,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
+                        "subscription_duplicate_account",
                     ],
                 }
             ],
@@ -287,7 +288,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "community.unmute": {"properties": {}, "required": []},
     "credential.delete": {
         "properties": {
-            "kind": [{"type": "string", "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox"]}],
+            "kind": [
+                {
+                    "type": "string",
+                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                }
+            ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "owner_kind": [{"type": "string", "enum": ["user", "org"]}],
         },
@@ -295,7 +301,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "credential.put": {
         "properties": {
-            "kind": [{"type": "string", "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox"]}],
+            "kind": [
+                {
+                    "type": "string",
+                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                }
+            ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "owner_kind": [{"type": "string", "enum": ["user", "org"]}],
         },
@@ -425,6 +436,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "error_code"],
     },
+    "dfx.read": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "table": [{"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,63}$"}],
+            "filter": [{"type": "string", "pattern": "^[ -~]{0,256}$"}],
+            "rows": [{"type": "integer", "minimum": 0, "maximum": 10000}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "params_invalid", "limit_exceeded", "switched_off", "upstream_error", "timeout"],
+                }
+            ],
+        },
+        "required": ["operation_id", "owner_id", "table", "filter", "rows", "result"],
+    },
     "event.append": {
         "properties": {
             "kind": [
@@ -436,6 +467,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "member.profile",
                         "device.profile",
                         "member.name",
+                        "topic.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -1339,6 +1371,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
+                        "subscription_duplicate_account",
                     ],
                 }
             ],
@@ -1426,6 +1459,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
+    "read.device.attachment.chunk": {"properties": {}, "required": []},
+    "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
+    "attachment.stored": {
+        "properties": {
+            "chunks": [{"type": "integer", "minimum": 1, "maximum": 32}],
+            "size": [{"type": "integer", "minimum": 29, "maximum": 33555328}],
+        },
+        "required": ["chunks", "size"],
+    },
     "read.device.context": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
@@ -1480,6 +1522,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
+    "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
@@ -1841,7 +1884,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "session.continued": {
         "properties": {
             "cause": [{"type": "string", "enum": ["credit", "model"]}],
-            "prompt_id": [
+            "continuation_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "triggered_by": [
@@ -1849,7 +1892,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
         },
-        "required": ["cause", "prompt_id", "triggered_by"],
+        "required": ["cause", "continuation_id", "triggered_by"],
     },
     "session.control": {
         "properties": {"action": [{"type": "string", "enum": ["interrupt", "stop", "suspend"]}]},
@@ -1880,6 +1923,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "hook_unavailable",
                         "model_quota_exhausted",
                         "device_failed",
+                        "vm_set_aside",
                     ],
                 }
             ],
@@ -2048,6 +2092,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "member.profile",
                         "device.profile",
                         "member.name",
+                        "topic.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2092,8 +2137,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
+            "captured": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],
+    },
+    "task.fields": {
+        "properties": {
+            "status": [{"type": "string", "enum": ["todo", "inProgress", "completed"]}],
+            "urgency": [{"type": "string", "enum": ["low", "normal", "high", "urgent"]}],
+            "assignee_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "topic_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": [],
     },
     "task.github_identity": {
         "properties": {
@@ -2186,6 +2247,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
+            "vm_per_task": [{"type": "boolean"}],
         },
         "required": ["device_id", "vm_id"],
     },

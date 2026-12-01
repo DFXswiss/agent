@@ -110,7 +110,7 @@ test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.
   await navigateInApp(page, `/o/${org}/whiteboard`);
   const levels = page.getByTestId('whiteboard.level');
   // organization, the default workgroup first, then Research – and nothing else (no project level)
-  await expect(levels).toHaveText(['Organization', 'Default', 'Research']);
+  await expect(levels).toHaveText(['Organization', 'Privat Ada Admin', 'Research']);
   await levels.filter({ hasText: 'Research' }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${org}/w/${research}/whiteboard$`));
   await expect(page.getByTestId('whiteboard.title')).toHaveText('Whiteboard of Research');
@@ -124,12 +124,12 @@ test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.
   await expect(bob.page.getByTestId('whiteboard.create')).toHaveCount(0);
   await expect(bob.page.getByTestId('whiteboard.item.edit')).toHaveCount(0);
   // ... and writes the default workgroup's board, where Ada sees it live
-  await bob.page.getByTestId('whiteboard.level').filter({ hasText: 'Default' }).click();
+  await bob.page.getByTestId('whiteboard.level').filter({ hasText: 'Privat Ada Admin' }).click();
   await bob.page.getByTestId('whiteboard.create').click();
   await bob.page.getByTestId('whiteboard.editor.text').fill('Bob was here');
   await bob.page.getByTestId('whiteboard.editor.save').click();
   await expect(item(bob.page, 'Bob was here').getByTestId('whiteboard.item.edit')).toBeVisible();
-  await page.getByTestId('whiteboard.level').filter({ hasText: 'Default' }).click();
+  await page.getByTestId('whiteboard.level').filter({ hasText: 'Privat Ada Admin' }).click();
   await expect(item(page, 'Bob was here').getByTestId('whiteboard.item.author')).toHaveText('Bob Member');
   // the hub refuses Bob's direct write into Research and onto the org board (rights in the backend too)
   const log = await ada.user.log(org);

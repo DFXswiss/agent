@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §6
+- Deviates from DESIGN.md: no
+
 ## Context
 03-api.md §6.2 and ADR-013 fix the order after every WebSocket (re)connect of the runner: reconcile, then push the
 outbox, then pull all cursors; the heartbeat every 15 s carries capacity, sessions and VMs. The sync area (RUN-02) owns
