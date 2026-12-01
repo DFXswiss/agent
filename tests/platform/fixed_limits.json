@@ -359,6 +359,10 @@
   "src/agent_hub/device/logs.py": {
    "PAGE_MAX": "time"
   },
+  "src/agent_hub/device/name_hint.py": {
+   "ENCODED_MAX": "size",
+   "NAME_MAX": "size"
+  },
   "src/agent_hub/device/pull.py": {
    "PAGE_MAX": "time"
   },
@@ -671,8 +675,7 @@
   },
   "src/agent_runner/dfxdebug/limits.py": {
    "MAX_PER_MINUTE": "rate",
-   "MAX_RUNNING": "rate",
-   "WINDOW_SECONDS": "time"
+   "MAX_RUNNING": "rate"
   },
   "src/agent_runner/dfxkeys/issuer.py": {
    "DEFAULT_MAX_PER_ORG": "setting",
@@ -782,6 +785,10 @@
   "src/agent_runner/guestlink/client.py": {
    "DEFAULT_JOURNAL_LIMIT": "page",
    "JOURNAL_WAIT_MAX_S": "time"
+  },
+  "src/agent_runner/hardware.py": {
+   "NAME_MAX": "size",
+   "READ_MAX": "size"
   },
   "src/agent_runner/inbox/pull.py": {
    "MAX_ROUNDS": "answer",
@@ -1005,12 +1012,12 @@
    "MAX_PERCENT": "integer",
    "MAX_WINDOWS": "page"
   },
-  "src/agent_runner/quota/renewal.py": {
-   "MAX_EXPIRES_IN": "time"
-  },
-  "src/agent_runner/quota/subscription.py": {
+  "src/agent_runner/quota/reader.py": {
    "MAX_RETRY_AFTER_S": "time",
    "RATE_LIMIT_MIN_S": "time"
+  },
+  "src/agent_runner/quota/renewal.py": {
+   "MAX_EXPIRES_IN": "time"
   },
   "src/agent_runner/reconcile/logs.py": {
    "MAX_PAGES": "time",
@@ -1369,6 +1376,7 @@
    "/oneOf/1/properties/requests/maxItems": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/sessions/maxItems": "answer",
+   "/oneOf/1/properties/subscriptions/properties/duplicates/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/maxItems": "answer",
    "/oneOf/1/properties/vm_switch/maxItems": "answer",
    "/oneOf/1/properties/vm_switch_at/maxProperties": "answer",
