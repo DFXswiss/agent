@@ -5,6 +5,12 @@ and every view of the web client (`web/src/ui/`) has its own command of `agent-p
 runs the same client-side checks, including the client's crypto. `agent-platform api <METHOD> <path>` (the generic
 signed call) stays as a fallback, but it is the only way for no action.
 
+Rule [E-49](KONZEPT.md#e-49) (2026-12-01) widens this from functions to standing: an agent acting for a user has the
+same rights, checks and attribution (audit, consumption, GitHub) as that user, also under an own identity of the agent
+(ADR-082). A difference is allowed only where a written exception names the case and the reason – the `n/a` rows
+below and the `person` row of [Without a person](#without-a-person) are such exceptions; any other difference is a
+defect. The known open ones are listed in [KONZEPT part D](KONZEPT.md#d-offen).
+
 The two tables are data for one test, `tests/platform/test_agent_parity.py`, which reads the three sources of this
 checkout: the web client (`web/src`), the hub's registered routes (`agent_hub`, with their authentication class) and
 the argparse tree of the tool. It requires: every directory under `web/src/ui/screens/` is named as
