@@ -174,6 +174,9 @@ def test_a_pull_request_without_migrations_and_an_empty_base() -> None:
     none = assess(SERIES, BASE, [Change("README.md", "modified")])
     assert (none.touches, none.blocked) == (False, False)
     assert describe(none, (), "develop") == ("success", "no migration")
+    # a file of the base that is no migration name does not count for the next number
+    odd = assess((Series("db", "db"),), {"db": ["0001_a.sql", "notes.sql"]}, [Change("db/0002_b.sql", "added")])
+    assert (odd.findings, odd.free) == ((), {"db": 2})
     fresh = assess((Series("new", "db"),), {}, [Change("db/0001_first.sql", "added")])
     assert (fresh.findings, fresh.free, fresh.touches) == ((), {"new": 1}, True)
 
