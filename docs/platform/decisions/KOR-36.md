@@ -23,8 +23,9 @@ field, then "Join"; nothing said "not joined yet". Nothing in the cryptography o
    read yet); a user who wants another name in the new org uses "Use another name" first – accepted as the price of
    one action (review finding, low).
 4. **Not joined until joined.** Every step before the join says "You have not joined <org> yet"; failures add "You have
-   not joined yet – try again". After the join the header shows "You are now a member of <org>" (slice `joined`,
-   header item `joined`) while the user works in that org, until closed.
+   not joined yet – try again". After the join, the shell shows "You are now a member of <org>" while the user works in
+   that org, until closed. The `joined` header item appears in the phone and tablet top bar and the desktop sidebar
+   footer ([06-web.md §12.1](../spec/06-web.md#121-layout)).
 5. **Retry without the link.** The code stays in the screen's memory; every failure keeps "Try again". An `accept`
    whose answer was lost (hub restart) is recognized in `joinOrg` after any failure, not only after `seq_conflict`: if
    `GET /v1/me` lists the org, the member log is read and verified against the invitation's founder and must hold this

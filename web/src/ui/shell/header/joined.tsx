@@ -1,6 +1,5 @@
-// Confirmation after joining an organization from an invitation (KOR-36): a status row across the header, "You are now
-// a member of <org>", shown while the user works in that org until closed. The invitation screen sets it
-// (`noteJoined`) right before it opens the org.
+// The shell shows "You are now a member of <org>" in the top bar or desktop sidebar until closed (KOR-36).
+// The invitation screen calls `noteJoined` right before it opens that organization.
 import { dismissJoined } from '../../../core/store/slices/joined';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
