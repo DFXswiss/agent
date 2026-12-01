@@ -55,7 +55,12 @@ describe('task page', () => {
     // the default tab is "Claude Code" (KONZEPT E-43); without a main session it says that Claude Code is starting
     const { t, router } = await taskPage({ search: '', task: { main_session_id: null }, session: null });
     const tabs = screen.getAllByTestId(/^task\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
-    expect(tabs.slice(0, 3)).toEqual(['task.tabs.terminal', 'task.tabs.chat', 'task.tabs.sessions']);
+    expect(tabs.slice(0, 4)).toEqual([
+      'task.tabs.terminal',
+      'task.tabs.chat',
+      'task.tabs.details',
+      'task.tabs.sessions',
+    ]);
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent('Claude Code');
     expect(screen.getByTestId('task.terminal.waiting')).toBeInTheDocument();

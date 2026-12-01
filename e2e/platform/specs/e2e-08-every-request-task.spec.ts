@@ -65,7 +65,7 @@ test('@E2E-08 @R-0.2 @R-2.6 @R-2.7 @R-2.8 @R-2.9 @R-2.10 @R-P.5 @needs-vm two qu
   await home(page);
   await page.getByTestId('home.all-tasks').click();
   await page.getByTestId('tasks.row').filter({ hasText: 'What is the capital of France?' }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${first}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${first}\\?tab=details$`));
   await openChat(page); // the chat is the second tab (KONZEPT E-43)
   await page.getByTestId('chat.composer.prompt').fill('And of Italy?');
   await page.getByTestId('chat.composer.send').click();
@@ -130,7 +130,7 @@ test('@E2E-08 @R-0.2 @R-2.6 @R-2.7 @R-2.8 @R-2.9 @R-2.10 @R-P.5 @needs-vm two qu
   }
   await expect(page.getByText(/project/i)).toHaveCount(0);
   await page.getByTestId('tasks.row').filter({ hasText: 'What is the capital of France?' }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${first}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${first}\\?tab=details$`));
   await expect(page.getByTestId('task.title')).toHaveText('What is the capital of France?');
   await expect(page.getByText(/project/i)).toHaveCount(0);
 });

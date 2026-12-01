@@ -2135,3 +2135,30 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it). The runner deletes the row once the session ended, together with a checkpoint still due
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
+
+## 18. Local sessions on the own Mac (LCL-01, ADR-308, KONZEPT E-47)
+
+A local session runs Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
+started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:
+
+- `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
+  account; a link, another owner or group/other access is refused and the runner adopts nothing), the tmux binary (the
+  first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
+  options `@dfx_task` and `@dfx_user`, the pane size. Every tmux call goes through `agent_guest.tmux.Tmux`.
+- Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
+  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (recording
+  starts; `requested` → `working`); one that does not appear within 60 s of its first sight fails
+  (`agent_start_failed`, with its `session.status`); `stopping` ends the tmux session and reports `stopped`; an adopted
+  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (recording
+  stops, the tmux session stays). One transition per state. The runner never creates a tmux session.
+- Recording: `agent_guest.recorder.TerminalRecorder` (FIFO below `tmp/local/`, cast file below `home/local/<id>/`,
+  bounds of §7) into a journal that stamps each body with the pane's current `cols`/`rows`; the daemon task
+  `local-sessions` turns the bodies every 100 ms into `session.terminal` events (`sessions.events.session_event`,
+  `sync.seal.split_terminal`); at shutdown the recordings stop and their last output is sent.
+- Inbox consumer `local-input` (`session.input`): typed with `tmux send-keys -l` only for an adopted session, an author
+  equal to its owner, a signed time at most 60 s from the device clock and an event ID not typed before (in memory, at
+  most 4096); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
+- Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
+  the tmux session (`stopped`); other sessions as before.
+- Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and
+  idle suspend never see them.
