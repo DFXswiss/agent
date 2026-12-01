@@ -118,8 +118,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
   const agent = agentState(row, record);
   const changed = lastChange(row);
-  const time = (value: string) =>
-    formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
+  const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
   return (
     <section
       className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
