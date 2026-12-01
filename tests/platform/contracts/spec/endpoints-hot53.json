@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by HOT-53: the device reports what became of the pull requests its sessions opened, and the system books a task whose pull requests all ended as completed; 03-api.md section 6.1.",
+  "rights": [
+    "device:session"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-outcomes",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

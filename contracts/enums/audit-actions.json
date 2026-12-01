@@ -402,6 +402,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.outcome",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
