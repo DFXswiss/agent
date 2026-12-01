@@ -111,16 +111,14 @@ export function AttentionGroup({
   const headingId = `attention-group-${category}`;
   return (
     <section
-      className="dw-grp"
+      className="dw-card dw-grp"
       aria-labelledby={headingId}
       data-testid={`attention.group.${category}`}
       data-total={group.ids.length}
       data-from={span.from}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="font-semibold">
-          {title}
-        </h2>
+      <div className="dw-grp-head">
+        <h2 id={headingId}>{title}</h2>
         {extra}
       </div>
       {scope !== undefined && (

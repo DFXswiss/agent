@@ -1,28 +1,14 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`): one overview of all
-// tasks, then the composer, then the subscriptions.
+// tasks, its selected list (or people), the composer and the subscriptions.
 //
-// - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
-//   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
-//   the merge", "Needs a decision", "Stuck", "Paused", "Result ready", "No agent started", "Running"; every open task in exactly one,
-//   their sum "open") and "Finished today". A tile is a switch
-//   (`?show=answer|person|merge|decision|stuck|paused|result|todo|working|done`,
-//   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
-//   a windowed list paged by the hub
-//   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
-//   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
-// - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
-//   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
-//   they are no task); they stay until the hub no longer names the need.
-// - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
-//   (preselected with the default workgroup; only workgroups with `wg:write`) and the prompt field. The suggestion
-//   chips are shown while the organization has no task yet, otherwise behind "Suggestions". A user without write
-//   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
-//   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
-//   chosen otherwise.
-// - Last the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`): its provider
-//   line is the one count of the subscriptions on the platform (ADR-091 section 3b); the counter "Subscriptions: n
-//   available · m used up" above it counted other subscriptions under the same name and is gone.
-// Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
+// - The overview (`Overview.tsx`, `core/attention/tiles.ts`) has four tiles over every org and workgroup the user reads:
+//   "Needs a decision", "No agent", "Running" and "Finished today". A tile is a switch
+//   (`?show=waiting|no_agent|working|done`, with "Needs a decision" as the default) and the one list directly below it
+//   contains exactly its tasks of this org. "By person" (`?by=person`) replaces that list with one row per person.
+// - The DFX Work page head, welcome state and composer keep the approved native interaction: organization/workgroup,
+//   device placement, suggestions and process analysis. The welcome identifies a private org only for its founder.
+// - The organization's quota and the user's subscriptions follow the work area. Live `attention` frames update the
+//   overview and list; there is no second set of counters or parallel start-page groups.
 import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
@@ -30,21 +16,20 @@ import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { Composer } from '../../composer/Composer';
 import { useNow } from '../../countdown/useNow';
+import { Seg } from '../../design/Seg';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { Composer } from '../../composer/Composer';
-import { AnalysisButton } from '../../analysis/AnalysisButton';
-import { Seg } from '../../design/Seg';
-import { useAppEnv } from '../../shell/context';
-import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
+import { useAppEnv } from '../../shell/context';
+import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
+import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AttentionGroup } from './AttentionGroup';
 import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
-import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
-import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
-import { useSubscriptions } from '../../subscriptions/useSubscriptions';
+import { QuotaCounter } from './QuotaCounter';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 /** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
@@ -52,6 +37,92 @@ const FORMER_TILES: Readonly<Record<string, Tile>> = { no_agent: 'stuck', waitin
 
 export const shownTile = (value: string | null): Tile =>
   isTile(value) ? value : (FORMER_TILES[value ?? ''] ?? FIRST_TILE);
+
+/** Moves the caret into the composer when it is on the page. A reader has no field, so the link's hash stands. */
+function focusComposer(event: MouseEvent<HTMLAnchorElement>) {
+  const field = document.querySelector<HTMLTextAreaElement>('[data-testid="composer.prompt"]');
+  if (field === null) return;
+  event.preventDefault();
+  field.focus();
+}
+
+function StepIcon({ children }: { readonly children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** Shown only while the organization has no task: the available ways into what already exists. */
+function Welcome(props: {
+  readonly org: string;
+  readonly personal: boolean;
+  readonly canWrite: boolean;
+  readonly canInvite: boolean;
+}) {
+  const { org, personal, canWrite, canInvite } = props;
+  const { t } = useI18n();
+  return (
+    <section className="dw-card dw-welcome" data-testid="home.welcome">
+      <div>
+        <h2>{t('home.welcome.title')}</h2>
+        <p>{t(personal ? 'home.welcome.body' : 'home.welcome.body.neutral')}</p>
+      </div>
+      <ul className="dw-first">
+        {canWrite && (
+          <li>
+            <a href="#composer-prompt" onClick={focusComposer} data-testid="home.welcome.task">
+              <b>
+                <StepIcon>
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                </StepIcon>
+                {t('home.welcome.task')}
+              </b>
+              <span>{t('home.welcome.task.hint')}</span>
+            </a>
+          </li>
+        )}
+        <li>
+          <Link to="/settings#settings-subscription-logins" data-testid="home.welcome.subscription">
+            <b>
+              <StepIcon>
+                <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+                <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+              </StepIcon>
+              {t('home.welcome.subscription')}
+            </b>
+            <span>{t('home.welcome.subscription.hint')}</span>
+          </Link>
+        </li>
+        {canInvite && (
+          <li>
+            <Link to={`/o/${encodeURIComponent(org)}/members`} data-testid="home.welcome.people">
+              <b>
+                <StepIcon>
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M19 8v6M22 11h-6" />
+                </StepIcon>
+                {t('home.welcome.people')}
+              </b>
+              <span>{t('home.welcome.people.hint')}</span>
+            </Link>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
 
 export function HomeScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -67,8 +138,6 @@ export function HomeScreen() {
     app.store,
   );
   const now = useNow(true, 30_000);
-  // loaded once for the card "My subscriptions" and for "Needs a decision"
-  const subscriptions = useSubscriptions();
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -80,7 +149,7 @@ export function HomeScreen() {
     else params.delete('by');
     setSearch(params);
   };
-  // a tile shows its tasks (and leaves "By person")
+  // A tile shows its tasks and leaves "By person". The first tile is the canonical URL without `show`.
   const choose = (next: Tile) => {
     const params = new URLSearchParams(search);
     params.delete('by');
@@ -93,7 +162,7 @@ export function HomeScreen() {
       {t('home.loading')}
     </p>
   );
-  // two checks (KOR-32): the merged coverage of Vitest and the browser counts each condition on its own
+  // Two checks (KOR-32): the merged coverage of Vitest and the browser counts each condition on its own.
   if (state === null) return loading;
   if (userId === null) return loading;
   const founder = state.member(userId)?.sig === state.founder;
@@ -124,6 +193,7 @@ export function HomeScreen() {
       {t('attention.all-tasks', { wg: wgName(state.defaultWg) })}
     </Link>
   );
+
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="home.screen">
       <Overview org={org} show={show} onShow={choose} by={by} onBy={group} requests={requests} />
@@ -200,6 +270,38 @@ export function HomeScreen() {
               </>
             )}
           </div>
+        </div>
+      </header>
+      <div className="dw-start-wrap" data-testid="home.content">
+        <Overview org={org} show={show} onShow={choose} by={by} />
+        <div className={by === 'person' ? 'dw-card dw-groups' : undefined} data-testid="attention.screen">
+          {by === 'person' ? (
+            <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
+          ) : (
+            <AttentionGroup
+              key={show}
+              org={org}
+              category={list.category}
+              filter={list.filter}
+              title={t(`attention.overview.list.${show}`)}
+              empty={t(`attention.overview.empty.${show}`)}
+              state={state}
+              userId={userId}
+              directory={directory}
+              now={now}
+              {...(show === 'done' && { extra: allTasks })}
+            />
+          )}
+        </div>
+        {empty && (
+          <Welcome
+            org={org}
+            personal={state.private && founder}
+            canWrite={wg !== undefined}
+            canInvite={canManage(state, userId)}
+          />
+        )}
+        <section className="dw-card dw-start-composer" id="composer-prompt" data-testid="attention.compose">
           {wg === undefined ? (
             <>
               <div className="dw-ctx" data-testid="home.context">
@@ -252,70 +354,13 @@ export function HomeScreen() {
             />
           )}
         </section>
-        <Overview org={org} show={show} onShow={choose} />
-        <div className="dw-cols">
-          <div className="dw-card dw-groups">
-            <div className="dw-groups-intro flex flex-col gap-1" data-testid="attention.screen">
-              <h2 className="text-xl font-semibold">{t('attention.title')}</h2>
-              <p className="text-sm text-gray-700">{t('attention.intro')}</p>
-              {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
-              <Link
-                className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-                to={`/o/${encodeURIComponent(org)}/tasks`}
-                data-testid="home.dashboard"
-              >
-                {t('home.dashboard')}
-              </Link>
-            </div>
-            {show !== null && (
-              <AttentionGroup
-                key={show}
-                org={org}
-                category={OVERVIEW_LIST[show]}
-                state={state}
-                userId={userId}
-                directory={directory}
-                now={now}
-                count={overviewCount(summary, show)}
-                extra={showAll}
-              />
-            )}
-            {show === null && by === 'person' && (
-              <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
-            )}
-            {show === null &&
-              by === 'situation' &&
-              CATEGORIES.map((category) => (
-                <AttentionGroup
-                  key={category}
-                  org={org}
-                  category={category}
-                  state={state}
-                  userId={userId}
-                  directory={directory}
-                  now={now}
-                  {...(category !== 'done' && { count: counts[category] ?? null })}
-                  {...(category === 'done' && { extra: allTasks })}
-                />
-              ))}
-          </div>
-          <div className="dw-side-col">
-            <QuotaCounter org={org} />
-            <Counters org={org} />
-            <div className="dw-subs">
-              <SubscriptionsCard />
-            </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <QuotaCounter org={org} />
+          <div className="dw-subs">
+            <SubscriptionsCard />
           </div>
         </div>
-        {wg === undefined ? (
-          <p className="text-gray-700" data-testid="home.read-only">
-            {t('home.read-only')}
-          </p>
-        ) : (
-          <Composer org={org} wg={wg} suggestions={empty || chips} />
-        )}
-      </section>
-      <SubscriptionsCard state={subscriptions} />
+      </div>
     </main>
   );
 }

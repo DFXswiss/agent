@@ -298,14 +298,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the three tiles of the open tasks (closed list), the two groupings "By situation | By person" (ADR-095 ' +
-      'section 5) and the other organisations of the user with tasks in the shown tile (a handful)',
+      'the three open overview tiles (a closed list; "Finished today" is explicit) and the other organisations of ' +
+      'the user with tasks in the shown tile (a handful)',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
-    reason: 'native <option>s of the writable workgroups',
+    reason: 'native <option>s of the writable workgroups; the grouping switch is the shared Seg (ADR-095 section 5)',
   },
   'src/ui/screens/home/AttentionGroup.tsx': {
     count: 1,

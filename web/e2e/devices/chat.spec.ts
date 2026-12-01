@@ -93,7 +93,7 @@ const PR = 'https://github.com/example-org/example-repo/pull/6371';
 const LINKS_OUTPUT =
   `SEC-020: ${PR}\n\nNot a link: javascript:alert(1)\n\n` +
   '| ID | Pull request | Note |\n| --- | --- | --- |\n' +
-  `| SEC-020 | ${PR} | ${'a long cell without breaks '.repeat(4).trim()} |\n| SEC-021 | – | ok |`;
+  `| SEC-020 | ${PR} | ${'unbreakable'.repeat(8)} |\n| SEC-021 | – | ok |`;
 
 test('links bare URLs of prompts and outputs and shows tables in a scroll box', async ({ page, baseURL }) => {
   await freshUser(page, baseURL!, { poolReady: 2 });

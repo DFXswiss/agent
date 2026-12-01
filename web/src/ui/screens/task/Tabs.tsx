@@ -17,7 +17,7 @@ export function activeTab(search: string, tabs: readonly TabLink[]): string {
 const TONES = {
   light: {
     bar: 'flex gap-1 overflow-x-auto border-b border-gray-200',
-    tab: 'flex min-h-11 items-center px-3',
+    tab: 'flex min-h-11 min-w-11 items-center justify-center px-3',
     active: 'border-b-2 border-blue-700 font-medium',
     other: 'text-gray-600',
   },

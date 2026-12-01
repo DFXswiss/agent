@@ -187,9 +187,11 @@ describe('layout', () => {
     await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
   });
 
-  it('loads the device and organization naming jobs only after an active membership is opened', async () => {
+  it('loads the own-name, device and organization naming jobs only after an active membership is opened', async () => {
+    const ownName = await import('../../src/core/account/own-name');
     const deviceNames = await import('../../src/core/org/device-names');
     const orgNames = await import('../../src/core/org/orgname');
+    const ensureOwnName = vi.spyOn(ownName, 'ensureOwnNameOnce');
     const labelDevices = vi.spyOn(deviceNames, 'labelUnnamedDevicesOnce');
     const ensureNames = vi.spyOn(orgNames, 'ensureNamesOnce');
     let org = '';
@@ -197,17 +199,23 @@ describe('layout', () => {
       org = (await onboard(made)).org!;
     });
     await screen.findByTestId('settings.page');
+    expect(ensureOwnName).not.toHaveBeenCalled();
     expect(labelDevices).not.toHaveBeenCalled();
     expect(ensureNames).not.toHaveBeenCalled();
     await act(async () => harness.router.navigate(`/o/${org}`));
     await waitFor(() => {
+      expect(ensureOwnName).toHaveBeenCalledTimes(1);
       expect(labelDevices).toHaveBeenCalledTimes(1);
       expect(ensureNames).toHaveBeenCalledTimes(1);
     });
+    const [ownContext, ownOrg, ownOrgs] = ensureOwnName.mock.calls[0]!;
     const [deviceContext, deviceOrg] = labelDevices.mock.calls[0]!;
     const [namesContext, namesOrg] = ensureNames.mock.calls[0]!;
+    expect(ownContext.store).toBe(harness.app.store);
     expect(deviceContext.store).toBe(harness.app.store);
     expect(namesContext.store).toBe(harness.app.store);
+    expect(ownOrg).toBe(org);
+    expect(ownOrgs).toEqual([org]);
     expect(deviceOrg).toBe(org);
     expect(namesOrg).toBe(org);
   });

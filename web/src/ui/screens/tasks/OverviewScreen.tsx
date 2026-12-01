@@ -164,7 +164,7 @@ export function OverviewScreen() {
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
-      <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
+      <main className="dw-simple-page mx-auto flex w-full max-w-3xl flex-col gap-4" data-testid="tasks.overview">
         {heading}
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
           <SituationFilter value={situation} onChange={choose} />
@@ -184,7 +184,7 @@ export function OverviewScreen() {
     );
   }
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
+    <main className="dw-simple-page mx-auto flex w-full max-w-3xl flex-col gap-4" data-testid="tasks.overview">
       {heading}
       <TaskCounters
         loaded={loaded}

@@ -33,6 +33,56 @@ async function open(page: Page, path: string, ready: string): Promise<boolean> {
   return shown;
 }
 
+/** Measures the title inset from its page frame after the real route has rendered. */
+async function expectTitleInset(page: Page, testId: string, top: number, inline: number): Promise<void> {
+  const frame = page.getByTestId(testId);
+  const title = frame.getByRole('heading', { level: 1 });
+  await expect(title).toBeVisible();
+  const [frameBox, titleBox] = await Promise.all([frame.boundingBox(), title.boundingBox()]);
+  expect(frameBox).not.toBeNull();
+  expect(titleBox).not.toBeNull();
+  expect(titleBox!.y - frameBox!.y).toBe(top);
+  expect(titleBox!.x - frameBox!.x).toBe(inline);
+}
+
+test('page titles keep their responsive inset and align with the desktop Start content', async ({ page, baseURL }) => {
+  const user = await freshUser(page, baseURL!);
+  const desktop = page.viewportSize()!.width >= 1024;
+
+  await expectTitleInset(page, 'home.screen', 24, desktop ? 40 : 16);
+  const title = page.getByTestId('home.head').getByRole('heading', { level: 1 });
+  if (desktop) {
+    const sidebar = page.getByTestId('shell.sidebar');
+    await expect(sidebar).toBeVisible();
+    await expect
+      .poll(async () => {
+        const [sidebarBox, titleBox] = await Promise.all([sidebar.boundingBox(), title.boundingBox()]);
+        return sidebarBox && titleBox ? titleBox.x - (sidebarBox.x + sidebarBox.width) : null;
+      })
+      .toBe(40);
+  }
+  const titleBox = (await title.boundingBox())!;
+  const contentBox = (await page.getByTestId('attention.compose').boundingBox())!;
+  expect(contentBox.x).toBe(titleBox.x);
+
+  const taskInset = desktop ? 24 : 16;
+  await navigateInApp(page, `/o/${user.org}/tasks`);
+  await expectTitleInset(page, 'tasks.overview', taskInset, 16);
+  await navigateInApp(page, `/o/${user.org}/tasks?situation=mine`);
+  await expect(page.getByTestId('tasks.filter.situation')).toHaveValue('mine');
+  await expectTitleInset(page, 'tasks.overview', taskInset, 16);
+
+  const pages: readonly [string, string, number, number][] = [
+    [`/o/${user.org}/members`, 'members.screen', desktop ? 24 : 16, 16],
+    ['/subscriptions', 'subscriptions.page', desktop ? 24 : 16, 16],
+    ['/settings', 'settings.page', 24, 24],
+  ];
+  for (const [path, testId, top, inline] of pages) {
+    await navigateInApp(page, path);
+    await expectTitleInset(page, testId, top, inline);
+  }
+});
+
 test('every signed-in route passes the layout, touch-target and accessibility checks', async ({ page, baseURL }) => {
   test.setTimeout(300_000);
   const user = await freshUser(page, baseURL!, { poolReady: 2 });

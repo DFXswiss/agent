@@ -6,7 +6,7 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { freshUser } from '../helpers/tasks.ts';
+import { freshUser, openChat } from '../helpers/tasks.ts';
 
 /** Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
