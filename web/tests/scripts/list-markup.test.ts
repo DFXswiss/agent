@@ -337,10 +337,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
       'the readable workgroups and the three orders',
   },
-  'src/ui/screens/tasks/TaskCounters.tsx': {
-    count: 1,
-    reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
-  },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,

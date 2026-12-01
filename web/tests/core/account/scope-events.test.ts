@@ -128,8 +128,8 @@ describe('GET /v1/scopes/{scope}/events', () => {
       expect(count).toBe(3);
       const directory = selectDirectory(org)(app.store.getState());
       expect(directory.ownNames.get(registration.userId)).toBe('Ada');
-      expect(directory.orgName).toBe('Private');
-      expect(directory.workgroups.get(prepared.defaultWg)).toBe('Default');
+      expect(directory.orgName).toBe('Privat Ada');
+      expect(directory.workgroups.get(prepared.defaultWg)).toBe('Privat Ada');
     } finally {
       await app.signOut();
     }
