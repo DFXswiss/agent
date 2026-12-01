@@ -44,6 +44,8 @@ export const OTHER_KINDS: readonly string[] = [
   'prompt',
   // a session's failure: one per failure, never in masses
   'session.error',
+  // a text message of the starter of a local session (ADR-308): one per message, like a prompt
+  'session.input',
   'session.status',
   'settings.workgroup',
   // the name a person gives a main agent (ADR-095 section 2): one per renaming, never in masses

@@ -153,6 +153,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
+| `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; the hub also requires the author to be the session's `triggered_by`) | wg | user | wg write |
 | `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status` | wg | device | assigned to wg, and the session runs on this device |
 | `operation.params`, `operation.result` (`ref` = operation) | wg | device | assigned to wg |
 | `platform.read` (`ref` = read target) | wg | device | assigned to wg |

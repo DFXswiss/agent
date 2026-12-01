@@ -194,4 +194,5 @@ def test_no_playwright_run_records_video_or_a_screencast() -> None:
         config = ROOT / name
         text = config.read_text(encoding="utf-8")
         assert not re.search(r"video:\s*'(on|retain-on-failure|on-first-retry)'", text), config
-        assert "trace: 'on" not in text and "trace: 'retain-on-failure'" not in text, config
+        assert "trace: 'on" not in text, config
+        assert "trace: 'retain-on-failure'" not in text, config

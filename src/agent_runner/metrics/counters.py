@@ -14,6 +14,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
 | `agent_runner_workvm_cold_starts_total` | `WorkVms.start_times.cold` (`metrics.workvm`) |
+| `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 
 Session counters come from the guest's `GET /v1/metrics` (cgroup and journal counts of the guest, contracts/changes/
@@ -158,6 +159,11 @@ DEVICE_COUNTERS = (
         "agent_runner_workvm_cold_starts_total",
         "Work VMs cloned and booted on demand (not from the warm pool).",
         workvm.cold_starts,
+    ),
+    DeviceCounter(
+        "agent_runner_workvm_start_failures_total",
+        "Work VM starts that failed in Lima or in the ready check (new, stopped and pool VMs).",
+        workvm.start_failures,
     ),
     *(
         DeviceCounter(

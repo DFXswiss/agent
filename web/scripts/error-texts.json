@@ -1798,5 +1798,41 @@
       "body": "Das GitHub-Konto darf dieses Repository lesen, aber nicht schreiben, und ein Fork davon ist nicht möglich: Die Organisation erlaubt keine Forks, oder GitHub hat einen abgelehnt.",
       "action": "Bitte die Verantwortlichen des Repositorys, dem Konto Schreibrecht zu geben oder Forks zu erlauben, und lass den Agenten es dann noch einmal versuchen."
     }
+  },
+  "input_forbidden": {
+    "en": {
+      "title": "Only the starter writes here",
+      "body": "Only the person who started this local session can write to it.",
+      "action": "Watch the session, or start your own local agent on your Mac."
+    },
+    "de": {
+      "title": "Nur wer sie gestartet hat, schreibt hier",
+      "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
+      "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
+    }
+  },
+  "session_ended": {
+    "en": {
+      "title": "Session ended",
+      "body": "This session has ended and takes no more input.",
+      "action": "Start a new local session with the desktop icon."
+    },
+    "de": {
+      "title": "Session beendet",
+      "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
+      "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
+    }
+  },
+  "session_local": {
+    "en": {
+      "title": "Local session",
+      "body": "This task runs as a local session that takes text messages of its starter, not prompts.",
+      "action": "Write your message in the chat as the starter, or in the local terminal."
+    },
+    "de": {
+      "title": "Lokale Session",
+      "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
+      "action": "Schreib als Starter im Chat oder im lokalen Terminal."
+    }
   }
 }

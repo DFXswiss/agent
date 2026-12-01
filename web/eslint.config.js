@@ -35,6 +35,12 @@ export default tseslint.config(
           selector: "MemberExpression[object.type='MetaProperty'][property.name='env'] > Identifier[name='MODE']",
           message: 'No test-only code paths (06-web.md section 13).',
         },
+        {
+          // the bundler moves such an import() into an async function that the integrity check cannot read (HOT-47)
+          selector:
+            "CallExpression[callee.object.type='ImportExpression'][callee.property.name='then'] > :function > ObjectPattern",
+          message: 'Take the lazily loaded module as a plain parameter, not destructured (06-web.md section 10.2).',
+        },
       ],
     },
   },

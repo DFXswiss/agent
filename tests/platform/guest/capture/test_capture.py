@@ -148,7 +148,8 @@ def test_a_resumed_run_replaces_the_previous_one(
     first = capture.sessions[SID].follower
     capture.agent_starting(SID)
     assert capture.sessions[SID].follower is not first
-    assert first is not None and first._stop.is_set()
+    assert first is not None
+    assert first._stop.is_set()
     assert fake_tmux.subcommands() == []
 
 
@@ -174,7 +175,8 @@ def test_the_start_up_hook_removes_the_recordings_of_an_older_image(
     assert capture_routes.purge_recordings(str(root), directories) == 2
     assert not (recorded / "terminal.cast").exists()
     assert not fifos.exists()
-    assert pointing.is_symlink() and folder.is_dir()  # a link is never followed
+    assert pointing.is_symlink()  # a link is never followed
+    assert folder.is_dir()
     assert (recorded / "work" / "terminal.cast").exists()
     assert (linked / "terminal.cast").is_symlink()
     assert (folder / "terminal.cast").is_dir()

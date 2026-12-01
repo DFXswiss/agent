@@ -5,7 +5,8 @@ chat items (the text protocol, E-46), `scripts/hub_test_director.py` writes what
 `session.output`, `session.tool`, `session.file`, `session.hook` and `session.status`, sealed with the workgroup key
 the browser wrapped for the device (unwrapped with the device's own X25519 key), signed by the device and stored
 through `agent_hub.events.store.append_events` with all hub checks (E1-E9, the session runs on the author device), then
-announced like the outbox does (`agent_hub.events.notify.announce`: live `event` frames over the PostgreSQL bus). Subagent sessions (children by `parent_session_id`, as the subagent operation of
+announced like the outbox does (`agent_hub.events.notify.announce`: live `event` frames over the PostgreSQL bus).
+Subagent sessions (children by `parent_session_id`, as the subagent operation of
 WEB-09/RUN will create them) are inserted as rows on the parent's device and announced with a `session` frame.
 
 Only loopback, only for tests.

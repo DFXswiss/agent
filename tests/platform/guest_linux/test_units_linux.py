@@ -284,12 +284,6 @@ def type_into(session_id: str, text: str) -> None:
     subprocess.run(argv, check=True, env=tmux.CLIENT_ENV)
 
 
-def pane(session_id: str) -> str:
-    """What the pane shows now (read by the test only; the guest never records it, E-46)."""
-    argv = tmux.Tmux(socket=TMUX_SOCKET).argv("capture-pane", "-p", "-t", f"={tmux.session_name(session_id)}:")
-    return subprocess.run(argv, capture_output=True, text=True, check=False, env=tmux.CLIENT_ENV).stdout
-
-
 def test_a_real_restart_of_the_control_unit_keeps_the_running_session(control_unit: ControlUnit) -> None:
     """NB-14 (AUD-02): ``systemctl restart`` of ``agent-guest-control`` while a session runs - the session unit and its
     terminal stay, the restarted process attaches its text capture again and sees the agent's end

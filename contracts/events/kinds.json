@@ -174,6 +174,18 @@
       "device_pull": true
     },
     {
+      "kind": "session.input",
+      "body": "events/session.input.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": true
+    },
+    {
       "kind": "session.output",
       "body": "events/session.output.json",
       "scopes": [

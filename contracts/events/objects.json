@@ -688,6 +688,21 @@
     "body_session_file": {
       "$ref": "../guest/journal/record.json#/$defs/body_session_file"
     },
+    "body_session_input": {
+      "type": "object",
+      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "body_session_status": {
       "description": "status of a session (03-api.md section 10): an error, a state, or an operation the platform holds until the task owner acts (KOR-25)",
       "oneOf": [

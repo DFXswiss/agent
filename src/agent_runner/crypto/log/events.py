@@ -93,6 +93,7 @@ _ORG_ENTRY = {"wg": "empty", "task": "empty", "ref": "entry"}
 _WG_ENTRY = {"wg": "scope_id", "ref": "entry"}
 _WG_TASK = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "empty"}
 _SESSION = {"wg": "scope_id", "task": "set", "session": "set"}
+_SESSION_INPUT = {"wg": "scope_id", "task": "set", "session": "set", "ref": "empty"}
 _ORG_LEVEL = "org level"
 _WG_LEVEL = "wg level: task empty; task level: task set"
 
@@ -130,6 +131,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
     KindRule("prompt", "wg", (USER,), WG_WRITE, _WG_TASK),
+    # keys the starter types into a local session (ADR-308 section 6)
+    KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),
     *(
         KindRule(f"session.{name}", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION)
         for name in ("output", "tool", "hook", "file", "status", "error")

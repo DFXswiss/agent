@@ -38,7 +38,10 @@ afterEach(() => vi.useRealTimers());
 const shownPictures = () => document.querySelectorAll('img[src^="data:image/jpeg;base64,"]').length;
 
 describe('chat item browser.state', () => {
-  /** The chat item of `body` (its card is a lazy chunk: resolves once it is shown). */
+  /**
+   * The chat item of `body` (its card is a lazy chunk: resolves once it is shown). The first test of the file loads
+   * and transforms the chunk, which takes longer than `waitFor`'s 1 s while the whole suite runs in parallel.
+   */
   async function card(t: TaskWorld, body: unknown, sessionId: string | null = MAIN, at = START) {
     const { Component } = chatItem;
     const item = { key: 'k', kind: 'browser.state', at, seq: 1, sessionId, author: null, body };
@@ -47,10 +50,12 @@ describe('chat item browser.state', () => {
       [{ path: '/o/:org/t/:task', element: <Component item={item} /> }],
       `/o/${t.org}/t/${TASK}`,
     );
-    await waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="chat.browser.state"], [data-testid="chat.workvm.invalid"]'),
-      ).not.toBeNull(),
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[data-testid="chat.browser.state"], [data-testid="chat.workvm.invalid"]'),
+        ).not.toBeNull(),
+      { timeout: 5000 },
     );
     return mounted;
   }

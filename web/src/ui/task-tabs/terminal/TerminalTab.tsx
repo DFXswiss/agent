@@ -7,9 +7,14 @@
 // above the screen (`TerminalStart`, with "Retry" for writers). After a resume or failover the view follows the new main
 // session. The model access card and the queue of waiting instructions appear as in the chat; readers see the TUI as
 // it is (its own box included) and a quiet "You have read access".
+//
+// A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac and is never recorded as a terminal
+// (KONZEPT E-46): this tab shows no screen for it, only a line that leads to its text log and its text input in the tab
+// "Chat"; for the starter the line also names the command that reopens the session locally.
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline } from '../../../core/chat/timeline';
+import { localSession } from '../../../core/sessions/input';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { settled } from '../../../core/tasks/countdown';
 import { retryPrompt } from '../../../core/tasks/send';
@@ -49,6 +54,9 @@ function TerminalTaskView({ task }: { readonly task: TaskRow }) {
   const starting = !settled(task, main) || failed;
   const boxed = layout !== null && layout.box !== null;
   const muted = 'px-2 font-mono text-sm';
+  const { local, live, typing } = localSession(main, userId);
+  // a live local session takes text messages in the chat, not prompts (the hub refuses them, `session_local`)
+  const prompting = writer && !live;
   return (
     <section
       className="flex min-h-0 flex-1 flex-col"
@@ -69,7 +77,7 @@ function TerminalTaskView({ task }: { readonly task: TaskRow }) {
           <TerminalStart task={task} />
         ))}
       <ModelAccessCard task={task} main={main} userId={userId} />
-      {session === null ? (
+      {session === null || local ? (
         <div className="min-h-0 flex-1" data-testid="task.terminal.waiting" />
       ) : (
         <ChunkBoundary
@@ -99,14 +107,26 @@ function TerminalTaskView({ task }: { readonly task: TaskRow }) {
               variant="task"
               onLayout={setLayout}
             >
-              {writer && boxed && <ClaudeInput composer={composer} placement="box" layout={layout} />}
+              {prompting && boxed && <ClaudeInput composer={composer} placement="box" layout={layout} />}
             </TerminalView>
           </Suspense>
         </ChunkBoundary>
       )}
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {writer && !boxed && <ClaudeInput composer={composer} placement="docked" layout={layout} />}
-      {!writer && (
+      {prompting && !boxed && <ClaudeInput composer={composer} placement="docked" layout={layout} />}
+      {local && (
+        <p
+          className={muted}
+          style={{ color: RULE_COLOR }}
+          data-testid="task.terminal.local-session"
+          data-typing={typing}
+        >
+          {typing
+            ? t('task.terminal.local-session.reopen', { session: session! })
+            : t('task.terminal.local-session.read-only')}
+        </p>
+      )}
+      {!writer && !local && (
         <p className={muted} style={{ color: RULE_COLOR }} data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>
