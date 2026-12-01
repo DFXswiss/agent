@@ -1776,6 +1776,15 @@ else → `upstream_error` for that pull request. One final response `{step:"done
 repository or a number. The GitHub double computes `mergeable` asynchronously like GitHub (first read after head or
 base moved `null`) and offers `POST /_double/commits` to move a base in tests.
 
+**Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
+request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
+(`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
+migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number
+to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
+that take one of its numbers. Reads: the declaration and each directory once per repository and base
+(`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
+response cache. A read that fails leaves `migrations` out for that pull request.
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of

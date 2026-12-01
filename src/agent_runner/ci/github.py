@@ -11,10 +11,13 @@ JWT and the tokens are never written anywhere and never leave the controller.
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
-  `description` (cut to 140 characters) and the optional `target_url`.
+  `description` (cut to 140 characters) and the optional `target_url`;
+- `series`, `listing`, `changes` (HOT-54, `migrations.MigrationGate`): the base's `.agent/migrations.json`, the file
+  names of a directory on the base and the files of a pull request (`agent_runner.github.migration_numbers`).
 
 Permissions (manifest of `setup.py`): Pull requests read, Contents read, Commit statuses write. Every failure is
-`GitHubUnavailable(<kind>)`.
+`GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
+is asked again with `If-None-Match` and its `304` is not counted.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
+from agent_runner.github import migration_numbers, quota
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -113,6 +117,7 @@ class AppGitHub:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     tokens: dict[int, tuple[str, float]] = field(default_factory=dict)
     gate: RateGate = field(default_factory=RateGate)
+    cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
 
     def _client(self, token: str) -> GitHubClient:
         return GitHubClient(
@@ -123,6 +128,7 @@ class AppGitHub:
             sleep=self.sleep,
             gate=self.gate,
             transport=self.transport,
+            cache=self.cache,
         )
 
     async def token(self, installation_id: int) -> str:
@@ -225,3 +231,21 @@ class AppGitHub:
             await client.request("POST", f"/repos/{repository.repo}/statuses/{sha}", body=body)
 
         await self._call(repository, post)
+
+    async def series(self, repository: Repository, ref: str) -> tuple[migration_numbers.Series, ...]:
+        found: tuple[migration_numbers.Series, ...] = await self._call(
+            repository, lambda client: migration_numbers.read_series(client, repository.repo, ref)
+        )
+        return found
+
+    async def listing(self, repository: Repository, ref: str, directory: str) -> tuple[str, ...]:
+        found: tuple[str, ...] = await self._call(
+            repository, lambda client: migration_numbers.read_listing(client, repository.repo, ref, directory)
+        )
+        return found
+
+    async def changes(self, repository: Repository, number: int) -> tuple[migration_numbers.Change, ...]:
+        found: tuple[migration_numbers.Change, ...] = await self._call(
+            repository, lambda client: migration_numbers.read_changes(client, repository.repo, number)
+        )
+        return found

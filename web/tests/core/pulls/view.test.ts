@@ -11,7 +11,7 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import { canFix, displayOf, levelCurrent } from '../../../src/core/pulls/view';
+import { canFix, displayOf, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -82,7 +82,17 @@ describe('displayOf', () => {
       title: 'Fix it',
       headRef: 'feature',
       url: 'https://github.com/Org/Repo/pull/4',
+      migrations: null,
     });
+  });
+
+  it('passes the migration check of an open pull request on (HOT-54), never of a closed one', () => {
+    const migrations = { blocked: true, findings: [], added: [{ series: 'runner', version: 49 }], overlaps: [] };
+    expect(displayOf(REF, ready({ migrations }))).toMatchObject({ migrations });
+    expect(displayOf(REF, ready({ migrations, draft: true }))).toMatchObject({ migrations });
+    expect(displayOf(REF, ready({ migrations, state: 'closed', merged: true }))).toMatchObject({ migrations: null });
+    expect(migrationNumber(49)).toBe('0049');
+    expect(migrationNumber(12345)).toBe('12345');
   });
 
   it('takes the conflict from mergeable alone and shows closed and merged pull requests by their state', () => {

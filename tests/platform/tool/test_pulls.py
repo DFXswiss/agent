@@ -218,6 +218,43 @@ def test_pull_states() -> None:
     assert (pullstate.merge_state(missing), pullstate.fixable(missing)) == (None, False)
 
 
+def test_pull_states_with_the_migration_check() -> None:
+    """HOT-54: `migrations` is optional and checked like every other field."""
+    found = state("Octo/Repo", 5)
+    check = {
+        "blocked": True,
+        "findings": [{"series": "runner", "code": "taken", "file": "0049_x.sql", "free": 50}],
+        "added": [{"series": "runner", "version": 49}],
+        "overlaps": [{"number": 7, "series": "runner", "version": 49}],
+    }
+    assert pullstate.valid_pull({**found, "migrations": check})
+    changed = {"series": "hub", "code": "changed", "file": "0001_hub.sql", "free": None}
+    assert pullstate.valid_pull({**found, "migrations": {**check, "findings": [changed]}})
+    finding, added, overlap = check["findings"][0], check["added"][0], check["overlaps"][0]  # type: ignore[index]
+    for wrong in (
+        "x",
+        {**check, "extra": 1},
+        {**check, "blocked": "yes"},
+        {**check, "findings": "x"},
+        {**check, "findings": [finding] * 21},
+        {**check, "findings": ["x"]},
+        {**check, "findings": [{**finding, "series": "Runner"}]},
+        {**check, "findings": [{**finding, "code": "other"}]},
+        {**check, "findings": [{**finding, "file": ""}]},
+        {**check, "findings": [{**finding, "file": "x" * 256}]},
+        {**check, "findings": [{**finding, "free": 0}]},
+        {**check, "added": [{**added, "version": 10000}]},
+        {**check, "added": [{**added, "version": True}]},
+        {**check, "added": [{"series": "runner"}]},
+        {**check, "overlaps": [{**overlap, "number": 0}]},
+        {**check, "overlaps": [{**overlap, "series": 1}]},
+        {**check, "overlaps": [{**overlap, "version": -1}]},
+        {**check, "overlaps": [5]},
+    ):
+        assert not pullstate.valid_migrations(wrong), wrong
+        assert not pullstate.valid_pull({**found, "migrations": wrong}), wrong
+
+
 # --- list and show ---
 
 

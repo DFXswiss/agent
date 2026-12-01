@@ -6,7 +6,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   parameters; JSON answers when ``Accept`` names ``application/json``, else form-encoded like GitHub) and
   ``GET /login/device`` (an informational page; the decision is made through ``POST /_double/device``).
 - REST on the API host: user, installations and ``GET /user/repos``, repositories, commits, tarball (``302`` to the
-  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), refs, the Git Data API, compare, pull
+  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), contents (``GET …/contents/{path}?ref=``:
+  a file base64-encoded or a directory's entries, HOT-54), refs, the Git Data API, compare, pull
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
@@ -183,6 +184,7 @@ _PARAM_PATTERNS = {
     "sha": r"[^/]+",
     "tree": r".+",
     "ref": r".+",
+    "path": r".+",
     "basehead": r".+",
     "key_id": r"[0-9]+",
 }
@@ -228,6 +230,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/status", "api", "combined_status"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}", "api", "commit"),
     Route("GET", "/repos/{owner}/{repo}/tarball/{ref}", "api", "tarball"),
+    Route("GET", "/repos/{owner}/{repo}/contents/{path}", "api", "contents"),
     Route("GET", "/codeload/{owner}/{repo}/legacy.tar.gz/{ref}", "codeload", "codeload"),
     Route("GET", "/repos/{owner}/{repo}/git/ref/{ref}", "api", "get_ref"),
     Route("POST", "/repos/{owner}/{repo}/git/refs", "api", "create_ref"),
@@ -1130,6 +1133,30 @@ class _Handler(DoubleHandler):
         if repo.private:
             location += f"?token={self.double.download_token(repo, sha)}"
         return 302, b"", [("location", location)]
+
+    def _r_contents(self, call: Call) -> Result:
+        """``GET …/contents/{path}?ref=``: a file (base64) or the entries of a directory at the ref (default
+        branch without one); ``404`` for a path or ref the repository does not have (HOT-54)."""
+        repo = call.the_repo
+        sha = repo.resolve(call.query.get("ref") or repo.default_branch)
+        if sha is None:
+            raise not_found()
+        path = call.params["path"].strip("/")
+        files = repo.objects.files(repo.tree_of(sha))
+        if path in files:
+            data = repo.objects.blob(files[path].sha)
+            name = path.rpartition("/")[2]
+            payload = {"type": "file", "name": name, "path": path, "sha": files[path].sha, "size": len(data)}
+            return 200, {**payload, "encoding": "base64", "content": base64.b64encode(data).decode()}, []
+        entries: dict[str, str] = {}
+        for found in files:
+            if found.startswith(f"{path}/"):
+                first, _, rest = found[len(path) + 1 :].partition("/")
+                entries[first] = "dir" if rest else "file"
+        if not entries:
+            raise not_found()
+        listing = [{"type": kind, "name": name, "path": f"{path}/{name}"} for name, kind in sorted(entries.items())]
+        return 200, listing, []
 
     def _r_codeload(self, call: Call) -> None:
         double = self.double
