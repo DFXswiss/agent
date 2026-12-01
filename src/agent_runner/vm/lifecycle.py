@@ -35,7 +35,7 @@ would hang there - but gets a running, stopped or new VM of a current guest; a r
 switch (restored from its checkpoint, `prompts.resume`). A VM whose instance turns out to be gone when it is restarted
 (`InstanceLost`, HOT-38) is deleted and the choice starts over without it.
 
-A session of a test workgroup (`dedicated=<task>`, the hub's `vm_dedicated`, ADR-111) skips these steps: it takes a
+A session of a test workgroup (`dedicated=<task>`, the hub's `vm_dedicated`, ADR-112) skips these steps: it takes a
 VM of `prefer` made for the same task (its parent's for a subagent, its own for a resume), else a fresh VM of the
 newest golden (pool or clone) that is made for this task only (`runner.vm.dedicated_task_id`). No other session ever
 chooses such a VM (the steps above leave it out), the golden switch leaves it alone, and `dedicated_pass()` (task
@@ -118,7 +118,7 @@ UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
 # A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
 RECONCILE_WAIT_S = 60.0
-# A VM made for one task (ADR-111) is deleted at the earliest this long after its last use, so a resume that has made
+# A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
 # it but not yet named it on the session row never loses it.
 DEDICATED_GRACE_S = 300.0
 
@@ -251,7 +251,7 @@ class VmManager:
         dedicated: str | None = None,
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); with
-        `dedicated` (a task of a test workgroup, ADR-111) a VM made for that task only. Every placement, also a
+        `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. Every placement, also a
         refused one, is logged (`vm.placement`) and counted (`placements`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
@@ -275,7 +275,7 @@ class VmManager:
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
     ) -> VmRow:
-        """The VM of a session of a test workgroup's task (ADR-111): one of `prefer` made for the same task (its
+        """The VM of a session of a test workgroup's task (ADR-112): one of `prefer` made for the same task (its
         parent's VM for a subagent, its own for a resume), else a fresh VM of the current golden - from the pool or a
         clone, never a VM another session used - made for this task. No room check: the VM is the task's alone."""
         env = self.env
@@ -310,7 +310,7 @@ class VmManager:
     async def _choose_once(self, org_id: str, wg_id: str, prefer: Sequence[str], placement: Placement) -> VmRow:
         env = self.env
         settings = env.settings
-        # never a VM made for one task (ADR-111), never a guest below the minimum (HOT-38)
+        # never a VM made for one task (ADR-112), never a guest below the minimum (HOT-38)
         shared = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id is None]
         live = await self._supported(shared)
         by_id = {row.id: row for row in live}
@@ -665,7 +665,7 @@ class VmManager:
         """The instance of the VM is gone (deleted or moved away outside the runner, HOT-38): the row is deleted at
         once and a fresh VM of the newest golden is made for its workgroup by `rebuild_pass` (outside the slot lock
         this may run under); the sessions keep their `vm_id` and continue from their checkpoints on another VM of the
-        workgroup at their next prompt (`prompts.resume`). A VM made for one task (ADR-111) is not rebuilt: its task's
+        workgroup at their next prompt (`prompts.resume`). A VM made for one task (ADR-112) is not rebuilt: its task's
         next session gets a fresh VM of its own anyway."""
         env = self.env
         env.log("vm.instance_missing", {"vm_id": row.id, "lima_name": row.lima_name})
@@ -769,7 +769,7 @@ class VmManager:
         return await self.pool.refill(golden)
 
     async def dedicated_pass(self) -> list[str]:
-        """Delete every VM made for one task (ADR-111) on which no session lives any more - its task was closed, or
+        """Delete every VM made for one task (ADR-112) on which no session lives any more - its task was closed, or
         its sessions ended -, with the final checkpoints of a running one; returns their IDs."""
         env = self.env
         deleted = []

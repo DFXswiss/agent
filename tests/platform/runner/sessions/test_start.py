@@ -163,7 +163,7 @@ def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
         assert (await starter.start(unknown)).started
         assert found.vms.calls[-1]["prefer"] == []
         assert (await found.stored(session_id(4))).vm_id == first.vm_id
-        # ADR-111: a session of a test workgroup asks for a VM of its task's own
+        # ADR-112: a session of a test workgroup asks for a VM of its task's own
         tested = replace(desired(5), vm_dedicated=True)
         assert (await starter.start(tested)).started
         assert found.vms.calls[-1]["dedicated"] == tested.task_id

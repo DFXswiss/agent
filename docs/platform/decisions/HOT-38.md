@@ -59,5 +59,5 @@ unused goldens are removed. Design: ADR-093 addendum HOT-38.
 10. **`agent-runner vm replace`** reuses the switch of ADR-093 instead of a second procedure, so the same holds
     apply (a working session, a child, an incomplete checkpoint). The command only stores the request: the daemon
     owns the VMs and their locks; a CLI process never stops or clones a VM beside it.
-11. **Test workgroups** ("tests gehören doch in eine eigene VM"): decided and justified in ADR-111 - the mark goes
+11. **Test workgroups** ("tests gehören doch in eine eigene VM"): decided and justified in ADR-112 - the mark goes
     with the workgroup's placement through hub, device state, runner, CLI and web.

@@ -323,7 +323,7 @@ kept its VM; a guest without the export route kept it until a member switched by
    `runner.golden_switch`; `vm.rebuilt`, or `vm.rebuild_waiting` until a golden and a slot are there). The sessions
    keep their `vm_id` and continue from their checkpoints on the new VM at their next prompt. Before, the health
    probe restarted it, flushed nothing, failed `lima_instance_missing`, put it back and started over (48 lines in a
-   few minutes after release 37). A VM made for one task (ADR-111) is only deleted.
+   few minutes after release 37). A VM made for one task (ADR-112) is only deleted.
 7. **Replacing a VM by hand on the device.** `agent-runner vm replace VM_ID` stores a request
    (`runner.vm_replace_request`, migration 0045; the answer names how many sessions work and how many move); the pool
    task carries it out with the steps of section 2 also for a VM on the newest golden (`GoldenSwitch.replace`): idle

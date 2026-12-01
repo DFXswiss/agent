@@ -1,4 +1,4 @@
--- A VM of its own per task of a test workgroup (HOT-38, ADR-111).
+-- A VM of its own per task of a test workgroup (HOT-38, ADR-112).
 --
 -- - `runner.vm.dedicated_task_id`: the task a workgroup VM was made for when the hub marked its session `vm_dedicated`
 --   (the workgroup is a test workgroup: a fresh VM of the current golden per task). Only sessions of that task run

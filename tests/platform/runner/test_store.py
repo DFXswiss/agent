@@ -67,7 +67,7 @@ TABLES = {
         "created_at",
         "assigned_at",
         "last_session_at",
-        # 0044 (HOT-38, ADR-111): the task a VM of a test workgroup was made for
+        # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
         "dedicated_task_id",
     ],
     "session": [
@@ -179,6 +179,8 @@ TABLES = {
     "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at"],
     # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
+    # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope

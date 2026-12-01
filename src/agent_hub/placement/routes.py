@@ -1,5 +1,5 @@
 """Routes of the placement area (03-api.md sections 4.5, 4.6; ADR-075 section 6): `GET`/`PUT
-/v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`; with `vm_per_task`, the test workgroup of ADR-111) and `PUT
+/v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`; with `vm_per_task`, the test workgroup of ADR-112) and `PUT
 /v1/tasks/{task}/placement` (`task:write`).
 
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
@@ -39,7 +39,7 @@ class PlacementRequest(BaseModel):
 
 
 class WorkgroupPlacementRequest(PlacementRequest):
-    """Body of `PUT /v1/workgroups/{wg}/placement`: also whether the workgroup is a test workgroup (ADR-111)."""
+    """Body of `PUT /v1/workgroups/{wg}/placement`: also whether the workgroup is a test workgroup (ADR-112)."""
 
     vm_per_task: bool | None = None
     """None (absent): unchanged."""

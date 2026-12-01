@@ -120,7 +120,7 @@ def test_desired_sessions_are_parsed() -> None:
     older = {key: value for key, value in wire(desired(4)).items() if key not in ("vm_id_pref", "vm_dedicated")}
     parsed = desired_module.parse({**older, "resume_from": None})
     assert (parsed.resume_from, parsed.vm_id_pref) == (None, None)
-    # ADR-111: a session of a test workgroup (absent: an ordinary one)
+    # ADR-112: a session of a test workgroup (absent: an ordinary one)
     tested = replace(desired(5), vm_dedicated=True)
     assert desired_module.parse(wire(tested)) == tested
     assert parsed.vm_dedicated is False

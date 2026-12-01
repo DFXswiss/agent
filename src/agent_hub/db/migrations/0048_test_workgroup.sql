@@ -1,4 +1,4 @@
--- 0048_test_workgroup: a test workgroup runs every task in a fresh VM of its own (HOT-38, ADR-111;
+-- 0048_test_workgroup: a test workgroup runs every task in a fresh VM of its own (HOT-38, ADR-112;
 -- 02-data-model.md section 2).
 --
 -- `wg_vm_policy` holds the workgroup's choice "test workgroup: a VM of its own per task" (`vm_per_task`), set with

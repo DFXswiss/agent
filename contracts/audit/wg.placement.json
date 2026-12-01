@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/wg.placement.json",
   "title": "audit detail wg.placement",
-  "description": "detail of audit rows with action wg.placement: the default device and VM of a workgroup changed (ADR-075 section 6); vm_per_task: whether the workgroup is a test workgroup whose every task runs in a fresh VM of its own after the change (ADR-111, optional: absent in rows of an older hub). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action wg.placement: the default device and VM of a workgroup changed (ADR-075 section 6); vm_per_task: whether the workgroup is a test workgroup whose every task runs in a fresh VM of its own after the change (ADR-112, optional: absent in rows of an older hub). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "device_id": {

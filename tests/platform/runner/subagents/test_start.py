@@ -92,7 +92,7 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
 
 
 def test_a_child_of_a_test_workgroup_task_starts_in_its_parents_vm_of_the_task(rig: Rig) -> None:
-    """ADR-111 (review of HOT-38): the parent runs in a VM made for its task; the child started through
+    """ADR-112 (review of HOT-38): the parent runs in a VM made for its task; the child started through
     `Subagents.start_child` asks for that task's VM (`dedicated`), lands in its parent's VM and is accepted there."""
 
     async def body(env: Any) -> None:

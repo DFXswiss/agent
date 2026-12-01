@@ -102,7 +102,7 @@ def test_the_workgroup_default_applies_to_new_tasks(desk: Desk) -> None:
 
 
 def test_a_test_workgroup_runs_every_task_in_a_vm_of_its_own(desk: Desk) -> None:
-    """ADR-111: `vm_per_task` with the workgroup default (absent: unchanged), shown wherever the default is, audited
+    """ADR-112: `vm_per_task` with the workgroup default (absent: unchanged), shown wherever the default is, audited
     with it; a writer only."""
     other = desk.scene.other_device.id
     target = f"/v1/workgroups/{desk.wg}/placement"

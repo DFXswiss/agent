@@ -5,7 +5,7 @@ checked; a malformed list fails the step (`wire.ResponseInvalid`). Whether the d
 against the verified membership log by the step, never by this list. `resume_from` and `vm_id_pref` (ADR-075 section 4)
 are optional: absent, there is no previous session and no preferred VM. A preferred VM is only a preference: the VM
 manager takes it only when it is a live VM of the session's workgroup. An older hub's `vm_new_allowed` is read past: no
-fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-111, optional, default false) marks
+fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-112, optional, default false) marks
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
 `vm_choice`).
 """
@@ -55,7 +55,7 @@ class Desired:
     resume_from: str | None = None
     vm_id_pref: str | None = None
     vm_dedicated: bool = False
-    """The session's workgroup is a test workgroup (ADR-111): its task runs in a fresh VM of its own."""
+    """The session's workgroup is a test workgroup (ADR-112): its task runs in a fresh VM of its own."""
     model_required: bool = False
     """`model_id_pref` was asked for explicitly (the `model_id` of a `subagent.request`, never a field of the hub): only
     an access whose catalog allows that model is taken (`model.access.walk`, HOT-31)."""
@@ -99,7 +99,7 @@ def parse(item: object) -> Desired:
 
 
 def vm_choice(desired: Desired) -> dict[str, str]:
-    """The extra argument of `ensure_vm` for the session: `dedicated` (its task) in a test workgroup (ADR-111)."""
+    """The extra argument of `ensure_vm` for the session: `dedicated` (its task) in a test workgroup (ADR-112)."""
     return {"dedicated": desired.task_id} if desired.vm_dedicated else {}
 
 

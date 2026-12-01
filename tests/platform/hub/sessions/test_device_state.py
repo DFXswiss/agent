@@ -277,7 +277,7 @@ def test_a_session_of_a_closed_task_says_so(world: World, fleet: Fleet) -> None:
 
 
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:
-    """ADR-111: every session of a test workgroup is `vm_dedicated` - no chosen VM is named for it; absent: false."""
+    """ADR-112: every session of a test workgroup is `vm_dedicated` - no chosen VM is named for it; absent: false."""
     desk = org_desk(world)
     task, session = desk.started()
     vm = desk.vm(desk.scene.device, "running")

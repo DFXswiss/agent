@@ -51,7 +51,13 @@ attention reasons).
     `CHECK_S` = 60 s): the access is exhausted when one of the windows of the whole subscription (`five_hour`,
     `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself) reports
     `used_percent >= 100` with `resets_at` in the future; it is exhausted **until the latest `resets_at` of those full
-    windows** (the provider's own release time).
+    windows** (the provider's own release time). A read the endpoint does not answer (another status – its own `429`
+    too –, a malformed document, a transport error) is repeated by the step `model_fallback` until it is answered or
+    `PROBE_S` passed since the first unanswered read; every read of the access keeps the wait the endpoint demands –
+    after its own `429` `max(Retry-After, 300 s)`, the rule of the quota polls (05 §10.6), else `CHECK_S` (added
+    2026-11-30: Claude Code ends its turn after one refused request, so the next `429` – and with it the next read –
+    could otherwise only come with the next prompt; the session kept getting the provider's limit error although its
+    subscription was used up).
   - *streak* – otherwise (the quota is not readable, KOR-40, or it reads below 100 % because the figures lag): the
     access is exhausted after `STREAK` = 3 `429` records of it within `STREAK_S` = 300 s without a successful record
     in between, until `now + PROBE_S` (900 s); when the time is up the access is tried again (the next start or resume
@@ -122,11 +128,20 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    this – and waits with the task line "no subscription with access to <model> free" (audit cause
    `model_unavailable`, once per wait) until a file that serves the model is usable or the refusal's time passed. An
    own subscription that refuses the model waits the same way (the crossing rule of §1 is not lifted for it).
+9. **Removed own access** (added 2026-11-30): when the owner's own record (subscription or API key) is deleted while a
+   main session runs on it (`working`, `idle`), its gateway's credential is withdrawn as before (05 §2.6), but the
+   session does not fail with `model_access_unavailable` when another access is allowed now: without an own credential
+   the owner no longer belongs to `own` (§1), so the operator pool and `platform` need no crossing rule. It is moved
+   like point 2 (a `switch` pause without `until`), and an interrupted turn gets the removal sentence (§5); the audit
+   `session.model_switched` names the cause `unusable`. Without another access, for a subagent and for a session that
+   is still starting it fails as before.
 
 ### 5. The human and the session are told
 - **Session**: one sentence as the continuation prompt, `"The platform switched this session's model access from
   <from> to <to> because <from> is used up until <time>. Continue the interrupted work."` or, without a change,
   `"The model quota is available again. Continue the interrupted work."` (no user text; stable prompt ID per pause);
+  after a removed own access (§4 point 9) `"The platform switched this session's model access from <from> to <to>
+  because <from> was removed. Continue the interrupted work."`;
   after a refused access (§4 point 7) `"The platform renewed this session's model access; the last request was
   refused with the former access. Continue the interrupted work."`.
 - **Refused access**: the continuation writes `session.model_switched` with the cause `renewed` (towards a hub with

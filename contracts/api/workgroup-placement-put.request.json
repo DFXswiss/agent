@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-placement-put.request.json",
   "title": "PUT /v1/workgroups/{wg}/placement request",
-  "description": "Body of PUT /v1/workgroups/{wg}/placement: the default device (null = automatic) and VM (03-api.md section 4.5, ADR-075 section 6), and optionally vm_per_task: the workgroup is a test workgroup whose every task runs in a fresh VM of its own (ADR-111; absent: unchanged).",
+  "description": "Body of PUT /v1/workgroups/{wg}/placement: the default device (null = automatic) and VM (03-api.md section 4.5, ADR-075 section 6), and optionally vm_per_task: the workgroup is a test workgroup whose every task runs in a fresh VM of its own (ADR-112; absent: unchanged).",
   "type": "object",
   "properties": {
     "device_id": {

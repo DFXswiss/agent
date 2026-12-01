@@ -1,6 +1,6 @@
 # HOT-38 – contract changes
 
-ADR-027 section 3. Additive only (ADR-111).
+ADR-027 section 3. Additive only (ADR-112).
 
 - `api/workgroup-placement-put.request.json`: optional `vm_per_task` (the workgroup is a test workgroup: every task
   runs in a fresh VM of its own; absent: unchanged).

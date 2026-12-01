@@ -207,7 +207,7 @@ class GoldenSwitch:
             self.requested = await records.switch_requests(env.db)
             self._loaded = True
         golden = await records.ready_golden(env.db)
-        # a VM made for one task (ADR-111) is never switched: it goes with its task
+        # a VM made for one task (ADR-112) is never switched: it goes with its task
         rows = [
             row
             for row in await records.live(env.db, *SWITCH_STATES)

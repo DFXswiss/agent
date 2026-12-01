@@ -134,7 +134,7 @@ describe('the placement routes', () => {
     });
     expect(t.client.of(route)[0]!.body).toEqual({ device_id: 'd1', vm_id: null });
     expect(await setWorkgroupPlacement(t.context, t.wg, null)).toBeNull();
-    // ADR-111: the test workgroup's "a VM of its own per task" goes along only when given
+    // ADR-112: the test workgroup's "a VM of its own per task" goes along only when given
     expect(await setWorkgroupPlacement(t.context, t.wg, null, true)).toBeNull();
     expect(t.client.of(route)[2]!.body).toEqual({ device_id: null, vm_id: null, vm_per_task: true });
     t.client.on(route, () => ({}));
