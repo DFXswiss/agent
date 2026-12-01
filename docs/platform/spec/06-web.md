@@ -1731,8 +1731,9 @@ navigation surfaces. The shell shows the DFX logo and the word "Agent". The desk
 sidebar with medium neutral links and a static blue marker plus a `blue-50` surface for the active entry.
 
 `src/index.css` owns the DFX Work pod tokens as custom properties and the namespaced `dw-` component layer. Shared
-cards, page heads, tables, rings, meters, segments, KPI toggles, list cards, composers, avatars, counts, buttons and
-sidebar parts use these primitives; shared React components live in `src/ui/design/`. Global pod element selectors
+cards, page heads, tables, segments, KPI toggles, list cards, composers, avatars, counts, buttons and
+sidebar parts use these primitives; `src/ui/design/` exports only `KpiToggle`, `ListCard` and `Seg` as shared React
+components. Global pod element selectors
 are not imported: Tailwind remains responsible for screen composition, and every pod primitive is scoped below a
 `dw-` class so existing controls keep their behavior and the `md`/`lg` shell contract above.
 

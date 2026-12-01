@@ -154,6 +154,7 @@ describe('bottom navigation', () => {
     expect(harness.router.state.location.pathname).toBe('/settings');
     expect(screen.queryByTestId('shell.more')).toBeNull();
     const more = screen.getByTestId('shell.bottom.more');
+    more.focus();
     fireEvent.click(more);
     fireEvent.click(screen.getByTestId('shell.more.close'));
     expect(screen.queryByTestId('shell.more')).toBeNull();
@@ -168,7 +169,7 @@ describe('bottom navigation', () => {
     await waitFor(() => expect(within(sidebar).getByTestId('shell.sidebar.person')).toHaveTextContent('Ada'));
     const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
     expect(workgroup).toHaveAttribute('aria-current', 'page');
-    expect(workgroup).toHaveTextContent(/Default|Unnamed workgroup/);
+    expect(workgroup).toHaveTextContent('Privat Ada');
   });
 
   it('is not shown without an active org', () => {
