@@ -1,5 +1,5 @@
 -- A stopped workgroup VM whose restart failed is set aside and replaced (HOT-34, 05-runner.md section 3.3).
--- Number 0046 by the fixed assignment of 30 November: 0043 (HOT-37), 0044_dedicated_vm and 0045_vm_replace (HOT-38)
+-- Number 0047 by the fixed assignment: 0043_git_tree, 0044_dedicated_vm, 0045_vm_replace and 0046_dfx_debug_admission
 -- are merged first.
 --
 -- `vm_broken`: one row per VM whose restart failed (`limactl start` twice, or the guest never became healthy). The VM
