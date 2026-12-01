@@ -537,6 +537,43 @@ def test_ready_erase_and_retire_by_the_operator(world: MacWorld) -> None:
     world.run(body)
 
 
+def test_an_operator_command_never_erases_a_box_a_task_booked_meanwhile(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `mac erase` and `mac restore` run beside the daemon, whose allocation may book the box between their read and
+    # their update: the box stays the task's, no erase is recorded and no eraser starts (ADR-325 section 6).
+    world.add("mini-01", ecid=ECID)
+    world.add("mini-02", ecid=ECID.replace("1A", "2B"))
+    read = records.box_named
+    bookings = iter([None, session(task_id=TASK_B, session_id=CHILD)])
+
+    async def body(macs: Macs) -> list[tuple[str, str | None]]:
+        async def read_then_book(db: Any, name: str) -> Any:
+            box = await read(db, name)
+            assert (await ask(macs, local=next(bookings)))["box"] == name
+            return box
+
+        monkeypatch.setattr(records, "box_named", read_then_book)
+        refused = []
+        for command, name in ((macs.erase, "mini-01"), (macs.restore, "mini-02")):
+            with pytest.raises(RunnerError) as caught:
+                await command(name)
+            refused.append((caught.value.code, caught.value.name))
+        return refused
+
+    assert world.run(body) == [("mac_box_busy", "assigned"), ("mac_box_busy", "assigned")]
+    assert {name: row["state"] for name, row in world.box_rows().items()} == {
+        "mini-01": "assigned",
+        "mini-02": "assigned",
+    }
+    assert [row["state"] for row in world.mac_rows()] == ["assigned", "assigned"]
+    assert (world.erasers["mdm"].started, world.erasers["restore"].started) == ([], [])
+    import psycopg  # noqa: PLC0415
+
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM runner.mac_erase").fetchone() == (0,)
+
+
 # -- lifetime ----------------------------------------------------------------------------------------------------
 
 

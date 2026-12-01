@@ -31,6 +31,7 @@ STATE = "/var/db/agent-mac"
 GENERATION = os.path.join(STATE, "generation")
 ACCOUNT_FILE = os.path.join(STATE, "account")
 WORKSPACE = "/workspace"
+SUDOERS = "/etc/sudoers.d"
 HELPER = "/usr/local/sbin/workvm-job"
 CORE = "/usr/local/libexec/agent-mac/workvm-job-core"
 NAME_RE = re.compile(r"^agent-[0-9a-f]{8}$")
@@ -83,9 +84,10 @@ def cmd_account_add(name: str) -> None:
     entry = pwd.getpwnam(name)
     os.makedirs(WORKSPACE, mode=0o755, exist_ok=False)
     os.chown(WORKSPACE, entry.pw_uid, entry.pw_gid)
-    with open(f"/etc/sudoers.d/{name}", "w", encoding="utf-8") as handle:
+    rule = os.path.join(SUDOERS, name)
+    with open(rule, "w", encoding="utf-8") as handle:
         handle.write(f"{name} ALL=(ALL) NOPASSWD: ALL\n")
-    os.chmod(f"/etc/sudoers.d/{name}", 0o440)
+    os.chmod(rule, 0o440)
     with open(ACCOUNT_FILE, "w", encoding="utf-8") as handle:
         handle.write(name + "\n")
     answer({"ok": True})

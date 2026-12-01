@@ -112,17 +112,21 @@ def test_the_restore_starts_in_dfu_and_follows_cfgutil() -> None:
         seen = [await restorer.start(box), await restorer.status(box)]
         host.processes[0].returncode = 0
         seen.append(await restorer.status(box))
+        assert restorer.running == {}  # the box left `erasing`: nothing of this restore is kept
+        seen.append(await restorer.status(box))  # a later `mac restore` of the box: a new DFU, not the old answer
         return seen
 
     assert asyncio.run(body()) == [
         Status("running", "DFU restore started"),
         Status("running", "restoring macOS"),
         Status("setup", SETUP),
+        Status("running", "DFU restore started"),
     ]
     assert host.runs[0] == ["sudo", "-n", VDMTOOL, "dfu"]
     assert host.runs[1] == [CFGUTIL, "--format", "JSON", "list"]
+    assert host.runs.count(["sudo", "-n", VDMTOOL, "dfu"]) == 2
     assert host.sleeps == [restore_module.DFU_POLL]
-    assert host.spawned == [[CFGUTIL, "--ecid", ECID, "restore"]]
+    assert host.spawned == [[CFGUTIL, "--ecid", ECID, "restore"]] * 2
 
 
 def test_the_restore_fails_clearly() -> None:
@@ -199,8 +203,12 @@ def test_an_mdm_failure_after_the_restore_hands_the_box_to_the_operator() -> Non
         await restorer.start(box)
         host.processes[0].returncode = 0
         seen = [await restorer.status(box)]
+        assert restorer.running == {}
+        await restorer.start(box)  # the operator restores the box again
+        host.processes[1].returncode = 0
         mdm.fail.add("device")
         seen.append(await restorer.status(box))
+        assert restorer.running == {}
         return seen
 
     assert asyncio.run(body()) == [Status("setup", "Setup Assistant waits on Welcome"), Status("setup", SETUP)]

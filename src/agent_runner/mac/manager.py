@@ -83,6 +83,8 @@ TIMEOUT = (
 )
 PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request again."
 WAIT_REASONS = ("all_assigned", "erasing", "no_stock")
+UNASSIGNED = ("free", "setup", "failed")
+"""The states of a box no task holds and no erase runs on: the operator may erase or restore it."""
 
 
 @dataclass(frozen=True)
@@ -320,7 +322,7 @@ class Macs:
             await self._emit_state(current, "released", box, reason=reason)
             self.last_call.pop(mac.id, None)
             self.lost.pop(mac.id, None)  # its runs left `self.runs` when they were settled above
-            await self._start_erase(box, mac.id)
+            await self._start_erase(box, mac.id, expect=("assigned",))
         self.deps.log(f"runner.mac released mac_id={mac.id} box={box.name} reason={reason}")
 
     # -- erase and verification --------------------------------------------------------------------------------
@@ -330,11 +332,23 @@ class Macs:
         row = await records.open_erase(self.deps.db, box.id)
         return box.erase_method if row is None else str(row["method"])
 
-    async def _start_erase(self, box: Box, mac_id: str | None, method: str | None = None) -> None:
+    async def _start_erase(
+        self, box: Box, mac_id: str | None, *, expect: tuple[str, ...], method: str | None = None
+    ) -> None:
+        """Mark the box `erasing` only while it is still in one of the `expect` states, then start its eraser. The
+        state the caller read may be stale: an operator command runs beside the daemon, whose `records.allocate`
+        can book a free box meanwhile. A box that left `expect` raises `mac_box_busy` before any erase is recorded
+        or started, so a held box is never wiped (ADR-325 section 6)."""
         way = method or box.erase_method
         now = self.deps.now()
+        marked = await records.set_box(
+            self.deps.db, box.id, expect=expect, state="erasing", state_since=now, problem=None
+        )
+        if marked is None:
+            current = await records.box(self.deps.db, box.id)
+            assert current is not None  # a box is never deleted, only retired
+            raise RunnerError("mac_box_busy", current.state)
         await records.erase_started(self.deps.db, box.id, mac_id, way, now)
-        await records.set_box(self.deps.db, box.id, state="erasing", state_since=now, problem=None)
         status = await self._begin(box, way)
         if status.state == "failed":
             if not await self._fall_back(box, way, status.detail or "erase could not start"):
@@ -413,7 +427,7 @@ class Macs:
             if status.state == "failed":
                 await self._fail(box, f"DFU restore: {status.detail}")
         else:
-            await self._start_erase(box, None, method="restore")
+            await self._start_erase(box, None, expect=UNASSIGNED, method="restore")
         found = await records.box(self.deps.db, box.id)
         assert found is not None
         self.deps.log(f"runner.mac restore_requested box={name}")
@@ -473,9 +487,9 @@ class Macs:
         box = await records.box_named(self.deps.db, name)
         if box is None:
             raise RunnerError("mac_box_unknown", name)
-        if box.state not in ("free", "setup", "failed"):
+        if box.state not in UNASSIGNED:
             raise RunnerError("mac_box_busy", box.state)
-        await self._start_erase(box, None)
+        await self._start_erase(box, None, expect=UNASSIGNED)
         found = await records.box(self.deps.db, box.id)
         assert found is not None
         return found
@@ -555,7 +569,7 @@ class Macs:
                 await self.end(mac, reason="session_ended")
         for box in await records.boxes(self.deps.db, "assigned"):
             if await records.holder(self.deps.db, box.id) is None:
-                await self._start_erase(box, None)
+                await self._start_erase(box, None, expect=("assigned",))
 
     async def _held(self, mac: Mac) -> bool:
         """A session Mac's session, or a session of a task Mac's task, is still active on this device."""

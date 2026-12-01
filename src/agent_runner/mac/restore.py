@@ -134,13 +134,13 @@ class DfuRestore:
         return Status("failed", "the DFU restore took too long")
 
     async def _restored(self, box: Box, restoring: Restoring) -> Status:
-        """macOS is restored: the MDM takes over by Automated Device Enrollment, else the operator sets it up."""
-        if self.follow is None:
-            return Status("setup", SETUP)
-        try:
-            found = await self.follow.after_erase(box, restoring.erasing, keep=False)
-        except MdmError:
-            return Status("setup", SETUP)
-        if found.state in ("done", "failed"):
+        """macOS is restored: the MDM takes over by Automated Device Enrollment, else the operator sets it up. Only
+        while the MDM follow-up is `running` is the restore kept: with any other answer the box leaves `erasing`, so
+        the next restore of it (the operator's `mac restore`) must start a new DFU, never answer from this one."""
+        found = Status("setup", SETUP)
+        if self.follow is not None:
+            with contextlib.suppress(MdmError):
+                found = await self.follow.after_erase(box, restoring.erasing, keep=False)
+        if found.state != "running":
             del self.running[box.id]
         return found
