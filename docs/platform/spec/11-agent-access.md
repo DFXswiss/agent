@@ -265,7 +265,8 @@ are in-app only (no e-mail or push in this version). The settings list marks suc
 Decision of the owner (2026-11-23, ADR-056 §4): an agent connected with its own key may do everything a person
 connected with a passkey may do. The pipeline admits an `active` agent on **every** route of the authentication
 classes `browser` and `agent` (and on anonymous routes), with the user's rights and without any filter on body or
-query. Equality is the default for routes added later. Exceptions (one list, each with its reason; only what needs
+query. Equality is the default for routes added later; rule [E-48](../KONZEPT.md#e-48) makes it binding for rights and
+attribution too, also for an agent with its own identity (§5.6). Exceptions (one list, each with its reason; only what needs
 the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
 passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
