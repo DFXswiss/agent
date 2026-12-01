@@ -72,7 +72,7 @@ MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
 the session fails with that reason."""
 UNEXPECTED = "agent_start_failed"
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted"})
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."

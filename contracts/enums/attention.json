@@ -24,7 +24,8 @@
         "no_capacity",
         "operation_refused",
         "device_failed",
-        "limit_reached"
+        "limit_reached",
+        "vm_set_aside"
       ]
     },
     {

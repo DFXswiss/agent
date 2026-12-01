@@ -46,6 +46,8 @@ class DeviceEntry:
     """Items in the scope queues of the outbox (KOR-08), outside the backlog (KOR-10, AUD-02 NB-09)."""
     held_scopes: int = 0
     """Scopes whose queue waits (for a key of the needed epoch or a verified log head)."""
+    vms_broken: int = 0
+    """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
 
 
 @dataclass(frozen=True)
