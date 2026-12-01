@@ -18,10 +18,11 @@
    stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
 3. **Handlers in order.** Every new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in its own
    savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`). A content refusal (`HubError` with a
-   status below 500, a body that breaks its contract, a value the database refuses as data, or any other check of the
-   item that fails with a `ValueError`, such as an audit row the audit chain refuses - `DATA_REFUSALS`) rolls the
-   savepoint back and acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is
-   no `HubError`); the sequence continues. A single item's content never fails the whole push.
+   status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
+   that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
+   acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`); the
+   sequence continues. A single item's content never fails the whole push; a failure of the hub's own state (any other
+   exception, also a plain `ValueError`) always does.
 4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030), one `outbox.rejected` audit row per
    rejected item, and `device_stream.last_origin_seq` = the last stored item - all in the same transaction.
 
@@ -42,8 +43,9 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+import pydantic
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
@@ -53,13 +55,20 @@ from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.outbox")
 RESEAL_CODE = "epoch_stale"
-DATA_REFUSALS = (psycopg.errors.DataError, psycopg.errors.CheckViolation, UnicodeEncodeError, ValueError)
-"""Refusals of an item's content that make it a poison item, not a server failure: a value the database refuses (out of
-range, impossible, not encodable) and every check of the item that raises a `ValueError` instead of a `HubError` - an
-audit row outside its form (`AuditRowInvalid`, e.g. a detail key the plaintext guard refuses, HOT-41), a model that
-refuses a value (`pydantic.ValidationError`). Such an item is `rejected` with `request_invalid` and its own
-`outbox.rejected` row; it never blocks the items after it. Every other exception of a handler (e.g. a unique
-violation) is a server failure that fails the push."""
+DATA_REFUSALS = (
+    psycopg.errors.DataError,
+    psycopg.errors.CheckViolation,
+    UnicodeEncodeError,
+    AuditRowInvalid,
+    pydantic.ValidationError,
+)
+"""Refusals of the item's own content that make it a poison item, not a server failure: a value the database refuses
+(out of range, impossible, not encodable), an audit row outside its form (`AuditRowInvalid`, e.g. a detail key of a
+runner-supplied row that the plaintext guard refuses, HOT-41) and a model that refuses a value of the item
+(`pydantic.ValidationError`). Such an item is `rejected` with `request_invalid` and its own `outbox.rejected` row; it
+never blocks the items after it. Every other exception is a server failure that fails the push, which the runner
+retries - also a plain `ValueError` from the hub's own state (e.g. a stored price list or log entry that does not
+parse, an internal invariant): it says nothing about the item and must never reject it for good."""
 REFUSED_CODE = "request_invalid"
 
 
