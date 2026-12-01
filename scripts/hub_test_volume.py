@@ -231,7 +231,7 @@ class Seeder:
         self.snapshot = snapshot
         """Called with the exported state once the data set is complete, before any follow-up route changes it."""
         self.finished: Callable[[], None] | None = None
-        """Called when the seed has ended, done or failed (after the snapshot)."""
+        """Called once when the seed has ended, done or failed (after the snapshot, before the lane serves)."""
         self.pool = director.pool
         self.lock = threading.Lock()
         self.state: Json = {"state": "idle"}
@@ -273,6 +273,11 @@ class Seeder:
                     print(f"volume: the data set could not be cached: {error}", flush=True)
             with self.lock:
                 self.state = {"state": "done", "data": data}
+            # the seeding lock goes now, with the entry or without one (no `pg_dump` on the device): a lane waiting for
+            # it restores the entry or seeds itself instead of waiting for the end of this lane
+            finished, self.finished = self.finished, None
+            if finished is not None:
+                finished()
             self.serve_forever()
         except Exception as error:  # the spec reads the message
             with self.lock:
