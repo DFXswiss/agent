@@ -997,8 +997,10 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
   default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
-  when it opens the organization (no dialog; only after the device profiles were pulled completely, at most once per
-  org and sign-in); a label a person set is never replaced. `agent-platform device list` does the same for an admin,
+  when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
+  at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
+  set is never replaced: a device with any `device.profile` event, also one the reader could not verify, counts as
+  labelled. `agent-platform device list` does the same for an admin,
   and `device add --this-computer` names the new device after its Mac right away.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
