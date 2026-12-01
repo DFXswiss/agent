@@ -131,6 +131,37 @@ describe('on-screen keyboard', () => {
 });
 
 describe('bottom navigation', () => {
+  it('keeps one Settings link in the phone header when no organization is active', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) =>
+      ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(() => true),
+      }) as MediaQueryList,
+    );
+    try {
+      const harness = await renderApp('/notifications', {}, async (made) => {
+        await onboard(made, { org: false });
+      });
+      const settings = await screen.findAllByTestId('shell.settings');
+      expect(settings).toHaveLength(1);
+      expect(settings[0]).toHaveAttribute('href', '/settings');
+      expect(settings[0]).toHaveClass('min-h-11');
+      fireEvent.click(settings[0]!);
+      await waitFor(() => expect(harness.router.state.location.pathname).toBe('/settings'));
+      harness.view.unmount();
+    } finally {
+      if (originalMatchMedia === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
+      else window.matchMedia = originalMatchMedia;
+    }
+  });
+
   it('shows Home, Tasks, Notifications, Monitoring and More with the other entries', async () => {
     let ids = { org: '', wg: '' };
     const harness = await renderApp('/settings', {}, async (made) => {

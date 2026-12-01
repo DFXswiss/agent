@@ -11,7 +11,7 @@
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
 // state instead of the screen.
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
@@ -20,6 +20,7 @@ import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
@@ -60,6 +61,7 @@ function useShellViewport(): { readonly medium: boolean; readonly desktop: boole
 
 export function Layout() {
   const { app } = useAppEnv();
+  const { t } = useI18n();
   const location = useLocation();
   const keyboard = useKeyboardInset();
   const viewport = useShellViewport();
@@ -73,10 +75,8 @@ export function Layout() {
     app.store,
   );
   const profile = useStore((state) => state.me.profile, app.store);
-  const navigate = useNavigate();
-  const { locale } = useI18n();
-  // push of this browser, once signed in: only a browser with the push worker loads the push code (`ui/push/start.ts`)
-  usePushStart(unlocked ? app.client : null, locale, navigate);
+  const namingAttempt = useMemo(() => ({ org, unlocked, member }), [org, unlocked, member]);
+  const [namingFailure, setNamingFailure] = useState<object | null>(null);
   useEffect(() => {
     if (!unlocked) return;
     if (org !== null) {
@@ -139,6 +139,23 @@ export function Layout() {
           {unlocked && <ConnectionBanner />}
           {unlocked && <RemoteAgentBanner />}
           <RenewalNotice />
+          {namingFailure === namingAttempt && org !== null && unlocked && member && (
+            <div
+              className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 text-sm"
+              role="status"
+              data-testid="shell.naming.failed"
+            >
+              <span>{t('shell.naming.failed')}</span>
+              <button
+                type="button"
+                className="min-h-11 underline"
+                onClick={() => window.location.reload()}
+                data-testid="shell.naming.reload"
+              >
+                {t('app.error.reload')}
+              </button>
+            </div>
+          )}
           {unlocked && viewport.medium && !viewport.desktop && <Nav />}
           <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
             {block === null ? <Outlet /> : <BlockedOrg block={block} />}
