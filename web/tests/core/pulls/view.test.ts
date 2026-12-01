@@ -10,6 +10,7 @@ import { epochKey, WG } from '../../../src/core/log/state';
 import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
+import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
 import { canFix, displayOf, levelCurrent } from '../../../src/core/pulls/view';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
@@ -234,6 +235,85 @@ describe('conflictsFixed', () => {
     putEvents(store, WGID, [...commit('c1', MERGE), ...push('p1', MERGE)]);
     const first = select(store.getState());
     expect(first).toMatchObject({ commit: MERGE });
+    expect(select(store.getState())).toBe(first);
+  });
+});
+
+const HEAD = 'a'.repeat(40);
+
+const verdict = (
+  id: string,
+  outcome: unknown,
+  extra: Record<string, unknown> = {},
+  ts?: string,
+  result: Record<string, unknown> | null = {},
+) =>
+  operation(
+    id,
+    'review.verdict',
+    { repo: 'Org/Repo', number: 4, head_sha: HEAD, outcome, summary: 's' },
+    result === null
+      ? null
+      : {
+          verdict_id: `v-${id}`,
+          repo: 'org/repo',
+          number: 4,
+          head_sha: HEAD,
+          outcome,
+          profile: 'review',
+          ...extra,
+          ...result,
+        },
+    { ...(ts !== undefined && { ts }) },
+  );
+
+describe('reviewVerdict', () => {
+  it('finds the newest verdict on the pull request with its head and profile', () => {
+    const entries = [
+      ...verdict('v1', 'rejected', {}, '2026-11-24T12:01:00.000Z'),
+      ...verdict('v2', 'passed', { head_sha: 'b'.repeat(40), profile: null }, '2026-11-24T12:05:00.000Z'),
+      ...verdict('v0', 'passed', {}, '2026-11-24T11:00:00.000Z'),
+    ];
+    expect(reviewVerdict(entries, {}, TASK, REF)).toEqual({
+      outcome: 'passed',
+      head: 'b'.repeat(40),
+      profile: null,
+      at: '2026-11-24T12:05:00.000Z',
+    });
+    expect(reviewVerdict(verdict('v1', 'rejected'), {}, TASK, REF)).toMatchObject({
+      outcome: 'rejected',
+      head: HEAD,
+      profile: 'review',
+    });
+  });
+
+  it('counts no other repository, number, type, outcome or head, no refused verdict and no other task', () => {
+    const entries = [
+      ...verdict('v1', 'passed', { repo: 'other/repo' }),
+      ...verdict('v2', 'passed', { number: 5 }),
+      ...verdict('v3', 'maybe'),
+      ...verdict('v4', 'passed', { head_sha: 7 }),
+      ...verdict('v5', 'passed', {}, undefined, null),
+      ...verdict('v6', 'passed').map((entry) => ({ ...entry, header: { ...entry.header!, task: 'other-task' } })),
+      ...push('p1', MERGE),
+    ];
+    expect(reviewVerdict(entries, {}, TASK, REF)).toBeNull();
+  });
+
+  it('applies to the head GitHub reports now, and to nothing before a head is read', () => {
+    const found = reviewVerdict(verdict('v1', 'passed'), {}, TASK, REF)!;
+    expect(verdictApplies(found, HEAD.toUpperCase())).toBe(true);
+    expect(verdictApplies(found, 'b'.repeat(40))).toBe(false);
+    expect(verdictApplies(found, null)).toBeNull();
+  });
+
+  it('is read by a memoized selector', () => {
+    const store = createStore();
+    const select = selectVerdict(WGID, TASK, REF);
+    expect(select(store.getState())).toBeNull();
+    putEvents(store, WGID, verdict('v1', 'passed'));
+    const first = select(store.getState());
+    expect(first).toMatchObject({ outcome: 'passed' });
     expect(select(store.getState())).toBe(first);
   });
 });

@@ -16,7 +16,35 @@ class Clock:
         return self.now
 
 
-def test_at_most_limit_run_at_once_the_others_wait_in_order() -> None:
+def test_by_default_no_start_waits_for_a_turn() -> None:
+    """Owner, 2026-12-01: a wait for a place while the host has reserves is a bug. The daemon's gate has no bound: 50
+    starts at once all run, none is queued."""
+
+    async def body() -> None:
+        gate = StartGate()
+        lines: list[str] = []
+        release = asyncio.Event()
+        inside: list[int] = []
+
+        async def one(n: int) -> None:
+            async with gate.turn("start", f"s{n}", lines.append):
+                inside.append(n)
+                await release.wait()
+
+        tasks = [asyncio.ensure_future(one(n)) for n in range(50)]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(inside) == 50
+        assert gate.state() == QueueState(running=50, waiting=0, longest_wait_s=0.0)
+        release.set()
+        await asyncio.gather(*tasks)
+        assert lines == []
+        assert gate.state() == QueueState(running=0, waiting=0, longest_wait_s=0.0)
+
+    asyncio.run(body())
+
+
+def test_a_brake_lets_at_most_its_number_run_the_others_wait_in_order() -> None:
     async def body() -> None:
         clock = Clock()
         gate = StartGate(at_once=2, clock=clock)

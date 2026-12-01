@@ -358,6 +358,43 @@ describe('row variants', () => {
     expect(within(item(A)).getByTestId('pulls.fixed')).toHaveTextContent('merge commit ccccccc');
     expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0);
   });
+
+  it("shows the task's review verdict and marks it when the head has moved on", async () => {
+    const verdict = (id: string, number: number, outcome: string, head: string, seq: number): EventEntry[] => {
+      const ts = `2026-11-24T12:${seq}:00.000Z`;
+      const params = { repo: 'org/app', number, head_sha: head, outcome };
+      return (['operation.params', 'operation.result'] as const).map((kind, index) => ({
+        org: 'org',
+        scopeId: 'wg',
+        scopeSeq: seq + index,
+        receivedAt: null,
+        event: {},
+        status: 'verified',
+        code: null,
+        header: { id: `${id}-${index}`, kind, ref: id, task: TASK, author: DEVICE, ts },
+        body:
+          index === 0
+            ? { operation_id: id, type: 'review.verdict', params }
+            : { operation_id: id, status: 'succeeded', result: { verdict_id: id, ...params, profile: 'review' } },
+      }));
+    };
+    await rows([[A, ready(A)]], (w) =>
+      putEvents(w.store, w.wg, [
+        ...verdict('v1', 7, 'rejected', 'b'.repeat(40), 10),
+        ...verdict('v2', 7, 'passed', SHA, 20),
+      ]),
+    );
+    const line = await within(item(A)).findByTestId('pulls.verdict');
+    expect(line).toHaveAttribute('data-outcome', 'passed');
+    expect(line).toHaveAttribute('data-applies', 'yes');
+    expect(line).toHaveTextContent('Review passed on aaaaaaa.');
+    cleanup();
+    await rows([[A, ready(A)]], (w) => putEvents(w.store, w.wg, verdict('v3', 7, 'rejected', 'b'.repeat(40), 10)));
+    const old = await within(item(A)).findByTestId('pulls.verdict');
+    expect(old).toHaveAttribute('data-applies', 'no');
+    expect(old).toHaveTextContent('Review rejected on bbbbbbb.');
+    expect(old).toHaveTextContent('the verdict does not cover them');
+  });
 });
 
 describe('lazy reads', () => {

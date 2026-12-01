@@ -2,7 +2,8 @@
 
 A session that had finished an A38 review text needed minutes to post it: its work VM calls timed out again and
 again, before posting it rebuilt the A38 format check by hand, its posting step was then refused because the turn had
-no acting user, and a model rate limit stopped it until the person wrote again. All four causes are closed as classes
+no acting user, and a model rate limit stopped it until the person wrote again. Two further defects of the same issue:
+most task commits were pushed unsigned, and a task could not rebase its pull-request branch. All are closed as classes
 ([KONZEPT.md E-19](../KONZEPT.md#e-19)); the check is a platform operation that needs no VM
 ([KONZEPT.md E-37](../KONZEPT.md#e-37)).
 
@@ -106,3 +107,42 @@ refused check logs the same steps with `posted=false`. Before: several minutes f
 comment (several timed-out work VM calls of about a minute each, the hand-written format check, then `github.comment`).
 After: one operation whose duration is the sum of a handful of GitHub requests; the values of a real run are in the
 result and the log.
+
+## 7. Task commits pushed unsigned
+
+Observed: DFXswiss/backend #6391-#6394, DFXswiss/app #1703 and DFXswiss/packages #270 carry commits with
+`verification.verified == false`; DFXswiss/app #1706 is verified. `github.commit` signed only when the record the
+operation acts with holds a signing key (`signing_key`, created at connection time with `POST /user/ssh_signing_keys`).
+The acting identity is usually the person's own primary record, connected without a key; the key lives on another
+record of the **same GitHub account** (the one #1706 was committed with). So most commits went out unsigned, and the
+default `signing: none` hid it.
+
+Changed (`commit.account_signer`): when the committer record has no key, the commit is signed with the key of another
+record of the same account (`user_id` equal) that the acting user may use - the own primary record, or a record of
+the user, the task organization or the operator organization (the user's membership checked). The cached records are
+looked at first; only when none of them holds a key are the owners' lists read again at the hub, so a key added after
+the cache was filled is found too, and a signed commit costs no extra request. The key is registered at that account,
+so GitHub verifies the commit as the committer's. A key of another account is never used; `signing: none` still turns
+signing off; only when no record of the account holds a key does the commit stay unsigned, as before. A hub that does
+not answer leaves a commit without `signing` unsigned rather than refused. `github.rebase` signs every commit it writes the same way.
+
+Guest version 0.17.0: the bundled `ops/objects.json` gains `github.rebase` (an older guest refuses the type locally).
+
+## 8. A task could not rebase its pull-request branch
+
+`github.push` only fast-forwards, and `github.merge_base` needs the pull request's head in the base repository (a fork's
+head is `merge_unsupported`), so on a fork - the usual case without write access to the base repository - a task
+could not bring its branch up to date. New type `github.rebase` (`github/rebase.py`): only a fork, only a branch whose
+head this task created (`github.commit` or an earlier rebase), replayed commit by commit onto a branch of the fork's
+upstream with the three-way merge of `merge3` (no `git` binary, ADR-015); any conflict stops it and moves nothing; every
+new commit keeps its author and message and is signed by the committer identity; the branch is moved with
+`force: true` only while it is still at the head the pre-check read (a lease, optionally pinned by `expected_sha`).
+Merge commits on the branch and more than 100 commits are refused. Its new head counts as a commit of the task, so the
+next push or rebase of the branch is allowed - only the head of a rebase that wrote commits: a rebase that writes none
+(every change on the upstream already) leaves the branch where it is and names its old head, so an upstream commit
+never becomes a commit of the task. The committer time is fixed by the pre-check and the signature is deterministic,
+so a repeated attempt after a lost answer writes the same commits and finds the branch at them (success).
+
+The signing key: `commit.account_signer` takes another record only when it names the committer's account and its
+token is that account's at GitHub (`identity.check_account`); at execution `signing_seed` opens the record again and
+uses its key only when it still names the committer's account (pre-check data `account`), else `identity_unavailable`.

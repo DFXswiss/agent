@@ -121,10 +121,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
+    # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
+    TableRule("hosted_orchestrator", TASK_ROWS),
     # the attention records (ADR-076): a projection whose `since` and `seq` keep the history of the occasions, so it is
     # exported rather than derived again (a missing row is derived by the job `attention.backfill`)
     TableRule("task_attention", ORG_ROWS),
     TableRule("task_transition", TASK_ROWS, append_only=True),
+    # the working modes of the org's tasks (ADR-098 section 3)
+    TableRule("task_mode", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),

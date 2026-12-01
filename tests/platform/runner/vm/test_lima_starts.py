@@ -4,6 +4,7 @@ up too late or ended, and the reason of a start that failed in the end."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import time
@@ -92,7 +93,19 @@ def test_reasons_are_closed_values_without_paths() -> None:
     assert LimaError("lima_timeout", "start", detail="limactl: timed out").reason == "lima_timeout"
 
 
-def test_the_runner_starts_at_most_starts_at_once_instances_at_a_time() -> None:
+def test_the_starts_at_once_follow_the_hosts_cpus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-01: no fixed number that lets work wait while the host has reserves - one start per CPU (the
+    platform device: 36), no longer 3."""
+    assert lima.starts_at_once(36) == 36
+    assert lima.starts_at_once(0) == 1
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    assert lima.starts_at_once() == 12
+    monkeypatch.setattr(os, "cpu_count", lambda: None)
+    assert lima.starts_at_once() == 1
+
+
+def test_the_runner_starts_at_most_one_instance_per_cpu_at_a_time() -> None:
+    at_once = lima.starts_at_once()
     running, peak = [0], [0]
     lock = threading.Lock()
 
@@ -111,11 +124,12 @@ def test_the_runner_starts_at_most_starts_at_once_instances_at_a_time() -> None:
     homes = [Lima(slow, prefix=PREFIX), Lima(slow, prefix="wp-other-")]  # every Lima home shares the one gate
     threads = [
         threading.Thread(target=home.start, args=(f"{home.prefix}i{n}",))
-        for n in range(3 * lima.STARTS_AT_ONCE)
+        for n in range(3 * at_once)
         for home in [homes[n % 2]]
     ]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert 1 < peak[0] <= lima.STARTS_AT_ONCE
+    assert peak[0] <= at_once
+    assert peak[0] > 1 or at_once == 1

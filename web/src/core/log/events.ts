@@ -119,7 +119,14 @@ export const KIND_RULES: readonly KindRule[] = [
     'written by the releasing client with a support release',
   ),
   rule('task.meta', 'wg', [USER], WG_WRITE, WG_TASK),
-  rule('task.meta', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, WG_TASK, 'only as result of the operation task.set_title'),
+  rule(
+    'task.meta',
+    'wg',
+    [DEVICE],
+    DEVICE_ASSIGNED_WG,
+    WG_TASK,
+    'only as result of the operation task.set_title or person.request',
+  ),
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),
@@ -136,6 +143,7 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('test.run', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.action', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
+  rule('mac.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
 ];
 const BY_KEY = new Map(KIND_RULES.flatMap((r) => r.authors.map((author) => [`${r.kind} ${r.scope} ${author}`, r])));
 

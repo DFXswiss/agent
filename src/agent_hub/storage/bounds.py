@@ -60,6 +60,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("latest", "one row per device: its outbox position"),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),

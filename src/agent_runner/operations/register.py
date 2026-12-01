@@ -20,7 +20,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   session's identity of its parameter (`attribution`); left out without one;
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
   `profiles.check` checked it; left out without one. The hub's answer then carries the child's effective profile
-  (`child_profile`, `Decision.child_profile`).
+  (`child_profile`, `Decision.child_profile`);
+- `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
+  person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
+  sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the acting user may use that identity
@@ -75,6 +78,7 @@ ORIGINAL_STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
 )
 REFUSED = "refused"
+PERSON_REQUEST = "person.request"
 
 
 class NoKey(Exception):
@@ -104,6 +108,8 @@ class Decision:
     """The answer carried `child_profile` (the registration named one); `child_profile` None then means every right."""
     status: int | None = None
     """HTTP status of a `refused` request."""
+    request_task_id: str | None = None
+    """`person.request` (ADR-351): the task the hub captured for the person."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -229,8 +235,37 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
+        if op.type == PERSON_REQUEST:
+            body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
+
+
+async def person_request(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
+    task's `task.meta` `{title, description}` sealed and signed by this device, written once with the registration so
+    that every retry names the same task."""
+    task_id = uuid7()
+    draft = event_draft(
+        id=uuid7(),
+        org=op.org_id,
+        scope="wg",
+        scope_id=op.wg_id,
+        wg=op.wg_id,
+        task=task_id,
+        kind="task.meta",
+        ts=at,
+        body={"title": params["title"], "description": params["text"]},
+    )
+    meta = await sealer.seal(conn, draft)
+    if meta is None:
+        raise NoKey(op.wg_id)
+    found: dict[str, Any] = {"task_id": task_id, "assignee_id": params["person"], "meta_event": meta}
+    if "urgency" in params:
+        found["urgency"] = params["urgency"]
+    return found
 
 
 def _uuid(value: object) -> str:
@@ -240,7 +275,16 @@ def _uuid(value: object) -> str:
 
 
 DECISION_FIELDS = frozenset(
-    {"state", "replayed", "error_code", "duplicate_of", "original", "child_session_id", "child_profile"}
+    {
+        "state",
+        "replayed",
+        "error_code",
+        "duplicate_of",
+        "original",
+        "child_session_id",
+        "child_profile",
+        "request_task_id",
+    }
 )
 
 
@@ -251,15 +295,17 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     if state not in STATES or extra or ("replayed" in data and not isinstance(data["replayed"], bool)):
         raise ValueError("decision")
     if state == "accepted":
-        if set(data) - {"state", "replayed", "child_session_id", "child_profile"}:
+        if set(data) - {"state", "replayed", "child_session_id", "child_profile", "request_task_id"}:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
+        captured = data.get("request_task_id")
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
             child_profile=parse_profile(data.get("child_profile")) if named else None,
             child_profile_named=named,
+            request_task_id=None if captured is None else _uuid(captured),
         )
     if state == "duplicate":
         original = data.get("original")

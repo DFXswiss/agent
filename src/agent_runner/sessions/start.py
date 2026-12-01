@@ -1,7 +1,7 @@
 """Start of a main session (05-runner.md section 6.1 steps 1-5, 03-api.md sections 6.1 and 7.1, ADR-009, ADR-010).
 
-`Starter.start(desired)` runs the steps for one session the hub scheduled on this device, once its turn in the
-daemon's queue of starts and resumes came (`sessions.gate`: at most `STARTS_AT_ONCE` at a time, HOT-42):
+`Starter.start(desired)` runs the steps for one session the hub scheduled on this device, counted in the daemon's
+queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
 
 0. local row `requested` (a session already known locally is never started twice);
 1. `vm_assigning`: `VmManager.ensure_vm` in the order of ADR-075 section 4 (the hub's `vm_id_pref`, then the VM
@@ -288,6 +288,37 @@ class Starter:
             await self._step(sid, "agent_starting")
             self.observe(sid, "agent_starting")
             await env.vms.touch(row.id)
+
+    async def restart(self, session: records.LocalSession, desired: Desired) -> bool:
+        """Set the start of `session` up again on another VM (HOT-42): its agent made no progress on its VM. The
+        session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
+        old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
+        guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
+        names the new VM. False (logged `start_restart_failed`) when that is not possible: a subagent (it lives in its
+        parent's VM), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step."""
+        env = self.env
+        sid, old = session.id, session.vm_id
+        if old is None or session.depth > 0 or vm_choice(desired):
+            env.line(f"start_restart_failed session_id={sid} code=not_movable")
+            return False
+        try:
+            row = await env.vms.ensure_vm(desired.org_id, desired.wg_id, session_id=sid, avoid=[old])
+        except RunnerError as exc:
+            env.line(f"start_restart_failed session_id={sid} code={exc.code}")
+            return False
+        await stop_guest(env, sid, old)
+        try:
+            async with await self._client(row) as guest:
+                await self._check_guest(guest, desired)
+                env.watch(row)
+                choice, credential = await self._model(desired)
+                await self._create(guest, await self._request(desired, choice), row.id)
+                await self._provision(guest, sid, credential)
+        except StartFailed as exc:
+            env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
+            return False
+        env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
+        return True
 
     async def _failed(self, sid: str, exc: Exception, timer: StartTimer, guest_made: bool) -> StartReport:
         reason = exc.reason if isinstance(exc, StartFailed) else UNEXPECTED
