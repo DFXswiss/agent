@@ -90,18 +90,25 @@ export function Layout() {
   useEffect(() => {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
-    void ensureOwnNameOnce(app.tasks, org, orgs);
-    // the naming jobs run once per org and nothing waits for them: their code loads with them, not with the first
-    // load (06-web.md section 12.2). The module is a plain parameter: a destructured one makes the bundler wrap the
-    // import() in an async function that the integrity check cannot read (HOT-47). A chunk that cannot be loaded
-    // (network, a build replaced by a newer one, a refused integrity check) ends the attempt like a failed job: nothing
-    // is left unhandled, and the next open of the org tries again (the job itself was not started, so nothing marks
-    // it as done).
+    // Load the naming jobs after membership verification. Plain module parameters preserve the integrity loader
+    // (HOT-47). If a load or job fails, the next visit can try again.
+    let current = true;
+    const reportNamingFailure = () => {
+      if (current) setNamingFailure(namingAttempt);
+    };
+    const ownNameSettled = import('../../core/account/own-name')
+      .then((names) => (current ? names.ensureOwnNameOnce(app.tasks, org, orgs) : undefined))
+      .catch(reportNamingFailure);
     void import('../../core/org/device-names')
-      .then((names) => names.labelUnnamedDevicesOnce(app.tasks, org))
-      .catch(() => null);
-    void import('../../core/org/orgname').then((names) => names.ensureNamesOnce(app.tasks, org)).catch(() => null);
-  }, [app, org, unlocked, member]);
+      .then((names) => (current ? names.labelUnnamedDevicesOnce(app.tasks, org) : undefined))
+      .catch(reportNamingFailure);
+    void import('../../core/org/orgname')
+      .then((names) => ownNameSettled.then(() => (current ? names.ensureNamesOnce(app.tasks, org) : undefined)))
+      .catch(reportNamingFailure);
+    return () => {
+      current = false;
+    };
+  }, [app, org, unlocked, member, namingAttempt]);
   useEffect(() => watchSessionExpiry(app.store), [app]);
   useEffect(() => {
     const update = () => setOnline(app.store, navigator.onLine);
