@@ -84,3 +84,39 @@ rejected by the client's acceptance).
 
 ## Deviation from DESIGN.md
 None.
+
+## Addendum 2026-12-01: the full session as text (owner's decision)
+
+Asked whether the tab "Claude Code" should go away (the chat shows the text protocol instead) or stay as a live
+terminal view without history, the owner answered: "beides ist falsch, ich will das volle claude code, aber in text".
+
+Decision:
+
+- The tab stays the default view of a task. It is built from Claude Code's own text log (the events of the session),
+  never from a terminal recording ([E-46](../KONZEPT.md#e-46)): real, selectable text in the layout and markers of
+  Claude Code, rendered by the web client; no terminal emulator, no stored screen, no pictures.
+- One source: the tab and the chat render the same timeline (`selectTimeline`). The tab is the full view: it also
+  shows every hook decision and the summaries of the routine hook calls, which the chat leaves out (only `deny`).
+- Live and usable: new events appear as they arrive; the one input at the bottom sends a signed prompt, and for the
+  starter of a live local session a text message (`session.input`, [ADR-308](308-local-agent-desktop-launcher.md)),
+  as the chat does. Whoever may write in the chat may write there.
+- Complete: nothing is cut silently. Long text is folded in the view and shown in full on demand ("Show more",
+  "Download") as far as the event holds it. Where the event holds less than Claude Code produced, the cut is marked
+  (`truncated`, `[clipped: <n> more characters]`). The places that still cut today are listed below; making them
+  retrievable in full is a follow-up (see the pull request that adds this addendum).
+
+What the event stream does not yet carry in full (2026-12-01):
+
+| What | Where | Today |
+| --- | --- | --- |
+| assistant text | `agent_guest/transcript.py` `MAX_TEXT`, `cut` | cut at 64 KiB per message, `truncated: true` |
+| tool input and result | `agent_guest/transcript.py` `_tool` | each cut at 64 KiB, no marker of its own |
+| non-text tool results (images) | `agent_guest/transcript.py` `_result_text` | a placeholder `[image]` |
+| thinking blocks, side chains (Claude Code's own subagents) | `agent_guest/transcript.py` `TranscriptParser.feed` | not journaled |
+| prompts typed locally into a local session | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
+| compaction and other system entries | `agent_guest/transcript.py` `_other` | not journaled |
+| the body as a whole beyond 256 KiB sealed | `agent_runner/sessions/clip.py` `clip` | largest field clipped with a marker |
+| model, context use and cost of the session | no session event | not in the tab; the costs are in the tab Costs |
+
+The full text stays in the session's transcript in the guest (`<session base>/home/.claude/projects/...`), and the
+context checkpoints carry it (`agent_guest.contexts`, ADR-072).

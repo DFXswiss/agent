@@ -23,7 +23,9 @@
 5. task `starting` → `working/starting`; task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`, no session of depth 0 `working` but a subagent `working` → `working/subagents`, else
    `working/working`;
-6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); otherwise `done/idle`.
+6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
+   that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
+   (ref: the user it is assigned to); otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -47,7 +49,15 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
     {
         NEEDS_DECISION: (
             ASCENDING,
-            ("question", "approval", "connection_missing", "credit_empty", "device_missing", "quota_choice"),
+            (
+                "question",
+                "approval",
+                "connection_missing",
+                "credit_empty",
+                "device_missing",
+                "quota_choice",
+                "assigned",
+            ),
         ),
         BLOCKED: (
             DESCENDING,
@@ -138,6 +148,8 @@ WG_DEVICE_REASONS = frozenset({"device_offline"})
 IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
     {"budget_exceeded": (NEEDS_DECISION, "credit_empty"), "credit_exhausted": (NEEDS_DECISION, "credit_empty")}
 )
+ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
+"""Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -208,6 +220,8 @@ class Inputs:
     """The task's consent to DFX model access (ADR-081 section 5)."""
     credit_exhausted: bool = False
     """The org's credit is exhausted (read only for a main session waiting for model quota)."""
+    assigned_to: UUID | None = None
+    """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
 
 
 @dataclass(frozen=True)
@@ -280,7 +294,11 @@ def _quota(inputs: Inputs) -> Attention:
 
 def _idle(inputs: Inputs) -> Attention:
     credit = IDLE_REASONS.get(inputs.main_reason or "")
-    return Attention(DONE, "idle") if credit is None else _session(credit, inputs.main_id)
+    if credit is not None:
+        return _session(credit, inputs.main_id)
+    if inputs.main_id is None and inputs.assigned_to is not None:
+        return Attention(*ASSIGNED, "user", inputs.assigned_to)
+    return Attention(DONE, "idle")
 
 
 def _by_state(inputs: Inputs) -> Attention:

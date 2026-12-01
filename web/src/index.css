@@ -1,11 +1,61 @@
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/inter-v19-latin-500.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-SemiBold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Code Pro';
+  src: url('./assets/fonts/SourceCodePro-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  html {
+    font-family: theme('fontFamily.sans');
+  }
+
+  body {
+    background-color: theme('colors.gray.50');
+    color: theme('colors.gray.900');
+    -webkit-font-smoothing: antialiased;
+  }
+
   /* Section 12.3: the keyboard focus is always visible. */
   :focus-visible {
-    outline: 2px solid #1d4ed8;
+    outline: 2px solid theme('colors.blue.700');
     outline-offset: 2px;
   }
 
@@ -20,6 +70,14 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* Section 12.3a: the DFX logo of the header (544 × 170), drawn here like the fonts so it stays out of the JavaScript. */
+.dfx-logo {
+  display: inline-block;
+  width: 70px;
+  height: 22px;
+  background: url('./assets/dfx-logo.svg') no-repeat center / contain;
 }
 
 /*

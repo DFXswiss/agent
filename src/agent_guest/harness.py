@@ -25,16 +25,23 @@ The context block has a fixed structure (decisions/GST-02.md):
    this session is the process analysis of its task and follows the section "Process analysis" of the rules. Its
    subagents carry the profile's name but get no such block. The block is not a fact line: the profile of an
    analysis task never changes, so it never needs a notice
+5a. ``## Hosted orchestrator`` (only for a main session whose rights profile is ``orchestrator``; ADR-320 section 3):
+   this session is the user's hosted orchestrator and follows the section "Hosted orchestrator" of the rules; like
+   block 5 it is no fact line (the profile of that task never changes)
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
    session learns what changed from the session notice
+7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-344): the
+   task owner's own rules verbatim, the last block of the file, so a heading of the user's text never splits a block
+   of the platform. They are no fact lines: a resumed conversation keeps the rules of its first start like the rest
+   of its system prompt
 
 Interface:
 
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
   profile, None without one)
 * ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version``
-* ``render(rules, facts, context_markdown) -> str``
+* ``render(rules, facts, context_markdown, personal_rules=None) -> str``
 * ``context_markdown(org, workgroup, task, owner, rights, limits, github=None) -> str`` - block 2 in its documented
   form, every name collapsed to one line (``inline``)
 * ``write(path, text)`` - atomic write, root 0444, directory 0711
@@ -60,6 +67,10 @@ RULES_FILE = "/opt/agent-guest/harness/RULES.md"
 FILE_MODE = 0o444
 DIR_MODE = 0o711
 MAX_CONTEXT_CHARS = 65536
+MAX_PERSONAL_RULES_CHARS = 20000
+PERSONAL_RULES_HEADING = "# Personal rules of the task owner"
+"""The heading of the last block (ADR-344); the section "Personal rules of the task owner" of ``RULES.md`` says how
+the session treats it."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
@@ -77,6 +88,16 @@ ANALYSIS_PROFILE = "analysis"
 ANALYSIS_BRIEF = (
     'This session is the process analysis of its task. Follow the section "Process analysis" of the rules: read with'
     " the platform tools, answer with the report of six sections and change nothing."
+)
+
+ORCHESTRATOR_PROFILE = "orchestrator"
+"""The built-in rights profile of the user's hosted orchestrator (ADR-320 section 3)."""
+ORCHESTRATOR_BRIEF = (
+    'This session is the user\'s hosted orchestrator. Follow the section "Hosted orchestrator" of the rules: you only'
+    " capture tasks and manage other sessions through the tools of the MCP server orchestrator and do no other work"
+    " yourself. A new directive of the user becomes a task at once, with the user's words verbatim. You make the"
+    " implementation decisions yourself and record them in the task; you ask the user, in this chat only, for business"
+    " decisions."
 )
 
 TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
@@ -234,17 +255,24 @@ def _session_block(facts: SessionFacts) -> list[str]:
     ]
 
 
-def render(rules: Rules, facts: SessionFacts, context_markdown: str) -> str:
-    """``RULES.md`` + the context block of this session (structure in the module docstring)."""
+def render(rules: Rules, facts: SessionFacts, context_markdown: str, personal_rules: str | None = None) -> str:
+    """``RULES.md`` + the context block of this session + the task owner's personal rules (structure in the module
+    docstring)."""
     context = context_markdown.strip()
     if not context or len(context_markdown) > MAX_CONTEXT_CHARS or "\x00" in context:
         raise HarnessError("context_markdown")
+    if personal_rules is not None and (
+        not personal_rules.strip() or len(personal_rules) > MAX_PERSONAL_RULES_CHARS or "\x00" in personal_rules
+    ):
+        raise HarnessError("personal_rules")
     lines = [rules.text.rstrip("\n"), "", "# Context of this session", "", context, ""]
     lines += _session_block(facts)
     lines += ["", "## Platform tools", ""]
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
     if facts.profile_name == ANALYSIS_PROFILE and facts.depth == 0:
         lines += ["", "## Process analysis", "", ANALYSIS_BRIEF]
+    if facts.profile_name == ORCHESTRATOR_PROFILE and facts.depth == 0:
+        lines += ["", "## Hosted orchestrator", "", ORCHESTRATOR_BRIEF]
     if facts.restarted:
         example = _example("get_task_messages", {"task_id": facts.task_id})
         lines += [
@@ -253,6 +281,8 @@ def render(rules: Rules, facts: SessionFacts, context_markdown: str) -> str:
             "",
             f"This session was restarted. Read the earlier messages of the task with {example} before you continue.",
         ]
+    if personal_rules is not None:
+        lines += ["", PERSONAL_RULES_HEADING, "", personal_rules.strip("\n")]
     return "\n".join(lines) + "\n"
 
 

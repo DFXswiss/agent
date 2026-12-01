@@ -185,9 +185,10 @@ describe('parsing', () => {
         usage: { state: 'usable', binding: null, release: null },
         fableUsage: null,
         updatedAt: ms(AT),
+        need: null,
       },
       // an older hub without `state`
-      { id: id(4), primary: false, reading: null, usage: null, fableUsage: null, updatedAt: null },
+      { id: id(4), primary: false, reading: null, usage: null, fableUsage: null, updatedAt: null, need: null },
     ]);
   });
 
@@ -201,13 +202,15 @@ describe('parsing', () => {
       email: 'claude@example.com',
       token: true,
       use: { pool: true, orgs: ['a'] },
+      mailbox: false,
     });
-    expect(openedBody({ token: '', name: '', note: 'n'.repeat(501), email: 5, use: 'x' })).toEqual({
+    expect(openedBody({ token: '', name: '', note: 'n'.repeat(501), email: 5, use: 'x', mailbox: {} })).toEqual({
       name: null,
       note: null,
       email: null,
       token: false,
       use: null,
+      mailbox: true,
     });
     expect(openedBody({ token: 5, name: 'n'.repeat(65), use: { pool: 'yes', orgs: [] } })).toMatchObject({
       name: null,
@@ -320,6 +323,8 @@ describe('loadSubscriptions', () => {
       fableUsage: null,
       fableWindows: null,
       changedAt: ms(AT),
+      need: null,
+      mailbox: false,
     });
     expect(byKey[id(1)]).toMatchObject({
       name: 'Team',
@@ -333,7 +338,11 @@ describe('loadSubscriptions', () => {
       status: 'not_logged_in',
       use: { pool: false, orgs: [] },
     });
-    expect(byKey[id(4)]).toMatchObject({ status: 'not_readable' });
+    // never "not readable" (2026-12-01): an unreadable reading without the hub's need (an older hub) asks for a login
+    expect(byKey[id(4)]).toMatchObject({
+      status: 'login_needed',
+      need: { cause: 'unreadable', blocker: 'manual', since: byKey[id(4)]!.reading!.fetchedAt },
+    });
     expect(byKey[id(5)]).toMatchObject({ status: 'logged_in', reading: null });
     const codes = Object.fromEntries(
       rows.filter((row) => row.status === 'unverifiable').map((row) => [row.key, row.code]),
@@ -409,7 +418,13 @@ describe('loadSubscriptions', () => {
       platform: { available: true },
     });
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () =>
-      quotas([sub('d', AT, 10), sub('a', AT, 40), sub('b', null, null, false), sub('c', LATER, null)]),
+      quotas([
+        sub('d', AT, 10),
+        sub('a', AT, 40),
+        sub('b', null, null, false),
+        sub('c', LATER, null),
+        sub('e', EARLIER, null, false),
+      ]),
     );
     t.client.on(`GET /v1/orgs/${second}/quotas`, () =>
       quotas([sub('a', LATER, 70), sub('b', AT, 5), sub('c', EARLIER, 99), sub('d', null, null)]),
@@ -421,7 +436,10 @@ describe('loadSubscriptions', () => {
       ['operator:b', 'measured', [{ window: FULLEST, usedPercent: 5, resetsAt: ms(LATER) }]],
       ['operator:c', 'measured', []],
       ['operator:d', 'measured', [{ window: FULLEST, usedPercent: 10, resetsAt: ms(LATER) }]],
+      // read, but the file is not readable: a login is needed (by the operator) since that read, never "not readable"
+      ['operator:e', 'login_needed', []],
     ]);
+    expect(rows[4]!.need).toEqual({ cause: 'unreadable', blocker: 'manual', since: ms(EARLIER) });
     expect(rows[0]).toEqual({
       key: 'operator:a',
       provider: 'claude',
@@ -440,11 +458,17 @@ describe('loadSubscriptions', () => {
       fableUsage: null,
       fableWindows: [],
       changedAt: null,
+      need: null,
+      mailbox: false,
     });
-    // not readable and never read: no reading
+    // a token file that cannot be read and was never read: a login is needed (by the operator), no reading, no since
     t.client.on(`GET /v1/orgs/${second}/quotas`, () => quotas([]));
     const again = await loadSubscriptions(t.context);
-    expect(again.find((row) => row.key === 'operator:b')).toMatchObject({ status: 'not_readable', reading: null });
+    expect(again.find((row) => row.key === 'operator:b')).toMatchObject({
+      status: 'login_needed',
+      reading: null,
+      need: null,
+    });
   });
 });
 
@@ -611,6 +635,8 @@ const rowOf = (
   fableUsage,
   fableWindows: null,
   changedAt: null,
+  need: null,
+  mailbox: false,
 });
 const w = (name: string, used: number): QuotaWindow => ({ window: name, usedPercent: used, resetsAt: null });
 const NOW = ms(AT);
@@ -661,8 +687,9 @@ describe('providers', () => {
       });
     const unreadable: SubscriptionRow = {
       ...rowOf('x', 'claude', null),
-      status: 'not_readable',
+      status: 'check_needed',
       reading: { fetchedAt: NOW, deviceId: null, unreadable: true, windows: [] },
+      need: { cause: 'token_expired', blocker: 'human_check', since: NOW },
     };
     const group = providerGroups(
       [

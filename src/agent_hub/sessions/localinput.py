@@ -7,8 +7,9 @@
   is refused, `409 session_local`).
 - `add_input(context, user, session_id, event)` (`POST /v1/sessions/{session}/input`, `task:write`): stores the
   `session.input` event (the session's workgroup, task and session in the header) when the session is local, on a
-  device and not ended (`409 session_ended`) and the author is its `triggered_by` (`403 input_forbidden`); the device
-  pulls it after the usual `events` hint. A replay answers the stored `scope_seq`.
+  device and not ended (`409 session_ended`) and the author is its `triggered_by` or that person's own-identity agent
+  (`403 input_forbidden`; an agent is never more and never less than its user, 11-agent-access.md section 6); the
+  device pulls it after the usual `events` hint. A replay answers the stored `scope_seq`.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.store import acting_user
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.events.store import append_events
@@ -79,7 +81,7 @@ def add_input(context: HubContext, user: UUID, session_id: UUID, event: dict[str
             raise HubError("input_forbidden")
         if found[3] is None or found[4] in FINAL:
             raise HubError("session_ended")
-        if found[6] != user or author != str(user):
+        if found[6] != user or acting_user(connection, UUID(author)) != user:
             raise HubError("input_forbidden")
         stored = append_events(
             connection, [event], author, now=context.clock(), root_key=context.config.platform_root_key

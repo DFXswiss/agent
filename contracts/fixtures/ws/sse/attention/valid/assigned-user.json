@@ -1,0 +1,12 @@
+{
+  "task_id": "01930003-0000-7000-8000-000000000003",
+  "category": "needs_decision",
+  "reason": "assigned",
+  "ref_kind": "user",
+  "ref_id": "01930005-0000-7000-8000-000000000005",
+  "since": "2026-11-21T12:00:00.000Z",
+  "seq": 2,
+  "subagents_total": 0,
+  "subagents_active": 0,
+  "updated_at": "2026-11-21T12:00:00.000Z"
+}

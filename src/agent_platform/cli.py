@@ -36,6 +36,7 @@ from agent_platform import (
     registry,
     relay,
     remote,
+    rules,
     session,
     sessions,
     tasks,
@@ -259,12 +260,18 @@ def cmd_claude_sync(account: Account, args: argparse.Namespace, context: Context
 def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.interval < 1 or (args.iterations is not None and args.iterations < 1):
         raise PlatformError("invalid_argument")
+
+    def round_upkeep(account: Account) -> None:
+        upkeep.sync(account)
+        # the personal rules of the Claude Code sessions of this computer follow the stored ones (ADR-344)
+        rules.refresh(account, context.environ)
+
     return claude.watch(
         lambda: context.account(args),
         context.environ,
         interval=args.interval,
         iterations=args.iterations,
-        upkeep=upkeep.sync,
+        upkeep=round_upkeep,
     )
 
 
@@ -452,6 +459,10 @@ def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) 
 
 def cmd_task_start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return tickets.task_start(account, args.task, None if args.text is None else text_argument(args, context))
+
+
+def cmd_task_replies(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.task_replies(account, args.task, args.after, args.wait)
 
 
 def cmd_topic_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -853,6 +864,23 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
+    sub = tree.add(
+        group,
+        "replies",
+        with_account(cmd_task_replies),
+        "the answers on a task captured for a person: its whiteboard messages and status (waits with --wait)",
+        example="agent-platform task replies --task <task_id> [--after <next_after>] [--wait 600]",
+        words=(
+            "antwort rückfrage person kollege absprache nachricht abwarten erreichen fragen reply answer person"
+            " colleague ask agreement message wait reach"
+        ),
+        then="agent-platform whiteboard add --org <org_id> --task <task_id> --text -",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--after", help="next_after of the previous call: only newer messages (default: all)")
+    sub.add_argument(
+        "--wait", type=int, default=0, help="seconds to wait for an answer of someone else or the close (0-3600)"
+    )
     topics = tree.group("topic", "topics of captured tasks")
     sub = tree.add(
         topics,

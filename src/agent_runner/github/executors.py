@@ -27,6 +27,7 @@ from agent_runner.github import (
     pull_update,
     pulls,
     push,
+    rebase,
     repos,
 )
 
@@ -51,4 +52,5 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "github.list_reviews": ops.executor(merge.list_reviews),
     "github.get_checks": ops.executor(merge.get_checks),
     "github.merge": ops.executor(merge.merge),
+    "github.rebase": rebase.execute,
 }

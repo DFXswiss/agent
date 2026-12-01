@@ -4,7 +4,7 @@
 // subscription – usable or not, when, net free – and its counted windows, the table with every column and "Log in
 // now", the redirect when locked), its refresh, the settings link and the guard. The data come from the
 // fake hub routes of KOR-69 and are opened like in the browser (`loadSubscriptions`).
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { buildPlatformEntries } from '../../src/core/log/entries';
@@ -19,10 +19,16 @@ import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/Subscrip
 import { section, SubscriptionsLink } from '../../src/ui/settings/sections/subscriptions';
 import { needsUnlock } from '../../src/ui/shell/guard';
 import { SubscriptionsCard } from '../../src/ui/subscriptions/SubscriptionsCard';
-import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
+import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
+import { REFRESH_MS, useSubscriptions } from '../../src/ui/subscriptions/useSubscriptions';
+import { receive } from '../../src/core/store/slices/notifications';
+import { notificationTarget } from '../../src/core/notifications/text';
+import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
+
+const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -236,7 +242,8 @@ describe('the card of the home page', () => {
     // the mean of the products 5 hours × week of the measured subscriptions: Team 5 (week only), own 80 × 50 = 40,
     // Gamma 100 (its 5 hours reset since) × 90 = 90, team-a 60 – 195 / 4; Beta is not readable and counted apart
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('net 48.8% free');
-    expect(within(provider).getByTestId('subscriptions.provider.unreadable')).toHaveTextContent('1 not readable');
+    // never "not readable" (2026-12-01): Beta asks for a login
+    expect(within(provider).getByTestId('subscriptions.provider.asking')).toHaveTextContent('action needed: 1');
     // one value, "usable now" and the next release – no further time, no window
     expect(within(provider).queryByTestId('subscriptions.provider.reset')).toBeNull();
     expect(within(provider).getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'ok');
@@ -318,7 +325,14 @@ describe('the card of the home page', () => {
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     expect(await screen.findByTestId('subscriptions.provider.none')).toHaveTextContent('no data');
     toggle(screen.getByTestId('subscriptions.provider'), true);
-    expect(await screen.findByTestId('subscriptions.account.none')).toHaveTextContent('not readable');
+    // never "not readable": what is to be done, with the link to it and since when (an older hub names no need)
+    expect(await screen.findByTestId('subscriptions.account.none')).toHaveTextContent('no data');
+    expect(screen.getByTestId('subscriptions.need')).toHaveTextContent(
+      'Login needed – log in now · for 5 min' +
+        'the provider does not show the quota · this subscription is logged in your own way',
+    );
+    expect(screen.getByTestId('subscriptions.need.action')).toHaveAttribute('href', `/subscriptions?login=${id(1)}`);
+    expect(document.body).not.toHaveTextContent('not readable');
     cleanup();
     // a reading with windows but no state of the hub yet: the account has no figure, its line says "no data"
     t.client.on(LIST, () => ({
@@ -441,7 +455,7 @@ describe('what is left of each subscription and the window that binds it', () =>
     );
     // the mean of the one figure of each: Nora 0 (5 hours used up), Otto 0 (week), Pia 90 × 80 = 72 – 72 / 3
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('24% free');
-    expect(within(provider).queryByTestId('subscriptions.provider.unreadable')).toBeNull();
+    expect(within(provider).queryByTestId('subscriptions.provider.asking')).toBeNull();
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     // the 5 hours used up, the week nearly free: 0 %, not usable, usable again when the 5 hours reset
@@ -1061,7 +1075,8 @@ describe('the page', () => {
     ]);
     expect(text(4).slice(2, 12)).toEqual([
       'Beta',
-      'not readableLog in now',
+      // never "not readable" (2026-12-01): what is to be done, the button, since when, and why
+      'Login needed – log in now · for 5 minthe provider does not show the quota · this subscription is logged in your own way',
       '—',
       'pool',
       'listed',
@@ -1103,10 +1118,11 @@ describe('the page', () => {
       '—',
     ]);
     expect(text('operator:team-b')[7]).toBe('later');
-    // "Log in now" for a further subscription without token or whose token is no longer readable, never for the own
-    // one, an unverifiable one or a token file
-    expect(within(table).getAllByTestId('subscriptions.row.login')).toHaveLength(2);
-    expect(within(cells(4)[3]!).getByTestId('subscriptions.row.login')).toBeVisible();
+    // "Log in now" for a further subscription without token, "log in now" of the need for one whose token is no longer
+    // taken; never for the own one, an unverifiable one or a token file
+    expect(within(table).getAllByTestId('subscriptions.row.login')).toHaveLength(1);
+    expect(within(table).getAllByTestId('subscriptions.need.action')).toHaveLength(1);
+    expect(within(cells(4)[3]!).getByTestId('subscriptions.need.action')).toBeVisible();
     expect(within(cells(2)[3]!).queryByTestId('subscriptions.row.login')).toBeNull();
     const spare = cells(3);
     expect(spare[5]).toHaveTextContent('measure only');
@@ -1116,12 +1132,17 @@ describe('the page', () => {
     expect(cells(4)[8]).toHaveTextContent('—');
     const login = within(spare[3]!).getByTestId('subscriptions.row.login');
     expect(spare[3]).toHaveTextContent('not logged inLog in now');
-    // "Log in now" opens the login of KOR-69 for this record; without a capable device it ends with a message
+    // "Log in now" opens the login of KOR-69 for this record on the page; without a capable device it ends with a
+    // message
     fireEvent.click(login);
-    expect(await within(spare[3]!).findByTestId('sublogin.flow')).toBeVisible();
-    expect(within(spare[3]!).queryByTestId('subscriptions.row.login')).toBeNull();
-    fireEvent.click(within(spare[3]!).getByTestId('sublogin.close'));
-    expect(within(spare[3]!).getByTestId('subscriptions.row.login')).toBeVisible();
+    const flow = await screen.findByTestId('subscriptions.login');
+    expect(flow).toHaveAttribute('data-key', id(3));
+    expect(within(flow).getByTestId('sublogin.flow')).toBeVisible();
+    fireEvent.click(within(flow).getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('subscriptions.login')).toBeNull();
+    // the need's button opens the login of Beta the same way
+    fireEvent.click(within(cells(4)[3]!).getByTestId('subscriptions.need.action'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(4));
   });
 
   it('shows the page in German', async () => {
@@ -1130,6 +1151,197 @@ describe('the page', () => {
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.getByTestId('subscriptions.page')).not.toHaveTextContent('subscriptions.');
+  });
+});
+
+describe('a subscription that needs its owner (2026-12-01: never "not readable")', () => {
+  const BOX = {
+    imap_host: 'imap.example.test',
+    imap_port: 993,
+    imap_user: 'u',
+    imap_password: 'p',
+    email: 'box@example.test',
+  };
+
+  /** Night: its own mailbox, the provider's check for humans stopped the platform's login 13 hours ago; Spare: no
+   *  mailbox, its login ends soon; Own: the primary record, its owner logs it in; Auto: the platform is at work. */
+  async function needWorld(): Promise<CredWorld> {
+    const t = await world();
+    const since = iso(NOW - 13 * 3600_000);
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([], { unreadable: true }),
+          need: { cause: 'token_expired', blocker: 'human_check', since },
+        }),
+        item(2, {
+          reading: measured([win('seven_day', 10, NOW + 3600_000)]),
+          state: state(true, 'seven_day'),
+          need: { cause: 'token_expiring', blocker: 'mailbox_missing', since: iso(NOW - 20 * 60_000) },
+        }),
+        item(3, {
+          primary: true,
+          need: { cause: 'token_refused', blocker: 'manual', since: iso(NOW - 2 * 86400_000) },
+        }),
+        item(4, {
+          reading: measured([], { unreadable: true }),
+          need: { cause: 'token_refused', blocker: null, since },
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Night', mailbox: BOX, use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Spare', use: POOL });
+    t.client.on(`GET /v1/subscriptions/${id(3)}`, async () => ({
+      owner_id: t.me.id,
+      primary: true,
+      record: await storedRecord(t, KIND, SUBSCRIPTION, { id: id(3) }),
+    }));
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Auto', mailbox: BOX, use: POOL });
+    return t;
+  }
+
+  it('shows on the card what is to be done, with the link to it and since when', async () => {
+    const t = await needWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).getByTestId('subscriptions.provider.asking')).toHaveTextContent('action needed: 3');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    const line = (n: number) => within(account(id(n))).getByTestId('subscriptions.need');
+    expect(line(1)).toHaveTextContent(
+      'Check needed – pass the check now · for 13 h' + 'the login has ended · the provider asks for a check for humans',
+    );
+    expect(within(line(1)).getByTestId('subscriptions.need.action')).toHaveAttribute(
+      'href',
+      `/subscriptions?login=${id(1)}`,
+    );
+    expect(line(2)).toHaveTextContent('Login needed – log in now · for 20 min');
+    expect(line(2)).toHaveTextContent('the login ends soon · no mailbox stored for an automatic login');
+    // still measured: its figure stays
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 90% free');
+    expect(within(line(3)).getByTestId('subscriptions.need.action')).toHaveAttribute('href', '/settings#credentials');
+    expect(line(3)).toHaveTextContent('for 2 d');
+    // the platform at work: no button
+    expect(line(4)).toHaveTextContent('Login being renewed · for 13 h');
+    expect(within(line(4)).queryByTestId('subscriptions.need.action')).toBeNull();
+    // never "old" and never "not readable"
+    expect(screen.getByTestId('subscriptions.card')).not.toHaveTextContent('not readable');
+    expect(within(account(id(1))).queryByTestId('subscriptions.account.old')).toBeNull();
+  });
+
+  it('opens the login at once from a link: automatic with the own mailbox, so the check is shown here', async () => {
+    const t = await needWorld();
+    const { router } = mount(
+      t,
+      [
+        { path: '/subscriptions', element: <SubscriptionsScreen /> },
+        { path: '/settings', element: <p data-testid="settings">settings</p> },
+      ],
+      `/subscriptions?login=${id(1)}`,
+    );
+    const flow = await screen.findByTestId('subscriptions.login');
+    expect(flow).toHaveAttribute('data-key', id(1));
+    expect(flow).toHaveAttribute('data-mode', 'automatic');
+    expect(within(flow).getByTestId('sublogin.flow')).toBeVisible();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    // the table names it too; its button opens the login of a subscription without mailbox by link and code
+    fireEvent.click(within(cells(2)[3]!).getByTestId('subscriptions.need.action'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
+    // the own subscription is logged in in the settings
+    fireEvent.click(within(cells(3)[3]!).getByTestId('subscriptions.need.action'));
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.hash).toBe('#credentials');
+  });
+
+  it('a click after a check for humans ran out starts a new login with a new check', async () => {
+    const t = await needWorld();
+    features(t, PARALLEL);
+    const d = device(t);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const action = async () => within(cells(1)[3]!).getByTestId('subscriptions.need.action');
+    await screen.findByTestId('subscriptions.table');
+    // the need line of the subscription whose platform login stopped at the check: one click, an automatic login
+    fireEvent.click(await action());
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    const first = { mode: 'automatic', subscription_id: id(1), extended: true };
+    expect(await d.opened(0)).toEqual(first);
+    await d.respond(0, { step: 'verify', frame: 1, image: IMAGE });
+    expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
+    // nobody passed the check in time: the provider's check and the request ran out
+    await d.respond(0, { step: 'failed', code: 'timeout' }, true);
+    expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'timeout');
+    // the next click starts a new `claude.login` - and with it a new check, shown here again
+    fireEvent.click(await action());
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    expect(await d.opened(1)).toEqual(first);
+    expect(screen.queryByTestId('claude.failed')).toBeNull();
+    await d.respond(1, { step: 'verify', frame: 1, image: IMAGE });
+    expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
+    expect(screen.getAllByTestId('sublogin.flow')).toHaveLength(1);
+  });
+
+  it('a link to the own subscription (its notification) opens its login in the settings', async () => {
+    const t = await needWorld();
+    const { router } = mount(
+      t,
+      [
+        { path: '/subscriptions', element: <SubscriptionsScreen /> },
+        { path: '/settings', element: <p data-testid="settings">settings</p> },
+      ],
+      notificationTarget({ ref: `manual:${id(3)}:token_refused`, kind: 'subscription.attention' } as never),
+    );
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.pathname).toBe('/settings');
+    expect(router.state.location.hash).toBe('#credentials');
+  });
+
+  it('a link to a subscription that is not there opens nothing', async () => {
+    const t = await needWorld();
+    const { router } = mount(
+      t,
+      [{ path: '/subscriptions', element: <SubscriptionsScreen /> }],
+      `/subscriptions?login=${id(9)}`,
+    );
+    await screen.findByTestId('subscriptions.table');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByTestId('subscriptions.login')).toBeNull();
+    expect(router.state.location.pathname).toBe('/subscriptions');
+  });
+
+  it('lists the subscriptions that ask their owner for "Needs your decision"', async () => {
+    const t = await needWorld();
+    function Requests() {
+      const { rows } = useSubscriptions();
+      return <SubscriptionRequests rows={rows} now={NOW} />;
+    }
+    mount(t, [{ path: '/', element: <Requests /> }], '/');
+    const entries = await screen.findAllByTestId('attention.subscription');
+    // the longest waiting first; the platform at work asks nobody
+    expect(entries.map((entry) => entry.dataset.key)).toEqual([id(3), id(1), id(2)]);
+    expect(entries[1]).toHaveTextContent('Subscription “Night”Check needed – pass the check now · for 13 h');
+    cleanup();
+    render(<SubscriptionRequests rows={null} now={NOW} />);
+    expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
+  });
+
+  it('loads again at once when a notification says a subscription needs its owner', async () => {
+    const t = await needWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    await screen.findByTestId('subscriptions.provider');
+    expect(t.client.of(LIST)).toHaveLength(1);
+    act(() =>
+      receive(t.store, {
+        notification_id: 'n1',
+        kind: 'subscription.attention',
+        org_id: null,
+        wg_id: null,
+        task_id: null,
+        ref: `human_check:${id(1)}:token_expired`,
+        created_at: iso(NOW),
+        read_at: null,
+      }),
+    );
+    await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
   });
 });
 

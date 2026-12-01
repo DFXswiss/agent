@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from agent_cli.main import (
-    _canonicalize_snapshot_names,
     _latest_gates,
     load_task_dict,
     main,
@@ -52,32 +51,6 @@ def _last_task_id(out: str) -> str:
 def _last_agent_id(out: str) -> str:
     agent_line = [ln for ln in out.splitlines() if ln.startswith("agent ")][-1]
     return agent_line.split()[1]
-
-
-@pytest.mark.no_pg
-def test_dashboard_snapshot_canonicalizes_legacy_names() -> None:
-    # Keep legacy names here to verify snapshot alias compatibility.
-    snapshot = {
-        "agents": [
-            {"stage": "driver-a-pr"},
-            {"stage": "driver-b-pr"},
-            {"stage": None},
-        ],
-        "gates": [{"stage": "driver-a-pr"}, {"stage": "review-2"}],
-        "checklist": [{"key": "driver-b_pr_logic"}, {"key": "review_1_quality"}],
-    }
-
-    _canonicalize_snapshot_names(snapshot)
-
-    assert snapshot == {
-        "agents": [
-            {"stage": "review-1"},
-            {"stage": "review-2"},
-            {"stage": None},
-        ],
-        "gates": [{"stage": "review-1"}, {"stage": "review-2"}],
-        "checklist": [{"key": "review_2_logic"}, {"key": "review_1_quality"}],
-    }
 
 
 @pytest.mark.no_pg

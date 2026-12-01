@@ -481,6 +481,9 @@
               "type": "string",
               "pattern": "^[0-9a-f]{64}$",
               "description": "HOT-39, ADR-081 section 8: the account behind the measured token, the hex SHA-256 of claude-account: and the lower-case account UUID of the provider's profile endpoint; only towards a hub with subscriptions.api >= 3"
+            },
+            "need": {
+              "$ref": "#/$defs/quota_need"
             }
           },
           "required": [
@@ -508,6 +511,9 @@
             },
             "limited": {
               "$ref": "#/$defs/quota_limited"
+            },
+            "need": {
+              "$ref": "#/$defs/quota_need"
             }
           },
           "required": [
@@ -518,6 +524,42 @@
           "additionalProperties": false
         }
       ]
+    },
+    "quota_need": {
+      "type": "object",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "token_expiring",
+            "token_expired",
+            "token_refused",
+            "renewal_failed"
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "mailbox_missing",
+                "human_check",
+                "login_failed",
+                "manual"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cause",
+        "blocker"
+      ],
+      "additionalProperties": false
     },
     "metric_sample": {
       "type": "object",
@@ -725,7 +767,8 @@
           "type": "string",
           "enum": [
             "session",
-            "work"
+            "work",
+            "ci"
           ]
         },
         "size": {
@@ -3029,6 +3072,152 @@
                 "cause",
                 "continuation_id",
                 "triggered_by"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "ci.job"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "accepted",
+                    "refused",
+                    "ended"
+                  ]
+                },
+                "event": {
+                  "type": "string",
+                  "pattern": "^[a-z_]{1,64}$"
+                },
+                "basis": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "pull_request",
+                        "commit_pull_request",
+                        "repository_task"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "size": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "standard",
+                        "large",
+                        "xlarge"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "duration_ms": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "workvm_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^wvm-[0-9a-f]{8}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "stage",
+                "event",
+                "basis",
+                "reason",
+                "result",
+                "size",
+                "duration_ms",
+                "workvm_id"
               ],
               "additionalProperties": false
             }
