@@ -297,6 +297,7 @@ describe('composer', () => {
   it('does not send the task when a form inside the bar submits, and hides the choice without devices', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], placement: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/device-candidates`, () => ({ candidates: [] }));
     t.client.on('POST /v1/tasks', (body) => created(t, body));
     let inner = 0;
     mount(
