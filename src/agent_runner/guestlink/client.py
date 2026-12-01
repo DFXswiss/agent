@@ -22,7 +22,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `answer_pending(pending_id, answer)` | `POST /v1/pending/{id}/answer` |
 | `orchestrator_keys(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/keys` (05-runner.md section 17.3) |
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
-| `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-111 section 4) |
+| `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-113 section 4) |
 | `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
@@ -376,12 +376,12 @@ class GuestClient:
         await self._json("orchestrator", "POST", path, json={"pairing_id": pairing_id})
 
     async def orchestrator_export(self, session_id: str) -> dict[str, Any]:
-        """The claimed orchestrator's `{pairing_id, files}` (ADR-111 section 4)."""
+        """The claimed orchestrator's `{pairing_id, files}` (ADR-113 section 4)."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/export"
         return await self._json("orchestrator", "POST", path, json={})
 
     async def orchestrator_import(self, session_id: str, state: Mapping[str, Any]) -> None:
-        """Put an exported orchestrator state into this VM for the session (ADR-111 section 4)."""
+        """Put an exported orchestrator state into this VM for the session (ADR-113 section 4)."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/import"
         await self._json("orchestrator", "POST", path, json=dict(state))
 

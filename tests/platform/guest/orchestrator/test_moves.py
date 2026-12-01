@@ -1,4 +1,4 @@
-"""U-GST-orchestrator (ADR-111 section 4): a claimed orchestrator stays across a pause of its session (the control
+"""U-GST-orchestrator (ADR-113 section 4): a claimed orchestrator stays across a pause of its session (the control
 process starts again while the session is suspended: the tool serves again once the session runs), and moves to
 another VM: the runner reads its state (``export``) and puts it into the guest of the new VM (``import_state``), only
 for a running main session, never over another running orchestrator, never with a path outside the state directory."""

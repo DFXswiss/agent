@@ -203,7 +203,7 @@ def test_rule_1_platform_tools_are_allowed(tree: Tree, name: str) -> None:
 
 
 def test_rule_5_the_hosted_orchestrator_writes_no_files(tree: Tree) -> None:
-    """ADR-111 section 3: a session that writes no files is denied Write and Edit everywhere, also inside its
+    """ADR-113 section 3: a session that writes no files is denied Write and Edit everywhere, also inside its
     workspace; it still reads there."""
     reader = Policy(str(tree.ws), str(tree.harness), writes=False)
     for tool in ("Write", "Edit"):

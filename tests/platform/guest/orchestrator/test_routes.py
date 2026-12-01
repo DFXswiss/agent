@@ -79,7 +79,7 @@ def test_route_refusals(control_client: ControlClient, tool: FakeTool) -> None:
 def test_export_and_import_over_the_control_socket(
     control_client: ControlClient, context: ControlContext, tool: FakeTool
 ) -> None:
-    """ADR-111 section 4: the runner reads the claimed orchestrator's state and puts it into another VM's guest."""
+    """ADR-113 section 4: the runner reads the claimed orchestrator's state and puts it into another VM's guest."""
     export_path = f"/v1/sessions/{SESSION_ID}/orchestrator/export"
     import_path = f"/v1/sessions/{SESSION_ID}/orchestrator/import"
     assert control_client.request("POST", export_path, {}).json() == {"error": "state_conflict"}

@@ -1,6 +1,6 @@
-# ADR-111: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch, and it orchestrates only
+# ADR-113: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch; it only captures tasks and manages other sessions
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01)
 
 Builds on [Idee 34](../KONZEPT.md#k-idee-34) ("ein delegierter Hauptorchestrator pro Nutzer … auf DFX-Hardware oder
 lokal … nur kontrollierte Plattformoperationen"), [ADR-082](082-agent-own-identity.md) §6 and §9.6–§9.9 (a running main
@@ -28,7 +28,7 @@ developing itself.
 ## Decision
 
 ### 1. One menu entry, exactly one hosted orchestrator per user
-- The main navigation has the entry **Orchestrator** for every signed-in user: first in the menu, in the bar on a
+- The main navigation has the entry **Orchestrator** for every signed-in user: below Home and Tasks, in the bar on a
   phone. It opens `/orchestrator`, a lazily loaded page that shows only the progress ("Orchestrator wird gestartet …"
   and the current step) and then opens the orchestrator's task page, whose default tab is the Claude Code view
   (ADR-105).
@@ -73,36 +73,73 @@ of the orchestrator. So:
   that tab), so the gesture protected nothing the unlocked tab does not already hold; it was a second confirmation of
   intent, which the owner gives up for this one session kind. KONZEPT stays unchanged.
 
-### 3. It orchestrates and does nothing else: the profile `orchestrator`
-- The task gets the **built-in rights profile `orchestrator`** (ADR-094) at its creation. Its operation types are the
-  classes `read`, `write`, `delegate`, `ask` and `merge` **without** the types that bring code into the workspace or
-  change it (`contracts/ops/classes.json` `workspace`: `github.checkout`, `github.commit`, `github.push`,
-  `github.create_branch`, `github.merge_base`); reach `all`. Not in it: the class `run` (work VMs, the platform
-  browser, `test.run`), `scan` and `review` (the work of other sessions).
-- **Tools of the orchestrator** therefore: the read tools of the platform (`get_context`, `list_*`, `get_task`,
-  `get_task_messages`, `get_whiteboard`, `get_notifications`, `get_operation`, `get_usage`, `list_audit`,
-  `get_metrics`, `get_subagent_result`, `dfx_debug`); `request_operation` for the types above (GitHub reads, issues,
-  comments, pull-request text and state, `github.create_pull_request` of an existing branch, `github.merge`,
-  `task.set_title`, `mail.find`, subagents, `human.question`, `human.approval`); `Read`, `Glob`, `Grep` in its
-  workspace; and the agent tool's MCP server `orchestrator` (`search`, `run`; the commands of
-  `agent_platform.relay.SESSION_ALLOWED`): create tasks, prompt them, read and follow them, close them, members,
-  workgroups, devices, whiteboards, audit – the user's controlled platform operations. Not offered at all: `Edit`,
-  `Write`, `NotebookEdit`, every `workvm_*` and `browser_*` tool, `Bash` and every other tool (as for every session).
-- **Enforced by the platform, not by text** (three places, as ADR-094 §3):
-  - hub (H2b) and runner refuse every operation type outside the profile (`rights_denied`, audited);
-  - the guest does not offer `Edit`, `Write`, `NotebookEdit`, the work VM and browser tools to a session with the
-    profile `orchestrator` (`--disallowedTools`), and its PreToolUse policy denies `Write` and `Edit` of such a session
-    with the fixed sentence `write_orchestrator` (rule 5);
-  - the profile can never be changed or cleared on this task (`PUT /v1/tasks/{task}/agent-profile` → `403 forbidden`,
-    reason `orchestrator`, also for the user's agent), and a subagent of the orchestrator keeps the name
-    `orchestrator` with at most its rights (`profiles.for_task`), so the guest withholds the file tools from it too.
+### 3. It does nothing itself: it captures tasks and manages other sessions (decision of the owner, 2026-12-01)
+Owner's decision of 2026-12-01, verbatim: „der Orchestrator darf nichts selbst erledigen. er darf ausschliesslich
+tasks erfassen und andere sessions managen. jegliche andere arbeit ist ihm verboten"
+
+It replaces the broader profile of the first draft (GitHub writes, merges and releases through operations) and takes
+over the orchestrator mode of task 01a22cb8 (#324: the profile also after a resume, the hook refusing every withheld
+tool, no web search). KONZEPT stays unchanged.
+
+**Allowed, and only this** (as built):
+
+| What | Agent tool command (MCP server `orchestrator`) | Hub route |
+|---|---|---|
+| capture a task with its title and fields | `task create`, `task capture` (fields, also `--assignee`; `task start` of a captured task) | `POST /v1/tasks` |
+| instruct a session, answer it, give an approval, resume or restart its session | `task prompt` | `POST /v1/tasks/{task}/prompts` |
+| withdraw its own waiting prompt | `task queue` | `POST /v1/tasks/{task}/prompts/{event}/withdraw` |
+| read state and messages | `task show`, `task follow`, `task wait`, `task overview`, `task list`, `task queue`, `session show`; the platform tools `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications` | `GET` |
+| stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
+| close a task | `task close` | `POST /v1/tasks/{task}/close` |
+| ask the user | in its own chat (no operation) | – |
+
+Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
+(`/v1/agent/...`).
+
+**Forbidden, enforced by the platform** (not only by the prompt):
+- **No operation type at all**: the built-in profile `orchestrator` allows the empty set. Hub (H2b), runner and guest
+  refuse every type (`rights_denied`, audited): every GitHub operation (issues, pull requests, merge, reviews, checkout,
+  commit, push, comments), work VMs, the browser, test runs, scans, mail, `dfx.debug`, subagents, `human.question` and
+  `human.approval`. Since a subagent cannot be started, no subagent works for it; a child of its task would be bound by
+  the empty set as well (`profiles.for_task` keeps the name `orchestrator`).
+- **No tool but the orchestration**: the guest offers neither `Read`, `Glob`, `Grep`, `Edit`, `Write`, `NotebookEdit`,
+  `AskUserQuestion` nor `WebSearch`, and of the platform tools only `get_context`, `list_tasks`, `get_task`,
+  `get_task_messages` and `get_notifications` (`profiles.disallowed_tools`); the PreToolUse hook refuses every
+  withheld tool as well (rule 2; `Write`/`Edit` with the sentence `write_orchestrator`, rule 5).
+- **The agent tool**: in a session (session mode) it runs only the commands of the table
+  (`agent_platform.relay.SESSION_ALLOWED`): no organization, workgroup, member, device, whiteboard, credential,
+  billing, GitHub, test or community command and no generic `api` call (`not_in_session`).
+- **The hub**: the agent of a hosted orchestrator's session passes only the writes of the table
+  (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
+  task's state and messages needs its user's logs, keys and rows.
+- **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
+  writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
+  reaches the hub.
+- **After a resume**: the runner sends the profile with every start of the agent, also a resume on the session's own VM
+  (`RequestAmender(on_resume=True)`); before, a resumed session's guest lost it.
+- The profile can never be changed or cleared on this task (`PUT /v1/tasks/{task}/agent-profile` → `403 forbidden`,
+  reason `orchestrator`, also for the user's agent).
 - **Fixed instructions**: the harness of a main session with the profile `orchestrator` names it the user's hosted
-  orchestrator and refers to the section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`): it
-  creates tasks where the work belongs, follows them, instructs them, has their results reviewed, merged and released
-  through the platform operations, reports to the user and asks the user where only a person decides; it develops
-  nothing itself (no code changes, no checkout to edit, no test runs of its own).
-- Work that needs a checkout, a commit, a work VM or a test run is a task of its own in the right workgroup, created and
-  instructed through the agent tool; those tasks run with the rights of their workgroup, not with this profile.
+  orchestrator and refers to the section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`), which
+  repeats the table above.
+- Work of any kind is a task the orchestrator captures and instructs; those tasks run with the rights of their
+  workgroup, not with this profile. The same session-mode command list applies to a main orchestrator a user makes by
+  hand (ADR-082 §6), whose agent tool is the same program.
+
+### 3a. How it handles directives and decisions (directives of the owner, 2026-12-01)
+Two directives of the owner, part of the fixed instructions (the section "Hosted orchestrator" of the session rules and
+the harness brief), not of KONZEPT:
+
+1. A new directive of the owner becomes a task at once, captured on agent.dfx.swiss and instructed with the owner's
+   words verbatim; a note alone is not enough, and a directive goes into a concept file only on the owner's explicit
+   wish. Owner's decision of 2026-11-26, verbatim: „keine neuen regeln im konzept, einfach direkt umsetzen mit einer
+   agent lane"
+2. The orchestrator makes the implementation decisions itself (exceptions, hosts, providers, build paths and the like)
+   and records each with its reason in the prompt of the task it concerns; it asks the owner only for business
+   decisions, in its own chat. Verbatim: „ich verstehe nicht warum du das fragen musst, du bist doch für die umsetzung
+   zuständig nicht ich"
+
+Both stay inside section 3: the orchestrator implements by capturing and instructing tasks, never by doing the work.
 
 ### 4. Hosted and lasting: a pause and a VM switch keep it
 "No context checkpoint" (ADR-082 §6.6) concerns the **workgroup key**: a checkpoint sealed under `WK` would show the
@@ -120,7 +157,7 @@ session still writes no context checkpoint. Instead:
   runner reads the claimed orchestrator's state from the guest (`POST /v1/sessions/{id}/orchestrator/export`, the agent
   tool's state directory: its key pair, pinned keys and small records) and seals it **under the user's credential key
   `CK_epoch`** – the key of the user, not of a workgroup – bound by its AAD to the session, the pairing, the owner and
-  the epoch (`runner.orchestrator_state`, migration `0042`). The row stays on the device; it never goes to the hub. A
+  the epoch (`runner.orchestrator_state`, migration `0050`). The row stays on the device; it never goes to the hub. A
   paused orchestrator session whose state is kept is vouched for (`orchestrator.state` retire hook), so the golden
   switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's
@@ -137,16 +174,17 @@ session still writes no context checkpoint. Instead:
 `docs/platform/agents.md` and its copies are maintained by the owner; the lines for it are named in the pull request.
 
 ## Consequences
-- Hub: `hub.hosted_orchestrator` (migration `0047`), `agents/hosted.py`, `POST /v1/tasks` `orchestrator`,
+- Hub: `hub.hosted_orchestrator` (migration `0052`), `agents/hosted.py`, `POST /v1/tasks` `orchestrator`,
   `GET /v1/me/orchestrator` (read audit `read.me.orchestrator`), the profile lock, the gesture exception and the
-  suspend rule. The built-in profile `orchestrator` (`profiles.model`) and `classes.json` `workspace`.
+  suspend rule, the route allow-list of the hosted orchestrator's agent (`agents.scope`). The built-in profile
+  `orchestrator` (`profiles.model`, no operation type).
 - Guest: the file-tool lock of the profile `orchestrator`, the harness block, the pause rule, export and import.
-- Runner: `runner.orchestrator_state` (migration `0042`), `orchestrator.moves`, the retire hook `orchestrator.state`.
+- Runner: `runner.orchestrator_state` (migration `0050`), `orchestrator.moves`, the retire hook `orchestrator.state`.
 - Web: the menu entry, `/orchestrator` (lazy), `core/agents/hosted.ts`.
 - Rollout: hub first (an older runner ignores what it does not know; an older guest still gets the profile's
   operation lock from hub and runner, the file-tool lock needs the new golden), then runners, then the golden. An older
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
-- Rollback behind migration `0047`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
+- Rollback behind migration `0052`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
 
 ## Alternatives considered

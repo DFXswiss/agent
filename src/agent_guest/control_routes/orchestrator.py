@@ -8,7 +8,7 @@
 * ``POST /v1/sessions/{id}/orchestrator/end`` - ``{}``; ends the orchestrator of the session when it is still that
   pairing (revoked at the hub, or the session ended while suspended); otherwise nothing changes
 * ``POST /v1/sessions/{id}/orchestrator/export`` - ``{pairing_id, files}`` of the claimed orchestrator
-  (``state_conflict`` otherwise, ``unavailable`` when its state cannot be read); ADR-111 section 4
+  (``state_conflict`` otherwise, ``unavailable`` when its state cannot be read); ADR-113 section 4
 * ``POST /v1/sessions/{id}/orchestrator/import`` - ``{}``; the state exported from the session's previous VM
   (``not_found`` unknown or ended session, ``state_conflict`` not a running main session or another orchestrator,
   ``request_invalid`` a path outside the state directory, ``unavailable`` the tool failed)

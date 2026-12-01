@@ -62,7 +62,7 @@ class CreateTaskRequest(BaseModel):
     assignee_id: str | None = None
     topic_id: str | None = None
     orchestrator: StrictBool = False
-    """The user's hosted orchestrator (ADR-111 section 1)."""
+    """The user's hosted orchestrator (ADR-113 section 1)."""
 
 
 class FieldsRequest(BaseModel):

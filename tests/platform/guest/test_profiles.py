@@ -52,16 +52,26 @@ def test_the_analysis_is_not_offered_web_search() -> None:
     assert profiles.disallowed_tools({"operations": []}) == profiles.disallowed_tools({**analysis, "name": "x"})
 
 
-def test_the_orchestrator_is_offered_no_file_writing_and_no_development_tools() -> None:
-    """ADR-111 section 3: the hosted orchestrator's profile withholds Claude Code's file-writing tools and every work VM
-    and browser tool; any other profile keeps the file tools."""
-    orchestrator = {"name": "orchestrator", "operations": ["subagent.request", "github.merge"], "reads": "all"}
-    hidden = profiles.disallowed_tools(orchestrator)
-    assert {"Edit", "Write", "NotebookEdit", "mcp__platform__workvm_exec", "mcp__platform__browser_navigate"} <= set(
-        hidden
-    )
-    assert not {"Read", "WebSearch"} & set(hidden)
-    assert not {"Edit", "Write"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
+def test_the_orchestrator_is_offered_only_the_reads_of_tasks() -> None:
+    """ADR-113 section 3 (the owner's decision of 2026-12-01): no file tool, no question tool, no web search and of the
+    platform tools only the reads of tasks; every other profile keeps the file tools."""
+    orchestrator = {"name": "orchestrator", "operations": [], "reads": "all"}
+    hidden = set(profiles.disallowed_tools(orchestrator))
+    assert {"Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit", "AskUserQuestion", "WebSearch"} <= hidden
+    offered = {tool for tool in PLATFORM_TOOLS if f"mcp__platform__{tool}" not in hidden}
+    assert offered == profiles.ORCHESTRATOR_READS
+    for withheld in ("request_operation", "workvm_exec", "browser_navigate", "dfx_debug", "get_whiteboard"):
+        assert f"mcp__platform__{withheld}" in hidden
+    for withheld in ("list_members", "list_workgroups", "get_usage", "get_subagent_result"):
+        assert f"mcp__platform__{withheld}" in hidden
+    assert not {"Edit", "Write", "Read"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
+    # every operation type is refused locally as well, one of every forbidden group
+    for op_type in ("github.merge", "github.commit", "test.run", "mail.find", "dfx.debug", "subagent.request"):
+        assert profiles.refusal(orchestrator, op_type) == {
+            "code": "rights_denied",
+            "message": "This session works with the rights profile orchestrator, which does not allow this operation "
+            "type.",
+        }
     assert profiles.writes_files(None)
     assert profiles.writes_files(READ_ONLY)
     assert not profiles.writes_files(orchestrator)

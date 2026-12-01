@@ -7,7 +7,7 @@ const PROTECTED = [
   /^\/notifications(\/|$)/,
   /^\/platform\//,
   /^\/support(\/|$)/,
-  // the hosted orchestrator (ADR-111): the unlocked identity is its approval, an expired sign-in signs in again
+  // the hosted orchestrator (ADR-113): the unlocked identity is its approval, an expired sign-in signs in again
   /^\/orchestrator(\/|$)/,
 ];
 

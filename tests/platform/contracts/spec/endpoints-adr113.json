@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of the hosted orchestrator (ADR-111; 11-agent-access.md section 11a): the user's hosted orchestrator for the menu entry.",
+  "description": "Endpoints of the hosted orchestrator (ADR-113; 11-agent-access.md section 11a): the user's hosted orchestrator for the menu entry.",
   "rights": [
     "user"
   ],

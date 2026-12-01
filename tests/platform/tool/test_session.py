@@ -374,13 +374,64 @@ def test_commands_without_sense_in_a_session_are_refused(orch: Tool, argv: list[
     assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": NEXT["not_in_session"]})
 
 
+ORCHESTRATION = [
+    ["guide"],
+    ["search", "task"],
+    ["status"],  # its own connection, a read
+    ["task", "create", "--wg", "w", "--text", "-"],
+    ["task", "capture", "--wg", "w", "--title", "t", "--assignee", "p"],
+    ["task", "start", "--task", "t"],
+    ["task", "prompt", "--task", "t", "--text", "Approved."],
+    ["task", "queue", "--task", "t"],
+    ["task", "show", "--task", "t"],
+    ["task", "follow", "--task", "t"],
+    ["task", "wait", "--task", "t"],
+    ["task", "list", "--wg", "w"],
+    ["task", "overview"],
+    ["task", "close", "--task", "t"],
+    ["session", "show", "--session", "s"],
+    ["session", "stop", "--session", "s"],
+    ["session", "interrupt", "--session", "s"],
+]
+"""ADR-113 section 3: capture tasks and manage other sessions, nothing else."""
+
+
+@pytest.mark.parametrize("argv", ORCHESTRATION, ids=lambda argv: " ".join(argv[:2]))
+def test_the_orchestration_commands_are_allowed_in_a_session(argv: list[str]) -> None:
+    assert relay.refused_in_session(argv) is False
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["org", "list"],
+        ["wg", "list"],
+        ["member", "list", "--org", "o"],
+        ["device", "list"],
+        ["whiteboard", "show", "--wg", "w"],
+        ["billing"],
+        ["github", "status"],
+        ["test", "log", "--session", "s"],
+        ["api", "GET", "/v1/me"],
+        ["optimize", "--org", "o"],
+        ["community", "post"],
+        ["task", "profile", "--task", "t"],
+        ["task", "edit", "--task", "t"],
+        ["session", "workvm", "--session", "s"],
+        ["credentials", "list"],
+    ],
+)
+def test_every_other_command_is_refused_in_a_session(argv: list[str]) -> None:
+    """ADR-113 section 3: GitHub, members, workgroups, devices, whiteboards, billing, tests and any other work."""
+    assert relay.refused_in_session(argv) is True
+
+
 def test_refusal_rules() -> None:
-    for allowed in (["task", "list", "--wg", "w"], ["test", "log", "--session", "s"], ["--help"], [], ["org"]):
+    for allowed in (["--help"], []):
         assert relay.refused_in_session(allowed) is False
     assert relay.refused_in_session(["mcp", "--socket", "/x"]) is False
     assert relay.refused_in_session(["mcp", "--socket=/x"]) is False
     assert relay.refused_in_session(["pair", "--session"]) is False
-    assert relay.refused_in_session(["status"]) is False
     assert relay.refused_in_session(["--version"]) is False
 
 

@@ -1,4 +1,4 @@
--- 0047_hosted_orchestrator: the user's hosted orchestrator (ADR-111; 11-agent-access.md section 11a).
+-- 0052_hosted_orchestrator: the user's hosted orchestrator (ADR-113; 11-agent-access.md section 11a).
 --
 -- One row per user names the task in the user's private organization whose main session is the user's hosted
 -- orchestrator: exactly one per user (primary key), one user per task (unique). The row is written in the transaction

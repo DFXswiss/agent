@@ -36,7 +36,7 @@ The main orchestrator on platform hardware (ADR-082 section 6, `agents/orchestra
   and the pairing with the stored handover.
 The device is hinted (`session.orchestrator {session_id}`) after the request and after the handover.
 
-- `GET /v1/me/orchestrator` (user: browser session or agent): the user's hosted orchestrator (ADR-111,
+- `GET /v1/me/orchestrator` (user: browser session or agent): the user's hosted orchestrator (ADR-113,
   `agents/hosted.py`) - its task, newest main session and that session's orchestrator agent - or null.
 """
 

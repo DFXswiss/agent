@@ -1,4 +1,4 @@
-// The page behind the menu entry "Orchestrator" (ADR-111 section 1): it shows only the progress ("Starting the
+// The page behind the menu entry "Orchestrator" (ADR-113 section 1): it shows only the progress ("Starting the
 // orchestrator…" and the current step) while `startHosted` finds or creates the user's hosted orchestrator, waits for
 // its session and approves it in the background (no dialog, no further passkey gesture: the unlocked identity of this
 // browser session is the approval). Then it opens the task page of the orchestrator, whose default tab is the Claude

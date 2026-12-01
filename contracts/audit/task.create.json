@@ -32,7 +32,7 @@
       "enum": [
         true
       ],
-      "description": "the user's hosted orchestrator (ADR-111 section 1); absent for every other task"
+      "description": "the user's hosted orchestrator (ADR-113 section 1); absent for every other task"
     }
   },
   "required": [

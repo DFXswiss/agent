@@ -182,7 +182,7 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 
 Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null otherwise; ADR-097 §1).
 
-`POST /v1/tasks` takes `orchestrator: true` for the user's hosted orchestrator (ADR-111, 11-agent-access.md §11a): only
+`POST /v1/tasks` takes `orchestrator: true` for the user's hosted orchestrator (ADR-113, 11-agent-access.md §11a): only
 in the user's private organization (`409 orchestrator_unavailable`, `not_private`), one per user (`409 id_conflict`
 with `detail.task_id` while the other is not closed), never captured or with `analysis` (`400 request_invalid`
 `/orchestrator`); the task gets the built-in profile `orchestrator`, which is never changed. `GET /v1/me/orchestrator`
@@ -467,8 +467,9 @@ the operation types it may request and the reach of its reads (`task` ⊂ `workg
 (A1, E-11); nothing assigns one by default. Built-in roles `read_only`, `development`, `security`, `review`, `merge` are
 derived from the class of every type (`contracts/ops/classes.json`), and `analysis` (KOR-53, ADR-097 §2: the classes of
 `read_only`; an analysis task gets it at creation, and the harness names the analysis brief to a main session with it), and
-`orchestrator` (ADR-111 §3: the classes `read`, `write`, `delegate`, `ask`, `merge` without the `workspace` types of
-`classes.json`; the hosted orchestrator's task gets it at creation and keeps it); own profiles belong to an organization or a
+`orchestrator` (ADR-113 §3: no operation type at all - it only captures tasks and manages other sessions through its
+agent tool, whose hub writes are limited to `agents/scope.ORCHESTRATION_WRITES`; the hosted orchestrator's task gets it
+at creation and keeps it); own profiles belong to an organization or a
 workgroup and resolve in the order workgroup, organization, built-in (built-in names are reserved).
 
 | Endpoint | Right | Purpose |
@@ -673,8 +674,8 @@ JSON bodies except tar streams.
 | `POST /v1/sessions/{id}/orchestrator/keys` | `{hub_url,hub_key:{id,public_key},platform_root_key}` → `{pairing_id,pub:{kem,sig},pop,fp}`: the agent tool of the main orchestrator draws its keys under the guest account `agent-orch` (ADR-082 §6.2, §9.7; `05-runner.md` §17.3) |
 | `POST /v1/sessions/{id}/orchestrator/handover` | `{pairing_id,ct,user_id,user_pub:{kem,sig}}` → `{}`: the handover the runner checked under the task owner's key, unopened; the tool claims in the background (`05-runner.md` §17.1 step 5) |
 | `POST /v1/sessions/{id}/orchestrator/end` | `{pairing_id}` → `{}`: the hub revoked this pairing while the session goes on, or the session ended; the guest stops the tool and deletes its keys (`05-runner.md` §17.3) |
-| `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}`: the claimed orchestrator's state directory, for its move to another VM (ADR-111 §4, `05-runner.md` §17.7) |
-| `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`: the exported state into this VM for the running main session (ADR-111 §4) |
+| `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}`: the claimed orchestrator's state directory, for its move to another VM (ADR-113 §4, `05-runner.md` §17.7) |
+| `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`: the exported state into this VM for the running main session (ADR-113 §4) |
 | `POST /v1/relay/{id}/answer` | `{status,headers,body}` or `{error:"refused"|"hub_unreachable"|"too_large"}` → `{}` (answers a `hub.relay` record, `05-runner.md` §17.2) |
 | `GET /v1/metrics` | → `{vm:{cpu_usage_usec,mem_used_bytes,mem_total_bytes,disk_used_bytes,disk_total_bytes,net_rx_bytes,net_tx_bytes,uptime_seconds,load1},sessions:[{session_id,cpu_usage_usec,mem_current_bytes,mem_max_bytes,tasks_current,io_read_bytes,io_write_bytes,workspace_bytes,state}]}` |
 

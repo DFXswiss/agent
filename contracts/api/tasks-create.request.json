@@ -75,7 +75,7 @@
     },
     "orchestrator": {
       "type": "boolean",
-      "description": "the user's hosted orchestrator (ADR-111 section 1): only in the user's private organization, one per user, with the built-in profile orchestrator; needs the prompt, never with analysis; default false"
+      "description": "the user's hosted orchestrator (ADR-113 section 1): only in the user's private organization, one per user, with the built-in profile orchestrator; needs the prompt, never with analysis; default false"
     }
   },
   "required": [

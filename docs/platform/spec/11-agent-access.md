@@ -581,7 +581,7 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
 | A session outside the private organization or on an org device | refused by the hub and not offered by the page | – |
 | Handover withheld or replayed | pairing single-use, claim deadline 120 s, claim bound to the agent key | denial only |
 
-## 11a. The hosted orchestrator (ADR-111)
+## 11a. The hosted orchestrator (ADR-113)
 
 The menu entry **Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar)
 opens `/orchestrator`. The page shows only the progress ("Orchestrator wird gestartet …" and the step) and runs in the
@@ -601,14 +601,20 @@ background (`core/agents/hosted.ts`):
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
    the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session
-   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-111 §2); every other
+   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-113 §2); every other
    check of §11 stays. An expired sign-in is the normal sign-in (the route needs the unlocked identity).
 5. The page opens the task (`/o/{org}/t/{task}`, the Claude Code view).
 
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
-forbidden`, reason `orchestrator`); its subagents keep the name. The guest withholds `Edit`, `Write`, `NotebookEdit`
-and denies `Write`/`Edit` (`write_orchestrator`) of a session with that profile; the harness block "Hosted
-orchestrator" names the fixed instructions.
+forbidden`, reason `orchestrator`). By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
+manages other sessions (ADR-113 §3): its profile allows no operation type; the guest offers it no file tool, no
+`AskUserQuestion`, no web search and of the platform tools only `get_context`, `list_tasks`, `get_task`,
+`get_task_messages`, `get_notifications`, and its hook refuses every withheld tool; its agent tool runs only `task
+create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
+agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
+`POST /v1/tasks/{task}/close` and `POST /v1/sessions/{session}/control`, and the runner's relay the same; the profile
+is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
+instructions.
 
 **Lifetime.** A suspend of the hosted orchestrator's main session does not revoke its agent (the keys stay on the
 stopped VM's disk; the guest serves the tool again once the session runs). The runner keeps the claimed orchestrator's

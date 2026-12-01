@@ -1,7 +1,7 @@
 """Reconcile step `orchestrator` (order 55: after the sessions step, so a session the same run started is known;
 05-runner.md section 17.1): the rows of ended sessions go (`work.sweep`), then every item of the desired state's
 `orchestrators` list in order (`work.run_item`), then the orchestrator states kept for a move to another VM
-(`moves.step`, ADR-111 section 4)."""
+(`moves.step`, ADR-113 section 4)."""
 
 from __future__ import annotations
 

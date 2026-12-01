@@ -2327,7 +2327,7 @@
       "response": "api/me-orchestrator-get.response.json",
       "read_resource": "me.orchestrator",
       "streaming": false,
-      "owner": "ADR-111"
+      "owner": "ADR-113"
     },
     {
       "method": "GET",

@@ -180,7 +180,7 @@ def test_orchestrator_endpoints_send_the_documented_requests() -> None:
             await client.answer_relay("pend-2", {"error": "refused"})
             with pytest.raises(GuestProtocolError):
                 await client.answer_relay("../x", {})
-            # ADR-111 section 4: the state of the claimed orchestrator out of one VM and into another
+            # ADR-113 section 4: the state of the claimed orchestrator out of one VM and into another
             assert await client.orchestrator_export(SESSION) == {}
             await client.orchestrator_import(SESSION, {"pairing_id": "p", "files": {}})
 

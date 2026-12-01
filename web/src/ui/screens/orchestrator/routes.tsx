@@ -1,4 +1,4 @@
-// The hosted orchestrator's start page (ADR-111 section 1), route `/orchestrator`, loaded lazily like the other screens.
+// The hosted orchestrator's start page (ADR-113 section 1), route `/orchestrator`, loaded lazily like the other screens.
 import type { RouteObject } from 'react-router-dom';
 import { lazyScreen } from '../../lazy/screen';
 

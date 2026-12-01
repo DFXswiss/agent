@@ -7,7 +7,8 @@ The handler runs in the journal page's transaction and answers in the background
 - forwarded only for a session that runs **on the VM that carried the record**, has not ended, has a `registered` or
   `handed_over` row in `runner.orchestrator` (its keys were registered by this device) whose pairing signs the request
   (`Agent-Key` is `key_id_of(pairing_id)`), and whose organization still fits in the verified log (private, the owner
-  its only user, a platform device: `work.org_reason`); any other record is answered
+  its only user, a platform device: `work.org_reason`), and - for a session with the rights profile `orchestrator` -
+  only a read, an agent route or an orchestration write (`scope.relay_allowed`, ADR-113); any other record is answered
   `{"error": "refused"}` with the log line `relay_refused` and never reaches the hub;
 - only to this device's own hub origin, with the method, target, headers and body as checked by `parse` (the closed
   rules of `contracts/guest/journal/hub.relay.json`; a record that breaks them is `JournalRecordInvalid`); the bytes
@@ -39,7 +40,9 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.orchestrator import store
 from agent_runner.orchestrator.env import OrchestratorEnv, orchestrator_for
+from agent_runner.orchestrator.scope import relay_allowed
 from agent_runner.orchestrator.work import org_reason
+from agent_runner.profiles import state as profiles_state
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.records import FINAL
 from agent_runner.vm.records import VmRow
@@ -266,11 +269,13 @@ async def hub_relay(journal: Any, conn: AsyncConnection[Any], record: JournalRec
     env = orchestrator_for(journal.env.context)
     if session is not None and session.state not in FINAL and env is not None:
         row = await store.get(conn, session.id)
+        profile = await profiles_state.effective(conn, session.id, session.parent_id)
         allowed = (
             row is not None
             and row.state in store.RELAYING
             and relay.headers["Agent-Key"] == key_id_of(row.pairing_id)
             and org_reason(env, session) is None
+            and relay_allowed(None if profile is None else profile.name, relay.method, relay.target)
         )
     session_id = None if session is None else session.id
     relays_for(env, journal.env).spawn(

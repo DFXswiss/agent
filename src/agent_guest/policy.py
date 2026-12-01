@@ -20,7 +20,7 @@ Rules in this order; the first match decides (rule numbers as in 05 section 5.3,
    count as well
 4. the path (``file_path`` and ``path``, each when present; default the workspace) is resolved; a value that is not a
    non-empty string, starts with ``~``, contains a NUL or cannot be resolved -> deny ``path_unresolvable``
-5. ``Write``/``Edit``: a session that writes no files (``writes`` false: the profile ``orchestrator``, ADR-111
+5. ``Write``/``Edit``: a session that writes no files (``writes`` false: the profile ``orchestrator``, ADR-113
    section 3) -> deny ``write_orchestrator``; else every candidate path lies strictly inside the workspace and no
    segment below the workspace is protected -> else deny ``write_outside_workspace`` / ``write_protected``
 6. ``Read``/``Glob``/``Grep``: every candidate path lies inside the workspace or equals the own harness file -> else

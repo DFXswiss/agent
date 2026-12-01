@@ -1,4 +1,4 @@
-"""U-HUB-agents (the hosted orchestrator, ADR-111; 11-agent-access.md section 11a): `POST /v1/tasks` with
+"""U-HUB-agents (the hosted orchestrator, ADR-113; 11-agent-access.md section 11a): `POST /v1/tasks` with
 `orchestrator: true` creates the user's one hosted orchestrator in the user's private organization with the built-in
 profile `orchestrator` (audit `task.create` with `orchestrator`), a second one is refused while the first is not closed;
 `GET /v1/me/orchestrator` names the task, its newest main session and that session's agent; the profile never
@@ -14,8 +14,9 @@ from typing import Any
 import pytest
 
 from agent_hub.agents import hosted
+from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
 from agent_hub.profiles import store as profiles_store
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, WORKSPACE, Profile
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, Profile
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import agent_row, rows
 from tests.platform.hub.agents.test_orchestrator import (
@@ -72,8 +73,7 @@ def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(wor
     assert response.status_code == 200, response.text
     task = response.json()["task"]
     assert task["agent_profile"] == BUILTIN[ORCHESTRATOR].as_json()
-    assert not set(task["agent_profile"]["operations"]) & WORKSPACE
-    assert "test.run" not in task["agent_profile"]["operations"]
+    assert task["agent_profile"]["operations"] == []
     assert rows(world.hub, "SELECT user_id::text, task_id::text FROM hub.hosted_orchestrator") == [
         (user.id, sent["task_id"])
     ]
@@ -208,6 +208,46 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_stopped_ends_it(world: Worl
     assert row is not None
     assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
     assert me(scene.user)["orchestrator"]["agent"] == {"agent_id": str(agent.agent_id), "state": "closed"}
+
+
+FORBIDDEN_WRITES = [
+    ("POST", "/v1/orgs/{org}/log"),  # members, workgroups, devices
+    ("POST", "/v1/events"),  # whiteboards, profiles
+    ("PUT", "/v1/me/credentials/{kind}"),  # credentials
+    ("POST", "/v1/device-requests"),  # GitHub through the device, mail checks
+    ("PUT", "/v1/tasks/{task}/agent-profile"),
+    ("DELETE", "/v1/me/agents"),
+    ("POST", "/v1/community/messages"),
+]
+
+
+def test_the_hosted_agent_passes_only_the_orchestration_routes() -> None:
+    """ADR-113 section 3: writes only to capture tasks and manage sessions; reads and the agent's own routes stay."""
+    for method, path in sorted(ORCHESTRATION_WRITES):
+        assert agent_allowed(method, path, "browser", "active", orchestrator=True)
+    assert agent_allowed("GET", "/v1/tasks/{task}", "browser", "active", orchestrator=True)
+    assert agent_allowed("HEAD", "/v1/tasks/{task}", "browser", "active", orchestrator=True)
+    assert agent_allowed("POST", "/v1/agent/identity", "agent", "active", orchestrator=True)
+    for method, path in FORBIDDEN_WRITES:
+        assert not agent_allowed(method, path, "browser", "active", orchestrator=True)
+        assert agent_allowed(method, path, "browser", "active")  # every other agent as before
+
+
+def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    client = agent.client(scene.hub)
+    assert client.get("/v1/me/orchestrator").status_code == 200
+    refused(client.delete("/v1/me/agents"), 403, "forbidden")
+    refused(client.post(f"/v1/orgs/{scene.draft.id}/log", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    # an orchestration route passes the gate (its handler then judges the body)
+    answer = client.post(f"/v1/sessions/{scene.session}/control", json={"action": "x"}, extensions=NOT_CONTRACT)
+    assert answer.status_code != 403, answer.text
+    assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
+    # a main orchestrator of an ordinary session keeps every route of its user
+    plain = build(world, fleet)
+    other = orchestrator_of(plain)
+    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
 def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, fleet: Fleet) -> None:

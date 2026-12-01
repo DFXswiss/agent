@@ -17,18 +17,31 @@ def test_every_type_has_the_class_of_the_contract() -> None:
     assert data["types"] == dict(CLASSES)
     assert set(CLASSES) == OPERATION_TYPES
     assert set(CLASSES.values()) <= set(data["classes"]) == set(model.CLASS_NAMES)
-    assert set(data["workspace"]) == model.WORKSPACE <= set(CLASSES)
 
 
-def test_the_orchestrator_orchestrates_only() -> None:
-    """ADR-111 section 3: read, write, delegate, ask and merge without the workspace types; no run, scan or review."""
-    orchestrator = BUILTIN[model.ORCHESTRATOR].operations
-    assert {"subagent.request", "github.merge", "github.create_pull_request", "github.comment", "human.question"} <= (
-        orchestrator
-    )
-    assert not orchestrator & model.WORKSPACE
-    assert not {"test.run", "workvm.request", "browser.open", "review.verdict", "security.report"} & orchestrator
-    assert all(CLASSES[name] in model.ORCHESTRATOR_CLASSES for name in orchestrator)
+# one type of every forbidden group of the owner's decision of 2026-12-01 (ADR-113 section 3)
+FORBIDDEN_GROUPS = {
+    "GitHub": ["github.create_issue", "github.create_pull_request", "github.merge", "review.verdict", "github.comment"],
+    "workspace": ["github.checkout", "github.commit", "github.push"],
+    "work VM, browser, tests, scans": ["workvm.request", "browser.open", "test.run", "security.report"],
+    "mail and dfx.debug": ["mail.find", "dfx.debug"],
+    "subagents": ["subagent.request", "subagent.instruct"],
+    "questions as operations": ["human.question", "human.approval"],
+    "task title": ["task.set_title"],
+}
+
+
+def test_the_orchestrator_allows_no_operation_type() -> None:
+    """ADR-113 section 3: it only captures tasks and manages other sessions through its agent tool; every operation
+    type is refused, one of every forbidden group checked by name, all of them by the empty set."""
+    orchestrator = BUILTIN[model.ORCHESTRATOR]
+    assert orchestrator.operations == frozenset()
+    assert orchestrator.as_json() == {"name": "orchestrator", "operations": [], "reads": "all"}
+    for types in FORBIDDEN_GROUPS.values():
+        assert not any(allows(orchestrator, name) for name in types)
+    assert not any(allows(orchestrator, name) for name in OPERATION_TYPES)
+    # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator
+    assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
 
 
 def test_roles_are_derived_from_the_classes() -> None:

@@ -1,4 +1,4 @@
--- The state of a claimed main orchestrator, kept for its move to another VM (ADR-111 section 4; 05-runner.md section
+-- The state of a claimed main orchestrator, kept for its move to another VM (ADR-113 section 4; 05-runner.md section
 -- 17.7).
 --
 -- `orchestrator_state`: one row per orchestrator session of this device whose guest gave its tool's state. `ct` is

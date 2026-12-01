@@ -52,7 +52,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
-    # the hosted orchestrator of a user (ADR-111, migration 0047)
+    # the hosted orchestrator of a user (ADR-113, migration 0052)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),
@@ -592,7 +592,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
         ("device_id", U),
     ],
-    # the Claude account behind each subscription record (HOT-39, migration 0047, ADR-081 section 8)
+    # the Claude account behind each subscription record (HOT-39, migration 0052, ADR-081 section 8)
     "subscription_account": [
         ("credential_id", U),
         ("owner_id", U),
@@ -1034,7 +1034,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
         ("subscription_quota", "(owner_id)"),
-        ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
+        ("subscription_account", "(account_ref)"),  # HOT-39, migration 0052
         ("subscription_account", "(owner_id)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),

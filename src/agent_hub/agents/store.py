@@ -9,7 +9,7 @@ deleted one hour after it (`agents/jobs.py`).
 The hub stores public keys, states, times and the two ciphertexts it cannot open; it checks the agent's proof of
 possession and the claim against its hash. Confirmation needs the browser session that the pairing-tagged login
 ceremony created (the passkey gesture), at most `GESTURE_SECONDS` before - except a pairing of the main session of the
-user's own hosted orchestrator, which the user's browser session confirms without that login (ADR-111 section 2,
+user's own hosted orchestrator, which the user's browser session confirms without that login (ADR-113 section 2,
 `hosted.skip_gesture`).
 
 One main orchestrator per user (concept idea 34, ADR-056 section 4): a user has at most one `confirmed` or `active`
@@ -334,7 +334,7 @@ def gesture_session(connection: Connection, key_id: str, pairing_id: UUID, now: 
 def approval_session(connection: Connection, user: UUID, key_id: str, pairing_id: UUID, now: datetime) -> None:
     """The browser session may confirm `pairing_id`: the pairing-tagged login (`gesture_session`), except a pairing of
     the main session of the user's own hosted orchestrator, which the person's browser session confirms as it is
-    (ADR-111 section 2)."""
+    (ADR-113 section 2)."""
     if not hosted.skip_gesture(connection, user, pairing_id):
         gesture_session(connection, key_id, pairing_id, now)
 

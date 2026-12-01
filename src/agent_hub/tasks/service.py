@@ -154,7 +154,7 @@ class Given:
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
     ticket: Ticket = field(default_factory=Ticket)
     orchestrator: bool = False
-    """The request named `orchestrator: true` (ADR-111): a repetition names it too."""
+    """The request named `orchestrator: true` (ADR-113): a repetition names it too."""
 
 
 def _replayed_create(
@@ -219,7 +219,7 @@ def _profile_snapshot(
     connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
 ) -> Jsonb | None:
     """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
-    (ADR-111) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
+    (ADR-113) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
     in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
     against the task at the commit); else none."""
     if orchestrator:
@@ -247,7 +247,7 @@ def create_task(
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
-    analysis (ADR-097), `ticket` its ticket fields (ADR-107), `orchestrator` the user's hosted orchestrator (ADR-111:
+    analysis (ADR-097), `ticket` its ticket fields (ADR-107), `orchestrator` the user's hosted orchestrator (ADR-113:
     only in the user's private organization, one per user, with the built-in profile `orchestrator`; never captured or
     an analysis). `events` holds the `task.meta` and the `prompt`, or only the `task.meta` of a captured task: no
     session, no scheduler decision, state `idle`, status `todo`."""
