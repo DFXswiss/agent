@@ -72,9 +72,12 @@ HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
 HTML_ANCHOR_RE = re.compile(r"<a\s+(?:name|id)=\"([^\"]+)\"", re.IGNORECASE)
 EXTERNAL_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 ADR_RE = re.compile(r"^(\d{3,})-[a-z0-9-]+\.md$")
-# The index lines of every ADR, in this order after its status paragraph and a blank line (adr/README.md); a
-# `- Summary: ` line may follow them. The KONZEPT label is a link: newer ADRs name the concept by link only.
+# The index lines of every ADR, in this order after its status paragraph and a blank line (adr/README.md); one
+# `ADR_SUMMARY` line may follow them, nothing else. The KONZEPT label is a link: newer ADRs cite the concept by link
+# only.
 ADR_HEADER = ("- [KONZEPT](../KONZEPT.md): ", "- Deviates from DESIGN.md: ")
+ADR_SUMMARY = "- Summary: "
+ADR_STATUS_RE = re.compile(r"Status: \S")
 # A register row that waits for a correction package: "open defect until KOR-04".
 OPEN_UNTIL_RE = re.compile(r"open defect until ([A-Z]+-\d+)")
 # The closed list of the register's "Handling" column (its status paragraph).
@@ -199,20 +202,25 @@ def unknown_handling(register: str) -> list[str]:
 
 def adr_headers_missing(directory: Path, names: list[str]) -> list[str]:
     """`<name>: <what>` for every ADR of `names` whose head is not the title, a blank line, the status paragraph
-    (`Status: ` up to the next blank line), a blank line and the index lines `ADR_HEADER`, each with a value. The ADR
-    files are the index, so each one carries what the table of adr/README.md held."""
+    (`Status: ` up to the next blank line), a blank line and the index lines `ADR_HEADER`, each with a value, followed
+    by at most one `ADR_SUMMARY` line with a value before the next blank line. The ADR files are the index, so each one
+    carries what the table of adr/README.md held."""
     problems = []
     for name in names:
         lines = (directory / name).read_text("utf-8").splitlines()
-        if len(lines) < 3 or not lines[0].startswith("# ADR-") or lines[1] != "" or not lines[2].startswith("Status: "):
+        if len(lines) < 3 or not lines[0].startswith("# ADR-") or lines[1] != "" or not ADR_STATUS_RE.match(lines[2]):
             problems.append(f"{name}: title, blank line, Status:")
             continue
         end = lines.index("", 2) if "" in lines[2:] else len(lines)
-        index = lines[end + 1 : end + 1 + len(ADR_HEADER)]
+        block = lines[end + 1 :]
+        block = block[: block.index("")] if "" in block else block
         for position, start in enumerate(ADR_HEADER):
-            line = index[position] if position < len(index) else ""
+            line = block[position] if position < len(block) else ""
             if not line.startswith(start) or not line[len(start) :].strip():
                 problems.append(f"{name}: {start.strip()}")
+        rest = block[len(ADR_HEADER) :]
+        if len(rest) > 1 or (rest and (not rest[0].startswith(ADR_SUMMARY) or not rest[0][len(ADR_SUMMARY) :].strip())):
+            problems.append(f"{name}: only one {ADR_SUMMARY.strip()} line may follow")
     return problems
 
 
@@ -340,6 +348,13 @@ def test_adr_headers_missing_names_each_missing_line(tmp_path: Path) -> None:
         "004-d.md": "# ADR-004: D\n\nStatus: Accepted\n\n- [KONZEPT](../KONZEPT.md): \n- Deviates: no\n",
         "005-e.md": "# ADR-005: E\n\nProposed\n",
         "006-f.md": "# ADR-006: F\n\nStatus: Accepted",
+        "007-g.md": f"# ADR-007: G\n\nStatus: Accepted\n\n{index}- KONZEPT: copied from the context\n\nText\n",
+        "008-h.md": f"# ADR-008: H\n\nStatus: Accepted\n\n{index}- Summary: h\n- Summary: again\n",
+        "009-i.md": f"# ADR-009: I\n\nStatus: Accepted\n\n{index}- Summary: \n\nText\n",
+        "010-j.md": "# ADR-010: J\n",
+        "011-k.md": f"ADR-011: K\n\nStatus: Accepted\n\n{index}",
+        "012-l.md": f"# ADR-012: L\nStatus: Accepted\n\n{index}",
+        "013-m.md": f"# ADR-013: M\n\nStatus: \n\n{index}",
     }
     for name, text in samples.items():
         (tmp_path / name).write_text(text, "utf-8")
@@ -351,6 +366,13 @@ def test_adr_headers_missing_names_each_missing_line(tmp_path: Path) -> None:
         "005-e.md: title, blank line, Status:",
         "006-f.md: - [KONZEPT](../KONZEPT.md):",
         "006-f.md: - Deviates from DESIGN.md:",
+        "007-g.md: only one - Summary: line may follow",
+        "008-h.md: only one - Summary: line may follow",
+        "009-i.md: only one - Summary: line may follow",
+        "010-j.md: title, blank line, Status:",
+        "011-k.md: title, blank line, Status:",
+        "012-l.md: title, blank line, Status:",
+        "013-m.md: title, blank line, Status:",
     ]
 
 

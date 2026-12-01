@@ -4,7 +4,6 @@ Status: Accepted (2026-11-21)
 
 - [KONZEPT](../KONZEPT.md): Grundprinzip, §2, §3, §11, §13
 - Deviates from DESIGN.md: yes (§3, §20, §24.3, §25.1, §25.7, §25.18)
-- KONZEPT: `agent-core` "koordiniert und synchronisiert" (Grundprinzip); every request creates a task (§2); devices are assigned to workgroups and VMs must be ready in < 10 s (§3); the platform validates and records every operation (§11) and alone starts subagents (§13).
 
 ## Context
 - KONZEPT: `agent-core` "koordiniert und synchronisiert" (Grundprinzip); every request creates a task (§2); devices are assigned to workgroups and VMs must be ready in < 10 s (§3); the platform validates and records every operation (§11) and alone starts subagents (§13).
