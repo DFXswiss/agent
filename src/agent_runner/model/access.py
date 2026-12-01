@@ -42,8 +42,10 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
-A resume that moves a session to another access because its access was used up, could not be used, or was released
-again writes the audit `session.model_switched` (towards a hub with `model_fallback.api`).
+A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
+own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
+`session.model_switched` (towards a hub with `model_fallback.api`). A resolution is a new provisioning: a withdrawal
+of the session's former access (`model.gateways`) no longer applies to it.
 
 The result carries the `Choice` (kind, model, model environment of 05 section 10.3) and the body of `PUT
 .../credential` (`model.provision`), which holds the secret: it is handed to the guest and dropped, never logged or
@@ -270,6 +272,8 @@ class Walk:
     """A step that serves the required model was barred by the crossing rule."""
     budget: bool = False
     """A probe found the organization's platform budget spent."""
+    missing: set[str] = field(default_factory=set)
+    """The own steps (`subscription`, `api_key`) of the preference for which the owner has no record (removed)."""
 
     def wait(self, state: Any, org_id: str) -> Wait | None:
         if not self.releases:
@@ -486,6 +490,7 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
         if step not in DFX_STEPS:
             status = await owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[step])
             if status == MISSING:
+                found.missing.add(step)
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
             if fits:
@@ -541,12 +546,19 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         resolved = replace(await build(), wait=wait)
     if env.context is not None:
         provisions(env.context).stamps[desired.session_id] = resolved.stamp
+        # a new provisioning: a withdrawal of the former access no longer applies (`model.gateways`)
+        provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:
             await operator.unbind(env.context, desired.session_id)
-        await _audit(env, desired, previous, resolved, found.unusable)
+        await _audit(env, desired, previous, resolved, found.unusable, removed=previous_missing(previous, found))
         if resolved.wait is not None:
             await hold(env, desired, resolved)
     return resolved
+
+
+def previous_missing(previous: tuple[str, str | None, str | None] | None, found: Walk) -> bool:
+    """The session ran on an own access whose record the owner no longer has (removed: ADR-081 section 4 point 9)."""
+    return previous is not None and previous[0] in found.missing
 
 
 async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | None] | None:
@@ -561,10 +573,17 @@ async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | N
 
 
 async def _audit(
-    env: Any, desired: Desired, previous: tuple[str, str | None, str | None] | None, found: Resolved, unusable: bool
+    env: Any,
+    desired: Desired,
+    previous: tuple[str, str | None, str | None] | None,
+    found: Resolved,
+    unusable: bool,
+    *,
+    removed: bool = False,
 ) -> None:
     """`session.model_switched` when a resume moves the session to another access because its access was used up,
-    could not be used, or was released again (ADR-081 section 5); only towards a hub with `model_fallback.api`."""
+    could not be used (also: its own record was removed, `removed`), or was released again (ADR-081 section 5); only
+    towards a hub with `model_fallback.api`."""
     if previous is None or previous[0] == found.label:
         return
     label, key, model = previous
@@ -573,6 +592,8 @@ async def _audit(
         paused = await pauses.ever(conn, desired.session_id)
     if limit is not None:
         cause, until = "exhausted", limit.until
+    elif removed:
+        cause, until = "unusable", None
     elif paused:
         cause, until = "released", None
     elif unusable and label in ("subscription", "api_key"):
