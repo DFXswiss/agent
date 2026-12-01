@@ -147,7 +147,13 @@ describe('composer', () => {
           },
           vms: [{ vm_id: 'vm-1a2b3c4d', state: 'running', sessions: 3 }],
         },
-        { device_id: d2, kind: 'org', online: false, vms: [{ vm_id: 'vm-5e6f7a8b', state: 'running', sessions: 1 }] },
+        {
+          device_id: d2,
+          kind: 'org',
+          online: false,
+          vms: [{ vm_id: 'vm-5e6f7a8b', state: 'running', sessions: 1 }],
+          name_hint: 'Mac Studio M5 Ultra',
+        },
       ],
       placement: { device_id: d1, vm_id: null },
     }));
@@ -157,7 +163,9 @@ describe('composer', () => {
     await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
     const device = screen.getByTestId('home.device');
     expect(device).toHaveTextContent('Automatic');
-    expect(device).toHaveTextContent('Device without a name (offline)');
+    // a device without a label is named by the hardware name its runner proposed
+    expect(device).toHaveTextContent('Mac Studio M5 Ultra (offline)');
+    expect(device).toHaveTextContent('Device without a name');
     expect(screen.getByTestId('home.vm')).toHaveValue('any');
     expect(screen.getByTestId('home.vm')).toHaveTextContent('vm-1a2b3c4d · 3 of 16 sessions');
     fireEvent.change(device, { target: { value: d2 } });
@@ -748,7 +756,8 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}`);
+    // "Finished today" links the default workgroup's tasks
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));

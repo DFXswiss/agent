@@ -12,12 +12,12 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 | Terminal recording (`session.terminal`) | the newest 4 MiB / 4000 events while the session lives; nothing an hour after it ended | job `storage.terminal_retention` (10 min), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
-| Raw metric samples | 6 hours (rollups 90 days) | the rollup pass (5 min) |
+| Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) |
 | Every other table | its named bound | `agent_hub.storage.bounds`, checked by `test_bounds.py` |
 
 ## 2. Rollout
 
-1. Migrate the hub (`agent-hub migrate`: migration `0048_storage_bounds`, no lock on the event table) and start the
+1. Migrate the hub (`agent-hub migrate`: migration `0050_storage_bounds`, no lock on the event table) and start the
    release. The jobs start to bound what is new and work through the backlog in small steps.
 2. Update the runners (the caps of tool, file and run outputs; runner migration `0043_git_tree` came with part 1).
 3. Run the cleanup (section 3) and give the space back (section 4).

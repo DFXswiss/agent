@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: §4, §5, §9
+- Deviates from DESIGN.md: no
+
 ## Context
 - 03-api.md §6.1 lists `credentials_changed:[owner_id]` in `GET /v1/device/state`, the reconcile form of the
   content-free hint `credentials {owner_id}` (§6.2). The hub never queues hints for offline devices, and

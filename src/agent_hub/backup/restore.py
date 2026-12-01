@@ -14,13 +14,14 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    those named by every file;
 4. `file`: every file is in the writer's form (each line re-serialises to its own bytes; members, order and value
    forms as written; header, rows in table order, trailer), its `sha256` and row count match, its rows are consistent
-   with its header (the org's log head, the platform-log and audit heads); no org appears twice;
+   with its header (the org's log head, the platform-log and audit heads);
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`, the
    rollup cursor) is empty; the seeded rows are replaced by the exported ones;
-7. `conflict`: the rows of all files are merged by primary key - identical rows are one row; for an append-only table
-   two different rows with one key refuse the restore; for any other table the row of the newest export
-   (`exported_at`) wins (exports of one restore should come from one state of the hub, see decision DR-01 1);
+7. `conflict`: no org appears twice (`file:duplicate_org`); the rows of all files are merged by primary key -
+   identical rows are one row; for an append-only table two different rows with one key refuse the restore; for any
+   other table the row of the newest export (`exported_at`) wins (exports of one restore should come from one state of
+   the hub, see decision DR-01 1);
 8. `verify`: the merged rows are checked before anything is inserted - the platform log (chain, signatures, P1-P4
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
@@ -35,16 +36,29 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 The run prints `restored <rows>` and exits 0, or prints `failed <step>` and exits 1 (2 for a configuration error);
 nothing is committed unless every step passed. Restore writes no audit row: the restored audit head equals the
 exported one, which E2E-33 asserts; the hub's next audit row continues the chain.
+
+Memory (HOT-36): the restore streams, so its memory depends neither on the size of an org nor on the number of files.
+Step `file` reads each file line by line (the trailer first, from the end of the file), hashes every line as it goes
+and copies each decoded row at once (`COPY`) into a staging table of the transaction (`pg_temp.restore_<table>`,
+dropped at its end, without the target's constraints, so a value the target refuses still fails in step `insert`).
+The database merges the staging rows by primary key (`conflict`, `insert`); `verify` reads the merged rows of the
+large tables (events, audit) through server-side cursors in blocks bounded by bytes (`agent_hub.db.blocks`) and keeps
+only the small logs (platform log, membership logs, identities, scope heads, checkpoints) in memory.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+import os
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, LiteralString, cast
+from pathlib import Path
+from types import TracebackType
+from typing import Any, BinaryIO, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -65,6 +79,7 @@ from agent_hub.backup.tables import (
     Table,
     ValueInvalid,
     decode_row,
+    encode_row,
     export_tables,
     schema_tables,
 )
@@ -72,6 +87,7 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.blocks import blocks, size_sql
 from agent_hub.db.migrate import MIGRATE_LOCK, OWNER_VARIABLE, WRITER_VARIABLE
 from agent_hub.log.entries import entry_hash
 from agent_hub.log.platform import PlatformState, verify_platform_log
@@ -79,6 +95,8 @@ from agent_hub.log.verify import VerifiedLog, verify_log
 
 Connection = psycopg.Connection[Any]
 Row = dict[str, Any]
+Source = bytes | str | os.PathLike[str]
+"""An export file: its bytes or its path (the CLI passes paths, so a file is never held as a whole)."""
 LOCK_TIMEOUT_MS = 60000
 SESSION_STATEMENTS: tuple[LiteralString, ...] = (
     "SET ROLE NONE",
@@ -92,6 +110,17 @@ JOIN pg_catalog.pg_database d ON d.datname OPERATOR(pg_catalog.=) pg_catalog.cur
 WHERE r.rolname OPERATOR(pg_catalog.=) %s
 """
 HEAD_KEYS = ("seq", "hash")
+TAIL_BLOCK = 64 * 1024
+"""Bytes read per step while the trailer line is searched from the end of a file."""
+READ_ROWS = 500
+"""At most this many merged rows per block of a verifying read."""
+READ_BYTES = 16 * 1024 * 1024
+"""At most about this many stored bytes per block of a verifying read (a larger row alone)."""
+SIZE_ROWS = 10_000
+"""Row sizes read per fetch of the size cursor."""
+STAGING_FILE, STAGING_LINE, STAGING_STAMP = "restore_file", "restore_line", "restore_stamp"
+"""The columns a staging table adds to its hub table: the file's position in the run, the line in the file, and the
+file's `exported_at` (the newest export wins)."""
 
 
 class RestoreFailed(Exception):
@@ -110,16 +139,97 @@ def _verify_failed(check: str) -> RestoreFailed:
     return RestoreFailed(f"verify:{check}")
 
 
+# --- staging ---------------------------------------------------------------------------------------------------------
+
+
+def _quoted(name: str) -> str:
+    return f'"{name}"'
+
+
+def staging_name(table: str) -> str:
+    """The staging table of a hub table (a temporary table of the restore's transaction)."""
+    return f"pg_temp.restore_{table}"
+
+
+def _key_expressions(table: Table) -> list[str]:
+    """The primary key as sort expressions: text in byte order, like the keys of the encoded rows; a table without a
+    primary key cannot be merged (`schema`)."""
+    if not table.key:
+        raise RestoreFailed("schema")
+    types = {column.name: column.data_type for column in table.columns}
+    return [f'{_quoted(name)} COLLATE "C"' if types[name] == "text" else _quoted(name) for name in table.key]
+
+
+def merged_sql(table: Table) -> str:
+    """The merged rows of a staging table (step `conflict`): per primary key the row of the newest file (`exported_at`,
+    then the order of the files, then the line), in primary-key order; only the hub's columns."""
+    keys = ", ".join(_key_expressions(table))
+    columns = ", ".join(_quoted(name) for name in table.names)
+    return (
+        f"SELECT DISTINCT ON ({keys}) {columns} FROM {staging_name(table.name)}"
+        f' ORDER BY {keys}, {STAGING_STAMP} COLLATE "C" DESC, {STAGING_FILE}, {STAGING_LINE}'
+    )
+
+
+def create_staging(connection: Connection, tables: Mapping[str, Table]) -> None:
+    """One staging table per exported table: its columns without any constraint, plus the staging columns."""
+    for rule in RULES:
+        connection.execute(
+            f"CREATE TEMPORARY TABLE restore_{rule.table} ON COMMIT DROP AS"
+            f" SELECT *, 0::integer AS {STAGING_FILE}, 0::bigint AS {STAGING_LINE}, ''::text AS {STAGING_STAMP}"
+            f" FROM hub.{tables[rule.table].name} WITH NO DATA"
+        )
+
+
+class _Copier:
+    """The `COPY` into the staging table of the current table of one file (rows of a table are consecutive)."""
+
+    def __init__(self, connection: Connection, file_index: int, stamp: str) -> None:
+        self._connection = connection
+        self._file = file_index
+        self._stamp = stamp
+        self._stack = contextlib.ExitStack()
+        self._table: str | None = None
+        self._copy: Any = None
+
+    def write(self, table: Table, values: Sequence[object], line_number: int) -> None:
+        if table.name != self._table:
+            self.close()
+            columns = ", ".join([*(_quoted(name) for name in table.names), STAGING_FILE, STAGING_LINE, STAGING_STAMP])
+            cursor = self._stack.enter_context(self._connection.cursor())
+            self._copy = self._stack.enter_context(
+                cursor.copy(f"COPY {staging_name(table.name)} ({columns}) FROM STDIN")
+            )
+            self._table = table.name
+        self._copy.write_row((*values, self._file, line_number, self._stamp))
+
+    def close(self) -> None:
+        self._stack.close()
+        self._stack = contextlib.ExitStack()
+        self._table = None
+        self._copy = None
+
+    def __enter__(self) -> _Copier:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        if kind is None:
+            self.close()
+        else:  # the COPY is cancelled; the error itself propagates
+            self._stack.__exit__(kind, error, trace)
+
+
 # --- reading one file ------------------------------------------------------------------------------------------------
 
 
 @dataclass
 class ExportFile:
-    """One parsed export file: header, rows per table (encoded, in file order), the signed trailer."""
+    """What step `file` keeps of one file: header and trailer (its rows went to the staging tables)."""
 
     header: Row
-    rows: dict[str, list[Row]] = field(default_factory=dict)
-    trailer: Row = field(default_factory=dict)
+    trailer: Row
 
 
 def _refuse_constant(_name: str) -> object:
@@ -172,64 +282,131 @@ def _header(value: Row) -> Row:
     return value
 
 
-def parse_file(data: bytes, tables: Mapping[str, Table]) -> ExportFile:
-    """Check the form of one file (step `file`) and return it; the signature is checked by `check_signature`."""
-    if not data.endswith(b"\n"):
+def _open(source: Source) -> BinaryIO:
+    if isinstance(source, bytes):
+        return io.BytesIO(source)
+    try:
+        return Path(source).open("rb")
+    except OSError:
+        raise _file_invalid("read") from None
+
+
+def _trailer_start(stream: BinaryIO) -> tuple[int, int]:
+    """The offset of the trailer line and the size of the file; `file:end` unless the file ends with a newline and has
+    at least two lines."""
+    size = stream.seek(0, io.SEEK_END)
+    if size == 0:
         raise _file_invalid("end")
-    lines = data[:-1].split(b"\n")
-    if len(lines) < 2:
+    stream.seek(size - 1)
+    if stream.read(1) != b"\n":
         raise _file_invalid("end")
-    parsed = ExportFile(header=_header(_object(lines[0])))
-    trailer = _object(lines[-1])
-    if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != FORMAT:
-        raise _file_invalid("trailer")
-    order = [rule.table for rule in RULES]
-    position = 0
-    for raw in lines[1:-1]:
-        value = _object(raw)
-        if tuple(value) != ("table", "row") or value["table"] not in RULE_BY_TABLE:
-            raise _file_invalid("row")
-        table = tables[value["table"]]
-        row = value["row"]
-        if not isinstance(row, dict) or tuple(row) != table.names:
-            raise _file_invalid("row")
-        index = order.index(table.name)
-        if index < position:
-            raise _file_invalid("order")
-        position = index
-        try:
-            decode_row(table, row)
-        except ValueInvalid:
-            raise _file_invalid("value") from None
-        parsed.rows.setdefault(table.name, []).append(row)
-    body = data[: len(data) - len(lines[-1]) - 1]
-    count = sum(len(found) for found in parsed.rows.values())
-    if trailer["rows"] != count or trailer["sha256"] != hashlib.sha256(body).hexdigest():
-        raise _file_invalid("digest")
-    parsed.trailer = trailer
-    _check_heads(parsed)
-    return parsed
+    position = size - 1
+    while position > 0:
+        start = max(0, position - TAIL_BLOCK)
+        stream.seek(start)
+        found = stream.read(position - start).rfind(b"\n")
+        if found >= 0:
+            return start + found + 1, size
+        position = start
+    raise _file_invalid("end")
+
+
+class _Last:
+    """The row with the highest `seq` of a table seen so far (`_last` of a stream)."""
+
+    def __init__(self, seq: str, head: str) -> None:
+        self.seq, self.head = seq, head
+        self.row: Row | None = None
+
+    def see(self, row: Row) -> None:
+        if self.row is None or cast(int, row[self.seq]) > cast(int, self.row[self.seq]):
+            self.row = row
+
+    def value(self) -> Row | None:
+        return None if self.row is None else {"seq": self.row[self.seq], "hash": self.row[self.head]}
 
 
 def _last(rows: Sequence[Row], seq: str, head: str) -> Row | None:
-    if not rows:
-        return None
-    last = max(rows, key=lambda row: cast(int, row[seq]))
-    return {"seq": last[seq], "hash": last[head]}
+    """The head `{"seq","hash"}` of the rows (the row with the highest `seq`), None without rows."""
+    last = _Last(seq, head)
+    for row in rows:
+        last.see(row)
+    return last.value()
 
 
-def _check_heads(parsed: ExportFile) -> None:
-    """The header's heads are those of the file's rows, and the file holds its org."""
-    orgs = parsed.rows.get("org", [])
-    if [row["id"] for row in orgs] != [parsed.header["org_id"]]:
-        raise _file_invalid("org")
-    org = orgs[0]
-    if {"seq": org["log_head_seq"], "hash": org["log_head_hash"]} != parsed.header["log_head"]:
-        raise _file_invalid("heads")
-    if _last(parsed.rows.get("platform_entry", []), "seq", "entry_hash") != parsed.header["platform_head"]:
-        raise _file_invalid("heads")
-    if _last(parsed.rows.get("audit", []), "seq", "hash") != parsed.header["audit_head"]:
-        raise _file_invalid("heads")
+class _Heads:
+    """What the head check of step `file` needs of a file's rows: its org rows (at most two are kept) and the last
+    rows of the platform log and the audit."""
+
+    def __init__(self) -> None:
+        self.orgs: list[Row] = []
+        self.platform = _Last("seq", "entry_hash")
+        self.audit = _Last("seq", "hash")
+
+    def see(self, table: str, row: Row) -> None:
+        if table == "org" and len(self.orgs) < 2:
+            self.orgs.append(row)
+        elif table == "platform_entry":
+            self.platform.see(row)
+        elif table == "audit":
+            self.audit.see(row)
+
+    def check(self, header: Row) -> None:
+        """The header's heads are those of the file's rows, and the file holds its org."""
+        if [row["id"] for row in self.orgs] != [header["org_id"]]:
+            raise _file_invalid("org")
+        org = self.orgs[0]
+        if {"seq": org["log_head_seq"], "hash": org["log_head_hash"]} != header["log_head"]:
+            raise _file_invalid("heads")
+        if self.platform.value() != header["platform_head"] or self.audit.value() != header["audit_head"]:
+            raise _file_invalid("heads")
+
+
+def read_file(connection: Connection, source: Source, file_index: int, tables: Mapping[str, Table]) -> ExportFile:
+    """Check the form of one file (step `file`) while its rows are copied into the staging tables; the signature is
+    checked by `check_signature`. Holds one line at a time."""
+    with _open(source) as stream:
+        trailer_start, size = _trailer_start(stream)
+        stream.seek(0)
+        first = stream.readline()
+        header = _header(_object(first[:-1]))
+        stream.seek(trailer_start)
+        trailer = _object(stream.read(size - trailer_start)[:-1])
+        if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != FORMAT:
+            raise _file_invalid("trailer")
+        digest = hashlib.sha256(first)
+        order = {rule.table: index for index, rule in enumerate(RULES)}
+        heads = _Heads()
+        position, count = 0, 0
+        stream.seek(len(first))
+        offset = len(first)
+        with _Copier(connection, file_index, cast(str, header["exported_at"])) as copier:
+            while offset < trailer_start:
+                raw = stream.readline()
+                offset += len(raw)
+                digest.update(raw)
+                value = _object(raw[:-1])
+                if tuple(value) != ("table", "row") or value["table"] not in RULE_BY_TABLE:
+                    raise _file_invalid("row")
+                table = tables[value["table"]]
+                row = value["row"]
+                if not isinstance(row, dict) or tuple(row) != table.names:
+                    raise _file_invalid("row")
+                index = order[table.name]
+                if index < position:
+                    raise _file_invalid("order")
+                position = index
+                try:
+                    values = decode_row(table, row)
+                except ValueInvalid:
+                    raise _file_invalid("value") from None
+                count += 1
+                copier.write(table, values, count)
+                heads.see(table.name, row)
+    if trailer["rows"] != count or trailer["sha256"] != digest.hexdigest():
+        raise _file_invalid("digest")
+    heads.check(header)
+    return ExportFile(header=header, trailer=trailer)
 
 
 def check_signature(parsed: ExportFile, hub_key_id: str, public_key: bytes) -> None:
@@ -254,31 +431,62 @@ def check_signatures(files: Sequence[ExportFile], hub_key_id: str, public_key: b
 # --- merging ---------------------------------------------------------------------------------------------------------
 
 
-def merge(files: Sequence[ExportFile], tables: Mapping[str, Table]) -> dict[str, list[Row]]:
-    """Step `conflict`: the union of the files by primary key, newest export first (module docstring)."""
+def _conflict_sql(table: Table, *, append_only: bool) -> str:
+    """A query that returns a row when two staged rows of one key disagree in a way the merge refuses: the winning row
+    (newest file first) differs from another row of its key that is append-only or comes from an export of the same
+    moment."""
+    keys = ", ".join(_key_expressions(table))
+    order = f'{STAGING_STAMP} COLLATE "C" DESC, {STAGING_FILE}, {STAGING_LINE}'
+    # `=`, so the database can hash-join; a key with NULL cannot be inserted anyway (step `insert`)
+    same_key = " AND ".join(f"w.{_quoted(name)} = o.{_quoted(name)}" for name in table.key)
+    winner = ", ".join(f"w.{_quoted(name)}" for name in table.names)
+    other = ", ".join(f"o.{_quoted(name)}" for name in table.names)
+    stamp = "TRUE" if append_only else f"w.{STAGING_STAMP} = o.{STAGING_STAMP}"
+    return (
+        f"WITH ranked AS (SELECT s.*, row_number() OVER (PARTITION BY {keys} ORDER BY {order}) AS restore_n,"
+        f" count(*) OVER (PARTITION BY {keys}) AS restore_c FROM {staging_name(table.name)} s)"
+        f" SELECT 1 FROM ranked w JOIN ranked o ON {same_key}"
+        f" WHERE w.restore_c > 1 AND w.restore_n = 1 AND o.restore_n > 1"
+        f" AND ({winner}) IS DISTINCT FROM ({other}) AND {stamp} LIMIT 1"
+    )
+
+
+def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
+    """Step `conflict`: no org twice, and no two staged rows of one key that the merge refuses (module docstring);
+    the merged rows themselves are `merged_sql`."""
     orgs = [parsed.header["org_id"] for parsed in files]
     if len(set(orgs)) != len(orgs):
         raise RestoreFailed("file:duplicate_org")
-    newest_first = sorted(files, key=lambda parsed: cast(str, parsed.header["exported_at"]), reverse=True)
-    merged: dict[str, list[Row]] = {}
     for rule in RULES:
         table = tables[rule.table]
-        found: dict[tuple[Any, ...], tuple[Row, str]] = {}
-        for parsed in newest_first:
-            stamp = cast(str, parsed.header["exported_at"])
-            for row in parsed.rows.get(rule.table, []):
-                key = table.key_of(row)
-                if key not in found:
-                    found[key] = (row, stamp)
-                elif found[key][0] != row and (rule.append_only or found[key][1] == stamp):
-                    raise RestoreFailed("conflict")
-        merged[rule.table] = [found[key][0] for key in sorted(found, key=_sort_key)]
-    return merged
+        keys = ", ".join(_key_expressions(table))
+        repeated = f"SELECT 1 FROM {staging_name(table.name)} GROUP BY {keys} HAVING count(*) > 1 LIMIT 1"
+        if connection.execute(repeated).fetchone() is None:
+            continue  # every key once: nothing to merge (the cheap check reads only the keys)
+        if connection.execute(_conflict_sql(table, append_only=rule.append_only)).fetchone() is not None:
+            raise RestoreFailed("conflict")
 
 
-def _sort_key(key: tuple[Any, ...]) -> tuple[tuple[int, Any], ...]:
-    """Primary keys of encoded rows: integers before strings, so mixed NULL-free keys sort stably."""
-    return tuple((0, item) if isinstance(item, int) else (1, str(item)) for item in key)
+def _sizes(cursor: psycopg.ServerCursor[Any]) -> Iterator[int]:
+    while found := cursor.fetchmany(SIZE_ROWS):
+        for (size,) in found:
+            yield int(size)
+
+
+def merged_rows(connection: Connection, table: Table) -> Iterator[Row]:
+    """The merged rows of one table as encoded rows (the forms of the export file), in primary-key order, read in
+    blocks bounded by bytes (`agent_hub.db.blocks`): a size cursor and a row cursor over the same ordered query."""
+    query = merged_sql(table)
+    size = size_sql([(_quoted(column.name), column.data_type) for column in table.columns])
+    with (
+        connection.cursor(name=f"restore_size_{table.name}") as sizes,
+        connection.cursor(name=f"restore_{table.name}") as cursor,
+    ):
+        sizes.execute(f"SELECT {size} FROM ({query}) m")
+        cursor.execute(query)
+        for count in blocks(_sizes(sizes), max_rows=READ_ROWS, max_bytes=READ_BYTES):
+            for record in cursor.fetchmany(count):
+                yield encode_row(table, record)
 
 
 # --- verification ----------------------------------------------------------------------------------------------------
@@ -365,11 +573,12 @@ def _xor_through(head: int) -> int:
 
 
 def verify_events(
-    rows: Sequence[Row], heads: Sequence[Row], logs: Mapping[str, VerifiedLog], pruned: Sequence[Row] = ()
+    rows: Iterable[Row], heads: Sequence[Row], logs: Mapping[str, VerifiedLog], pruned: Iterable[Row] = ()
 ) -> None:
-    """Every event, and `scope_seq` from 1 per scope up to the scope head without a gap but those the terminal
-    retention accounted for (HOT-37, migration 0048): per scope the kept events and the pruned count make up the head,
-    and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head."""
+    """Every event (in primary-key order), and `scope_seq` from 1 per scope up to the scope head without a gap but
+    those the terminal retention accounted for (HOT-37, `hub.event_pruned`): per scope the kept events and the pruned
+    count make up the head, and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head. Holds one
+    event and a few counters per scope."""
     counts: dict[str, int] = {}
     xors: dict[str, int] = {}
     last: dict[str, int] = {}
@@ -431,11 +640,20 @@ def stored_audit(row: Row) -> StoredAudit:
     return StoredAudit(seq=row["seq"], row=audit, prev_hash=row["prev_hash"], hash=row["hash"])
 
 
-def verify_audit(rows: Sequence[Row], checkpoints: Sequence[Row], hub_key_id: str, public_key: bytes) -> None:
-    """The whole audit chain from `seq` 1 and every checkpoint against the hub key and its audit row."""
-    if not verify_rows([stored_audit(row) for row in rows], 1, None).ok:
+def verify_audit(rows: Iterable[Row], checkpoints: Sequence[Row], hub_key_id: str, public_key: bytes) -> None:
+    """The whole audit chain from `seq` 1 (rows in `seq` order, one at a time) and every checkpoint against the hub key
+    and the hash of its audit row (only the hashes at the checkpoints' `seq` are kept)."""
+    wanted = {row["seq"] for row in checkpoints}
+    hashes: dict[object, object] = {}
+
+    def chain() -> Iterator[StoredAudit]:
+        for row in rows:
+            if row["seq"] in wanted:
+                hashes[row["seq"]] = row["hash"]
+            yield stored_audit(row)
+
+    if not verify_rows(chain(), 1, None).ok:
         raise _verify_failed("audit_chain")
-    hashes = {row["seq"]: row["hash"] for row in rows}
     for row in checkpoints:
         checkpoint = AuditCheckpoint(
             hub_key_id=row["hub_key_id"],
@@ -452,19 +670,23 @@ def verify_audit(rows: Sequence[Row], checkpoints: Sequence[Row], hub_key_id: st
             raise _verify_failed("checkpoint")
 
 
-def verify(merged: Mapping[str, Sequence[Row]], config: HubConfig) -> None:
-    """Step `verify` over the merged rows (module docstring)."""
-    platform = verify_platform(merged["platform_entry"], config.platform_root_key)
-    founders = {row["user_id"]: row["sig_pub"] for row in merged["user_identity"]}
+def verify(connection: Connection, tables: Mapping[str, Table], config: HubConfig) -> None:
+    """Step `verify` over the merged rows (module docstring): the small logs are read whole, events and audit stream."""
+
+    def rows(name: str) -> Iterator[Row]:
+        return merged_rows(connection, tables[name])
+
+    platform = verify_platform(list(rows("platform_entry")), config.platform_root_key)
+    founders = {row["user_id"]: row["sig_pub"] for row in rows("user_identity")}
     entries: dict[str, list[Row]] = {}
-    for row in merged["membership_entry"]:
+    for row in rows("membership_entry"):
         entries.setdefault(row["org_id"], []).append(row)
-    logs = {org["id"]: verify_org(org, entries.get(org["id"], []), founders, platform) for org in merged["org"]}
+    logs = {org["id"]: verify_org(org, entries.get(org["id"], []), founders, platform) for org in rows("org")}
     if set(entries) - set(logs):
         raise _verify_failed("membership_log")
-    verify_events(merged["event"], merged["scope_head"], logs, merged.get("event_pruned", ()))
+    verify_events(rows("event"), list(rows("scope_head")), logs, list(rows("event_pruned")))
     signer = config.signer()
-    verify_audit(merged["audit"], merged["audit_checkpoint"], signer.key_id, signer.public_key)
+    verify_audit(rows("audit"), list(rows("audit_checkpoint")), signer.key_id, signer.public_key)
 
 
 # --- the database ----------------------------------------------------------------------------------------------------
@@ -510,24 +732,19 @@ def _check_empty(connection: Connection) -> None:
             raise RestoreFailed("not_empty")
 
 
-def insert(connection: Connection, merged: Mapping[str, Sequence[Row]], tables: Mapping[str, Table]) -> int:
-    """Insert the merged rows in the order of `RULES`; the number of rows."""
+def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
+    """Insert the merged rows in the order of `RULES`, each table in primary-key order, inside the database; the
+    number of rows."""
     count = 0
     for rule in RULES:
         table = tables[rule.table]
-        found = merged[rule.table]
-        if rule.seeded and found:
-            connection.execute(f"DELETE FROM hub.{table.name}")
-        if not found:
-            continue
-        columns = ", ".join(f'"{name}"' for name in table.names)
-        values = ", ".join("%s" for _ in table.names)
-        with connection.cursor() as cursor:
-            cursor.executemany(
-                f"INSERT INTO hub.{table.name} ({columns}) VALUES ({values})",
-                [decode_row(table, row) for row in found],
-            )
-        count += len(found)
+        if rule.seeded:  # the seeded rows give way to exported ones, if the files hold any
+            connection.execute(f"DELETE FROM hub.{table.name} WHERE EXISTS (SELECT 1 FROM {staging_name(table.name)})")
+        columns = ", ".join(_quoted(name) for name in table.names)
+        cursor = connection.execute(
+            f"INSERT INTO hub.{table.name} ({columns}) SELECT {columns} FROM ({merged_sql(table)}) m"
+        )
+        count += max(cursor.rowcount, 0)
     return count
 
 
@@ -542,15 +759,21 @@ class _Steps:
         return action()
 
 
+def _read_files(connection: Connection, sources: Sequence[Source], tables: Mapping[str, Table]) -> list[ExportFile]:
+    create_staging(connection, tables)
+    return [read_file(connection, source, index, tables) for index, source in enumerate(sources)]
+
+
 def restore(
     connection: Connection,
     owner_role: str,
-    contents: Sequence[bytes],
+    contents: Sequence[Source],
     config: HubConfig,
     *,
     lock_timeout_ms: int = LOCK_TIMEOUT_MS,
 ) -> int:
-    """Steps `owner` to `projections` in one transaction of the owner's connection; the number of rows restored."""
+    """Steps `owner` to `projections` in one transaction of the owner's connection; the number of rows restored.
+    `contents` are the export files, as bytes or as paths (streamed, module docstring)."""
     steps = _Steps()
     signer = config.signer()
     try:
@@ -558,13 +781,13 @@ def restore(
             steps.run("owner", lambda: _check_owner(connection, owner_role))
             steps.run("lock", lambda: _lock(connection, lock_timeout_ms))
             tables = {table.name: table for table in steps.run("schema", lambda: export_tables(connection))}
-            files = steps.run("file", lambda: [parse_file(data, tables) for data in contents])
+            files = steps.run("file", lambda: _read_files(connection, contents, tables))
             steps.run("signature", lambda: check_signatures(files, signer.key_id, signer.public_key))
             steps.run("schema", lambda: _check_schema(connection, files))
             steps.run("not_empty", lambda: _check_empty(connection))
-            merged = steps.run("conflict", lambda: merge(files, tables))
-            steps.run("verify", lambda: verify(merged, config))
-            count = cast(int, steps.run("insert", lambda: insert(connection, merged, tables)))
+            steps.run("conflict", lambda: merge(connection, files, tables))
+            steps.run("verify", lambda: verify(connection, tables, config))
+            count = cast(int, steps.run("insert", lambda: insert(connection, tables)))
             result = steps.run(
                 "projections", lambda: rebuild.compare(connection, config, rebuild.mutable_tables(connection))
             )

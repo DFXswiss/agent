@@ -35,11 +35,11 @@ def backlog(store: Store) -> dict[str, Any]:
     store.execute(
         "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", store.now() - timedelta(days=1), ended
     )
-    # receipts below the device's position (3) and older than an hour go; raw samples older than 6 h go
+    # receipts below the device's position (3) and older than an hour go; raw samples older than 7 h go
     store.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 3)", DEVICE)
     for seq in (1, 2, 3):
         store.receipt(seq, timedelta(hours=2))
-    for age in (timedelta(hours=7), timedelta(hours=8), timedelta(hours=1)):
+    for age in (timedelta(hours=8), timedelta(hours=9), timedelta(hours=1)):
         store.sample(age)
     return {"old": old, "newest": newest, "closed": closed, "recent": recent, "session": session, "ended": ended}
 

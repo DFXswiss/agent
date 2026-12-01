@@ -7,7 +7,7 @@
 Every sealed byte is random (ciphertext does not compress). The hub is a week old, so the operator runs the cleanup
 with `--closed-days 1` (the runbook). The test prints the sizes before and after (`pytest -s`) and asserts the bounds:
 the terminal recording of ended sessions, the superseded checkpoints, the receipts below the device's position and
-the raw samples older than 6 h are gone; everything that is the tasks' record stays.
+the raw samples older than 7 h are gone; everything that is the tasks' record stays.
 """
 
 from __future__ import annotations
@@ -176,9 +176,9 @@ def test_the_production_backlog_at_one_hundredth(store: Store, migrated_db: HubD
             assert kinds_after[kind] == kinds_before[kind]
     # one checkpoint per open task, none of the closed ones
     assert store.count("context_object") == TASKS - 6
-    # receipts: the hour below the position and the position; samples: the last 6 h
+    # receipts: the hour below the position and the position; samples: the last 7 h
     assert store.count("outbox_receipt") < RECEIPTS / 100, report
-    assert store.count("metric_sample") <= SAMPLES * 6 / 48 + 1
+    assert store.count("metric_sample") <= SAMPLES * 7 / 48 + 1
     assert after["context_chunk"] < before["context_chunk"] / 6
     assert after["event"] < before["event"] / 2
     # (the two small tables are bounded by their row counts above: a vacuum beside other test databases of the same

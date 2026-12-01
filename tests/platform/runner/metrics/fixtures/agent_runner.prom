@@ -37,6 +37,9 @@ agent_runner_device_pool_ready 1
 # HELP agent_runner_device_capacity_low 1 when less than 10 % of the VM slots are free.
 # TYPE agent_runner_device_capacity_low gauge
 agent_runner_device_capacity_low 0
+# HELP agent_runner_device_vms_broken Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).
+# TYPE agent_runner_device_vms_broken gauge
+agent_runner_device_vms_broken 0
 # HELP agent_runner_device_verify_failures_total Inbound data the runner refused after verification (events, logs, wraps, requests).
 # TYPE agent_runner_device_verify_failures_total counter
 agent_runner_device_verify_failures_total 2

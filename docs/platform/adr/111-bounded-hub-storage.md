@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-30)
 
+- KONZEPT: –
+- Deviates from DESIGN.md: no
+
 Changes the checkpoint content of [ADR-072](072-session-context-resume.md) §2 and §6. Keeps the zero-knowledge hub of
 [ADR-003](003-zero-knowledge-hub.md) and the restore rules of ADR-072 §7 and [ADR-087](087-device-failure.md) §3.
 
@@ -89,7 +92,7 @@ events and 3.9 GB of the 6.4 GB event table, against 10 MB for all conversations
   conversation and the tool calls; the terminal tab of an ended session is empty after that hour.
 Compacting the recording into a summary was rejected: the summary of a screen is the conversation that is stored
 anyway. The job `storage.terminal_retention` (every 10 minutes) removes the rest through `hub.prune_terminal` (hub
-migration 0048), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
+migration 0050), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
 `session.terminal` rows the audit job has summarised (ADR-063 §4) and adds count, XOR of the `scope_seq` and bytes of
 what it removed to `hub.event_pruned`. The trigger `hub.refuse_change` lets exactly that delete through; every other
 change of an append-only row is refused as before. Every kept event keeps its signature. The org export carries
@@ -110,8 +113,10 @@ for terminal output.
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`). Receipts below that position go an hour after they were stored (7
   days before), every 10 minutes in batches; a resend of a pruned item is answered `replayed` as before (ADR-030).
-- **Raw metric samples**: 6 hours (48 before); the 5-minute rollups stay 90 days. The charts of 6 hours and less read
-  the raw samples, 24 hours and more the rollups.
+- **Raw metric samples**: 7 hours (48 before); the 5-minute rollups stay 90 days. The charts of 6 hours and less read
+  the raw samples, 24 hours and more the rollups. The hour above the longest raw chart is a margin: the web's window
+  ends up to a step after the browser's clock and reaches the hub later, and the hub checks the start against its own
+  clock (a retention of exactly 6 hours refused such a request with `400 /step`).
 
 ### 4. The lock against relapse (part 2)
 - **Every table has a named bound** (`agent_hub.storage.bounds.BOUNDS`: `retention`, `latest`, `entity` or `record`
@@ -146,7 +151,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
   and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - The terminal recording of an ended session is not available after an hour; the session's conversation and tool
-  calls are. New hub migration 0048 (`hub.event_pruned`, `hub.prune_terminal`); new setting
+  calls are. New hub migration 0050 (`hub.event_pruned`, `hub.prune_terminal`); new setting
   `AGENT_HUB_TEXTFILE_DIR`; new alert rule `agent-hub-database-per-task`.
 - A restore on another device depends on a checkout by the session for the committed files; on the device that took the
   checkpoint nothing changes for the session. The runner keeps encrypted copies of those files, bounded like its cache.

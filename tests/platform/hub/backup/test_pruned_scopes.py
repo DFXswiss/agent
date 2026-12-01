@@ -1,5 +1,5 @@
 """U-HUB-backup (pruned terminal events): a restore accepts exactly the gaps `event_pruned` accounts for (HOT-37,
-ADR-111 section 2; migration 0048). The signatures of the kept events are checked as before (`verify_event`, the
+ADR-111 section 2; migration 0050). The signatures of the kept events are checked as before (`verify_event`, the
 signed-export tests of `test_restore.py`); here only the sequence rules are under test."""
 
 from __future__ import annotations

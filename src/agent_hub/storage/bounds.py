@@ -42,7 +42,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
-        "metric_sample": ("retention", "raw samples 6 h (monitoring rollup pass)"),
+        "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
         "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
         "request_nonce": ("retention", "request nonces expire with their time window"),

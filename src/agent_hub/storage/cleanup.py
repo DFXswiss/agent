@@ -11,7 +11,7 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 2. `terminal`: the terminal recording of every session down to its window (`agent_hub.storage.terminal`: nothing an
    hour after the session ended, the newest events while it lives), `--batch` events per transaction.
 3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
-4. `samples`: raw metric samples older than the raw retention (6 h; `agent_hub.monitoring.rollup`), whose rollups
+4. `samples`: raw metric samples older than the raw retention (7 h; `agent_hub.monitoring.rollup`), whose rollups
    stay. Both `--batch` rows per transaction; the jobs do the same from then on.
 
 It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §15 ideas 39, 40, 43, 44, §16
+- Deviates from DESIGN.md: no
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas, deleted with the task), restore with `claude --resume` of the same conversation on any VM or device, the fresh session only as a reported emergency path, PR → task as an opaque tag
+
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
   **the original Claude Code session with its complete context**, also on another suitable Lima VM; "it is not enough

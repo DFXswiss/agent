@@ -593,7 +593,7 @@ def test_the_move_to_another_access_keeps_the_person_of_the_interrupted_turn(
         op = await continued_request(found.kit.session_env, await vm_row(found), sid, prompt_id)
         assert op.actor_id == actor
         assert continued_audits(await found.env.audits()) == [
-            {"cause": "model", "prompt_id": prompt_id, "triggered_by": actor}
+            {"cause": "model", "continuation_id": prompt_id, "triggered_by": actor}
         ]
         assert f"model_continued session_id={sid} from=subscription to=operator acting={actor or '-'}" in found.log()
         await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit
@@ -628,7 +628,7 @@ def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_ds
         op = await continued_request(found.kit.session_env, await vm_row(found), sid, prompt_id)
         assert op.actor_id == BOB
         assert continued_audits(await found.env.audits()) == [
-            {"cause": "model", "prompt_id": prompt_id, "triggered_by": BOB}
+            {"cause": "model", "continuation_id": prompt_id, "triggered_by": BOB}
         ]
 
     run(store_dsn, None, body, desired_state=state(entry(1)))

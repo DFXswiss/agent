@@ -20,7 +20,7 @@ from agent_hub.storage import jobs, terminal
 from agent_hub.storage.counts import Pruned
 from agent_hub.storage.terminal import Window
 from tests.platform.hub.conftest import HubDatabase, HubHarness
-from tests.platform.hub.storage.support import WG, Store
+from tests.platform.hub.storage.support import ORG, WG, Store
 
 
 def prune(store: Store, session: Any, window: Window, batch: int = terminal.BATCH) -> Pruned:
@@ -67,6 +67,36 @@ def test_only_what_the_audit_job_summarised_goes(store: Store) -> None:
     store.cover(WG, seqs[3])
     assert prune(store, session, terminal.ENDED) == Pruned(2, 200)
     assert store.seqs(session) == []
+
+
+def test_the_database_function_itself_keeps_what_the_audit_job_has_not_summarised(
+    store: Store, migrated_db: HubDatabase
+) -> None:
+    """Review HOT-37 part 2 no. 2: `hub.prune_terminal` checks the audit cover itself - a writer that names an
+    uncovered seq directly removes nothing, a covered one goes."""
+    session = store.session()
+    covered = store.event(session)
+    uncovered = store.event(session, covered=False)
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
+        row = connection.execute(
+            "SELECT pruned_events, pruned_bytes FROM hub.prune_terminal(%s, %s::bigint[], %s)",
+            (WG, [uncovered], store.now()),
+        ).fetchone()
+        assert row == (0, 0)
+        row = connection.execute(
+            "SELECT pruned_events, pruned_bytes FROM hub.prune_terminal(%s, %s::bigint[], %s)",
+            (WG, [covered, uncovered], store.now()),
+        ).fetchone()
+        assert row == (1, 100)
+    assert store.seqs(session) == [uncovered]
+    assert store.pruned() == (1, covered, 100)
+    # a scope the audit job has never looked at keeps everything
+    other = store.session()
+    seq = store.event(other, scope=ORG, covered=False)
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
+        assert connection.execute(
+            "SELECT pruned_events FROM hub.prune_terminal(%s, %s::bigint[], %s)", (ORG, [seq], store.now())
+        ).fetchone() == (0,)
 
 
 def test_batches_keep_transactions_short(store: Store) -> None:

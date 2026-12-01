@@ -143,6 +143,18 @@ def test_step_and_range_rules(watch: Watch) -> None:
     assert status(now - timedelta(days=90), now, 3600) == 200
 
 
+def test_the_web_6h_window_is_accepted_when_it_arrives_late(watch: Watch) -> None:
+    """Review HOT-37 part 2 no. 1: the web's 6 h range (raw, step 60) ends at the end of the browser's current minute;
+    a browser clock up to half an hour behind the hub, or a slow request, still gets raw samples, not `400 /step`."""
+    now = watch.now()
+    for behind in (timedelta(0), timedelta(seconds=59), timedelta(minutes=30)):
+        browser = now - behind
+        end = datetime.fromtimestamp((int(browser.timestamp()) // 60 + 1) * 60, tz=browser.tzinfo)
+        query = params("device", watch.own.id, "cpu_ratio", start=end - timedelta(hours=6), end=end, step=60)
+        response = watch.admin.browser.get("/v1/monitoring/series", params=query, extensions={"contract": False})
+        assert response.status_code == 200, behind
+
+
 def test_series_rights_follow_the_overview(watch: Watch) -> None:
     start, end = base(watch), watch.now()
     hidden_vm = watch.vm(watch.own, watch.hidden)

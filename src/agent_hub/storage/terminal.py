@@ -10,9 +10,10 @@ recording is a second copy of the same work, as screen bytes. The hub therefore 
   events (more than the view replays);
 - from `ENDED_GRACE` after the session ended (`stopped` or `failed`): nothing.
 
-Everything else is removed with `hub.prune_terminal` (migration 0048), which accounts for it in `hub.event_pruned`, so
-every scope stays verifiable; every kept event is the signed original. Only events the audit job has summarised are
-removed (`scope_seq` at or below the scope's `event_audit_cover.covered_seq`, ADR-063 section 4), so its
+Everything else is removed with `hub.prune_terminal` (hub migration 0050), which accounts for it in
+`hub.event_pruned`, so every scope stays verifiable; every kept event is the signed original. Only events the audit job
+has summarised are removed (`scope_seq` at or below the scope's `event_audit_cover.covered_seq`, ADR-063 section 4;
+the query here and the function itself both check it), so its
 `event.append_batch` rows count every event once.
 
 `prune_session` works in batches of `batch` events, each in its own short transaction (the live hub keeps writing the

@@ -1253,6 +1253,9 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "name_hint": {
+          "$ref": "../common.json#/$defs/device_name_hint"
         }
       },
       "required": [
@@ -2363,7 +2366,7 @@
         "release"
       ],
       "additionalProperties": false,
-      "description": "the state of a subscription for using Fable only (ADR-091 section 3a): the rule of subscription_state over the 5 hours, the week and the week of Fable (a week per model whose model names Fable), the week of Fable binding on a tie"
+      "description": "the state of a subscription for using Fable only (ADR-091 section 3a): the rule of subscription_state over the 5 hours, the week and the week of Fable (a week per model whose model names Fable), the week of Fable binding on a tie; a used-up window without a known reset blocks too (release null)"
     },
     "subscription_state": {
       "type": "object",

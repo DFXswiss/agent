@@ -24,7 +24,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   home and launchctl is skipped (pattern of `agent_cli.daemon`).
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
   per VM, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
-  §2.3). A task that raises is restarted with backoff
+  §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
+  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`). A task that raises is restarted with backoff
   1 s → 30 s; more than 10 restarts in 60 s of the same task terminates the daemon with exit 1 (launchd restarts
   it). SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
   within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
@@ -36,10 +37,11 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 |---|---|
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
-| `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs, sessions, pool, capacity |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25) |
+| `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs, sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
+| `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5) |
 | `agent-runner service install` / `service uninstall` | §1.1 |
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
@@ -73,6 +75,7 @@ CPU and disk.
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
+| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000), 4 of them a read lane for the sessions' reads; never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -237,6 +240,14 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   hint and every 30 s.
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+- Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
+  `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
+  word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables
+  `/sys/class/dmi/id/sys_vendor` and `product_name` (maker and model, placeholders such as "To Be Filled By O.E.M."
+  count as unset), else `/proc/device-tree/model`; without either, the first label of the host name (never
+  `localhost`). The result – one line, at most 100 code points – goes with every upgrade request as the header
+  `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known), `03-api.md` §6.2. It is the proposal
+  for the device's label; the hub sees it in plaintext like `os` and `arch` (`04-crypto.md` §7).
 - Every hub response is verified against the pinned hub key (`agent-response-v1`); verification failure =
   transport error (retry), never acted upon.
 
@@ -296,8 +307,11 @@ point 9).
   under Landlock measured and stored in `build.json`) → `limactl stop` →
   `limactl rename` to `golden-<claude>-<guest>-<yyyymmdd>` → `golden` row `ready`. Build time target < 2 min.
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
-- Exactly one golden is `ready` for new clones (newest); older ones become `retired` once no VM references them
-  and are deleted by `image retire`.
+- Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`. The daemon deletes
+  every `retired` golden that no VM (not `deleted`) references, except the previous one (the newest other one), at
+  most every 10 min (task `vm-pool`, `vm.golden_cleanup`): its own instance first, then its row and build record; a
+  shared cache only loses its row. Nothing is deleted while a release runs (the store's build lock is taken or a row
+  is `building`; the lock is only probed). `image retire` deletes one at once (HOT-38).
 
 ### 3.2 Warm pool and assignment
 
@@ -331,6 +345,17 @@ point 9).
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
 - Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: sessions → `failed`
   (`guest_unreachable`), VM restarted once; repeated failure → VM `stopped` and reported.
+- Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
+  never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`). It stays `stopped`
+  with its instance and disk for the analysis and is never chosen again (no preference, no restart, no golden switch
+  that would delete it). The request that hit the failure goes on with the next step of the order below, so the
+  session starts on another VM of the workgroup or on a new one (pool, else clone; logged and counted as a placement
+  `new_vm`, §3.3.1). Paused sessions of the
+  VM move with their next prompt and continue from their checkpoints (§6.3, ADR-072). A failed replacement ends the
+  session `vm_set_aside`; no slot or no ready golden stays `capacity_exhausted`. Alert: log line
+  `runner.alert vm_broken vm_id=… code=… sessions=…` once per VM, gauge `agent_runner_device_vms_broken`, Grafana
+  rule `agent-runner-vm-broken` (08-monitoring.md). After the analysis the operator deletes the instance
+  (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
   lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
@@ -466,10 +491,25 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 - Startup reconciliation: `limactl list --json` vs `runner.vm`; unknown `arp-*` instances are deleted (one Lima
   refuses to delete is logged, `vm.unknown_delete_failed`, and reconciliation continues; the empty directory of an
   interrupted clone is removed); known instances missing in Lima are marked `deleted`.
+- Missing instance at run time (HOT-38): when the health probe fails and Lima knows the VM's instance no more, or a
+  stop or restart finds it gone (`LimaNotFound`), the VM is never restarted or put back to `running`: its sessions
+  are handled by the session area (`vm_lost`: a suspended session and one being resumed are left alone, a working
+  or idle main session becomes `suspended` with reason `vm_lost`, a session still starting and a child that was
+  not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
+  of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, pool or clone, never by
+  stopping another workgroup's VM; recorded in `runner.golden_switch`). A choice that met the missing instance (a
+  start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
+  (§6.6). A VM made for one task (§3.10) is only deleted.
+- Replace by hand (HOT-38): `agent-runner vm replace VM_ID` (§1.2) – the steps of §3.6 also for a VM on the newest
+  golden; no `upgrade` status is reported for it.
 
 ### 3.6 Switch to the newest golden (ADR-093, KOR-70)
 
-A live workgroup VM (`running` or `stopped`) whose golden is not the newest `ready` one is *outdated*. It **may
+A live workgroup VM (`running` or `stopped`, not made for one task, §3.10) whose golden is not the newest `ready` one
+is *outdated*. An `idle` main session works no more than a suspended one (HOT-38): once nothing else holds the VM,
+the switch pauses it first (retire hook `pause`, the prompts area: the guest's `suspend` as after
+`SESSION_IDLE_SECONDS`; never a session with an open prompt or the main orchestrator's session) and judges again; one
+that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
 checkpoint is complete: not due, taken with workspace state `full` or `empty` (`runner.context_session.
 checkpoint_state`, written with every taken or identical checkpoint, `dropped` when a request ended without one), its
@@ -490,7 +530,10 @@ Task `vm-pool` runs the switch after every refill (60 s and after every assignme
 its workgroup's lock (a session start waits meanwhile and then chooses the new VM):
 
 1. a hold by a session, an incomplete workspace or `checkpoint_impossible`: nothing happens – the VM is neither started
-   nor stopped for the switch;
+   nor stopped for the switch. On a VM whose guest is below the minimum (§3.9) the switch covers
+   `checkpoint_impossible` by itself when no session there works (all paused, idle ones paused first, no child) and
+   each such session has a checkpoint of itself or its task to continue from (`vm.guest_outgrown`, HOT-38); a session
+   without any checkpoint still needs a request by hand;
 2. a stopped VM held only by due or missing checkpoints is started to take them (when a slot is free without
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
@@ -630,6 +673,29 @@ use it up to 100 %.
 - **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
   the VM rows and the mirror `runner.workvm_wait`, which holds the work queue and the session holds with their kind),
   the metrics `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (08 §3).
+
+### 3.9 Minimum guest stand, clean-up, figures (HOT-38, ADR-093 addendum HOT-38)
+
+- **Minimum guest stand** `0.3.0` (`vm.guest_stand.MIN_GUEST`, the oldest stand the runner still adapts its answers to;
+  every guest from it has the context export). The guest version of a VM is that of its golden record (unknown counts
+  as below). While the newest ready golden reaches the minimum, no session starts or resumes on a VM below it
+  (`vm.guest_unsupported`; preferences included): the session gets a running VM with room, a stopped or a new VM of a
+  supported guest (§3.3, the room check of HOT-32 applies to them as to every VM). A device whose golden is still below
+  the minimum is unchanged.
+- **Clean-up** of unused goldens: §3.1.
+- **Figures**: `status` and `doctor` (§1.2) read the store and the Lima home only (allocated blocks of the instance
+  directories); no `limactl` call.
+
+### 3.10 Test workgroups: a VM of its own per task (ADR-112)
+
+A session listed with `vm_dedicated: true` (its workgroup is a test workgroup, `03-api.md` §6.1) asks
+`ensure_vm(dedicated=<task>)`: a VM of `prefer` made for the same task (its parent's for a subagent - the child start
+of §13 carries the mark from the parent's VM -, its own for a resume) whose guest is supported, else a fresh VM of the
+newest golden (pool or clone, through the device admission of §3.8 like every workgroup VM; no room check, the VM is
+the task's alone) recorded for the task (`runner.vm.dedicated_task_id`). No other session ever chooses it (the steps of
+§3.3 leave it out), the golden switch leaves it alone, and the pool task deletes it (`dedicated_pass`, with the final
+checkpoints of a running one) once no session on it lives and it was not used for 5 min. An older hub never sends the
+mark; an older runner ignores it.
 
 ## 4. Sandbox (two independent layers, ADR-008)
 
@@ -1283,8 +1349,10 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the file's identity), read at start; a row whose `until` passed is released. A `402` of a `platform` session on an
   org device marks `dfxkey:<device_id>` for 120 s.
 - **Order** (`model.access.resolve`): the preference's steps, exhausted accesses skipped; the operator pool picks the
-  file with the lowest known `used_percent` of its fullest window first (unknown after known), then fewest bound
-  sessions, unused longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
+  file with the lowest estimated load first - the known `used_percent` of its fullest window plus 10 points per session
+  bound since that reading and 2 points per older bound session; a file without a reading starts from the mean of the
+  known ones and counts 10 points per session bound to it (ADR-081 §3) -, then fewest bound sessions, unused
+  longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
 - **Wait.** No allowed access left: `until` = the earliest release of the skipped accesses (an own credential that
   cannot be used right now: `now + 300 s`), `choice` = a `dfx` access would be available but the crossing rule bars it
   (never while the organization's credit is exhausted). Without any release time (only blocked files): `failed`
@@ -1332,7 +1400,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   session), so `github.*` and every other personal action after the continuation acts as before - also after a
   restart of the daemon. A turn without acting user stays without one. The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
-  `{cause: credit|model, prompt_id, triggered_by}` names the person taken over (null: none).
+  `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
+  `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
   session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,
   provisioning stamp, access label, never a token; log `runner.model access_refused session_id=… access=…` – and holds
@@ -1790,7 +1859,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 `dfx.debug` (`agent_runner.dfxdebug`), read only:
 - **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
   (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), only when the person whose
-  instruction started the turn is the task owner (`rights_denied` otherwise, also without an acting user), the record
+  instruction started the turn is the task owner (`rights_denied` otherwise, also without an acting user; a
+  continuation the platform writes for an interrupted turn acts for the person of that turn, HOT-28), the record
   verifies and opens (`not_found`: no record or one that does not verify or open names
   `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
   it), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write` access there
@@ -1799,6 +1869,13 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Checks** (`dfxdebug.dto`, formal step 1): the DTO's form and the bounds of the WHERE tree (depth ≤ 5, ≤ 200
   nodes, ≤ 50 leaves, ≤ 5 children, `IN`/`NOT IN` ≤ 100 values, `IS NULL`/`IS NOT NULL` without a value, strings
   ≤ 1024 characters), iteratively. Tables and columns are the endpoint's allowlist.
+- **Bounds** (`dfxdebug.limits`, in the pre-check, so for the tool `dfx_debug` and `request_operation` alike): per
+  task owner over all the owner's sessions on the device at most 2 admitted queries open at once (`received`,
+  `accepted`, `executing`) and at most 20 admitted in the last 60 s (not counted: `rejected`, `denied`, `expired`);
+  beyond that `limit_exceeded` with what to do, and nothing reaches the API. The check takes
+  `pg_advisory_xact_lock` on the owner, counts the owner's admitted queries in any order of creation or commit and
+  sets `operation.dfx_admitted_at` (migration 0046) in the same transaction; a query refused by the guest
+  (`local_error`), the access check or the bound (`checked.error`) is never admitted and never counts.
 - **Query** (`dfxdebug.client`): `POST {api_url}/auth/signIn {address, signature}` → `accessToken`, then
   `POST {api_url}/support/debug` with the DTO and the bearer token; 30 s per request, no redirects; the token exists
   only in the call's frame. There is no other request (no `poll`).

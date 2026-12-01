@@ -121,6 +121,13 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 
 
+def test_vms_set_aside_are_counted_for_the_alert() -> None:
+    """HOT-34: the alert `agent-runner-vm-broken` watches this gauge (VMs set aside after a failed restart)."""
+    found = snapshot()
+    found = replace(found, device=replace(found.device, vms_broken=2))
+    assert "\nagent_runner_device_vms_broken 2\n" in textfile.render(textfile.metrics_of(found))
+
+
 def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     text = textfile.render(textfile.metrics_of(snapshot(), spend={"day": 1.25}))
     names = {line.split()[2] for line in text.splitlines() if line.startswith("# HELP")}
@@ -132,7 +139,8 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_outbox_held", "agent_runner_device_outbox_held_scopes",
         "agent_runner_device_vm_slots_free", "agent_runner_device_vm_memory_budget_bytes",
         "agent_runner_device_vm_memory_used_bytes", "agent_runner_device_pool_ready",
-        "agent_runner_device_capacity_low", "agent_runner_device_verify_failures_total",
+        "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
+        "agent_runner_device_verify_failures_total",
         "agent_runner_device_metrics_dropped_total", "agent_runner_vm_start_failures_total",
         "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",

@@ -87,6 +87,9 @@
             },
             "minItems": 0,
             "maxItems": 10000
+          },
+          "name_hint": {
+            "$ref": "../common.json#/$defs/device_name_hint"
           }
         },
         "required": [

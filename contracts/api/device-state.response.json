@@ -191,6 +191,10 @@
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
               },
+              "vm_dedicated": {
+                "type": "boolean",
+                "description": "the session's workgroup is a test workgroup: its task runs in a fresh VM of its own on the current golden, shared with no other task and deleted after the task (ADR-112); absent means false"
+              },
               "fallback": {
                 "type": "object",
                 "description": "the fallback settings of the session's owner (ADR-081 section 1; KOR-50, absent from an older hub: the defaults own_to_dfx false, operator_to_platform true apply)",

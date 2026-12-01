@@ -197,8 +197,8 @@ ignores the abandoned one).
 
 #### 3.1.1 Platform invitation
 
-No package. After gesture 2 (with PRF) the client creates the private organization: name "Private" (`de`: "Privat"),
-default workgroup "Default" (`de`: "Standard"), `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
+No package. After gesture 2 (with PRF) the client creates the private organization: name "Privat <display name>" (every locale),
+default workgroup named like the org, `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
 events, `member.profile` with the display name entered on the intro screen (required, 1–80 chars), all in
 `POST /v1/orgs` with `platform_invite_id` (`04-crypto.md` §5.3). Org invites also ask for the display name and send
 `member.profile` right after `accept`.
@@ -284,26 +284,31 @@ uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is 
 
 ### 4.0 Situation view (home of an organization, `/o/:org`, KOR-39, ADR-076)
 
-The home of an organization shows where people are needed, across all workgroups the user reads:
+The home of an organization shows ONE overview of all tasks, across every organization of the user and every
+workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei"). In this order: the
+overview with the list of its chosen tile, the composer, the subscriptions.
 
-- **Overview of the open tasks** first, at the very top (contracts/changes/HOME-COUNTS.md): three numbers over every
-  organization of the user and every workgroup they read – "In progress" (`open_working`: category `working`),
-  "Waiting for a question" (`open_waiting`: `needs_decision`) and "No agent" (`open_no_agent`: `blocked` and `done`
-  without `done/closed`); every task that is not closed counts in exactly one. The hub counts them from the attention
-  records (`…/attention/summary` of each org, summed). A number is a button: it shows exactly its tasks of the shown
-  organization right below (`?show=working|waiting|no_agent`, the lists `working`, `needs_decision` and
-  `…/attention?overview=no_agent`) instead of the groups, and names every other organization with tasks in it as a link
-  to the same list there; "Show everything" brings the groups back. The shown organization's numbers follow its live
-  channel, the others are loaded again after a reconnect and every 30 s.
-- **Counters** at the top: "Waiting for me" (`needs_decision` tasks the user owns), "Stuck", "Running", "Finished
-  today" (`GET /v1/orgs/{org}/attention/summary`, `since` = local midnight). Each counter links the task overview
-  filtered to the tasks it counts (§5.1a, `/o/:org/tasks?situation=mine|blocked|working|done`). The navigation entry
-  Home (sidebar, navigation row, phone bottom bar) carries the "waiting for me" count as a badge. Below them the
-  organization's
+- **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
+  contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
+  user (`…/attention/summary` of each org) – "Needs a decision" (`open_waiting`: `needs_decision`, a question, an
+  approval or a decision of a person), "No agent" (`open_no_agent`: `blocked` and `done` without `done/closed`, with
+  "of which n stuck" = `blocked`) and "Running" (`open_working`: `working`). Every task that is not closed counts in
+  exactly one of the three; their sum is shown as "n open". Beside them, apart and not part of the sum, "Finished
+  today" (`done_since`, `since` = local midnight; a finished task that is not closed also counts in "No agent"). There
+  is no second set of counters on the page. The head links the task dashboard (§5.1a).
+- **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
+  (`?show=waiting|no_agent|working|done`; "Needs a decision" while the address names none, so what needs a person
+  comes first): the lists `needs_decision`, `…/attention?overview=no_agent`, `working` and `done` with `since` = local
+  midnight (the latter with the link to the default workgroup's task list). Every other organization with tasks in
+  the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
+  its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
+  navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
+  (`needs_decision_mine`) as a badge.
+- **Subscriptions** below the composer: the organization's
   subscriptions ("Subscriptions: n available · m used up – next release 14:05", `GET /v1/orgs/{org}/quotas`, refreshed
   every minute, a link to the section of §8.2; hidden without any subscription to list or when the hub cannot answer;
   KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6).
-- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the counters a
+- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below them a
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
   `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
@@ -313,18 +318,24 @@ The home of an organization shows where people are needed, across all workgroups
      the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
      total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
-     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)");
+     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
+     subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
+     in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now";
   2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
-     (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable;
+     (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
+     subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
+     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red;
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
      binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
      and age of its reading.
   The clicks replace the former switch "detailed"; there are no totals per window. Whether an account is usable and
   the release of an exhausted one ("usable again 14:05 (in 1 h 30 min)") are the hub's, by
   the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
-  now" and the next release count them as that summary does (ADR-091 §3). Amber at 30 % left or less, red at 10 % or
+  now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
+  Amber at 30 % left or less, red at 10 % or
   less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
   browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
   token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
@@ -338,8 +349,10 @@ The home of an organization shows where people are needed, across all workgroups
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
   with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note,
-  use, listed (record or token file), plan, free (the one figure: share left, usable or not) and reset (its time),
+  provider, account, name, status (logged in, not logged in with "Log in now", not readable with "Log in now" – both
+  for a further subscription –, cannot be opened), note, use, listed (record or token file), plan, free (the one
+  figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
+  reset (its time),
   measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
@@ -355,10 +368,9 @@ The home of an organization shows where people are needed, across all workgroups
   the usage through DFX access per person of the active organization (the `people` of `GET /v1/orgs/{org}/billing`,
   ADR-083 §2) and a link to the settings section "Credit and usage". Data: `GET /v1/me/subscriptions/usage`, refreshed
   every minute.
-- **Groups** in this order: "Needs your decision" (`needs_decision`, longest waiting first), "Stuck" (`blocked`),
-  "Running" (`working`), "Recently finished" (`done`, last 7 days, with the link to the default workgroup's task
-  list); the last three newest first. Each group is a windowed list paged by the hub (50 per page; at most 50 entries
-  in the DOM, moved by 25, the window of the chat bundling, §5.2); an empty group shows one short line.
+- **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
+  paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
+  an empty list shows one short line. It carries no number of its own: the tile does.
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
   title (opened in the browser), workgroup, responsible person (the signed owner), main agent with its state, the
   reason in plain words (ADR-076 §1 table), last activity and running time; "Running" also shows the phase and the
@@ -378,10 +390,11 @@ The home of an organization shows where people are needed, across all workgroups
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` names the time ("Waiting for model quota – continues at 14:05") and needs nobody
   (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
-- **New task**: the composer of §4.1 stays at the top in a compact form (context line with the workgroup selector and
-  the prompt field), so a new task is always one step away; its suggestion chips are shown while the organization has
-  no task yet, otherwise behind "Suggestions". Users without write access see a short note instead.
-- Live: stream frames `attention` update the entry and the counters (batched, counters refetched at most once per
+- **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
+  and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
+  organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
+  write access see a short note instead.
+- Live: stream frames `attention` update the entry and the tiles (batched, counters refetched at most once per
   second); works fully on a phone (single column, controls
   ≥ 44 px).
 
@@ -397,8 +410,9 @@ The home of an organization shows where people are needed, across all workgroups
   name"; sends a sealed `task.agent_name`, `{name: null}` for the automatic name); the agent tree (§4.0, task tab
   "Sessions" §5.3) shows handles, purposes, states, the GitHub identity of a child that acts with another one and
   "triggered by".
-- **By person.** The situation view has the switch "By situation | By person" (`?by=person`; one control, no new
-  navigation entry). By person: the counters stay; below them one row per person (`GET /v1/orgs/{org}/people/agents`,
+- **By person.** The one overview of §4.0 has the switch "By situation | By person" (`?by=person`; one control, no
+  new navigation entry; a tile returns to "By situation"). By person: the tiles stay; below them, instead of the list
+  of a tile, one row per person (`GET /v1/orgs/{org}/people/agents`,
   paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
   sorted by name. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
@@ -526,12 +540,13 @@ workgroup merged with per-workgroup cursors (a row is shown only when no unloade
 "only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
 `decisions/KOR-32.md`.
 
-**Situation filter.** The first filter, "Situation", offers the four counters of §4.0 ("Waiting for me", "Stuck",
-"Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`, the counters link it;
-an unknown value is ignored). Chosen, the list shows exactly the tasks its counter counts: the hub's attention list of
-that category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished today" with `since` = local
-midnight) with the entries, actions and paging of §4.0, and the other filters give way to it. "All tasks" returns to
-the full list.
+**Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
+"Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
+value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
+("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
+hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
+today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
+it. "All tasks" returns to the full list.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
@@ -933,6 +948,16 @@ members, self-wrap + wraps for those members, every other admin and chosen devic
 event); the note says "Every admin of the organization can read it. You can write." (ADR-058), rename
 (`wg.profile`), archive (not the default workgroup).
 
+Admin: "Rename organization" (`core/org/orgname.ts`, twin of the tool's `org rename`): a new `org.profile` and, in the
+same `POST /v1/events`, a `wg.profile` giving the default workgroup the new name while its name still follows the
+organization's (the old org name, "Default" or "Standard"); a name chosen on purpose stays. The dialog says "The
+default workgroup takes the new name too, unless it was given a name of its own." Opening an org (the layout, once per
+org and sign-in, like the own name of ADR-073) an admin's client writes without a question: a default workgroup still
+called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
+`founder`) a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" gets
+"Privat <own name>", with its default workgroup while that still follows. The hub cannot read the names, so there is
+no migration on the hub.
+
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
@@ -974,6 +999,19 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).
+- **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
+  lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
+  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
+  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  remains while neither is known. An admin's client writes the proposal once as the label of every device without one
+  when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
+  at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
+  set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
+  (`ref`), whatever the reader made of it – verified, unverifiable or still pending. The set is built from the pages as
+  the hub answered them (plus the profile events the store holds from the live channel), never from the store alone,
+  which evicts old entries; an event of these pages whose header names no device writes nothing at all.
+  `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
+  `device add --this-computer` names the new device after its Mac right away under the same rule.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
@@ -1087,7 +1125,7 @@ tab, paste the code); "Name and note", "Use" (only measure, for sessions of the 
 pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
 not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
-further subscription that is not logged in. A login is started once per attempt; closing the dialog while it starts
+further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).** Settings section "Mailboxes"
