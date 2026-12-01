@@ -5,6 +5,7 @@ import { EXPIRY_HOURS } from '../../../core/org/invites';
 import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
 import { expiryLabel } from '../members/InviteSection';
+import '../../../core/i18n/lazy/names';
 
 const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 

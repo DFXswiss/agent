@@ -15,6 +15,7 @@ import { ReasonText, WaitingAction } from '../../countdown/Waiting';
 import { useI18n } from '../../i18n';
 import { RULE_COLOR } from './ClaudeInput';
 import '../../../core/i18n/lazy/terminal';
+import '../../../core/i18n/lazy/countdown';
 
 /** Claude Code's accent (the ✻ of its spinner). */
 export const ACCENT = '#d77757';

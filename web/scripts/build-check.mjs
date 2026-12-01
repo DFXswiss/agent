@@ -28,11 +28,20 @@ export function compareTrees(a, b) {
   return problems;
 }
 
+/**
+ * A machine path as a whole path, not as a piece of a longer name: `/root` (the home directory of a build as root) is
+ * in `/root/x` and `file:///root`, but not in the library import `./root.js` that a source map carries in its sources.
+ */
+export function pathPattern(root) {
+  const path = root.replace(/\/+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\w.~-])${path}(?![\\w.~-])`);
+}
+
 /** Absolute paths of the build machine in any output file, source maps included (06-web.md section 10.3). */
 export function absolutePathProblems(dir, roots = [join(WEB, '..'), process.env.HOME ?? '']) {
-  const needles = roots.filter((root) => root.length > 1);
+  const needles = roots.filter((root) => root.length > 1).map(pathPattern);
   return listFiles(dir)
-    .filter(({ path }) => needles.some((needle) => readFileSync(join(dir, path), 'utf8').includes(needle)))
+    .filter(({ path }) => needles.some((needle) => needle.test(readFileSync(join(dir, path), 'utf8'))))
     .map(({ path }) => `${path}: contains an absolute path of the build machine`);
 }
 

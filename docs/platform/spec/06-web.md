@@ -1372,7 +1372,10 @@ Code view) and `operations` (operations tab and operation cards) are lazily adde
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
-`connect` are lazily added as well, which brings it to 223.5 KiB.
+`connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
+default workgroup (#334) and the start page overview (#335) then took it to 227.1 KiB; the areas `countdown`,
+`guest-error`, `resume`, `testrun`, `names` and `agents`, which only lazily loaded parts use, are lazily added as
+well, which brings it to 222.2 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
