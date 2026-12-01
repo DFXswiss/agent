@@ -224,9 +224,18 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       <DeviceFailureNotice row={row} />
       <ModelSwitchLine row={row} />
       <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" />
-      <Unlocking org={row.org_id} wg={row.wg_id}>
-        <active.Component orgId={row.org_id} taskId={row.task_id} />
-      </Unlocking>
+      {active.id === 'details' ? (
+        // the tab holds the task's metadata (number, state, fields of the hub): the line stands above it, as above a
+        // task list, and the sealed values show "loading" until the key is there
+        <>
+          <Unlocking org={row.org_id} wg={row.wg_id} />
+          <active.Component orgId={row.org_id} taskId={row.task_id} />
+        </>
+      ) : (
+        <Unlocking org={row.org_id} wg={row.wg_id}>
+          <active.Component orgId={row.org_id} taskId={row.task_id} />
+        </Unlocking>
+      )}
     </main>
   );
 }

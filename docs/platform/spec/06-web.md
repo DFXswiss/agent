@@ -124,7 +124,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Details (§5.2b), Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Details (§5.2b), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -637,19 +637,24 @@ The page is indistinguishable from Claude Code started locally (acceptance of E-
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
 sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 and §5.1a opens `?tab=details`); "Claude
-Code" stays the default tab of the page (E-43, ADR-105), one click away, and every other link to the task keeps working.
+Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
+the task keeps working.
 
-- **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup,
-  the state of the task's agent – "In progress", "Waiting for a question", "No agent" (the start page's three groups,
-  from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames), "Task closed",
-  or "Not known yet" for a started task whose record has not arrived (a task never started has no agent) –, created by
-  (the signed author, KOR-04) and when, the last change (the later of the last activity and the last state change),
-  and the total of the task's charges as a link to the tab Costs (`GET /v1/tasks/{task}/charges`; left out when the hub
-  refuses it with `forbidden` or `not_found`, any other failure says so).
+- **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
+  ("Workgroup without a name" until its name is known), the state of the task's agent – "In progress", "Waiting for a
+  question", "No agent" (the start page's three groups and words, from the task's attention record: `attention` of
+  `GET /v1/tasks/{task}`, then the `attention` frames), "Task closed", or "Not known yet" for a started task whose
+  record has not arrived (a task never started has no agent) –, created by (the signed author, KOR-04) and when, the
+  last change (the later of the last activity and the last state change), and the total of the task's charges as a link
+  to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
+  left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
+  "Reload").
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
-- **Pull requests**: the linked pull requests with their state (the list of §5.6) and a link to the tab.
+- **Pull requests**: the linked pull requests with their state (the list of §5.6).
+- While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
+  it: the metadata stays visible, the sealed values (title, description) show as loading.
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)

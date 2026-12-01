@@ -38,7 +38,7 @@ test('tab:details', async ({ volume }, info) => {
     id: 'tab:details',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'details'),
     ready: (page) => page.getByTestId('task.details.summary'),
-    primary: (page) => page.getByTestId('task.details.pulls.open'),
+    primary: (page) => page.getByTestId('task.fields.status'),
   });
 });
 

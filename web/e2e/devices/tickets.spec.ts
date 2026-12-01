@@ -17,6 +17,15 @@ async function openTasks(page: Page): Promise<void> {
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
+/** The page 375 px wide (a small phone): no layout problem and no horizontal scroll; then the size of before. */
+async function fitsAt375(page: Page): Promise<void> {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 375, height: size.height });
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.setViewportSize(size);
+}
+
 interface Ticket {
   readonly title: string;
   readonly description?: string;
@@ -120,6 +129,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(page.getByTestId('task.details.charges.link')).toBeVisible();
   await expect(page.getByTestId('task.fields')).toHaveCount(1);
   expect(await layoutProblems(page)).toEqual([]);
+  await fitsAt375(page);
   const fields = page.getByTestId('task.fields');
   await expect(fields.getByTestId('task.fields.status')).toHaveValue('todo');
   await expect(fields.getByTestId('task.fields.person')).toHaveText('Ada Lovelace');
@@ -129,6 +139,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
   await fields.getByTestId('task.fields.edit').click();
   expect(await layoutProblems(page)).toEqual([]);
+  await fitsAt375(page);
   await fields.getByTestId('task.fields.form.title').fill('Review the invoices of October');
   await fields.getByTestId('task.fields.form.urgency').selectOption('urgent');
   await fields.getByTestId('task.fields.form.person').selectOption('');

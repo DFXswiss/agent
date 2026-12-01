@@ -7,7 +7,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setQueue } from '../../src/core/store/slices/jobs';
 import { type AttentionRow, putAttention } from '../../src/core/store/slices/attention';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -16,6 +19,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
 import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
+import { T0 } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
@@ -24,6 +28,8 @@ import { names } from './org-world';
 afterEach(() => vi.useRealTimers());
 
 const PAGE = '/o/:org/t/:task';
+/** The org's job queue after a finished catch-up: a missing key is then "being unlocked" (ADR-058 section 2). */
+const SETTLED = { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: T0 } };
 const PR = { repo: 'Org/App', number: 7 };
 
 /** The task's attention record (`attention_row`). */
@@ -102,13 +108,13 @@ async function detailsPage(options: Options = {}) {
 const field = (id: string) => screen.getByTestId(`task.details.${id}`);
 
 describe('registration', () => {
-  it('registers "Details" right after the default tab "Claude Code"', () => {
+  it('registers "Details" after "Claude Code" (the default) and "Chat" (the second tab, E-43)', () => {
     expect(tab).toMatchObject({ id: 'details', labelKey: 'task.tab.details', Component: DetailsTab });
     expect(
       taskTabs()
         .map((entry) => entry.id)
-        .slice(0, 3),
-    ).toEqual(['terminal', 'details', 'chat']);
+        .slice(0, 4),
+    ).toEqual(['terminal', 'chat', 'details', 'sessions']);
   });
 });
 
@@ -155,16 +161,62 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.github-org')).toHaveTextContent('acme');
     expect(screen.getByTestId('task.fields.github-repo')).toHaveTextContent('acme/web');
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
-    // the linked pull requests with their state and a link to their tab
+    // the linked pull requests with their state
     const pulls = screen.getByTestId('task.details.pulls');
     expect(pulls).toHaveAccessibleName('Pull requests');
     const item = await within(pulls).findByTestId('pulls.item');
     expect(item).toHaveAttribute('data-pull', 'Org/App#7');
     expect(within(item).getByTestId('pulls.state')).toBeInTheDocument();
-    expect(within(pulls).getByTestId('task.details.pulls.open')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/t/${TASK}?tab=pulls`,
+  });
+
+  it('reads the costs again when the task changes its state and after a reconnect', async () => {
+    const { t } = await detailsPage();
+    const reads = () => t.client.of(`GET /v1/tasks/${TASK}/charges`).length;
+    await screen.findByTestId('task.details.charges.link');
+    expect(reads()).toBe(1);
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({
+      sessions: [],
+      total_micro_usd: 3_000_000,
+      next_before: null,
+    }));
+    // a change of the row that is no change of state reads nothing
+    act(() =>
+      putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, last_activity_at: '2026-11-21T11:00:00.000Z' }]),
     );
+    expect(reads()).toBe(1);
+    act(() =>
+      putTasks(t.store, [
+        { ...t.store.getState().tasks.tasks[TASK]!, state: 'idle', state_at: '2026-11-21T11:00:01.000Z' },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByTestId('task.details.charges.link')).toHaveTextContent('$3.00'));
+    expect(reads()).toBe(2);
+    // a resync of the live channel (frames may have been lost) reads again
+    act(() => applyFrame(t.store, 'resync', {}, 0, frameHandlers()));
+    await waitFor(() => expect(reads()).toBe(3));
+  });
+
+  it('shows the tab with the "being unlocked" line above it while the key of the workgroup is missing', async () => {
+    const { t, router } = await detailsPage();
+    act(() => {
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
+      }));
+      setQueue(t.store, t.org, SETTLED);
+    });
+    // (the dead-end variant: in this world nobody else holds the key)
+    expect(screen.getByTestId('unlocking')).toHaveAttribute('data-status', 'lost');
+    // the metadata stays: number, agent, fields of the hub
+    expect(field('number')).toHaveTextContent('#42');
+    expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
+    expect(
+      screen.getByTestId('unlocking').compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    // another tab still waits for the key instead of its content
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=sessions`));
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('sessions')).toBeNull();
   });
 
   it('lets a writer edit with the existing form and shows everything read-only to a reader', async () => {
@@ -261,7 +313,7 @@ describe('the tab Details', () => {
     expect(malformed.t.store.getState().attention.rows).toEqual({});
   });
 
-  it('leaves the charges out when the hub refuses them and says when they could not be loaded', async () => {
+  it('leaves the charges out when the hub refuses them and alerts like the tab Costs when they failed', async () => {
     let release: () => void = () => undefined;
     await detailsPage({
       charges: () =>
@@ -281,14 +333,24 @@ describe('the tab Details', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('task.details.charges')).toBeNull());
     cleanup();
+    let fail = true;
     await detailsPage({
       charges: () => {
-        throw new HubError('unavailable', 503);
+        if (fail) throw new HubError('unavailable', 503);
+        return { sessions: [], total_micro_usd: 4_000_000, next_before: null };
       },
     });
     await waitFor(() => expect(field('charges')).toHaveAttribute('data-state', 'error'));
-    expect(within(field('charges')).getByText(/could not be loaded/)).toHaveAttribute('data-code', 'unavailable');
+    const alert = within(field('charges')).getByRole('alert');
+    expect(alert).toHaveAttribute('data-code', 'unavailable');
+    // the text and the reasons of the tab Costs (`billing.load-failed` with `useReason`)
+    const en = createI18n('en');
+    expect(alert).toHaveTextContent(en.t('billing.load-failed', { reason: en.error('unavailable').title }));
     expect(screen.queryByTestId('task.details.charges.link')).toBeNull();
+    // "Reload" reads again
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.details.charges.reload'));
+    expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$4.00');
   });
 
   it('never shows the charges of the task it showed before', async () => {
@@ -331,7 +393,7 @@ describe('the tab Details', () => {
     expect(field('number')).toHaveTextContent('–');
     expect(field('title')).toHaveAttribute('data-state', 'missing');
     expect(field('title')).toHaveTextContent('Loading title …');
-    expect(field('workgroup')).toHaveTextContent('Workgroup');
+    expect(field('workgroup')).toHaveTextContent('Workgroup without a name');
     expect(field('created-by')).toHaveTextContent('Member');
     expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$0.00');
     expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
@@ -375,7 +437,9 @@ describe('the tab Details', () => {
     ]);
     await waitFor(() => expect(field('agent')).toHaveTextContent('Wartet auf eine Frage'));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
-    expect(screen.getByTestId('task.details.pulls.open')).toHaveTextContent('Tab Pull Requests öffnen');
+    cleanup();
+    await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });
+    expect(field('agent')).toHaveTextContent('Task geschlossen');
   });
 
   it('stacks in one column on a phone and wraps long values', async () => {

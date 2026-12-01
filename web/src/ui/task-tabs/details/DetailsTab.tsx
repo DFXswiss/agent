@@ -1,12 +1,13 @@
 // Tab "Details" of a task (06-web.md section 5.2b): the task itself as a ticket – everything the platform knows about
 // the task as an object, not its terminal, chat or sessions. On top its number, title, workgroup, who created it and
 // when, its last change, the state of its agent (the hub's attention record, `core/tasks/details.ts`: in progress,
-// waiting for a question, no agent) and the total of its charges (`GET /v1/tasks/{task}/charges`, shown only when the
-// hub lets the user read them); below them the ticket fields with "Edit" and the status choice for writers
-// (`TaskFields`: the same form and requests as before, no write path of its own) and the linked pull requests with
-// their state (`LinkList`, as in the tab "Pull requests"). Readers see everything read-only. The task list links here
-// (`?tab=details`); "Claude Code" stays the default tab (KONZEPT E-43, ADR-105). The fields stack in one column on a
-// phone and wrap long values, so the tab never scrolls sideways.
+// waiting for a question, no agent – the start page's words) and the total of its charges (`GET /v1/tasks/{task}/charges`,
+// shown only when the hub lets the user read them, the failure in the words of the tab "Costs"); below them the ticket
+// fields with "Edit" and the status choice for writers (`TaskFields`: the same form and requests as before, no write
+// path of its own) and the linked pull requests with their state (`LinkList`, as in the tab "Pull requests"). Readers
+// see everything read-only. The task list links here (`?tab=details`); "Claude Code" stays the default tab and "Chat"
+// the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone and wrap long values, so the tab never
+// scrolls sideways.
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
@@ -17,6 +18,7 @@ import type { Directory } from '../../../core/tasks/directory';
 import { agentState, lastChange } from '../../../core/tasks/details';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
+import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
@@ -24,13 +26,14 @@ import { LinkList } from '../../pulls/LinkList';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
+import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
 const HIDDEN = new Set(['forbidden', 'not_found']);
 
-const tabLink = (org: string, task: string, tab: string) =>
-  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=${tab}`;
+const chargesLink = (org: string, task: string) =>
+  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=charges`;
 
 /** One field of the summary: its label and value. */
 function Item({
@@ -62,11 +65,18 @@ type Charges =
 
 const LOADING: Charges = { status: 'loading' };
 
-/** The total of the task's charges with a link to the tab "Costs" (module comment). */
+/**
+ * The total of the task's charges with a link to the tab "Costs" (module comment): read when the tab opens, again when
+ * the task changes its state (a turn ended, the task was closed), after a reconnect and with "Reload" after a failure;
+ * the last total stays shown while it is read again.
+ */
 function ChargesTotal({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
-  const { t, locale, error } = useI18n();
-  const { task_id: taskId, org_id: orgId } = row;
+  const { t, locale } = useI18n();
+  const reason = useReason();
+  const { task_id: taskId, org_id: orgId, state_at: stateAt } = row;
+  const [reload, setReload] = useState(0);
+  useLiveReload(app.store, () => setReload((n) => n + 1));
   // the answer of the task it was read for: another task's (the tab shows the next task) is loading again
   const [read, setRead] = useState<{ readonly task: string; readonly charges: Charges } | null>(null);
   const charges: Charges = read?.task === taskId ? read.charges : LOADING;
@@ -86,18 +96,31 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
     return () => {
       live = false;
     };
-  }, [app, taskId]);
+  }, [app, taskId, stateAt, reload]);
   if (charges.status === 'hidden') return null;
   return (
-    <Item label={t('task.details.charges')} testId="task.details.charges" state={charges.status}>
+    <Item label={t('billing.tab')} testId="task.details.charges" state={charges.status}>
       {charges.status === 'loading' && t('task.details.charges.loading')}
       {charges.status === 'error' && (
-        <span data-code={charges.code}>{t('task.details.charges.failed', { reason: error(charges.code).title })}</span>
+        <span className="flex flex-col items-start gap-1">
+          {/* the text and the reasons of the tab "Costs", which reads the same request */}
+          <span role="alert" data-code={charges.code}>
+            {t('billing.load-failed', { reason: reason(charges.code) })}
+          </span>
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-400 px-4"
+            onClick={() => setReload((n) => n + 1)}
+            data-testid="task.details.charges.reload"
+          >
+            {t('billing.reload')}
+          </button>
+        </span>
       )}
       {charges.status === 'ready' && (
         <Link
           className="inline-flex min-h-11 min-w-11 items-center text-blue-800 underline"
-          to={tabLink(orgId, taskId, 'charges')}
+          to={chargesLink(orgId, taskId)}
           data-testid="task.details.charges.link"
         >
           {formatUsd(charges.micro, locale)}
@@ -138,10 +161,13 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
           {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}
         </Item>
         <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
-          {directory.workgroups.get(row.wg_id) ?? t('task.details.workgroup.unknown')}
+          {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
         </Item>
         <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-          {t(`task.details.agent.${agent}`)}
+          {/* the three groups in the words of the start page; closed and not known yet are this tab's own */}
+          {agent === 'closed' || agent === 'unknown'
+            ? t(`task.details.agent.${agent}`)
+            : t(`attention.overview.${agent}`)}
         </Item>
         <Item label={t('task.details.created-by')} testId="task.details.created-by">
           {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
@@ -181,18 +207,9 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
         aria-labelledby={pullsId}
         data-testid="task.details.pulls"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id={pullsId} className="font-semibold">
-            {t('task.details.pulls')}
-          </h2>
-          <Link
-            className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
-            to={tabLink(orgId, taskId, 'pulls')}
-            data-testid="task.details.pulls.open"
-          >
-            {t('task.details.pulls.open')}
-          </Link>
-        </div>
+        <h2 id={pullsId} className="font-semibold">
+          {t('pulls.tab')}
+        </h2>
         <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
       </section>
     </div>

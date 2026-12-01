@@ -57,8 +57,8 @@ describe('task page', () => {
     const tabs = screen.getAllByTestId(/^task\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
     expect(tabs.slice(0, 4)).toEqual([
       'task.tabs.terminal',
-      'task.tabs.details',
       'task.tabs.chat',
+      'task.tabs.details',
       'task.tabs.sessions',
     ]);
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
