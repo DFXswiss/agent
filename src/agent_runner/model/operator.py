@@ -26,9 +26,10 @@ runner log and the metrics.
   figure) and `LIVE_SHARE` points for each other session bound to it (it keeps drawing until the next reading). A file
   without a reading (its usage endpoint refused the token, or the reading had no window of the whole subscription)
   is on the same scale: it starts from the mean `used_percent` of the usable files with a reading (0 without any),
-  and every session bound to it in this daemon counts `START_SHARE` (no figure ever contains it). Then the one with the fewest bound sessions, then the one unused the
-  longest (bound or answered last), then by name. The estimate only orders the usable files: it never excludes one
-  (no cap per file), so when only one file has room every start goes there.
+  and every session bound to it in this daemon counts `START_SHARE` (no figure ever contains it). Then the one with
+  the fewest bound sessions, then the one unused the longest (bound or answered last), then by name. The estimate
+  only orders the usable files: it never excludes one (no cap per file), so when only one file has room every start
+  goes there.
 - **Binding** (`bind`, table `runner.operator_binding`): a session is bound to a file, never to a value. The gateway
   of the guest holds the token it was provisioned with; whenever the identity of the bound file changes the runner
   provisions the current content again (`model.gateways`, the task `operator_subscriptions` checks every
