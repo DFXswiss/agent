@@ -39,8 +39,9 @@ export const VIEW_PATTERNS = {
   login: ['/login'],
   recover: ['/recover'],
   connect: ['/connect'],
-  // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub
-  other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task'],
+  // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
+  // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task
+  other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task', '/orchestrator'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ViewName = keyof typeof VIEW_PATTERNS;

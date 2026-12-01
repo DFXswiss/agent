@@ -1,0 +1,13 @@
+{
+  "title": "Orchestrator",
+  "starting": "Orchestrator wird gestartet …",
+  "step.find": "Orchestrator wird gesucht",
+  "step.create": "Orchestrator wird in deiner privaten Organisation angelegt",
+  "step.session": "Die Sitzung startet",
+  "step.pairing": "Der Orchestrator wird freigegeben",
+  "step.ready": "Der Orchestrator ist bereit",
+  "retry": "Erneut versuchen",
+  "task.title": "Orchestrator",
+  "task.prompt": "Du bist mein Orchestrator. Verschaffe dir einen Überblick über meine offenen Aufgaben und berichte mir kurz, was läuft, was wartet und was eine Entscheidung braucht.",
+  "label": "Mein gehosteter Orchestrator"
+}
