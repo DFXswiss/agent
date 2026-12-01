@@ -9,10 +9,12 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pydantic
 import pytest
 
 from agent_hub.audit.chain import AuditRowInvalid
 from agent_hub.auth.fields import Strict
+from agent_hub.billing.prices import PriceListInvalid
 from agent_hub.errors import HubError
 from agent_hub.events.store import append_events
 from agent_hub.outbox import bodies
@@ -304,12 +306,20 @@ def test_an_audit_row_the_chain_refuses_is_a_poison_item_not_a_blocked_stream(
     assert outbox.desk.rows("SELECT detail FROM hub.audit WHERE action = 'session.continued'") == [(new,)]
 
 
-@pytest.mark.parametrize("refusal", [AuditRowInvalid("detail"), ValueError("x")])
-def test_a_value_error_of_any_item_check_is_a_poison_item(
-    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, refusal: ValueError
+def _model_refusal() -> pydantic.ValidationError:
+    try:
+        pydantic.TypeAdapter(int).validate_python("not a number")
+    except pydantic.ValidationError as error:
+        return error
+    raise AssertionError("the model accepted the value")
+
+
+@pytest.mark.parametrize("refusal", [AuditRowInvalid("detail"), _model_refusal()], ids=["audit_row", "model"])
+def test_a_content_refusal_of_the_item_is_a_poison_item(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, refusal: Exception
 ) -> None:
-    """A check of an item that fails with a `ValueError` instead of a `HubError` rejects that item only - in a
-    handler and in the event phase."""
+    """The item's own content refusal that is no `HubError` - an audit row the audit chain refuses, a model refusal of
+    one of its values - rejects that item only, in a handler and in the event phase."""
     _task, session = outbox.session()
 
     def refused(*_args: Any, **_kwargs: Any) -> None:
@@ -336,6 +346,36 @@ def test_a_value_error_of_any_item_check_is_a_poison_item(
         ]
     assert outbox.position() == 5
     assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [1, 4]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [PriceListInvalid("the stored price list does not parse"), ValueError("an internal invariant")],
+    ids=["price_list", "invariant"],
+)
+def test_a_value_error_of_the_hubs_own_state_fails_the_push_and_writes_nothing(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, failure: ValueError
+) -> None:
+    """A `ValueError` that comes from the hub's own state (a stored price list or log entry that does not parse, an
+    internal invariant) says nothing about the item: the push fails and the runner retries it; no item is rejected,
+    no receipt, no `outbox.rejected` row and no effect is stored."""
+    _task, session = outbox.session()
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise failure
+
+    with monkeypatch.context() as patch:  # a handler
+        patch.setattr("agent_hub.usage.outbox.session_on_device", broken)
+        assert _error(outbox.push(outbox.usage(1, session), outbox.usage(2, session)))[0] >= 500
+    with monkeypatch.context() as patch:  # the event phase
+        patch.setattr("agent_hub.outbox.process.append_events", broken)
+        assert _error(outbox.push(outbox.usage(1, session), outbox.output(2, session)))[0] >= 500
+    assert outbox.position() == 0
+    assert outbox.receipts() == []
+    assert outbox.rejected_audit() == []
+    assert outbox.desk.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
+    # the retry after the repair stores the items
+    assert outbox.statuses(outbox.usage(1, session), outbox.output(2, session)) == [(1, "ok", None), (2, "ok", None)]
 
 
 def test_two_concurrent_pushes_of_one_device_are_serialised(outbox: Outbox) -> None:
