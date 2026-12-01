@@ -30,6 +30,7 @@ export const VIEW_PATTERNS = {
   pulls: ['/o/:org/pulls', '/o/:org/w/:wg/pulls'],
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],
+  'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
   audit: ['/o/:org/audit'],
   settings: ['/settings', '/subscriptions'],
   'platform-invites': ['/platform/invites'],
