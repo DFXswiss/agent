@@ -618,14 +618,16 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 ### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
-ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
-front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters per event); a refusal shows as a
-red `⎿` line (`task.terminal.local-session.failed`). There is no `ClaudeInput` and no chat composer (the chat shows
-`chat.local-session`), Esc is a key of the terminal. A line below the screen names `agent-platform local open <session>`;
-every other reader sees the screen read-only with the line `task.terminal.local-session.read-only`. After the session ended the
-tab is as for every task (a prompt starts a platform session).
+main session row says `local_session: true`, the session runs on its starter's own Mac and is text only on this page
+([E-46](../KONZEPT.md#e-46)): the tab shows no screen and no `ClaudeInput`, only a line – for the starter
+`task.terminal.local-session.reopen` (text log and input in the chat, `agent-platform local open <session>` reopens it
+locally), for every other reader `task.terminal.local-session.read-only`. The chat (§5.2) is the session's text log
+(`session.output`, `session.tool`; the starter's messages as `session.input` items shown like prompts). While the
+session has not ended, the chat composer of its starter sends text messages instead of prompts (`chat.composer`
+with `data-local`, placeholder `task.chat.local-session.placeholder`, no files): one `session.input` event per message
+(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters), which the runner writes into the
+session with Enter; Stop and End session as for every session. Every other reader sees `chat.local-session` instead of
+the composer. After the session ended the tabs are as for every task (a prompt starts a platform session).
 
 The page is indistinguishable from Claude Code started locally (acceptance of E-43):
 

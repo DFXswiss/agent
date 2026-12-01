@@ -2144,20 +2144,26 @@ started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area 
 - `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
   account; a link, another owner or group/other access is refused and the runner adopts nothing), the tmux binary (the
   first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
-  options `@dfx_task` and `@dfx_user`, the pane size. Every tmux call goes through `agent_guest.tmux.Tmux`.
+  options `@dfx_task` and `@dfx_user`, the session's working directory (`#{session_path}`) and Claude Code's config
+  directory (`CLAUDE_CONFIG_DIR` of the session's or the server's environment, else `~/.claude`). Every tmux call goes
+  through `agent_guest.tmux.Tmux`.
 - Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
-  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (recording
-  starts; `requested` → `working`); one that does not appear within 60 s of its first sight fails
+  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (its text log
+  is followed; `requested` → `working`); one that does not appear within 60 s of its first sight fails
   (`agent_start_failed`, with its `session.status`); `stopping` ends the tmux session and reports `stopped`; an adopted
-  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (recording
-  stops, the tmux session stays). One transition per state. The runner never creates a tmux session.
-- Recording: `agent_guest.recorder.TerminalRecorder` (FIFO below `tmp/local/`, cast file below `home/local/<id>/`,
-  bounds of §7) into a journal that stamps each body with the pane's current `cols`/`rows`; the daemon task
-  `local-sessions` turns the bodies every 100 ms into `session.terminal` events (`sessions.events.session_event`,
-  `sync.seal.split_terminal`); at shutdown the recordings stop and their last output is sent.
-- Inbox consumer `local-input` (`session.input`): typed with `tmux send-keys -l` only for an adopted session, an author
-  equal to its owner, a signed time at most 60 s from the device clock and an event ID not typed before (in memory, at
-  most 4096); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
+  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (its text
+  log is sent to its end, the tmux session stays). One transition per state. The runner never creates a tmux session.
+- Text log, never a terminal recording (KONZEPT E-46; `transcript.py`): Claude Code's transcript
+  `<config dir>/projects/<cwd key>/<session_id>.jsonl` (the agent tool starts Claude Code with `--session-id`) is read
+  with the guest's `LineReader` and `TranscriptParser` (§6.4: no symlinks, a regular file of the account, at most
+  8 MiB per poll); the daemon task `local-sessions` turns its records every 500 ms into `session.output` and
+  `session.tool` events (`sessions.events.session_event`, clipped by `sessions.clip`); at shutdown each log is read to
+  its end. The keys of the records in the outbox are appended to `home/local/<id>/transcript-keys` (0600), so a
+  restart sends nothing twice. No `pipe-pane`, no `capture-pane`, no `session.terminal`.
+- Inbox consumer `local-input` (`session.input`): the message text is written into the session as one bracketed paste
+  (`set-buffer`, `paste-buffer -p`) followed by Enter, only for an adopted session, an author equal to its owner, a
+  signed time at most 60 s from the device clock and an event ID not handled before (in memory, at most 4096);
+  everything else is a fact line `runner.local-sessions input_dropped reason=…`.
 - Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
   the tmux session (`stopped`); other sessions as before.
 - Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and

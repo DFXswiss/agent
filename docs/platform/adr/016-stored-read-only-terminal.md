@@ -5,9 +5,6 @@ Status: Accepted (2026-11-21)
 - KONZEPT: §6, §13
 - Deviates from DESIGN.md: yes (§17, §19.4, §23, §25.9, §25.10)
 
-For local sessions on the user's own Mac superseded by [ADR-308](308-local-agent-desktop-launcher.md) (2026-11-30):
-there the session's starter types into the terminal.
-
 ## Context
 - KONZEPT §6: an additional native Claude Code session view with complete live terminal output **and history**, explicitly read-only; prompts only via the chat view. §13: same for subagent sessions.
 - Legacy: terminal bytes are ephemeral (64-chunk ring in hub memory) and the hub relays `control` frames with arbitrary `command` and keyboard `input`.

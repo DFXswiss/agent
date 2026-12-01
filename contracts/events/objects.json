@@ -724,16 +724,16 @@
     },
     "body_session_input": {
       "type": "object",
-      "description": "keys the starter of a local session typed into its terminal (ADR-308): the text a terminal emulator produces for them, typed into the tmux session by the runner of the starter's Mac",
+      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter",
       "properties": {
-        "data": {
+        "text": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
         }
       },
       "required": [
-        "data"
+        "text"
       ],
       "additionalProperties": false
     },
