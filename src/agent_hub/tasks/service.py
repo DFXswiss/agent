@@ -250,6 +250,18 @@ def _check_local(
         raise HubError("request_invalid", detail={"pointers": ["/local"]})
 
 
+def _create_detail(checked: analysis_request.Analysis | None, *, captured: bool, local: bool) -> dict[str, Any]:
+    """The detail of the audit `task.create`: the origin, an analysis's scope, a captured (ADR-107) or local task
+    (ADR-308)."""
+    detail: dict[str, Any] = {"origin": "browser"}
+    if checked is not None:
+        detail["analysis"] = checked.scope
+    if captured:
+        detail["captured"] = True
+    detail.update({"local": True} if local else {})
+    return detail
+
+
 def _placed(
     context: HubContext,
     connection: Connection,
@@ -372,12 +384,7 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail: dict[str, Any] = {"origin": "browser"}
-        if checked is not None:
-            detail["analysis"] = checked.scope
-        if captured:
-            detail["captured"] = True
-        detail.update({"local": True} if local else {})
+        detail = _create_detail(checked, captured=captured, local=local)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
