@@ -15,10 +15,7 @@ from agent_runner.vm import lima
 from agent_runner.vm.lima import Lima, LimaError
 
 PREFIX = "wp-test-"
-SLOW = (
-    'time="2026-12-01T11:31:02+01:00" level=fatal'
-    ' msg="hostagent (\\"/var/lima/a/ha.pid\\") did not start up in 5s"'
-)
+SLOW = 'time="2026-12-01T11:31:02+01:00" level=fatal msg="hostagent (\\"/var/lima/a/ha.pid\\") did not start up in 5s"'
 KILLED = 'level=fatal msg="host agent process has exited: signal: killed"'
 
 
