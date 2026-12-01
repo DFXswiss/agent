@@ -29,6 +29,7 @@ UIDS = [
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
     "agent-runner-vm-broken",
+    "agent-runner-reads-slow",
 ]
 
 

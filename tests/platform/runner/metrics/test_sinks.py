@@ -25,6 +25,7 @@ from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
+from agent_runner.sessions import readwatch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import SyncRuntime
@@ -73,6 +74,7 @@ def snapshot(**overrides: Any) -> Snapshot:
         counters={"agent_runner_device_verify_failures_total": 2, "agent_runner_device_metrics_dropped_total": 0,
                   "agent_runner_vm_start_failures_total": 1, "agent_runner_operator_github_connects_total": 0,
                   "agent_runner_operator_github_connect_failures_total": 0,
+                  "agent_runner_device_reads_slow_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
                   "agent_runner_workvm_start_failures_total": 0,
                   "agent_runner_workvm_start_queue_seconds_total": 0.5,
@@ -145,6 +147,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_metrics_dropped_total", "agent_runner_vm_start_failures_total",
         "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
+        "agent_runner_device_reads_slow_total",
         "agent_runner_workvm_starts_total", "agent_runner_workvm_cold_starts_total",
         "agent_runner_workvm_start_failures_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
@@ -397,6 +400,7 @@ def test_device_counters_read_their_sources() -> None:
         **placement_values({}, {}),
         "agent_runner_operator_github_connects_total": 0,
         "agent_runner_operator_github_connect_failures_total": 0,
+        "agent_runner_device_reads_slow_total": 0,
         **NO_STARTS,
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
@@ -404,6 +408,7 @@ def test_device_counters_read_their_sources() -> None:
     vars(context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(env=env)
     operator_github.state_for(context).connects += 5
     operator_github.state_for(context).failures += 1
+    readwatch.watch_for(context).slow += 2
     # the work VMs without a daemon: only the admission they register with (`Deps.admission`) is needed here
     workvms = WorkVms(cast(Deps, SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}))))
     workvms.start_times = StartTimes(
@@ -417,6 +422,7 @@ def test_device_counters_read_their_sources() -> None:
         **placement_values({"room": 4, "new_vm": 1}, {"full": 1, "room": 4}),
         "agent_runner_operator_github_connects_total": 5,
         "agent_runner_operator_github_connect_failures_total": 1,
+        "agent_runner_device_reads_slow_total": 2,
         "agent_runner_workvm_starts_total": 3,
         "agent_runner_workvm_cold_starts_total": 1,
         "agent_runner_workvm_start_failures_total": 2,
