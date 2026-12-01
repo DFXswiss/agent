@@ -307,14 +307,17 @@ def device_add(
 
 def name_device(account: Account, machine: Machine, org: str, device: str) -> str | None:
     """The new device's label from this Mac's hardware (`Machine.hardware_name`), written while it has none: the
-    label a person set is never replaced. None when nothing was written (a label exists, no name is known, or the
-    write was refused; the runner's proposal then reaches the next admin client, `devices.label_unnamed`).
+    label a person set is never replaced: any `device.profile` event of the device counts, also one that cannot be
+    verified (`devices.labelled`). None when nothing was written (a label exists or cannot be ruled out, no name is
+    known, or the write was refused; the runner's proposal then reaches the next admin client,
+    `devices.label_unnamed`).
 
     The org log is read again first: the account holds it from the invitation, and the device's `accept` came after."""
     if not device:
         return None
     account.forget(org)
-    if device in devices.labels(account, org):
+    known = devices.labelled(account, org)
+    if known is None or device in known:
         return None
     name = devices.name_hint(machine.hardware_name())
     if name is None:

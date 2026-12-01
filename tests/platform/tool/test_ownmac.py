@@ -590,6 +590,24 @@ def test_name_device_names_the_new_device_after_this_mac(
     assert devices.labels(opened, org) == {device: "Mac Studio M5 Ultra", other: "office-mac"}
 
 
+def test_name_device_never_replaces_an_unverifiable_label(
+    tool: Tool, mac: Mac, hub: HubFake, account: User, opened: Account
+) -> None:
+    org = private_org(hub, account)
+    device, _ = assign(tool, hub, hub.orgs[org].log.state.default_wg)
+    assert tool.run("device", "rename", "--device", device, "--name", "Build machine")[1]["label"] == "Build machine"
+    stored: Any = hub.events[org][-1]
+    stored["event"]["ct"] = stored["event"]["ct"][:-4] + "AAAA"  # stored, but it no longer verifies
+    count = len(hub.events[org])
+    mac.run.answer(list(hardware.PROFILER), stdout="Model Name: Mac Studio\nChip: Apple M5 Ultra\n")
+    assert devices.labels(opened, org) == {}
+    assert ownmac.name_device(opened, mac.machine, org, device) is None
+    # an event whose header names no device: a label cannot be ruled out, nothing is written
+    stored["event"]["header"].pop("ref")
+    assert ownmac.name_device(opened, mac.machine, org, device) is None
+    assert len(hub.events[org]) == count
+
+
 def test_device_add_to_the_default_workgroup(mac: Mac, hub: HubFake, account: User, opened: Account) -> None:
     org = private_org(hub, account)
     default = hub.orgs[org].log.state.default_wg

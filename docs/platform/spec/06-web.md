@@ -999,9 +999,12 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
-  set is never replaced: a device with any `device.profile` event, also one the reader could not verify, counts as
-  labelled. `agent-platform device list` does the same for an admin,
-  and `device add --this-computer` names the new device after its Mac right away.
+  set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
+  (`ref`), whatever the reader made of it – verified, unverifiable or still pending. The set is built from the pages as
+  the hub answered them (plus the profile events the store holds from the live channel), never from the store alone,
+  which evicts old entries; an event of these pages whose header names no device writes nothing at all.
+  `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
+  `device add --this-computer` names the new device after its Mac right away under the same rule.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
