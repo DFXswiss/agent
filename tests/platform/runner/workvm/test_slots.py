@@ -607,6 +607,27 @@ def test_an_idle_work_vm_gives_way_before_a_request_waits(world: World) -> None:
     assert any("gave_way need_mib=7376 released_mib=8192" in line for line in world.logs)
 
 
+def test_an_idle_work_vm_gives_way_before_a_stopped_vm_waits_to_start_again(world: World) -> None:
+    """HOT-50 (ADR-364), the same for a stopped VM that starts again with its disk: the RAM is short, the idle VM of
+    another task gives way (`idle`, its disk stays) and the stopped VM starts at once in its own slot."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        released_into_the_room(world, vms)
+        await vms.request(of(TASK), {})
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        assert len(await vms.idle_pass()) == 1  # the VM of TASK is stopped, its disk stays
+        await vms.request(of(TASK_B), {})
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.free_mib = 1024  # the host is short of a standard VM
+        again = await vms.request(of(TASK), {})
+        return [again["created"], (await vm_of(vms, TASK)).state, (await vm_of(vms, TASK_B)).state]
+
+    assert world.run(body) == [False, "running", "stopped"]
+    assert [reason for state, reason in states(world) if state == "stopped"] == ["idle", "idle"]
+    assert any("gave_way need_mib=7376 released_mib=8192" in line for line in world.logs)
+
+
 def test_the_pressure_pass_stops_idle_vms_while_the_host_is_short(world: World) -> None:
     """ADR-364: watched while running - when the host's really free memory falls below the reserve, idle work VMs give
     way (pool first, then least recently used); a VM whose job runs counts as idle in the capacity (no guest call) but
