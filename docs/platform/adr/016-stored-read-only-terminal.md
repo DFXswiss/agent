@@ -8,7 +8,7 @@ Status: Superseded by [E-46](../KONZEPT.md#e-46) (2026-12-01; accepted 2026-11-2
 > **Superseded (E-46, 2026-12-01).** The platform stores and transmits text only. The terminal recording of this ADR
 > (tmux `pipe-pane`, asciicast `terminal.cast`, the event kind `session.terminal`, the xterm.js view and its history)
 > is removed in guest, runner, hub and web, and the stored recordings are deleted
-> ([contracts/changes/E-46.md](../../../contracts/changes/E-46.md)). The view of a session shows its **text protocol**
+> (`contracts/changes/E-46.md`). The view of a session shows its **text protocol**
 > (prompts, outputs, tool calls with their results, hook decisions, file changes). What stays of this ADR: there is no
 > terminal input path - no hub endpoint, frame or guest endpoint accepts keystrokes; prompts are signed `prompt` events
 > delivered by the runner, and a local session takes text messages (`session.input`,

@@ -1,7 +1,6 @@
 # ADR-308: Local agent from a desktop icon, one tmux session operated locally and in the browser
 
-Status: Accepted (2026-11-30); revised 2026-12-01 for [E-46](../KONZEPT.md#e-46) (text only): the browser shows the
-session's text log and sends text messages, the session is never recorded as a terminal
+Status: Accepted (2026-11-30); revised 2026-12-01 for [E-46](../KONZEPT.md#e-46) (text only): the browser shows the session's text log and sends text messages, the session is never recorded as a terminal
 
 - KONZEPT: [E-47](../KONZEPT.md#e-47), [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
