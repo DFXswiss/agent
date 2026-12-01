@@ -117,6 +117,12 @@
       "dedupe": false
     },
     {
+      "type": "task.mode",
+      "params": "ops/task.mode.params.json",
+      "result": "ops/task.mode.result.json",
+      "dedupe": false
+    },
+    {
       "type": "workvm.request",
       "params": "ops/workvm.request.params.json",
       "result": "ops/workvm.request.result.json",
@@ -216,6 +222,18 @@
       "type": "dfx.debug",
       "params": "ops/dfx.debug.params.json",
       "result": "ops/dfx.debug.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mac.request",
+      "params": "ops/mac.request.params.json",
+      "result": "ops/mac.request.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mac.release",
+      "params": "ops/mac.release.params.json",
+      "result": "ops/mac.release.result.json",
       "dedupe": false
     },
     {

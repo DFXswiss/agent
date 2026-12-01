@@ -2244,6 +2244,36 @@ async def export_directory(env: Any, session: LocalSession, root: str, target: P
     await _export(env, session, root, target)
 
 
+async def export_for_merge(env: Any, session: LocalSession, root: str, target: Path) -> None:
+    """The export of `root` the files of a machine are merged into: an empty export when the workspace has no such
+    directory yet (shared with the dedicated Macs, `agent_runner.mac.manager`)."""
+    await _export(env, session, root, target, missing_ok=True)
+    if not target.exists():
+        _empty_export(target)
+
+
+async def import_directory(env: Any, session: LocalSession, root: str, archive: Path) -> None:
+    """Import a re-packed archive into the workspace directory `root` (replace; raises `CallFailed`)."""
+    await _import(env, session, root, archive)
+
+
+def remaining(requested: float, begun: float, reserve: float) -> float:
+    """`_remaining` for the dedicated Macs (the same guest budget)."""
+    return _remaining(requested, begun, reserve)
+
+
+def iso(value: datetime) -> str:
+    """A time in the contracts' form (UTC, milliseconds, `Z`); a time the store gave in its own zone is converted."""
+    from datetime import UTC  # noqa: PLC0415
+
+    return _iso(value.astimezone(UTC))
+
+
+def below(manifest: Mapping[str, str], root: str) -> dict[str, str]:
+    """The entries of a mirror manifest below `root`, relative to it."""
+    return _below(manifest, root)
+
+
 OLD_GUEST_REFUSALS = frozenset({"request_invalid", "size_exceeded"})
 """How a guest without `known` (FIX-02) refuses an export that names it: the schema refuses the field, the body limit of
 1 MiB a long list."""
