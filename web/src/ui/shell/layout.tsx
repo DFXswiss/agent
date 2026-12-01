@@ -97,11 +97,16 @@ export function Layout() {
       if (current) setNamingFailure(namingAttempt);
     };
     const ownNameSettled = import('../../core/account/own-name')
-      .then((names) => {
+      .then(async (names) => {
         if (!current) return undefined;
-        return names.ensureOwnNameOnce(app.tasks, org, orgs);
+        const result = await names.ensureOwnNameOnce(app.tasks, org, orgs);
+        if (result === 'failed') reportNamingFailure();
+        return result;
       })
-      .catch(reportNamingFailure);
+      .catch(() => {
+        reportNamingFailure();
+        return 'failed' as const;
+      });
     void import('../../core/org/device-names')
       .then((names) => {
         if (!current) return undefined;
@@ -109,7 +114,15 @@ export function Layout() {
       })
       .catch(reportNamingFailure);
     void import('../../core/org/orgname')
-      .then((names) => ownNameSettled.then(() => (current ? names.ensureNamesOnce(app.tasks, org) : undefined)))
+      .then(async (names) => {
+        const ownName = await ownNameSettled;
+        if (!current) return;
+        if (ownName === 'failed') {
+          await names.ensureNamesOnce(app.tasks, org, 'default-workgroup');
+          return;
+        }
+        await names.ensureNamesOnce(app.tasks, org);
+      })
       .catch(reportNamingFailure);
     return () => {
       current = false;

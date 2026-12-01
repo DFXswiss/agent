@@ -140,6 +140,17 @@ export interface OrgWorldOptions {
   readonly formerSupport?: readonly ActorName[];
 }
 
+/** Resets the application store and opens a fresh signed-in generation for `actor`. */
+export function resetSignIn(w: OrgWorld, actor: Actor = w.me): void {
+  w.store.reset();
+  setSession(w.store, actor.id, { keyId: 'session.next', expiresAt: T0 + 3600_000 });
+  setIdentity(w.store, actor.identity);
+  ensureOrg(w.store, w.org);
+  if (w.hub.platform !== null) setPlatform(w.store, w.hub.platform);
+  setLog(w.store, w.org, w.world.log!);
+  addKeys(w.store, w.org, w.world.held.get(actor.id) ?? new Map());
+}
+
 /** ada (founder, admin), bob, cy (users), dev1, dev2 (devices), sam, tom (users outside the org, for DFX support). */
 export async function orgWorld(options: OrgWorldOptions = {}): Promise<OrgWorld> {
   const [ada, bob, cy, dev1, dev2, pdev, sam, tom] = await actors(

@@ -13,12 +13,16 @@ import { isRecord } from '../registry';
 import { actorOf, keyRing } from '../org/batch';
 import { selectOwnName } from '../org/members';
 import { PROFILE_KINDS } from '../tasks/directory';
-import { pullOnce, type TasksContext } from '../tasks/pull';
+import { assertStoreGeneration, pullOnceAtGeneration, type TasksContext } from '../tasks/pull';
 
 export async function ownDisplayName(context: TasksContext, orgs: readonly string[], userId: string): Promise<string> {
+  const generation = context.store.generation;
   for (const org of orgs) {
     const read = () => selectOwnName(org, userId)(context.store.getState());
-    if (read() === '') await pullOnce(context, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
+    if (read() === '') {
+      await pullOnceAtGeneration(context, generation, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
+    }
+    assertStoreGeneration(context.store, generation);
     const name = read();
     if (name !== '') return name;
   }
@@ -28,7 +32,15 @@ export async function ownDisplayName(context: TasksContext, orgs: readonly strin
 /** What `ensureOwnName` did. */
 export type OwnNameResult = 'present' | 'written' | 'unknown' | 'no-key';
 
-const attempted = new WeakMap<object, Set<string>>();
+/** The result of the once wrapper (`failed` is retryable; `null` means a completed attempt already exists). */
+export type OwnNameOnceResult = OwnNameResult | 'failed' | null;
+
+interface OwnNameAttempts {
+  readonly done: Set<string>;
+  readonly pending: Map<string, Promise<OwnNameOnceResult>>;
+}
+
+const attempted = new WeakMap<object, OwnNameAttempts>();
 
 /**
  * Writes the user's own name into `org` if it has none there (module comment). `orgs`: the user's orgs, the own name
@@ -39,42 +51,58 @@ export async function ensureOwnName(
   org: string,
   orgs: readonly string[],
 ): Promise<OwnNameResult> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
-  await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
+  await pullOnceAtGeneration(context, generation, org, org, { kinds: PROFILE_KINDS });
   if (selectOwnName(org, actor.userId)(context.store.getState()) !== '') return 'present';
   const name = await ownDisplayName(
     context,
     orgs.filter((other) => other !== org),
     actor.userId,
   );
+  assertStoreGeneration(context.store, generation);
   if (name === '') return 'unknown';
   const state = actor.log.state;
   const epoch = state.epoch(ORG, org);
   const orgKey = keyRing(context.store, org)(ORG, org, epoch);
   if (orgKey === null) return 'no-key';
   const event = await memberProfile(org, epoch, orgKey, actor, name, actor.log.head.seq, context.now());
+  assertStoreGeneration(context.store, generation);
   const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
   const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  assertStoreGeneration(context.store, generation);
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return 'written';
 }
 
-/** `ensureOwnName` at most once per org and store (a sign-in) once it succeeded; a failure is tried at the next open. */
-export function ensureOwnNameOnce(context: TasksContext, org: string, orgs: readonly string[]): Promise<unknown> {
-  let done = attempted.get(context.store);
-  if (done === undefined) {
-    done = new Set();
-    attempted.set(context.store, done);
+/**
+ * `ensureOwnName` at most once per org and store (a sign-in) once it succeeded. Concurrent callers share the same
+ * attempt; a failure is reported distinctly and is tried at the next open.
+ */
+export function ensureOwnNameOnce(
+  context: TasksContext,
+  org: string,
+  orgs: readonly string[],
+): Promise<OwnNameOnceResult> {
+  let attempts = attempted.get(context.store);
+  if (attempts === undefined) {
+    attempts = { done: new Set(), pending: new Map() };
+    attempted.set(context.store, attempts);
   }
-  const key = `${context.store.getState().me.userId} ${org}`;
-  if (done.has(key)) return Promise.resolve(null);
-  done.add(key);
-  // a failure is tried again at the next open (ADR-073 §3)
-  return ensureOwnName(context, org, orgs).catch(() => {
-    done!.delete(key);
-    return null;
-  });
+  const key = `${context.store.generation} ${context.store.getState().me.userId} ${org}`;
+  if (attempts.done.has(key)) return Promise.resolve(null);
+  const active = attempts.pending.get(key);
+  if (active !== undefined) return active;
+  const pending = ensureOwnName(context, org, orgs)
+    .then((result) => {
+      attempts!.done.add(key);
+      return result;
+    })
+    .catch(() => 'failed' as const)
+    .finally(() => attempts!.pending.delete(key));
+  attempts.pending.set(key, pending);
+  return pending;
 }
