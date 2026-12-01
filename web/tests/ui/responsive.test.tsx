@@ -10,6 +10,7 @@ import { CeremonyCancelled } from '../../src/core/account/ceremony';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import * as login from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
+import { meOrgs } from '../../src/core/account/session';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import { setLiveState } from '../../src/core/store/slices/connection';
@@ -27,13 +28,19 @@ import { type makeApp, renderApp } from './harness';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
-/** Registration, sign-in and a private org through the real flows; the app ends unlocked. */
-async function onboard(made: Made): Promise<{ org: string; wg: string }> {
+/** Registration and sign-in through the real flows; the app ends unlocked. */
+async function unlock(made: Made) {
   const invite = made.hub.addInvite();
   const registration = await register(made.app.anon, made.auth, invite);
   const signedIn = await login.signIn({ anon: made.app.anon, credentials: made.auth, origin: ORIGIN });
   await made.app.begin(signedIn);
   await made.app.unlock(registration.identity);
+  return { invite, registration };
+}
+
+/** Registration, sign-in and a private org through the real flows; the app ends unlocked. */
+async function onboard(made: Made): Promise<{ org: string; wg: string }> {
+  const { invite, registration } = await unlock(made);
   const prepared = await preparePrivateOrg({
     userId: registration.userId,
     identity: registration.identity,
@@ -147,13 +154,17 @@ describe('bottom navigation', () => {
     );
     try {
       const harness = await renderApp('/notifications', {}, async (made) => {
-        await onboard(made, { org: false });
+        await unlock(made);
       });
-      const settings = await screen.findAllByTestId('shell.settings');
-      expect(settings).toHaveLength(1);
-      expect(settings[0]).toHaveAttribute('href', '/settings');
-      expect(settings[0]).toHaveClass('min-h-11');
-      fireEvent.click(settings[0]!);
+      expect(harness.app.store.getState().session.phase).toBe('unlocked');
+      expect(meOrgs(harness.app.store.getState().me.profile)).toEqual([]);
+      expect(harness.router.state.location.pathname).toBe('/notifications');
+      const settings = await screen.findByTestId('shell.settings');
+      expect(screen.getAllByTestId('shell.settings')).toHaveLength(1);
+      expect(settings).toBeVisible();
+      expect(settings).toHaveAttribute('href', '/settings');
+      expect(settings).toHaveClass('min-h-11', 'min-w-11');
+      fireEvent.click(settings);
       await waitFor(() => expect(harness.router.state.location.pathname).toBe('/settings'));
       harness.view.unmount();
     } finally {

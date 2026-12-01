@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChunkUnavailable } from '../../src/core/assets/integrity';
 import { createI18n } from '../../src/core/i18n';
 import { I18nProvider } from '../../src/ui/i18n';
-import { lazyScreen, preloadScreens, ScreenUnavailable } from '../../src/ui/lazy/screen';
+import { lazyScreen, NamingUnavailable, preloadScreens, ScreenUnavailable } from '../../src/ui/lazy/screen';
 import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../src/ui/router';
 
 afterEach(() => vi.restoreAllMocks());
@@ -137,5 +137,17 @@ describe('lazy screens', () => {
     );
     // jsdom cannot navigate; as for the error page (tests/ui/app.test.tsx), the default handler runs without failing
     expect(() => fireEvent.click(screen.getByTestId('error.reload'))).not.toThrow();
+  });
+
+  it('dispatches one reload from the naming failure status', () => {
+    const onReload = vi.fn();
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <NamingUnavailable onReload={onReload} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('shell.naming.failed')).toHaveAttribute('role', 'status');
+    fireEvent.click(screen.getByTestId('shell.naming.reload'));
+    expect(onReload).toHaveBeenCalledOnce();
   });
 });

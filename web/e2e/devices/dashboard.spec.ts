@@ -56,11 +56,16 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await capture(page, 'Weekly report');
 
   // a second organization with a task of its own
+  const more = page.getByTestId('shell.bottom.more');
+  const phoneNavigation = await more.isVisible();
+  if (phoneNavigation) await more.click();
   await page.getByTestId('org-switcher.current').click();
   await page.getByTestId('org-switcher.create.open').click();
   await page.getByTestId('org-switcher.create.name').fill('Acme AG');
   await page.getByTestId('org-switcher.create.confirm').click();
+  if (phoneNavigation) await more.click();
   await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
+  if (phoneNavigation) await page.getByTestId('shell.more.close').click();
   const acme = /\/o\/([0-9a-f-]{36})$/.exec(page.url())![1]!;
   await openTasks(page);
   await capture(page, 'Write the docs', { urgency: 'high' });
