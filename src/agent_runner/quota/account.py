@@ -1,0 +1,80 @@
+"""The Claude account behind a subscription token (HOT-39, ADR-081 section 8).
+
+The provider's profile endpoint (`profile_url`: the usage URL with its last segment replaced by `profile`) answers
+for an OAuth token with the account it belongs to (`{"account": {"uuid": ...}, ...}`). The hub never sees a token, so
+whoever holds one - the agent tool before it uploads the local login, the device that measures a subscription - reads
+the profile with the same headers as the usage endpoint and names the account to the hub only as `account_ref`: the
+lower-case hex SHA-256 of `claude-account:` and the lower-case account UUID. Two records of the same account have the
+same reference; the reference reveals neither the provider's account ID nor its address.
+
+`ref_of(document)` is the reference of a profile document, None when the document names no account UUID.
+`read_ref(client, usage_url, token)` reads the profile with the runner's HTTP client (`quota.reader`): the reference,
+or None for anything else (another status, a malformed document, a transport error). The token is used for this
+request only and never logged, stored or put into an error.
+
+The quota pollers (`quota.subscription`, `quota.further`) read the reference once per record version, after a
+successful reading, and send it with the windows (`quota.account_ref`) only to a hub whose device state carries
+`subscriptions.api >= 3` (`api`); an older hub would refuse the field.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Mapping
+from typing import Any
+
+import httpx
+
+from agent_runner.quota.reader import ClientFactory, headers
+
+PREFIX = "claude-account:"
+API = 3
+"""`subscriptions.api` from which the hub accepts `quota.account_ref`."""
+REF_RE = re.compile(r"^[0-9a-f]{64}$")
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def api(desired: Mapping[str, Any] | None) -> bool:
+    """The hub announces `subscriptions.api >= API` in its device state."""
+    found = None if desired is None else desired.get("subscriptions")
+    version = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(version, int) and not isinstance(version, bool) and version >= API
+
+
+def profile_url(usage_url: str) -> str:
+    """The profile endpoint beside the usage endpoint."""
+    base = usage_url.rstrip("/").rpartition("/")[0]
+    return f"{base}/profile"
+
+
+def account_ref(account_id: str) -> str:
+    """The reference of an account UUID (module docstring)."""
+    return hashlib.sha256((PREFIX + account_id.lower()).encode("ascii")).hexdigest()
+
+
+def ref_of(document: object) -> str | None:
+    """The reference of the account a profile document names, None without a well-formed account UUID."""
+    account = document.get("account") if isinstance(document, dict) else None
+    found = account.get("uuid") if isinstance(account, dict) else None
+    if not isinstance(found, str) or not _UUID_RE.fullmatch(found.lower()):
+        return None
+    return account_ref(found)
+
+
+async def read_ref(client: ClientFactory, usage_url: str, token: str) -> str | None:
+    """The reference of the account behind `token` (module docstring), None when it cannot be read."""
+    sent = headers(token)
+    try:
+        async with client() as http:
+            response = await http.get(profile_url(usage_url), headers=sent)
+    except httpx.HTTPError:
+        return None
+    finally:
+        sent.clear()
+    if response.status_code != 200:
+        return None
+    try:
+        return ref_of(response.json())
+    except ValueError:
+        return None
