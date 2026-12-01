@@ -382,6 +382,23 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `PUT /v1/tasks/{task}/modes/{mode}` | task-mode-on |
 | `DELETE /v1/tasks/{task}/modes/{mode}` | task-mode-off |
 
+## The hosted orchestrator
+
+The hosted orchestrator's agent (ADR-320 §3, the owner's decision of 2026-12-01: it captures tasks and manages other
+sessions, nothing else) is the one agent narrower than its person by a written exception. It runs only the commands of
+`agent_platform.relay.SESSION_ALLOWED`; the hub (`agent_hub.agents.scope.ORCHESTRATION_WRITES`) and the runner
+(`agent_runner.orchestrator.scope`) admit only their writes. Rule E-49 holds inside that frame: what belongs to
+capturing a task and managing other sessions it does as its person does in the web.
+
+| Actions | Hosted orchestrator | Reason |
+|---|---|---|
+| task-create, task-capture, task-start, task-prompt, task-queue, task-prompt-withdraw, task-view, task-modes-view, session-view, session-follow, session-control, task-close | allowed | ADR-320 §3 table |
+| task-modes-choose | allowed (`task create --mode`) for the modes its own task passes on; any other `403 mode_needs_instruction` | as task-mode-on below |
+| modes-catalogue | allowed (`modes list`) | a read; ADR-320 §3 leaves every read open (since KOR-75 refused by an omission of the command list, a defect by E-49) |
+| task-mode-off | allowed (`task mode off`, `set_task_mode`) | a field of a task it manages; the hub lets every session agent switch off (ADR-098 §3) |
+| task-mode-on | allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction` | ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have (ADR-320 §3); open, KONZEPT part D (E-49) |
+| every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`) | refused (`not_in_session`, hub `403 forbidden`) | ADR-320 §3 |
+
 ## Without a person
 
 Rule E-27 (KOR-62): an AI agent can use the platform completely without a person. Every step of the agent tool that

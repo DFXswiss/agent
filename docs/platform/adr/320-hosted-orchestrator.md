@@ -95,10 +95,18 @@ tool, no web search). KONZEPT stays unchanged.
 | read state and messages | `task show`, `task follow`, `task wait`, `task overview`, `task list`, `task queue`, `session show`; the platform tools `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications` | `GET` |
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
+| the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
 | ask the user | in its own chat (no operation) | – |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
 (`/v1/agent/...`).
+
+The mode routes judge the orchestrator's agent as every agent inside a platform session
+([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on
+(`way: inherited`); any other switch-on is `403 mode_needs_instruction`, whose way for a session is the operation
+`task.mode` with the quote of the person's instruction – an operation the profile `orchestrator` does not allow (below).
+Switching a mode on at the person's instruction is therefore not possible for the hosted orchestrator yet; KONZEPT part
+D lists it as open (E-49), the owner decides.
 
 **Forbidden, enforced by the platform** (not only by the prompt):
 - **No operation type at all**: the built-in profile `orchestrator` allows the empty set. Hub (H2b), runner and guest
