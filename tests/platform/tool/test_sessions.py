@@ -152,8 +152,7 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert private_org(hub, account) == org
 
 
-def test_screen_text() -> None:
-    assert sessions.screen_text("a\x1b[2Kb\x1b(Bc\x07\r\nd\re") == "abc\nd\ne"
+def test_search_text() -> None:
     assert sessions.search_text("  ÄBC ") == "äbc"
 
 

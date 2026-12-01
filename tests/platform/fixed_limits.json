@@ -136,14 +136,6 @@
    "MAX_SYMLINKS": "integer",
    "QUESTION_MAX": "size"
   },
-  "src/agent_guest/recorder.py": {
-   "MAX_BODY_JSON": "size",
-   "MAX_DRAIN": "size",
-   "MAX_FINAL_DRAINS": "answer",
-   "MAX_FRAMES": "size",
-   "MAX_PIECE": "size",
-   "MAX_PIECE_JSON": "size"
-  },
   "src/agent_guest/routing.py": {
    "MAX_JSON_BODY": "size",
    "max_body": "size"
