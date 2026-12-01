@@ -31,6 +31,7 @@ from agent_runner.store.cluster import (
     ClusterTools,
     device_tools,
     durable_wal_sync_method,
+    ensure_connections,
     ensure_durable,
     start_store,
     stop_store,
@@ -909,6 +910,29 @@ def test_every_start_checks_and_sets_the_wal_sync_method(tmp_path: Path) -> None
         assert ensure_durable(admin, ClusterTools(wal_sync_method="open_sync")) == "set"
     finally:
         stop_store(pg_dir)
+
+
+def test_the_daemons_cluster_gets_the_connections_its_pools_need(tmp_path: Path) -> None:
+    """HOT-42: PostgreSQL's 100 connections of `initdb` capped the daemon's pools below what the host carries. The
+    daemon's start raises `max_connections` once (a restart of its own cluster, before it opens its pools); later
+    starts only check it. Tools of a shared server never change it."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=150)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_connections").fetchone()
+        assert row == ("150",)
+        assert "max_connections = '150'" in (pg_dir / "data" / "postgresql.auto.conf").read_text(encoding="utf-8")
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_connections(admin, pg_dir, 150, tools) == "ok"
+        assert ensure_connections(admin, pg_dir, 120, tools) == "ok"  # more than enough already: never lowered
+        assert ensure_connections(admin, pg_dir, 999, ClusterTools()) == "default"
+        assert start_store(pg_dir, tools, connections=150) == dsn
+    finally:
+        stop_store(pg_dir)
+    assert device_tools().own_server is True
+    assert ClusterTools().own_server is False
 
 
 def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None:
