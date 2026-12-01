@@ -178,6 +178,9 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await expect(entry.getByTestId('attention.item.since')).toContainText('Running for');
   await expect(entry.getByTestId('attention.tree')).toHaveCount(0);
   await entry.getByTestId('attention.item.toggle').click();
+  const nestedList = entry.getByTestId('attention.tree').locator('ul');
+  await expect(nestedList).toHaveCSS('display', 'flex');
+  await expect(nestedList).toHaveCSS('padding', '0px');
   const nodes = entry.getByTestId('attention.tree.node');
   await expect(nodes).toHaveCount(4);
   expect(await nodes.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.depth))).toEqual([

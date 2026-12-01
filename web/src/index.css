@@ -885,7 +885,7 @@
     padding: 0;
   }
 
-  .dw-grp ul {
+  .dw-grp > ul {
     display: grid;
     gap: var(--sp-2);
     margin: 0;
