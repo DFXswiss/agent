@@ -17,6 +17,8 @@ function State({ item }: ChatItemProps) {
   const mac = parseMacState(body);
   if (mac === null) return <Invalid />;
   const reason = mac.reason === null ? '' : t(`mac.reason.${mac.reason}`);
+  const model = mac.model ?? '';
+  const chip = mac.chip ?? '';
   return (
     <div
       className="flex flex-col gap-1 rounded border border-gray-200 p-3 text-sm"
@@ -35,7 +37,7 @@ function State({ item }: ChatItemProps) {
       </p>
       {mac.box !== null && (
         <p className="text-gray-700" data-testid="chat.mac.state.box">
-          {t('mac.box', { box: mac.box, model: mac.model ?? '', chip: mac.chip ?? '' })}
+          {t('mac.box', { box: mac.box, model, chip })}
         </p>
       )}
       {mac.state === 'assigned' && mac.until !== null && (

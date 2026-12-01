@@ -22,7 +22,11 @@ of `scripts/hub_test_volume_cache.py`: a usable entry is restored into the migra
 (with the entry's hub signing key, its state handed to the device double); without one, the lane that takes the
 seeding lock lets its device double seed at once and store a new entry, and the other lanes wait for it.
 
+With `--modes-fixture`, only this process replaces the real working-mode catalogue with two test entries whose
+second entry needs the first. The ordinary test-mode configuration offers them through the production route.
+
     python scripts/hub_test_server.py --port 20262 --root-key <b64u> [--director-port 20264] [--volume-cache DIR]
+        [--modes-fixture]
 """
 
 from __future__ import annotations
@@ -64,6 +68,19 @@ LAUNCH = (
     "import functools\n"
     "import agent_hub.auth.recovery as recovery\n"
     "recovery.SourceLimit = functools.partial(recovery.SourceLimit, limit=int(sys.argv[2]))\n"
+    "if sys.argv[4] == '1':\n"
+    "    from types import MappingProxyType\n"
+    "    import agent_hub.modes.catalog as modes_catalog\n"
+    "    plain = dict(modes_catalog.CATALOG[0])\n"
+    "    prerequisite = MappingProxyType({**plain, 'name': 'fixture_base', "
+    "'title': {'de': 'Grundlage', 'en': 'Base'}, 'summary': {'de': 'Testgrundlage.', 'en': 'Test base.'}, "
+    "'brief': 'Working mode: fixture_base', 'needs': {'modes': [], 'prerequisites': []}})\n"
+    "    dependent = MappingProxyType({**plain, 'name': 'fixture_dependent', "
+    "'title': {'de': 'Abhängig', 'en': 'Dependent'}, "
+    "'summary': {'de': 'Braucht die Testgrundlage.', 'en': 'Needs the test base.'}, "
+    "'brief': 'Working mode: fixture_dependent', "
+    "'needs': {'modes': ['fixture_base'], 'prerequisites': []}})\n"
+    "    modes_catalog.CATALOG = (prerequisite, dependent)\n"
     "sys.argv = ['agent_hub', 'serve']\n"
     "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
 )
@@ -150,6 +167,7 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--root-key", required=True)
     parser.add_argument("--director-port", type=int, default=None)
     parser.add_argument("--volume-cache", type=Path, default=None)
+    parser.add_argument("--modes-fixture", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -207,6 +225,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "AGENT_HUB_HOST": "127.0.0.1",
             "AGENT_HUB_PORT": str(args.port),
             "AGENT_HUB_MODEL_CATALOG": str(MODEL_CATALOG),
+            **({"AGENT_HUB_MODES_TEST": "1"} if args.modes_fixture else {}),
         }
         hub = subprocess.Popen(
             [
@@ -216,6 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 str(ANONYMOUS_PER_MINUTE),
                 str(RECOVERY_PER_SOURCE),
                 str(SESSION_PER_MINUTE),
+                "1" if args.modes_fixture else "0",
             ],
             env=hub_env,
         )
