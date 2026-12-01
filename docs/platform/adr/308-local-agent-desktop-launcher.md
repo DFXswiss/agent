@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30)
 
-- KONZEPT: [E-47](../KONZEPT.md#e-47), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-43](../KONZEPT.md#e-43), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
+- [KONZEPT](../KONZEPT.md): [E-47](../KONZEPT.md#e-47), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-43](../KONZEPT.md#e-43), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
 - Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop; each double click creates a task with a local main session on the own Mac (ADR-074) and a new tmux session running the user's Claude Code, opens Terminal and attaches; the runner adopts the tmux session, records it as `session.terminal` and types the starter's signed `session.input` events from the browser; supersedes the read-only terminal of ADR-016 and ADR-105 for local sessions only
 
