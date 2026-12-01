@@ -7,7 +7,8 @@ the full suite (about 20 minutes), and the base moved again meanwhile.
 
 `affected(paths)` maps changed paths to pytest targets:
 
-- a test file or a file of a test directory (kit, `conftest.py`) -> that directory;
+- a test file or a file of a test directory (kit, `conftest.py`) -> that directory; a file at the top of
+  `tests/platform` -> that file (a deleted one -> nothing);
 - `src/<package>/<area>/...` -> the tests of that area (`tests/platform/<part>/<area>`) when they exist, else the tests
   of the package (`PACKAGES`); a module at the top of a package -> the tests of the package;
 - `contracts/` -> the contract tests (`CONTRACT_TESTS`); `scripts/<name>.py` -> the tests that name the script;
@@ -66,6 +67,8 @@ def target(root: Path, path: str) -> list[str]:
     parts = path.split("/")
     if path.startswith(TESTS + "/"):
         directory = "/".join(parts[:-1])
+        if directory == TESTS:  # a top-level test: itself, never the whole suite
+            return [path] if (root / path).is_file() else []
         return [directory if (root / directory).is_dir() else TESTS]
     if parts[0] == "src" and len(parts) > 2 and parts[1] in PACKAGES:
         return [_area_tests(root, parts[1], parts[2:])]

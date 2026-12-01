@@ -49,6 +49,8 @@ def test_paths_map_to_the_tests_of_their_area(tmp_path: Path) -> None:
     assert selects("src/agent_hub/tasks/x.py") == ["tests/platform/hub", top]
     assert selects("tests/platform/runner/github/kit.py") == ["tests/platform/runner/github", top]
     assert selects("tests/platform/gone/test_x.py") == ["tests/platform"]
+    # a top-level test selects itself, a deleted one nothing - never the whole suite
+    assert selects("tests/platform/test_hygiene.py", "tests/platform/test_gone.py") == [top]
     assert selects("contracts/guest/x.json") == [
         "tests/platform/contracts",
         "tests/platform/guest/test_contract_version.py",
