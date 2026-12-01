@@ -200,17 +200,61 @@ export function HomeScreen() {
             )}
           </div>
           {wg === undefined ? (
-            <p className="text-gray-700" data-testid="home.read-only">
-              {t('home.read-only')}
-            </p>
+            <>
+              <div className="dw-ctx" data-testid="home.context">
+                <b data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</b>
+              </div>
+              <p className="text-gray-700" data-testid="home.read-only">
+                {t('home.read-only')}
+              </p>
+            </>
           ) : (
-            <Composer org={org} wg={wg} suggestions={empty || chips} />
+            <Composer
+              org={org}
+              wg={wg}
+              suggestions={empty || chips}
+              context={(placement) => (
+                <div className="dw-ctx" data-testid="home.context">
+                  <b data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</b>
+                  <span aria-hidden="true">·</span>
+                  <label htmlFor={selectId} className="sr-only">
+                    {t('home.wg.label')}
+                  </label>
+                  <select
+                    id={selectId}
+                    className="min-h-11"
+                    value={wg}
+                    onChange={(event) => setChosen(event.target.value)}
+                    data-testid="home.wg"
+                  >
+                    {writable.map((id) => (
+                      <option key={id} value={id}>
+                        {wgName(id)}
+                      </option>
+                    ))}
+                  </select>
+                  {!empty && (
+                    <button
+                      type="button"
+                      className="dw-btn dw-btn-ghost min-h-11"
+                      aria-expanded={chips}
+                      onClick={() => setChips(!chips)}
+                      data-testid="home.suggestions"
+                    >
+                      {t('attention.suggestions')}
+                    </button>
+                  )}
+                  {placement}
+                </div>
+              )}
+              bar={<AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />}
+            />
           )}
         </section>
         <Overview org={org} show={show} onShow={choose} />
         <div className="dw-cols">
           <div className="dw-card dw-groups">
-            <div className="flex flex-col gap-1" data-testid="attention.screen">
+            <div className="dw-groups-intro flex flex-col gap-1" data-testid="attention.screen">
               <h2 className="text-xl font-semibold">{t('attention.title')}</h2>
               <p className="text-sm text-gray-700">{t('attention.intro')}</p>
               {/* the task dashboard with every task of every organization, one click away (ADR-108) */}

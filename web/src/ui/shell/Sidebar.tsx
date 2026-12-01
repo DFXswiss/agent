@@ -3,11 +3,13 @@
 import { Link, NavLink } from 'react-router-dom';
 import logo from '../../assets/dfx-logo.svg';
 import { selectOwnName } from '../../core/org/members';
+import { orgEntry } from '../../core/store/slices/orgs';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { navEntries, type NavEntry, useNavState } from '../nav';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { SidebarWorkgroups } from '../responsive/Workgroups';
+import { useDirectory } from '../screens/tasks/hooks';
 import { useConnectionStatus } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { NavBadge, navTarget } from './Nav';
@@ -50,6 +52,10 @@ export function Sidebar({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const org = useStore((state) => state.session.activeOrg, app.store);
+  // Names come from member profiles. Pull them once the org log is verified, as the org switcher does; until then
+  // the footer keeps the `?` fallback.
+  const verified = useStore((state) => org !== null && orgEntry(state.orgs, org).log !== null, app.store);
+  useDirectory(org ?? '', verified);
   const name = useStore((state) => selectOwnName(org, state.me.userId)(state), app.store);
   const { state, text } = useConnectionStatus();
   const work = entries.filter((entry) => entry.group === 'work');

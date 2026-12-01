@@ -111,7 +111,7 @@ export function AttentionGroup({
   const headingId = `attention-group-${category}`;
   return (
     <section
-      className="dw-grp flex flex-col gap-2"
+      className="dw-grp"
       aria-labelledby={headingId}
       data-testid={`attention.group.${category}`}
       data-total={group.ids.length}
@@ -158,7 +158,7 @@ export function AttentionGroup({
         </button>
       )}
       {group.ids.length > 0 && (
-        <ul className="flex flex-col" data-testid="attention.list" aria-busy={group.status === 'loading'}>
+        <ul data-testid="attention.list" aria-busy={group.status === 'loading'}>
           {group.ids.slice(span.from, span.to).map((id) => (
             <AttentionItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
           ))}
