@@ -42,6 +42,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.features import record_features
+from agent_hub.device.name_hint import record_name
 
 Connection = psycopg.Connection[Any]
 PRESENCE_SIGNAL = "device.presence"
@@ -101,13 +102,16 @@ def connect(
     window: int,
     *,
     features: Sequence[str] = (),
+    name: str | None = None,
 ) -> bool | None:
-    """Record a new connection and the features the device announced with it (`agent_hub.device.features`); None
-    when the device is not active, else whether it was online before."""
+    """Record a new connection, the features the device announced with it (`agent_hub.device.features`) and the
+    hardware name it proposed (`agent_hub.device.name_hint`); None when the device is not active, else whether it was
+    online before."""
     device = _device(connection, device_id, "SHARE")
     if device is None or not device[0]:
         return None
     record_features(connection, device_id, features)
+    record_name(connection, device_id, name)
     previous = connection.execute(
         "SELECT last_heartbeat_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE", (device_id,)
     ).fetchone()

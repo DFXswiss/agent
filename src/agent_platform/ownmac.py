@@ -5,9 +5,11 @@
   verifies it with the release keys of this installation (`latest.json` signature, expiry, package digest), creates
   a device invitation of the organization (`device invite`: the given workgroups, else the default workgroup), writes
   the code into a 0600 request file in a private directory and runs the one administrator step
-  (`agent_runner.install.admin`): macOS shows one dialog. Then it waits for the installation's public state and reports
-  the device, its assignment, the golden image (`ready`; until it is, `next` says that tasks wait for it and start by
-  themselves; with `--wait` it waits up to `GOLDEN_WAIT_S` for it, KOR-67) and the plaintext notice of A7.
+  (`agent_runner.install.admin`): macOS shows one dialog. Then it waits for the installation's public state, names the
+  new device after this Mac's hardware while it has no label (`name`, for example "Mac Studio M5 Ultra";
+  `agent_runner.hardware`) and reports the device, its assignment, the golden image (`ready`; until it is, `next`
+  says that tasks wait for it and start by themselves; with `--wait` it waits up to `GOLDEN_WAIT_S` for it, KOR-67)
+  and the plaintext notice of A7.
 - `device remove --this-computer`: unpairs this Mac's device in its organization (`remove` with the rotations, as the
   device screen does), then runs the helper's removal in one dialog (cancelled: the maintenance daemon removes the
   installation itself after the verified `remove`); prints what was removed and what is left.
@@ -34,6 +36,7 @@ import inspect
 import json
 import os
 import shutil
+import socket
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -47,6 +50,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
 from agent_platform.state import over_ssh
+from agent_runner import hardware
 from agent_runner.errors import RunnerError
 from agent_runner.install import admin, owner, preflight, release, update
 from agent_runner.install.layout import Layout
@@ -98,10 +102,15 @@ class Machine:
     keys: Callable[[], list[str]] = release.packaged_keys
     user: Callable[[], str] = getpass.getuser
     temp: Callable[[], str] = field(default_factory=lambda: lambda: tempfile.mkdtemp(prefix="dfx-agent-runner-"))
+    hostname: Callable[[], str] = socket.gethostname
 
     @property
     def layout(self) -> Layout:
         return self.system.layout
+
+    def hardware_name(self) -> str | None:
+        """The name of this Mac from its hardware (`agent_runner.hardware`: model and chip, else the host name)."""
+        return hardware.suggestion(platform=self.system.platform, run=self.system.run, hostname=self.hostname)
 
 
 def machine_for(environ: Mapping[str, str]) -> Machine:
@@ -277,10 +286,12 @@ def device_add(
         raise PlatformError("install_failed", reason=str(final.get("enrollment_error", final.get("enrollment"))))
     if final.get("disabled_in_login_items") is True:
         machine.system.run([OPEN, LOGIN_ITEMS])
+    named = name_device(account, machine, chosen_org, str(final.get("device_id", "")))
     if wait:
         final = golden_ready(machine, final, started)
     return {
         "device_id": final.get("device_id", ""),
+        **({} if named is None else {"name": named}),
         "org_id": chosen_org,
         "workgroups": chosen,
         "version": final.get("version", feed.version),
@@ -292,6 +303,22 @@ def device_add(
         "dialog": admin.INSTALL_SENTENCE if way == DIALOG else admin.DIRECT_INSTALL_SENTENCE,
         "notice": NOTICE,
     }
+
+
+def name_device(account: Account, machine: Machine, org: str, device: str) -> str | None:
+    """The new device's label from this Mac's hardware (`Machine.hardware_name`), written while it has none: the
+    label a person set is never replaced. None when nothing was written (a label exists, no name is known, or the
+    write was refused; the runner's proposal then reaches the next admin client, `devices.label_unnamed`)."""
+    if not device or device in devices.labels(account, org):
+        return None
+    name = devices.name_hint(machine.hardware_name())
+    if name is None:
+        return None
+    try:
+        devices.device_rename(account, device, name, org)
+    except PlatformError:
+        return None
+    return name
 
 
 def golden_ready(machine: Machine, state: dict[str, Any], started: str) -> dict[str, Any]:

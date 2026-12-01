@@ -328,6 +328,12 @@
       "type": "string",
       "pattern": "^[ -~]{1,64}$"
     },
+    "device_name_hint": {
+      "type": "string",
+      "description": "the hardware name a runner proposes for its device (header Agent-Device-Name of GET /v1/device/ws): one line of 1-100 code points, the label limit of device.profile",
+      "minLength": 1,
+      "maxLength": 100
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",

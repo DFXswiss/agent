@@ -989,6 +989,14 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).
+- **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
+  lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
+  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
+  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  remains while neither is known. An admin's client writes the proposal once as the label of every device without one
+  when it opens the organization (no dialog; only after the device profiles were pulled completely, at most once per
+  org and sign-in); a label a person set is never replaced. `agent-platform device list` does the same for an admin,
+  and `device add --this-computer` names the new device after its Mac right away.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 

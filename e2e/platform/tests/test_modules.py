@@ -6,7 +6,9 @@ import hashlib
 import importlib
 import json
 import os
+import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -141,13 +143,15 @@ def test_golden(tmp_path: Path) -> None:
         "src/agent_guest/x.py": "b",
         "src/agent_guest/__pycache__/x.pyc": "c",
         "images/.DS_Store": "d",
-        "contracts/VERSION": "e",
+        "contracts/common.json": "e",
     }.items():
         (agent / rel).parent.mkdir(parents=True, exist_ok=True)
         (agent / rel).write_text(text)
     lines = "".join(
         f"{hashlib.sha256(t.encode()).hexdigest()}  {r}\n"
-        for r, t in sorted({"contracts/VERSION": "e", "images/golden.yaml": "a", "src/agent_guest/x.py": "b"}.items())
+        for r, t in sorted(
+            {"contracts/common.json": "e", "images/golden.yaml": "a", "src/agent_guest/x.py": "b"}.items()
+        )
     )
     assert golden.tree_sha(agent) == hashlib.sha256(lines.encode()).hexdigest()
     name = golden.cache_name(agent)
@@ -226,12 +230,26 @@ def test_golden_lock(tmp_path: Path) -> None:
 
 def test_prechecks(world: World, tmp_path: Path) -> None:
     node = local(world)
-    assert prechecks.contracts_version(node, str(CORE), node, str(world.agent)) is None
-    missing = prechecks.contracts_version(node, str(CORE), node, str(tmp_path))
+    hub = prechecks.Checkout(node, str(CORE), sys.executable)
+    assert prechecks.contracts_version(hub, prechecks.Checkout(node, str(world.agent), sys.executable)) is None
+    other = tmp_path / "other"
+    (other / "scripts").mkdir(parents=True)
+    shutil.copy(CORE / "scripts" / "contracts_version.py", other / "scripts" / "contracts_version.py")
+    (other / "contracts").mkdir()
+    (other / "contracts" / "common.json").write_text("{}\n")
+    differ = prechecks.contracts_version(hub, prechecks.Checkout(node, str(other), sys.executable))
+    assert differ is not None
+    assert differ.check == "CON-04"
+    assert differ.detail.startswith("the contracts differ (hub checkout ")
+    missing = prechecks.contracts_version(hub, prechecks.Checkout(node, str(tmp_path / "none"), sys.executable))
     assert missing is not None
     assert missing.check == "CON-04"
-    assert "is missing" in missing.detail
+    assert missing.detail == f"{tmp_path / 'none'}: the contracts version cannot be computed (exit 2)"
     assert str(missing).startswith("pre-check CON-04 failed:")
+    echo = prechecks.Checkout(node, str(CORE), "/bin/echo")
+    garbled = prechecks.contracts_version(echo, prechecks.Checkout(node, str(world.agent), sys.executable))
+    assert garbled is not None
+    assert garbled.detail == f"{CORE}: the contracts version cannot be computed (no version in the output)"
     assert prechecks.trace(config(world)) is None
     bad_suite = tmp_path / "core" / "e2e" / "platform"
     bad_suite.mkdir(parents=True)

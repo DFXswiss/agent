@@ -22,6 +22,9 @@ through a signed HTTP fetch by the hint handlers.
   `log.policy` for the switches, the operator-subscription list and the role `operator` of the platform log; ADR-096:
   `log.support` for the support release and the role `support`). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
+- The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
+  `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
+  which an admin's client writes once while the device has none and the web shows while no label is known.
 - Reconnect backoff 1 s doubling to 30 s with ±20 % jitter, reset after a connection that stayed up 30 s
   (legacy `cmd_sync` rule). Redirects are never followed; no proxy is used.
 """
@@ -33,10 +36,12 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol, TextIO
+from urllib.parse import quote
 
 from websockets.asyncio.client import connect as _ws_connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
+from agent_runner import hardware
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
@@ -46,6 +51,7 @@ from agent_runner.sync.push import Pusher, SyncFatal
 
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
+NAME_HEADER = "Agent-Device-Name"
 FEATURES = (
     "log.admit",
     "log.org_assign",
@@ -95,6 +101,12 @@ def features(context: Any) -> tuple[str, ...]:
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
     return tuple(found)
+
+
+def name_headers(name: str | None) -> dict[str, str]:
+    """The header `Agent-Device-Name` with the percent-encoded proposal (none without one)."""
+    proposal = hardware.clean(name)
+    return {} if proposal is None else {NAME_HEADER: quote(proposal, safe="")}
 
 
 HEARTBEAT_S = 15.0
@@ -186,6 +198,7 @@ class WsClient:
         sleep: Callable[[float], Awaitable[None]],
         backoff: Backoff | None = None,
         connect: Connector = websocket_connect,
+        device_name: Callable[[], str | None] = hardware.suggestion,
     ) -> None:
         self.context = context
         self.signer = signer
@@ -199,6 +212,8 @@ class WsClient:
         self.sleep = sleep
         self.backoff = backoff or Backoff()
         self.connect = connect
+        self.device_name = device_name
+        self._name_headers: dict[str, str] | None = None
         self.connects = 0
         # True while a socket is open (metric `agent_runner_device_hub_connected`, RUN-15).
         self.connected = False
@@ -207,6 +222,17 @@ class WsClient:
     def beat_soon(self) -> None:
         """Send the next heartbeat now instead of at the end of the period (module docstring)."""
         self._beat.set()
+
+    async def name_headers(self) -> dict[str, str]:
+        """`name_headers` of the hardware name, determined on the first connect (a failure counts as unknown)."""
+        if self._name_headers is None:
+            try:
+                name = await asyncio.to_thread(self.device_name)
+            except Exception as exc:
+                self.line(f"device_name_failed error={type(exc).__name__}")
+                name = None
+            self._name_headers = name_headers(name)
+        return self._name_headers
 
     def line(self, text: str) -> None:
         self.log.write(f"runner.sync {text}\n")
@@ -288,9 +314,10 @@ class WsClient:
         """Keep the socket connected until `stopping`."""
         while not stopping.is_set():
             started: float | None = None
+            named = await self.name_headers()
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
-                headers = {**signed.headers, FEATURES_HEADER: ",".join(features(self.context))}
+                headers = {**signed.headers, FEATURES_HEADER: ",".join(features(self.context)), **named}
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
                     self.connects += 1
