@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/session.recovery_exhausted.json",
   "title": "audit detail session.recovery_exhausted",
-  "description": "detail of audit rows with action session.recovery_exhausted: the main session (the row's session) failed for a reason the platform is responsible for (cause) after the hub had already made attempts automatic attempts in a row; the hub makes no further one and the task stays failed - it is stuck and needs a person (ADR-368). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action session.recovery_exhausted: the main session (the row's session) failed for a reason the platform is responsible for (cause) after the hub had already made attempts automatic attempts in a row; the hub makes no further one and the task stays failed - it is stuck and needs a person (ADR-371). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "cause": {

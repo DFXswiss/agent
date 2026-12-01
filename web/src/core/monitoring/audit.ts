@@ -260,6 +260,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.prompt_delivering',
   'session.prompt_refused',
   'session.prompt_withdrawn',
+  'session.recovered',
+  'session.recovery_exhausted',
   'session.requested',
   'session.resuming',
   'session.sandbox_ready',

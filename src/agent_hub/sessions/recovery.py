@@ -1,4 +1,4 @@
-"""The platform starts a session again that failed for a reason of its own (HOT-51 point 1, ADR-368).
+"""The platform starts a session again that failed for a reason of its own (HOT-51 point 1, ADR-371).
 
 The owner's rule (2026-12-01): "wenn es irgendwo zu überlastungen kommt dann ist es ein bug" - and a person who has to
 restart stuck agents one by one is the same bug. A main session that ends `failed` with a reason the platform is
@@ -21,7 +21,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   accepted prompt again first - stored once as `redeliver_event_id` of the failed session, and the attempt is marked
   `failover_of` that session with the newest checkpoint of the task pinned (`restore_object`), so the runner hands that
   prompt over once more and does not wait for a final checkpoint of a session whose VM may be gone. Nothing to take
-  and no turn running: no attempt (the next follow-up starts a session that restores the context, as before).
+  (no instruction is unanswered): no attempt - a session without an instruction would only wait; the next follow-up
+  starts a session that restores the context, as before.
 - **Limit against loops** (count and spacing). The attempts in a row since the last session a person caused (a
   session whose first transition `requested` has no reason) are counted; the hub's other attempts in between
   (capacity, model access, device failure) do not count but do not break the row either. Attempt `n` (1-based) waits
@@ -103,21 +104,21 @@ class Plan:
     again: tuple[prompts.Prompt, ...]
     """The interrupted instruction delivered once more (at most one)."""
     pending: tuple[prompts.Prompt, ...]
-    triggered_by: UUID | None
+    """The undelivered prompts; with `again` never both empty."""
 
 
-def _session(connection: Connection, session_id: UUID) -> tuple[bool, UUID | None]:
-    """`(eligible, triggered_by)`: the session is the newest main session of its task and not a local session."""
+def _eligible(connection: Connection, session_id: UUID) -> bool:
+    """The session is the newest main session of its task and not a local session."""
     row = cast(
-        tuple[bool, UUID | None],
+        tuple[bool],
         connection.execute(
             "SELECT s.depth = 0 AND NOT s.local_session AND s.id = (SELECT n.id FROM hub.session n"
-            " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1),"
-            " s.triggered_by FROM hub.session s WHERE s.id = %s",
+            " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
+            " FROM hub.session s WHERE s.id = %s",
             (session_id,),
         ).fetchone(),
     )
-    return bool(row[0]), row[1]
+    return bool(row[0])
 
 
 def _model_credential(connection: Connection, owner: UUID) -> bool:
@@ -150,15 +151,14 @@ def planned(
     due; at the limit the hub gives up and records it (module docstring)."""
     if task.state == "closed" or cause not in CAUSES:
         return None
-    eligible, triggered_by = _session(connection, session_id)
-    if not eligible or (cause == MODEL_ACCESS and not _model_credential(connection, task.owner_id)):
+    if not _eligible(connection, session_id) or (cause == MODEL_ACCESS and not _model_credential(connection, task.owner_id)):
         return None
     stopped, interrupted = failover.held(connection, session_id)
     if stopped or was == STOPPING:
         return None
     routed = prompts.routing(connection, [task.id])[str(session_id)]
     again = routed.delivered[-1:] if was == WORKING and not interrupted else ()
-    if not again and not routed.pending and (was not in failover.TURN or interrupted):
+    if not again and not routed.pending:
         return None
     attempt = attempt_number(connection, task.id)
     if attempt > MAX_ATTEMPTS:
@@ -173,7 +173,7 @@ def planned(
             target=("session", session_id),
         )
         return None
-    return Plan(cause, attempt, tuple(again), routed.pending, triggered_by)
+    return Plan(cause, attempt, tuple(again), routed.pending)
 
 
 def hurry(connection: Connection, session_id: UUID) -> None:
@@ -185,9 +185,7 @@ def hurry(connection: Connection, session_id: UUID) -> None:
     )
 
 
-def start(
-    connection: Connection, task: TaskRow, failed: UUID, plan: Plan, *, now: datetime, effects: Effects
-) -> UUID:
+def start(connection: Connection, task: TaskRow, failed: UUID, plan: Plan, *, now: datetime, effects: Effects) -> UUID:
     """Create the attempt after the failure of `failed` is stored (module docstring); its ID. It waits unplaced until
     its time; the scheduler places it then (`agent_hub.scheduler.reschedule`)."""
     takes = (*plan.again, *plan.pending)
@@ -207,7 +205,7 @@ def start(
         actor=HUB,
         effects=effects,
         reason=REASON,
-        triggered_by=prompts.first_author(takes) if takes else plan.triggered_by,
+        triggered_by=prompts.first_author(takes),
     )
     pinned = contexts.newest(connection, str(task.id)) if plan.again else None
     connection.execute(

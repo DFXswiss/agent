@@ -4,7 +4,7 @@
 // device can take it over; a task pinned to that device offers "Choose automatically" to writers (E-05,
 // `Waiting.tsx`). A main session that continues a session lost to a device failure gets one unobtrusive line, like a
 // restored context (`ContextNotice`). A main session the platform started again by itself after a failure of its own
-// (ADR-368, HOT-51) gets one line as well: why, and which automatic attempt it is. Old hubs report none of it, then
+// (ADR-371, HOT-51) gets one line as well: why, and which automatic attempt it is. Old hubs report none of it, then
 // nothing is shown.
 import { localTimeZone, formatEventTime } from '../../../core/i18n';
 import { deviceFailure } from '../../../core/sessions/failover';

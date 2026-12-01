@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/session.recovered.json",
   "title": "audit detail session.recovered",
-  "description": "detail of audit rows with action session.recovered: the hub created its automatic next attempt (the row's session) after the main session from_session failed for a reason the platform is responsible for (ADR-368); cause is that failure reason, attempt the number of this attempt in the row of automatic attempts since the last session a person caused, attempts the most the hub makes, not_before the hub time from which the attempt is placed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action session.recovered: the hub created its automatic next attempt (the row's session) after the main session from_session failed for a reason the platform is responsible for (ADR-371); cause is that failure reason, attempt the number of this attempt in the row of automatic attempts since the last session a person caused, attempts the most the hub makes, not_before the hub time from which the attempt is placed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "from_session": {

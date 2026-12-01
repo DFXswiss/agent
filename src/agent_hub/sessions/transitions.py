@@ -321,18 +321,9 @@ def apply(
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
-    refused = state == FAILED and checked == retry.REASON
-    attempt = retry.planned(connection, task, session.id, received_at) if refused else None
-    attempt_reason = retry.REASON
-    if state == FAILED and checked == model_retry.REASON:
-        attempt = model_retry.planned(connection, task, session.id, received_at)
-        attempt_reason = model_retry.REASON
-    lost, author = (False, None)
-    if state == FAILED and checked in failover.REBOOT_REASONS:
-        lost, author = failover.interrupted_main(connection, task, session.id)
-    plan = None
-    if state == FAILED and attempt is None and not lost:
-        plan = recovery.planned(connection, task, session.id, checked, was=session.state, now=received_at)
+    attempt, attempt_reason, (lost, author), plan = (
+        _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
+    )
     record(
         connection,
         task,
@@ -358,6 +349,27 @@ def apply(
             connection, cast(TaskRow, lock_task(connection, task.id)), session.id, received_at, applied.effects
         )
     return applied
+
+
+def _next(
+    connection: Connection, task: TaskRow, session: SessionRow, reason: str | None, now: datetime
+) -> tuple[retry.Attempt | None, str, tuple[bool, UUID | None], recovery.Plan | None]:
+    """What follows a `failed` of the locked session, decided before the failure is stored (module docstring, step 6):
+    the hub's attempt after a capacity refusal or after the owner connected model access (with the reason of its
+    first transition), the successor after a device failure (`(lost, triggered_by)`), or the platform's automatic next
+    attempt after a failure of its own (`agent_hub.sessions.recovery`) - at most one of them."""
+    attempt, attempt_reason = None, retry.REASON
+    if reason == retry.REASON:
+        attempt = retry.planned(connection, task, session.id, now)
+    elif reason == model_retry.REASON:
+        attempt, attempt_reason = model_retry.planned(connection, task, session.id, now), model_retry.REASON
+    lost: tuple[bool, UUID | None] = (False, None)
+    if reason in failover.REBOOT_REASONS:
+        lost = failover.interrupted_main(connection, task, session.id)
+    plan = None
+    if attempt is None and not lost[0]:
+        plan = recovery.planned(connection, task, session.id, reason, was=session.state, now=now)
+    return attempt, attempt_reason, lost, plan
 
 
 def _continue(

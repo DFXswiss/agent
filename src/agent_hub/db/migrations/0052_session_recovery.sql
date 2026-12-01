@@ -1,5 +1,5 @@
 -- 0052_session_recovery: the platform starts a session again that failed for a reason of its own, and a watchdog
--- ends a session that stays too long in a transitional state (HOT-51, ADR-368; 02-data-model.md section 2.4).
+-- ends a session that stays too long in a transitional state (HOT-51, ADR-371; 02-data-model.md section 2.4).
 --
 -- `session.recovery_of` names, for a main session the hub created as its automatic next attempt after a failure the
 -- platform is responsible for (`agent_hub.sessions.recovery`), the failed session it continues; `recovery_cause` the

@@ -1,4 +1,4 @@
-"""The watchdog of the transitional session states (HOT-51 point 2, ADR-368).
+"""The watchdog of the transitional session states (HOT-51 point 2, ADR-371).
 
 A session passes through states that last seconds to minutes when everything works: the start chain (`requested` on
 a device, `vm_assigning`, `vm_ready`, `sandbox_ready`, `agent_starting`, `prompt_delivering`), `resuming` and

@@ -102,7 +102,7 @@ SPEC_SESSION_FAILURES = (
     " device_failed"
     # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
     " vm_set_aside"
-    # ADR-368 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
+    # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
     " stalled"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
@@ -202,7 +202,7 @@ DBG01_AUDIT = "dfx.read"
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
-"""ADR-368 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
+"""ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -213,7 +213,7 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
-    " recovering"  # ADR-368 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
+    " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
 SPEC_ATTENTION = {

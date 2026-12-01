@@ -1,4 +1,4 @@
-// The platform's automatic next attempt (ADR-368, HOT-51): a main session that failed for a reason the platform is
+// The platform's automatic next attempt (ADR-371, HOT-51): a main session that failed for a reason the platform is
 // responsible for is started again by the hub, which reports on the attempt's `session_row` `recovery_of` (the failed
 // session), `recovery_cause` (its failure reason) and `recovery_attempt` (the number of the attempt). Older hubs send
 // none of them, so anything missing or malformed means "nothing to show".

@@ -571,7 +571,7 @@
               "type": "null"
             }
           ],
-          "description": "the failed session this one continues as the hub's automatic next attempt after a failure the platform is responsible for (ADR-368). Absent from older hubs."
+          "description": "the failed session this one continues as the hub's automatic next attempt after a failure the platform is responsible for (ADR-371). Absent from older hubs."
         },
         "recovery_cause": {
           "anyOf": [
@@ -582,7 +582,7 @@
               "type": "null"
             }
           ],
-          "description": "the failure reason of recovery_of (ADR-368). Absent from older hubs."
+          "description": "the failure reason of recovery_of (ADR-371). Absent from older hubs."
         },
         "recovery_attempt": {
           "anyOf": [
@@ -594,7 +594,7 @@
               "type": "null"
             }
           ],
-          "description": "the number of this automatic attempt in its row (ADR-368). Absent from older hubs."
+          "description": "the number of this automatic attempt in its row (ADR-371). Absent from older hubs."
         },
         "agent_profile": {
           "anyOf": [

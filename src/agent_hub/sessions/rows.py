@@ -13,7 +13,7 @@ ADR-083 section 2). `interrupted_at` is set while the session's device has faile
 an ended session keeps it), `failover_of` names, for a session the hub started on another device after a device
 failure, the lost session it continues (ADR-087 section 3); `recovery_of`, `recovery_cause` and `recovery_attempt`
 name, for the hub's automatic next attempt after a failure the platform is responsible for, the failed session, its
-failure reason and the number of the attempt (ADR-368). `agent_profile` is the rights profile snapshot of a task
+failure reason and the number of the attempt (ADR-371). `agent_profile` is the rights profile snapshot of a task
 (for its main sessions) or of a child started with a profile of its own (`{name, operations, reads}`, null without;
 ADR-094 section 1): a child without one works with what its parent has. The handles of ADR-095 section 1 (KOR-52): a
 task row names the task's `number` in its organization and `name_event_id`, the newest `task.agent_name` event of the

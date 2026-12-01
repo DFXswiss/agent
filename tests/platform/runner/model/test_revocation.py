@@ -206,7 +206,9 @@ def test_the_renewed_record_of_the_own_subscription(store_dsn: str) -> None:
 
 
 @pytest.mark.parametrize("actor", [BOB, None])
-def test_the_renewal_keeps_the_person_of_the_interrupted_turn(store_dsn: str, tmp_path: Path, actor: str | None) -> None:
+def test_the_renewal_keeps_the_person_of_the_interrupted_turn(
+    store_dsn: str, tmp_path: Path, actor: str | None
+) -> None:
     """HOT-51 point 7 (task "PRD-Betrieb der Passkey-Wallet", 2026-12-01): bob instructs the turn in alice's task; the
     provider revokes the session's token in the middle of it ("OAuth token revoked"), the turn ends, and the platform
     continues it on the renewed access. The renewal sentence carries the platform's sender line, but a `github.*` step

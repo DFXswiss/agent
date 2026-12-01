@@ -1,4 +1,4 @@
-"""U-HUB-failover (HOT-51 point 2, ADR-368): every transitional session state has a maximum duration. A session that
+"""U-HUB-failover (HOT-51 point 2, ADR-371): every transitional session state has a maximum duration. A session that
 stays longer - on 2026-12-01 a task sat 7.5 hours `starting` with its session `resuming` and two prompts unanswered -
 is ended by the hub's watchdog (`failed`/`stalled`, its device told to reconcile) and started again by the platform
 with its unanswered instructions; a stop that never ends is ended `stopped`. A session whose device is away is the
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -92,20 +93,19 @@ def test_a_state_that_does_not_end_is_ended_and_started_again(
     assert [row[3]["cause"] for row in audit_rows(desk, "session.recovered")] == ["stalled"]
     with desk.hub.pool.connection() as connection:
         routed = prompts.routing(connection, [task])
-    assert [p.event_id for p in routed[found[1][0]].pending] == [
+    ids = [
         str(row[0])
         for row in desk.rows("SELECT id FROM hub.event WHERE task_id = %s AND kind = 'prompt' ORDER BY scope_seq", task)
     ]
+    # the two unanswered prompts of the resumed session; a start takes its first prompt that never arrived
+    assert [p.event_id for p in routed[found[1][0]].pending] == (ids[1:] if state == "resuming" else ids)
     # the device's late report of the ended session is refused, nothing changes
     assert run(desk) == 0
 
 
 def test_a_stop_that_does_not_end_is_ended(desk: Desk, published: MemoryPublisher) -> None:
     task, first = desk.started()
-    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
-    response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "stop"})
-    assert response.status_code == 200, response.text
-    assert desk.session(first)["state"] == "stopping"
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "stopping")
     desk.hub.clock.advance(watchdog.MAX_SECONDS["stopping"])
     keep_online(desk)
     published.clear()
@@ -140,6 +140,7 @@ def test_what_is_not_watched(desk: Desk) -> None:
 
 def test_a_session_another_writer_holds_or_that_moved_on_is_left(desk: Desk) -> None:
     task, first = desk.started()
+    ids = (UUID(task), UUID(first))
     desk.transition(first, "vm_assigning")
     desk.hub.clock.advance(watchdog.MAX_SECONDS["vm_assigning"])
     keep_online(desk)
@@ -147,14 +148,14 @@ def test_a_session_another_writer_holds_or_that_moved_on_is_left(desk: Desk) -> 
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (first,))
         with desk.hub.pool.connection() as connection, connection.transaction():
-            assert not watchdog.handle(connection, task, first, desk.hub.clock(), effects)
+            assert not watchdog.handle(connection, *ids, desk.hub.clock(), effects)
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
         with desk.hub.pool.connection() as connection, connection.transaction():
-            assert not watchdog.handle(connection, task, first, desk.hub.clock(), effects)
+            assert not watchdog.handle(connection, *ids, desk.hub.clock(), effects)
     desk.transition(first, "prompt_delivering")  # it moved on: the age is new
     with desk.hub.pool.connection() as connection, connection.transaction():
-        assert not watchdog.handle(connection, task, first, desk.hub.clock(), effects)
+        assert not watchdog.handle(connection, *ids, desk.hub.clock(), effects)
     assert desk.session(first)["state"] == "prompt_delivering"
 
 
