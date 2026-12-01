@@ -10,7 +10,7 @@ import {
   compareTrees,
   manifestProblems,
 } from '../../scripts/build-check.mjs';
-import { releaseProblems } from '../../scripts/build.mjs';
+import { releaseCheck, releaseProblems, WEB } from '../../scripts/build.mjs';
 import { WEB_DIR } from '../helpers';
 
 const ROOT_KEY = '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE';
@@ -127,5 +127,16 @@ describe('absolute paths and release builds', () => {
     ]);
     expect(releaseProblems({ VITE_PLATFORM_ROOT_KEY: ROOT_KEY }, clean)).toHaveLength(1);
     expect(typeof releaseProblems({})).toBe('object');
+  });
+
+  it('runs the pull-request check itself, so both run the same checks (HOT-47)', () => {
+    const runs: string[][] = [];
+    releaseCheck((args: string[]) => void runs.push(args));
+    expect(runs).toEqual([[join(WEB, 'scripts', 'build-check.mjs')]]);
+    expect(() =>
+      releaseCheck(() => {
+        throw new Error('exit 1');
+      }),
+    ).toThrow('exit 1');
   });
 });
