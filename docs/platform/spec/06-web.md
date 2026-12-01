@@ -1275,7 +1275,8 @@ org and sign-in, like the own name of ADR-073) an admin's client writes without 
 called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
 `founder`) a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" gets
 "Privat <own name>", with its default workgroup while that still follows. The hub cannot read the names, so there is
-no migration on the hub.
+no migration on the hub. If either deferred naming module cannot be loaded, the current page stays available and the
+shell shows one small localized status with a page reload action for that active organization attempt.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"

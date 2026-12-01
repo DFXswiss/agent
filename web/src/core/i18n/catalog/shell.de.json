@@ -4,6 +4,7 @@
   "loading": "Wird geladen",
   "nav.label": "Hauptnavigation",
   "settings": "Einstellungen",
+  "naming.failed": "Namen konnten nicht geladen werden.",
   "signin": "Anmelden",
   "live": "Live",
   "reconnecting": "Verbindung wird wiederhergestellt… ({seconds} s)",
