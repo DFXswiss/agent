@@ -9,9 +9,10 @@ checks `org:member`):
   latest `org_operator_subscriptions`, ADR-079); only then `subscriptions`: the newest snapshot of every active
   platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name.
   `used_percent` / `resets_at` are those of the subscription's fullest window of the whole subscription
-  (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one. `fable`: the same
-  for using Fable only (the counted windows with the week of Fable, below) and `release`, the time the last of those
-  windows at 100 % or more resets (null while none is used up).
+  (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one. `fable`: for
+  using Fable only (ADR-091 section 3a) the fullest of the factors - the 5 hours and the week of Fable, never the week
+  of all models - and `release`, the time the last of the 5 hours, the week and the week of Fable at 100 % or more
+  resets (`subscription_state` with `fable`: a used-up week of all models blocks Fable; null while none is used up).
 - `platform.available`: an online, active platform device is an active member of the organization, or one of the
   organization's devices holds a live per-device DFX key.
 - `summary`: over the listed subscriptions - the own one (when the caller has any record of it: windows, an
@@ -31,8 +32,8 @@ reading shows, for the own subscription those of the newest measuring device wit
 The same rule with `fable=True` is the state for using Fable only (the switch "Fable" of "My subscriptions", ADR-091
 section 3a): the counted windows are the 5 hours, the week and the week of Fable (`weekly:<model>` whose model names
 Fable, `is_fable`) - Fable use counts in all three, so the one with the highest use binds, the week of Fable on a tie
-(then the week); any of them at 100 % or more with a reset in the future exhausts the subscription for Fable. A
-reading without a week of Fable counts its 5 hours and week only.
+(then the week); any of them at 100 % or more with a reset in the future - or without a known reset - exhausts the
+subscription for Fable. A reading without a week of Fable counts its 5 hours and week only.
 """
 
 from __future__ import annotations
@@ -97,12 +98,15 @@ def subscription_state(
     """None while a subscription is usable, else its release (module docstring): a counted window (with `fable` also
     the week of Fable) at 100 % or more with a reset in the future (released when the last of them resets), or a latest
     limit (`limited`) without a release (`until`, then `now`) or with one in the future."""
-    full = [
-        parse_time(window["resets_at"])
-        for window in windows
-        if _counted(window["window"], fable) and window["used_percent"] >= FULL and window["resets_at"] is not None
+    used_up = [window for window in windows if _counted(window["window"], fable) and window["used_percent"] >= FULL]
+    releases = [
+        moment
+        for moment in (parse_time(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
+        if moment > now
     ]
-    releases = [moment for moment in full if moment > now]
+    if fable and any(window["resets_at"] is None for window in used_up):
+        # for Fable a used-up window without a known reset blocks too, its release unknown (`now`, shown as none)
+        releases.append(now)
     if limited and (until is None or until > now):
         releases.append(until or now)
     return max(releases) if releases else None
@@ -167,7 +171,9 @@ def _subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dic
     for (snapshot,) in rows:
         for entry in sorted(snapshot, key=lambda entry: entry["name"]):
             fullest = binding_window(entry["windows"], now)
-            fable = binding_window(entry["windows"], now, fable=True)
+            # for Fable the factors are the 5 hours and the week of Fable; the week of all models only blocks (release)
+            factors = [window for window in entry["windows"] if window["window"] != "seven_day"]
+            fable = binding_window(factors, now, fable=True)
             fable_release = subscription_state(entry["windows"], now, fable=True)
             found.append(
                 {
