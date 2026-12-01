@@ -1,14 +1,13 @@
 # ADR-067: Pairing an agent that runs on another computer
 
 Status: Accepted (2026-11-24, KOR-42; revised after the design review with fresh context, findings in
-
-- KONZEPT: §5, §8, E-03, E-04
-- Deviates from DESIGN.md: no
-- Summary: Pairing an agent that runs on another computer: explicit remote mode, agent code typed on the page, handover sealed to the agent through the hub, return code checked by the agent, notification and banner
-
 `decisions/KOR-42.md`). Extends ADR-056 (§3 "Pairing: three bindings") and `11-agent-access.md` (§3, §4, §5, §8,
 §9). Implements rule E-04 of `KONZEPT.md` ("an AI agent that connects only with SSH must be able to do everything a
 person with a passkey can do – mandatory").
+
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8), [E-03](../KONZEPT.md#e-03), [E-04](../KONZEPT.md#e-04)
+- Deviates from DESIGN.md: no
+- Summary: Pairing an agent that runs on another computer: explicit remote mode, agent code typed on the page, handover sealed to the agent through the hub, return code checked by the agent, notification and banner
 
 ## Context
 - ADR-056 binds the handover of the user's identity to the loopback: the browser that confirms the pairing posts

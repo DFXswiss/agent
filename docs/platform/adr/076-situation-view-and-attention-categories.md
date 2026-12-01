@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24)
 
-- KONZEPT: §6, §12, Ideen 31, 32
+- [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
 - Summary: The situation view: every task has one attention record (needs decision, stuck, running, finished) that the hub derives from metadata it already holds; agents ask with `human.question` / `human.approval`; one notification per occasion
 

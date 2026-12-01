@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: – (PROJECT.md)
+- [KONZEPT](../KONZEPT.md): – (PROJECT.md)
 - Deviates from DESIGN.md: no (beyond 001)
 
 ## Context
@@ -115,6 +115,10 @@ own (unreleased) file.
 ### 8. Decisions and reports
 Small decisions: `docs/platform/decisions/<package id>.md` in the repository; acceptance evidence: `docs/platform/acceptance/<package or milestone id>.md` (one file per package); architecture decisions: next free ADR
 number in `docs/platform/adr/`. Workspace-internal reports (may name machines): `board/reports/<package id>.md`.
+
+**Amendment (2026-12-01):** a new ADR takes the number of the pull request that adds it, and `docs/platform/adr/README.md`
+holds no table of the ADRs; each ADR carries its index lines below its status paragraph (`docs/platform/adr/README.md`).
+"Next free number" was taken by several open pull requests at once, and every new row of the table conflicted.
 
 ## Consequences
 - Parallel packages touch disjoint files; conflicts are limited to derived files that the merge script regenerates.

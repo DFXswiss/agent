@@ -7,7 +7,8 @@ wakes the long polls of ``GET /v1/journal``.
 Interface:
 
 * ``Journal.open(path, clock, schemas=None)`` - creates the file 0600 (parent 0700), applies ``schema.sql`` when
-  ``PRAGMA user_version`` is 0, refuses any other version than ``SCHEMA_VERSION`` (``journal_schema_mismatch``)
+  ``PRAGMA user_version`` is 0, refuses any other version than ``SCHEMA_VERSION`` (``journal_schema_mismatch``) and
+  deletes the records of ``REMOVED_KINDS`` an older guest image left behind (E-46: text only)
 * ``Journal.transaction()`` - context manager yielding the connection inside ``BEGIN IMMEDIATE`` (other guest
   modules keep their writes and the matching journal record in one transaction)
 * ``Journal.after_commit(callback)`` - inside a transaction: run ``callback`` once it committed (cache updates)
@@ -60,7 +61,6 @@ KINDS = (
     "session.tool",
     "session.hook",
     "session.file",
-    "session.terminal",
     "session.tools_ready",
     "usage",
     "operation.request",
@@ -74,6 +74,9 @@ KINDS = (
     "guest.error",
 )
 VM_LEVEL_KINDS = frozenset({"metrics", "guest.error"})
+REMOVED_KINDS = ("session.terminal",)
+"""Kinds a guest no longer writes because they recorded screen or terminal content (E-46). A journal written by an
+older guest image may still hold such records: ``open`` deletes them before the runner can read them."""
 
 
 class JournalError(Exception):
@@ -118,6 +121,8 @@ class Journal:
                 connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_FILE.read_text(encoding="utf-8") + "\nCOMMIT;")
             elif version != SCHEMA_VERSION:
                 raise JournalError("journal_schema_mismatch")
+            marks = ", ".join("?" for _ in REMOVED_KINDS)
+            connection.execute(f"DELETE FROM journal WHERE kind IN ({marks})", REMOVED_KINDS)
         except BaseException:
             connection.close()
             raise

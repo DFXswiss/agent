@@ -249,7 +249,6 @@ SPEC_EVENT_MATRIX = [
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),
     ("session.file", "wg", "device", "device_assigned_wg_session"),
-    ("session.terminal", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
     ("operation.params", "wg", "device", "device_assigned_wg"),
@@ -271,7 +270,7 @@ SPEC_EVENT_KINDS = (
     " whiteboard.entry"
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
-    " session.terminal session.status session.error operation.params operation.result platform.read workvm.run"
+    " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state"
 )
 
@@ -336,6 +335,27 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
+"""`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
+
+
+def change_audit() -> set[str]:
+    """The actions of every `<change>_AUDIT` constant of this module (HOT-43). A change adds its own constant and
+    nothing else: the union used to be one hand-written expression that every such change extended at the same line,
+    so two of them always conflicted there."""
+    return {
+        action
+        for name, value in globals().items()
+        if name.endswith("_AUDIT") and name not in NOT_CHANGE_AUDIT and isinstance(value, str)
+        for action in value.split()
+    }
+
+
+def test_every_change_audit_constant_counts() -> None:
+    assert {"credit.changed", "dfx.read", "vnc.close", "agent.register"} <= change_audit()
+    assert "read.session.<tool>" not in change_audit()
+
+
 def test_audit_actions(index: dict[str, Any]) -> None:
     document = enum_file("audit-actions.json")
     actions = [row["action"] for row in document["actions"]]
@@ -343,12 +363,7 @@ def test_audit_actions(index: dict[str, Any]) -> None:
     for row in document["actions"]:
         assert set(row) == {"action", "group"}
         assert re.fullmatch(r"[a-z_]+(\.[a-z_]+)+", row["action"]), row
-    expected = set(SPEC_AUDIT_FIXED.split()) | set(DECIDED_AUDIT.split()) | set(KOR31_AUDIT.split())
-    expected |= set(KOR47_AUDIT.split()) | set(KOR50_AUDIT.split()) | set(KOR48_AUDIT.split())
-    expected |= set(KOR58_AUDIT.split()) | set(KOR51_AUDIT.split()) | set(KOR56_AUDIT.split())
-    expected |= set(KOR74_AUDIT.split()) | set(HOT28_AUDIT.split()) | set(KOR76_AUDIT.split())
-    expected |= set(KOR77_AUDIT.split()) | set(ADR106_AUDIT.split())
-    expected |= set(ATT01_AUDIT.split()) | set(DBG01_AUDIT.split()) | set(CI01_AUDIT.split())
+    expected = set(SPEC_AUDIT_FIXED.split()) | change_audit()
     for prefix, values in SPEC_AUDIT_PATTERNS.items():
         expected |= {f"{prefix}.{value}" for value in values.split()}
     expected |= {f"read.{e['read_resource']}" for e in index["endpoints"] if e["read_resource"]}
@@ -372,7 +387,7 @@ def test_session_states(contracts: Contracts) -> None:
         assert after in transitions[before]
     assert {"idle"} <= set(transitions["working"])
     assert {"working", "suspended"} <= set(transitions["idle"])
-    assert transitions["suspended"][0] == "resuming"
+    assert "resuming" in transitions["suspended"]
     assert {"working", "suspended"} <= set(transitions["resuming"])
     assert transitions["stopping"] == ["stopped", "failed"]
     for state in states:
@@ -427,7 +442,7 @@ def test_event_kind_matrix(contracts: Contracts) -> None:
     assert sorted(matrix) == sorted(SPEC_EVENT_MATRIX)
     assert set(document["rights"]) == {right for *_, right in SPEC_EVENT_MATRIX}
     assert document["notify_allowed"] == ["whiteboard.entry"]
-    assert document["size_limits"] == {"default_ct_bytes": 262144, "session.terminal": 65536}
+    assert document["size_limits"] == {"default_ct_bytes": 262144}
     kinds = sorted({row["kind"] for row in rows})
     assert kinds == sorted(SPEC_EVENT_KINDS.split())
     assert sorted(common_enum(contracts, "event_kind")) == kinds

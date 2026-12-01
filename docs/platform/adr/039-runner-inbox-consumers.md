@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §6
+- [KONZEPT](../KONZEPT.md): §6
 - Deviates from DESIGN.md: no
 - Summary: Runner inbox consumers (verified events to other areas)
 

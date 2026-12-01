@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from agent_guest.recorder import Recorder
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import merge
@@ -108,6 +107,7 @@ def emit_conversation(guest: Any, sid: str) -> None:
         },
     )
     guest.emit(sid, "session.file", {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1})
+    # an older guest image still journals its terminal recording (E-46): no handler, the cursor only
     guest.emit(sid, "session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "hi"]], "cols": 160, "rows": 48})
     guest.emit(
         sid,
@@ -169,8 +169,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "event",  # hook deny
             "audit",  # hook.denied
             "event",  # tool
-            "event",  # file
-            "event",  # terminal
+            "event",  # file (the terminal record of the older guest leaves nothing)
             "usage",
             "audit",  # provider outside allow-list
             "session_transition",  # idle
@@ -215,7 +214,6 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "session.hook",
             "session.tool",
             "session.file",
-            "session.terminal",
         ]
         for header, _body in events:
             assert (header["scope"], header["scope_id"], header["wg"]) == ("wg", WG, WG)
@@ -225,7 +223,8 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
         assert events[2][1]["path"] == "/x"  # inside the ciphertext only
         assert any("guest_error vm_id=vm-00000001 code=gateway_route" in line for line in found.lines)
         assert any("guest_error vm_id=vm-00000001 code=unknown" in line for line in found.lines)
-        assert reader.handled == len(guest.records) - 1
+        assert reader.handled == len(guest.records) - 2  # operation.request and session.terminal: no handler
+        assert "hi" not in str(await found.outbox())
 
     run(rig, body)
 
@@ -288,9 +287,6 @@ def test_prompt_refused_without_new_id_changes_nothing_else(rig: Rig) -> None:
                 "context_window_tokens": 1,
             },
         ),
-        ("session.terminal", {"frames": [[0, "o", "x" * 70000]]}),  # malformed and beyond the 64 KiB terminal limit
-        # well-formed, but far more data than a guest may write into one record: refused, never split
-        ("session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "x" * 70000]], "cols": 160, "rows": 48}),
         ("session.tools_ready", {"tools": -1, "at": AT}),
         ("session.tools_ready", {"tools": True, "at": AT}),
         ("session.tools_ready", {"tools": 3}),
@@ -312,51 +308,22 @@ def test_invalid_records_are_skipped_and_the_next_one_is_handled(rig: Rig, kind:
     run(rig, scenario)
 
 
-async def terminal_events(found: Kit) -> list[dict[str, Any]]:
-    return [body for header, body in await found.pushed_events() if header["kind"] == "session.terminal"]
+def test_a_terminal_recording_of_an_older_guest_never_reaches_the_outbox(rig: Rig) -> None:
+    """E-46: the runner has no handler for a screen or terminal recording; its records only move the cursor."""
 
-
-def test_a_terminal_of_40000_control_characters_arrives_sealed(rig: Rig) -> None:
-    # AUD-01 A-03: 16 KiB of raw control characters are about 96 KiB of body JSON; every byte reaches the hub
     async def scenario(env: Any) -> None:
         found, reader = await started(env)
         sid = session_id()
-        rec = Recorder()
-        rec.output(b"\x1b" * 40000, 5)
-        for body in rec.take(final=True):
-            found.guest.emit(sid, "session.terminal", body)
-        await consume(found, reader)
-        assert reader.skipped == 0
-        bodies = await terminal_events(found)
-        assert "".join(frame[2] for body in bodies for frame in body["frames"]) == "\x1b" * 40000
-
-    run(rig, scenario)
-
-
-def test_a_terminal_record_beyond_the_event_limit_is_split_not_dropped(rig: Rig) -> None:
-    # a guest that measured raw bytes (before KOR-02): the runner splits the record into events within E8
-    async def scenario(env: Any) -> None:
-        found, reader = await started(env)
-        sid = session_id()
-        frames: list[list[Any]] = [
-            [7, "m", "recorder restarted"],
-            [7, "o", "\x1b" * 12000],  # 16 KiB of data in all, as the contract allows, but 74 KiB of body JSON
-            [9, "o", "ä" * 1000],
-            [12, "o", "end"],
-        ]
+        frames = [[7, "o", "secret on screen"], [9, "m", "recorder restarted"]]
         found.guest.emit(sid, "session.terminal", {"offset_ms_start": 7, "frames": frames, "cols": 80, "rows": 24})
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
         await consume(found, reader)
-        assert reader.skipped == 0
-        bodies = await terminal_events(found)
-        assert len(bodies) > 1
-        assert next(frame for body in bodies for frame in body["frames"]) == frames[0]
-        assert "".join(f[2] for body in bodies for f in body["frames"] if f[1] == "o") == "".join(
-            f[2] for f in frames if f[1] == "o"
-        )
-        for body in bodies:
-            assert body["offset_ms_start"] == body["frames"][0][0]
-            assert (body["cols"], body["rows"]) == (80, 24)
-            assert all(len(frame[2]) <= 16384 for frame in body["frames"])
+        assert (reader.handled, reader.skipped) == (1, 0)
+        assert found.guest.acked == 2
+        assert "session.terminal" not in SESSION_HANDLERS
+        assert "session.terminal" not in journal_module.EVENT_KINDS
+        assert "secret on screen" not in str(await found.outbox())
+        assert [header["kind"] for header, _ in await found.pushed_events()] == []
 
     run(rig, scenario)
 

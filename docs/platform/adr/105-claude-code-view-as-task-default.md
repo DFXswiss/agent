@@ -1,13 +1,18 @@
 # ADR-105: A task looks like Claude Code started locally
 
-Status: Accepted (2026-11-27; revised the same evening for the client's acceptance criterion)
+Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion)
 
-- KONZEPT: [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7)
+- [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: no
 - Summary: The task page opens on "Claude Code", indistinguishable from the local terminal: the main session's real TUI over the whole page, the TUI's own input box replaced in place by the web input in its exact look (one input only), the TUI's status line below it; Enter sends a signed prompt, Esc interrupts; no keystroke reaches the pane; the chat is the second tab; view type `task.terminal`
 
-Section 3 ("Nothing reaches the terminal as a keystroke") is superseded for local sessions by
-[ADR-308](308-local-agent-desktop-launcher.md) (2026-11-30).
+> **Superseded as far as it rests on the terminal recording (E-46, 2026-12-01).** The tab "Claude Code" no longer
+> shows the recorded TUI (`TerminalView`, xterm.js, the input laid over the TUI's box): there is no recording any
+> more. It shows the task's **text protocol** in the look of Claude Code (dark, terminal font, its colours and
+> symbols) - prompts, outputs, tool calls with their results, hook decisions, file changes - with the one input docked
+> at the bottom (Enter sends a signed prompt, Esc interrupts). Tab id `terminal` and view type `task.terminal` stay for
+> links. The session detail has no Terminal tab any more; its chat is the text protocol. "What stays different" below
+> describes the recorded view and no longer applies. The text below is the original decision.
 
 Decision for [E-43](../KONZEPT.md#e-43). Changes the default view of [§6 Punkt 6](../KONZEPT.md#k-6-b6); keeps
 [§6 Punkt 7](../KONZEPT.md#k-6-b7) (the terminal view is read-only) and [ADR-016](016-stored-read-only-terminal.md)

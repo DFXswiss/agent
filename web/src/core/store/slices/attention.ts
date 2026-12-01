@@ -302,6 +302,14 @@ function applyRows(
   return { ...next, groups: place(next, fresh) };
 }
 
+/**
+ * The record of one task of `org` from the task's own read (`GET /v1/tasks/{task}`, the task page): stored like a
+ * page's record – an older one is ignored – and placed into the loaded groups it belongs to.
+ */
+export function putAttention(store: Store, org: string, row: AttentionRow): void {
+  store.update('attention', (state) => applyRows(state, [row], org, null));
+}
+
 /** A group starts loading. */
 export function groupLoading(store: Store, org: string, category: ListKind, filter: GroupFilter = NO_FILTER): void {
   store.update('attention', (state) => {

@@ -16,8 +16,6 @@ import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
-import { labelUnnamedDevicesOnce } from '../../core/org/device-names';
-import { ensureNamesOnce } from '../../core/org/orgname';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
@@ -63,8 +61,11 @@ export function Layout() {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
     void ensureOwnNameOnce(app.tasks, org, orgs);
-    void labelUnnamedDevicesOnce(app.tasks, org);
-    void ensureNamesOnce(app.tasks, org);
+    // the naming jobs run once per org and nothing waits for them: their code loads with them, not with the first
+    // load (06-web.md section 12.2). The module is a plain parameter: a destructured one makes the bundler wrap the
+    // import() in an async function that the integrity check cannot read (HOT-47).
+    void import('../../core/org/device-names').then((names) => names.labelUnnamedDevicesOnce(app.tasks, org));
+    void import('../../core/org/orgname').then((names) => names.ensureNamesOnce(app.tasks, org));
   }, [app, org, unlocked, member]);
   useEffect(() => watchSessionExpiry(app.store), [app]);
   useEffect(() => {

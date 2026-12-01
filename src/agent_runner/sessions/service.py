@@ -54,8 +54,10 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.extensions import first_prompt_provider, request_amenders, state_observers
+from agent_runner.sessions.gate import QueueState
 from agent_runner.sessions.start import Starter, StartReport
 from agent_runner.sessions.stop import stop_guest, stop_session
+from agent_runner.store.pool import Lent
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
@@ -273,7 +275,7 @@ class SessionService:
             for session in await records.listed(conn):
                 if session.vm_id is None or session.state in RESTING:
                     continue
-                row = await vm_records.get(env.db, session.vm_id)
+                row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
                 if (row is None or row.state == "deleted") and await fail(
                     conn, env.outbox, session.id, "guest_unreachable", at=env.at()
                 ):
@@ -293,7 +295,7 @@ class SessionService:
                     continue
                 if session.id in self.tasks:
                     continue
-                row = await vm_records.get(env.db, session.vm_id)
+                row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
                 if row is None or row.state != "stopped":
                     continue
                 if session.state in STRANDED_START:
@@ -321,7 +323,12 @@ class SessionService:
 
     def journal(self, row: VmRow) -> VmJournal:
         return VmJournal(
-            self.env, row, handlers=self.handlers, observers=self.observers, reached=self.starter.observe_journal
+            self.env,
+            row,
+            handlers=self.handlers,
+            observers=self.observers,
+            reached=self.starter.observe_journal,
+            lookahead=True,  # the calls a session waits for never queue behind the journal (HOT-46)
         )
 
     async def _read(self, row: VmRow, stopping: asyncio.Event) -> None:
@@ -420,6 +427,12 @@ def build_env(context: Any) -> SessionEnv | None:
         clock=context.host.clock,
         wall=sync.wall,
     )
+
+
+def start_queue(context: Any) -> QueueState | None:
+    """The queue of starts and resumes of the daemon's session service (`sessions.gate`); None before it exists."""
+    found = getattr(context, ATTRIBUTE, None)
+    return found.env.gate.state() if isinstance(found, SessionService) else None
 
 
 def service_for(context: Any) -> SessionService | None:
