@@ -106,6 +106,69 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(protocol).toHaveTextContent('a.ts');
   });
 
+  it('is the full view: every hook decision and the routine-call summaries, which the chat leaves out', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(
+          t,
+          'session.hook',
+          { event: 'PreToolUse', tool: 'Bash', decision: 'allow', reason: 'rule 3', rule: 3 },
+          { session: MAIN, ts: '2026-11-21T12:00:01.000Z' },
+        ),
+        verified(
+          t,
+          'session.hook',
+          { event: 'Stop', decision: 'none' },
+          { session: MAIN, ts: '2026-11-21T12:00:02.000Z' },
+        ),
+        verified(t, 'session.hook', { decision: 'block' }, { session: MAIN, ts: '2026-11-21T12:00:03.000Z' }),
+        verified(
+          t,
+          'session.hook',
+          {
+            event: 'summary',
+            decision: 'allow',
+            counts: { PreToolUse: 3, PostToolUse: 2 },
+            tools: { Read: 2, Bash: 1 },
+            from: '2026-11-21T12:00:04.000Z',
+            to: '2026-11-21T12:00:05.000Z',
+          },
+          { session: MAIN, ts: '2026-11-21T12:00:05.000Z' },
+        ),
+        verified(
+          t,
+          'session.hook',
+          { event: 'summary', decision: 'allow', counts: { PostToolUse: 4 }, tools: {}, from: '', to: '' },
+          { session: MAIN, ts: '2026-11-21T12:00:06.000Z' },
+        ),
+        verified(
+          t,
+          'session.hook',
+          { event: 'PreToolUse', tool: 'Bash', decision: 'deny', reason: 'outside the workspace' },
+          { session: MAIN, ts: '2026-11-21T12:00:07.000Z' },
+        ),
+      ]),
+    );
+    const hooks = within(screen.getByTestId('task.terminal.protocol')).getAllByTestId('chat.hook');
+    expect(hooks.map((hook) => hook.textContent)).toEqual([
+      expect.stringContaining('Hook PreToolUse Bash: allow (rule 3)'),
+      expect.stringContaining('Hook Stop: none'),
+      expect.stringContaining('Hook action: block'),
+      expect.stringContaining('Hooks: 5 routine calls allowed (Read 2, Bash 1)'),
+      expect.stringContaining('Hooks: 4 routine calls allowed'),
+      expect.stringContaining('Blocked: Bash (outside the workspace)'),
+    ]);
+    expect(hooks[4]).not.toHaveTextContent('allowed (');
+    expect(hooks.map((hook) => hook.dataset.decision)).toEqual(['allow', 'none', 'block', 'allow', 'allow', 'deny']);
+    // the chat of the same task shows only the denial
+    fireEvent.click(screen.getByTestId('task.tabs.chat'));
+    await waitFor(() => expect(screen.getAllByTestId('chat.hook')).toHaveLength(1));
+    expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: Bash (outside the workspace)');
+  });
+
   it("sends with Enter as a signed prompt, reports a refusal in the TUI's style and interrupts with Esc", async () => {
     const t = await taskWorld();
     await taskPage(t);
@@ -180,7 +243,7 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
       session: { local_session: true, triggered_by: t.me.id, ...extra },
     });
 
-    it('shows its text protocol and no input here: the starter is led to the chat and the reopen command', async () => {
+    it('lets its starter write text messages here: session.input events, no prompt, refusals shown', async () => {
       const t = await taskWorld();
       await taskPage(t, local(t));
       await waitFor(() =>
@@ -188,12 +251,31 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
       );
       const line = screen.getByTestId('task.terminal.local-session');
       expect(line).toHaveTextContent(`agent-platform local open ${MAIN}`);
-      expect(line).toHaveTextContent('write to it in the tab Chat');
+      expect(line).toHaveTextContent('write to it here or in the tab Chat');
       expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
-      // no terminal input and no prompt input: a live local session takes text messages in the chat only
-      expect(screen.queryByTestId('terminal.input')).toBeNull();
-      expect(document.querySelectorAll('textarea')).toHaveLength(0);
       expect(screen.queryByTestId('chat.read-only')).toBeNull();
+      // the one input of the tab writes text messages to the session, as the chat does (ADR-105 addendum)
+      expect(screen.getByTestId('terminal.input')).toBeInTheDocument();
+      expect(document.querySelectorAll('textarea')).toHaveLength(1);
+      const posted: { event: { header: Record<string, unknown> } }[] = [];
+      t.client.on(`POST /v1/sessions/${MAIN}/input`, (body) => {
+        posted.push(body as (typeof posted)[number]);
+        return { scope_seq: 3 };
+      });
+      const field = screen.getByTestId('chat.composer.prompt');
+      fireEvent.change(field, { target: { value: 'Run the tests again.' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]!.event.header).toMatchObject({ kind: 'session.input', session: MAIN, task: TASK });
+      await waitFor(() => expect(field).toHaveValue(''));
+      expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(0);
+      t.client.on(`POST /v1/sessions/${MAIN}/input`, () => {
+        throw new HubError('input_forbidden', 403);
+      });
+      fireEvent.change(field, { target: { value: 'again' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      expect(await screen.findByTestId('terminal.input.failure')).toHaveAttribute('data-code', 'input_forbidden');
+      expect(field).toHaveValue('again');
     });
 
     it('says so to every other reader; prompts come back after it ended', async () => {

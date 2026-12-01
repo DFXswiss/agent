@@ -74,6 +74,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "mail.read",
     "dfx.read",
     "session.continued",
+    "ci.job",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -384,7 +385,8 @@ class RuntimeBody(Strict):
 
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
-    vm_kind: Literal["session", "work"]
+    vm_kind: Literal["session", "work", "ci", "mac"]
+    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`: a dedicated Mac (ADR-325)."""
     size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
     from_: Time = Field(alias="from")
     to: Time
@@ -692,6 +694,20 @@ class Continued(Strict):
     triggered_by: Uuid7 | None
 
 
+class CiJob(Strict):
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
+    codes only."""
+
+    stage: Literal["accepted", "refused", "ended"]
+    event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
+    basis: Literal["pull_request", "commit_pull_request", "repository_task"] | None
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
+    result: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None
+    size: Literal["standard", "large", "xlarge"] | None
+    duration_ms: Count | None
+    workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -710,6 +726,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "mail.read": MailRead,
     "dfx.read": DfxRead,
     "session.continued": Continued,
+    "ci.job": CiJob,
 }
 
 
@@ -748,6 +765,7 @@ class AuditBody(Strict):
         "mail.read",
         "dfx.read",
         "session.continued",
+        "ci.job",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

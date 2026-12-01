@@ -79,6 +79,8 @@ CPU and disk.
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
 | `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), 8 of them a read lane for the sessions' reads (HOT-42); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout` - a peak is a queue, not a failure; session starts and resumes wait for their turn, at most 4 at once (`sessions.gate`, metric `agent_runner_session_starts`; HOT-42); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
+| `MAC_IDLE_SECONDS` / `MAC_QUEUE_SECONDS` / `MAC_LOST_SECONDS` | 3600 / 3600 / 300 | ADR-325: a dedicated Mac without a call and without a running job is released (60–604800), how long `mac.request` waits for a free box (0–86400), a box that does not answer is released `failed` (30–86400; 17-dedicated-mac.md §5) |
+| `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -1193,6 +1195,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
+- Personal rules of the task owner (ADR-344, rule E-48): the request amender `rules.personal` opens the owner's
+  `personal_rules` credential record (cached, else fetched once within 0.5 s) for every session start – main session,
+  subagent, restart – and sends the text as `harness.personal_rules` (guest 0.17.0 and later); the guest renders it
+  verbatim as the last block of the harness file under `# Personal rules of the task owner`, after every block of the
+  platform. An older guest gets it quoted (`  > `) at the end of the context block, left out when the block would pass
+  its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
+  `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
+  of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
@@ -1643,9 +1653,10 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
 
-Root `{kind: "login"|"session", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
+Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
-check, or the open platform browser of a session whose task owner the requester is) is `failed no_screen`. Otherwise:
+check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
+a session, 17-dedicated-mac.md §3) is `failed no_screen`. Otherwise:
 `workvm-vnc start` with a one-time password (`failed upstream_error` when it does not start), response
 `{step:"vnc", key, password, idle_seconds}`, the device's end of the tunnel (`GET /v1/device/vnc/{request}`, signed
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`

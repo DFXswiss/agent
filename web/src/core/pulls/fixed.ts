@@ -16,7 +16,7 @@ export interface Fixed {
   readonly at: string;
 }
 
-interface Done {
+export interface Done {
   readonly type: string;
   readonly params: Readonly<Record<string, unknown>>;
   readonly result: Readonly<Record<string, unknown>>;
@@ -32,17 +32,15 @@ function done(view: OperationView): Done | null {
   return { type, params: view.params.value.params, result, at: view.result.at };
 }
 
-const sameRepo = (value: unknown, ref: PullRef): boolean =>
+export const sameRepo = (value: unknown, ref: PullRef): boolean =>
   typeof value === 'string' && value.toLowerCase() === ref.repo.toLowerCase();
 
-/** The fix of `ref` (branch `headRef`) among the operation events of `task` (module comment), or null. */
-export function conflictsFixed(
+/** Every succeeded operation of `task` among the verified operation events (module comment). */
+export function succeededOperations(
   entries: Iterable<EventEntry>,
   rows: Readonly<Record<string, OperationRow>>,
   task: string,
-  ref: PullRef,
-  headRef: string,
-): Fixed | null {
+): Done[] {
   const byOperation = new Map<string, EventEntry[]>();
   for (const entry of entries) {
     if (entry.status !== 'verified') continue;
@@ -53,11 +51,26 @@ export function conflictsFixed(
     list.push(entry);
     byOperation.set(header.ref, list);
   }
+  const found: Done[] = [];
+  for (const [operation, list] of byOperation) {
+    const one = done(operationView(list, operation, rows[operation] ?? null));
+    if (one !== null) found.push(one);
+  }
+  return found;
+}
+
+/** The fix of `ref` (branch `headRef`) among the operation events of `task` (module comment), or null. */
+export function conflictsFixed(
+  entries: Iterable<EventEntry>,
+  rows: Readonly<Record<string, OperationRow>>,
+  task: string,
+  ref: PullRef,
+  headRef: string,
+): Fixed | null {
   const merges = new Set<string>();
   const pushes: Done[] = [];
-  for (const [operation, list] of byOperation) {
-    const found = done(operationView(list, operation, rows[operation] ?? null));
-    if (found === null || !sameRepo(found.params.repo, ref)) continue;
+  for (const found of succeededOperations(entries, rows, task)) {
+    if (!sameRepo(found.params.repo, ref)) continue;
     if (found.type === 'github.commit' && found.params.merge === true && typeof found.result.commit_sha === 'string')
       merges.add(found.result.commit_sha);
     if (found.type === 'github.push' && found.result.branch === headRef) pushes.push(found);

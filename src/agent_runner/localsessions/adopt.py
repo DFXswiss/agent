@@ -16,10 +16,11 @@ cannot start anything on the Mac).
 - Text log, never a terminal recording (KONZEPT E-46): `LocalTranscript` (`transcript.py`) reads Claude Code's
   transcript of the session; `pump()` (the daemon task `local-sessions`) turns its records into `session.output` and
   `session.tool` events (`sessions.events.session_event`, clipped like the guest's by `sessions.clip`).
-- `type_input(event)` (inbox consumer of `session.input`): writes the text of a verified event into the session
-  (`host.type_text`: one bracketed paste, then Enter) when it names an adopted session, its author is the session's
-  owner (the `@dfx_user` checked at the adoption), its signed time is at most `FRESH_S` from the device clock and its
-  event ID was not handled before; otherwise a fact line.
+- `type_input(event, person)` (inbox consumer of `session.input`): writes the text of a verified event into the
+  session (`host.type_text`: one bracketed paste, then Enter) when it names an adopted session, its person (the author,
+  or the user of an agent author: `consumers.acting_author`, default the author) is the session's owner (the
+  `@dfx_user` checked at the adoption; an agent is never more and never less than its user), its signed time is at
+  most `FRESH_S` from the device clock and its event ID was not handled before; otherwise a fact line.
 - `control(session_id, action)` (hint `session.control`): `interrupt` presses Escape, `stop` ends the tmux session.
 """
 
@@ -227,14 +228,15 @@ class LocalSessions:
 
     # -- input and control ---------------------------------------------------------------------------------------
 
-    async def type_input(self, event: Any) -> None:
+    async def type_input(self, event: Any, person: str | None = None) -> None:
         session_id = str(event.header.get("session", ""))
+        person = event.author if person is None else person  # the user of an agent author (`consumers`)
         adopted = self.adopted.get(session_id)
         text = event.body.get("text")
         signed = _signed_time(event.header.get("ts"))
         if adopted is None or self.terminal is None:
             reason = "not_adopted"
-        elif event.author != adopted.desired.owner_id:
+        elif person != adopted.desired.owner_id:
             reason = "author"
         elif signed is None or abs(self.env.wall() - signed) > FRESH_S:
             reason = "stale"

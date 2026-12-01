@@ -118,6 +118,7 @@ SPEC_OUTBOX_AUDIT = (
     " mail.read"  # ADR-099 section 7 (contracts/changes/KOR-74.md)
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
+    " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -205,6 +206,8 @@ KOR76_AUDIT = "auth.session_renew"
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+CI01_AUDIT = "ci.job"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
@@ -262,6 +265,8 @@ SPEC_EVENT_MATRIX = [
     # ADR-085, 13-work-vm.md section 13.5 (contracts/changes/KOR-44.md)
     ("browser.action", "wg", "device", "device_assigned_wg_session"),
     ("browser.state", "wg", "device", "device_assigned_wg_session"),
+    # ADR-325, 17-dedicated-mac.md section 8
+    ("mac.state", "wg", "device", "device_assigned_wg_session"),
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -271,7 +276,7 @@ SPEC_EVENT_KINDS = (
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
-    " workvm.state test.run browser.action browser.state"
+    " workvm.state test.run browser.action browser.state mac.state"
 )
 
 

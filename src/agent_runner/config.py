@@ -109,6 +109,12 @@ NAMES = (
     "BROWSER_SEARCH_URL",
     # The store connections of the daemon (HOT-40)
     "STORE_CONNECTIONS",
+    # Dedicated Macs (ADR-325; docs/platform/spec/17-dedicated-mac.md)
+    "MAC_IDLE_SECONDS",
+    "MAC_QUEUE_SECONDS",
+    "MAC_LOST_SECONDS",
+    "MAC_MDM_COMMAND",
+    "MAC_OPERATORS",
 )
 REMOVED_CAPACITY_SETTINGS = frozenset(
     {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
@@ -150,6 +156,10 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
     "BROWSER_IDLE_SECONDS": (600, 60, 3600),
     "BROWSER_LIVE_MAX_KBPS": (3000, 100, 100_000),
+    # Dedicated Macs (ADR-325 sections 2 and 5): idle release, the wait for a free box, an unreachable box.
+    "MAC_IDLE_SECONDS": (3600, 60, 604_800),
+    "MAC_QUEUE_SECONDS": (3600, 0, 86_400),
+    "MAC_LOST_SECONDS": (300, 30, 86_400),
 }
 # name: (minimum, maximum) of a setting that is empty by default; empty = the rule of every device (05-runner.md 1.3)
 _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
@@ -296,6 +306,16 @@ class Config:
     """The token endpoint the measuring device renews further subscriptions at (ADR-092 section 2)."""
     claude_oauth_client_id: str = DEFAULT_CLAUDE_OAUTH_CLIENT_ID
     """The client ID of that renewal (the pinned Claude Code's)."""
+    mac_idle_seconds: int = 3600
+    """A dedicated Mac without a call and without a running job this long is released (ADR-325 section 5)."""
+    mac_queue_seconds: int = 3600
+    """How long a `mac.request` waits for a free box (ADR-325 section 2)."""
+    mac_lost_seconds: int = 300
+    """A dedicated Mac whose box does not answer this long is released `failed` (ADR-325 section 5)."""
+    mac_mdm_command: Path | None = None
+    """The operator's MDM connector, the platform's MDM adapter `mac.mdm.CommandMdm` (ADR-325 section 6a)."""
+    mac_operators: frozenset[str] = frozenset()
+    """Users who may ask this device for a DFU restore of a box (device request `mac.restore`, ADR-325 section 6b)."""
     login_sandbox: str = "vm"
     """`LOGIN_SANDBOX`: where the mailbox automation drives its browser (ADR-100 section 3): `vm` - a login VM per
     login (the work VMs), `process` - a Chromium process of the device per login (devices without work VMs, the
@@ -441,6 +461,13 @@ def load_config(
         browser_idle_seconds=integers["BROWSER_IDLE_SECONDS"],
         browser_live_max_kbps=integers["BROWSER_LIVE_MAX_KBPS"],
         browser_search_url=_search_url(raw("BROWSER_SEARCH_URL")),
+        mac_idle_seconds=integers["MAC_IDLE_SECONDS"],
+        mac_queue_seconds=integers["MAC_QUEUE_SECONDS"],
+        mac_lost_seconds=integers["MAC_LOST_SECONDS"],
+        mac_mdm_command=_optional(
+            raw("MAC_MDM_COMMAND"), "MAC_MDM_COMMAND", require, lambda v: _file(v, "MAC_MDM_COMMAND")
+        ),
+        mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
         test_pool_empty=test_pool_empty,
     )
@@ -518,6 +545,8 @@ def environment(config: Config) -> dict[str, str]:
         "WORKVM_MAX_SIZE": None if config.workvm_max_size == "large" else config.workvm_max_size,
         "WORKVM_TEMPLATE": config.workvm_template,
         "BROWSER_SEARCH_URL": config.browser_search_url or None,
+        "MAC_MDM_COMMAND": config.mac_mdm_command,
+        "MAC_OPERATORS": ",".join(sorted(config.mac_operators)) or None,
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
     }
     for name, value in optional_text.items():
@@ -785,7 +814,7 @@ def _org_id(value: str) -> str | None:
         raise RunnerError("config_invalid", "OPERATOR_GITHUB_ORG") from None
 
 
-def _user_ids(value: str) -> frozenset[str]:
+def _user_ids(value: str, name: str = "OPERATOR_GITHUB_USERS") -> frozenset[str]:
     """Comma-separated user IDs (UUIDs, normalized to lower case); empty = nobody."""
     if not value.strip():
         return frozenset()
@@ -794,7 +823,7 @@ def _user_ids(value: str) -> frozenset[str]:
         try:
             found.add(str(uuid.UUID(part.strip())))
         except ValueError:
-            raise RunnerError("config_invalid", "OPERATOR_GITHUB_USERS") from None
+            raise RunnerError("config_invalid", name) from None
     return frozenset(found)
 
 

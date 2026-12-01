@@ -151,7 +151,8 @@ describe('the recovery code in the settings (KOR-01, KOR-22)', () => {
     const shown = (await screen.findByTestId('recovery-code.code')).textContent!.trim();
     expect(shown).toMatch(/^[A-Z2-7]{5}(-[A-Z2-7]{5}){3}-[A-Z2-7]{6}$/);
     // nothing to retype, one button
-    expect(screen.queryByRole('textbox')).toBeNull();
+    // the only text field of the settings is the one of the personal rules (ADR-344), never one of the code
+    expect(screen.queryAllByRole('textbox').map((box) => box.id)).toEqual(['personal-rules-input']);
     expect(screen.getByTestId('recovery-code.continue')).toHaveTextContent('Done');
     expect(screen.getByTestId('recovery-code.explain')).not.toHaveTextContent('current code');
     // a cancelled gesture keeps the code and changes nothing
