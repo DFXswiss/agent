@@ -86,7 +86,7 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
 ANALYSIS = "analysis"
 
 ORCHESTRATOR = "orchestrator"
-"""The built-in profile of the user's hosted orchestrator (ADR-113 section 3, the owner's decision of 2026-12-01): it
+"""The built-in profile of the user's hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it
 captures tasks and manages other sessions through its agent tool and does nothing else, so it allows **no** operation
 type at all - no GitHub operation, no work VM, browser or test run, no mail, no `dfx.debug`, no subagent and no question
 as an operation (it asks in its own chat)."""

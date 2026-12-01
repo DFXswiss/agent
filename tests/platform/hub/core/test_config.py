@@ -44,7 +44,7 @@ def test_complete_configuration() -> None:
     assert config.static_dir == DEFAULT_STATIC_DIR
     assert config.device_online_seconds == 30
     assert config.context_max_object_bytes == 8 * 1024**3
-    assert config.context_keep == 3
+    assert config.context_keep == 1  # only the newest checkpoint (HOT-37, ADR-111 section 1)
     assert config.context_org_bytes == 200 * 1024**3
     # the storage bounds (HOT-37, ADR-111)
     assert config.context_closed_days == 30

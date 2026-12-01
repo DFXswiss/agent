@@ -1,4 +1,4 @@
-// The hosted orchestrator behind the menu entry "Orchestrator" (ADR-113) against the real hub, the session's device
+// The hosted orchestrator behind the menu entry "Orchestrator" (ADR-320) against the real hub, the session's device
 // played by the device double: one click creates the task in the private organization, the session starts, the device
 // registers its keys and the page approves them in the background (no dialog, no passkey gesture), hands over and
 // waits for the claim, then opens the orchestrator's task (Claude Code view); a second click opens the same task without

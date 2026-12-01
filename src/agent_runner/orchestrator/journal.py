@@ -8,7 +8,7 @@ The handler runs in the journal page's transaction and answers in the background
   `handed_over` row in `runner.orchestrator` (its keys were registered by this device) whose pairing signs the request
   (`Agent-Key` is `key_id_of(pairing_id)`), and whose organization still fits in the verified log (private, the owner
   its only user, a platform device: `work.org_reason`), and - for a session with the rights profile `orchestrator` -
-  only a read, an agent route or an orchestration write (`scope.relay_allowed`, ADR-113); any other record is answered
+  only a read, an agent route or an orchestration write (`scope.relay_allowed`, ADR-320); any other record is answered
   `{"error": "refused"}` with the log line `relay_refused` and never reaches the hub;
 - only to this device's own hub origin, with the method, target, headers and body as checked by `parse` (the closed
   rules of `contracts/guest/journal/hub.relay.json`; a record that breaks them is `JournalRecordInvalid`); the bytes

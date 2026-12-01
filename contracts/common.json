@@ -239,6 +239,9 @@
         "agent_gen_mismatch",
         "placement_forbidden",
         "placement_invalid",
+        "input_forbidden",
+        "session_ended",
+        "session_local",
         "identity_forbidden",
         "not_watched",
         "orchestrator_unavailable",
@@ -544,11 +547,11 @@
         "task.meta",
         "task.agent_name",
         "prompt",
+        "session.input",
         "session.output",
         "session.tool",
         "session.hook",
         "session.file",
-        "session.terminal",
         "session.status",
         "session.error",
         "operation.params",
@@ -740,7 +743,7 @@
                 "not_requested",
                 "orchestrator"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-113 section 3)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3)"
             }
           },
           "additionalProperties": false
@@ -906,89 +909,9 @@
       ],
       "additionalProperties": false
     },
-    "event_header_terminal": {
-      "type": "object",
-      "description": "event header, exact key set (04-crypto.md section 4.3, E1); kind session.terminal",
-      "properties": {
-        "v": {
-          "type": "integer",
-          "const": 1
-        },
-        "alg": {
-          "type": "string",
-          "const": "A256GCM-HKDF"
-        },
-        "id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "org": {
-          "$ref": "#/$defs/uuid"
-        },
-        "scope": {
-          "$ref": "#/$defs/scope"
-        },
-        "scope_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "epoch": {
-          "$ref": "#/$defs/epoch"
-        },
-        "wg": {
-          "$ref": "#/$defs/uuid_or_empty"
-        },
-        "task": {
-          "$ref": "#/$defs/uuid_or_empty"
-        },
-        "session": {
-          "$ref": "#/$defs/uuid_or_empty"
-        },
-        "author": {
-          "$ref": "#/$defs/uuid"
-        },
-        "kind": {
-          "type": "string",
-          "const": "session.terminal"
-        },
-        "ref": {
-          "$ref": "#/$defs/uuid_or_empty"
-        },
-        "ts": {
-          "$ref": "#/$defs/time"
-        },
-        "lh": {
-          "$ref": "#/$defs/seq"
-        },
-        "salt": {
-          "$ref": "#/$defs/b64u_32"
-        },
-        "nonce": {
-          "$ref": "#/$defs/b64u_12"
-        }
-      },
-      "required": [
-        "v",
-        "alg",
-        "id",
-        "org",
-        "scope",
-        "scope_id",
-        "epoch",
-        "wg",
-        "task",
-        "session",
-        "author",
-        "kind",
-        "ref",
-        "ts",
-        "lh",
-        "salt",
-        "nonce"
-      ],
-      "additionalProperties": false
-    },
     "event_header_other": {
       "type": "object",
-      "description": "event header, exact key set (04-crypto.md section 4.3, E1); every kind except session.terminal",
+      "description": "event header, exact key set (04-crypto.md section 4.3, E1); every kind (E-46: there is no terminal kind)",
       "properties": {
         "v": {
           "type": "integer",
@@ -1042,6 +965,7 @@
             "task.meta",
             "task.agent_name",
             "prompt",
+            "session.input",
             "session.output",
             "session.tool",
             "session.hook",
@@ -1176,7 +1100,7 @@
       "additionalProperties": false
     },
     "event": {
-      "description": "encrypted, signed event (04-crypto.md section 4.3); terminal chunks at most 64 KiB, other kinds at most 256 KiB (E8)",
+      "description": "encrypted, signed event (04-crypto.md section 4.3); every kind at most 256 KiB (E8)",
       "anyOf": [
         {
           "type": "object",
@@ -1190,30 +1114,6 @@
               "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
               "minLength": 22,
               "maxLength": 349526
-            },
-            "sig": {
-              "$ref": "#/$defs/b64u_64"
-            }
-          },
-          "required": [
-            "header",
-            "ct",
-            "sig"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "header": {
-              "$ref": "#/$defs/event_header_terminal"
-            },
-            "ct": {
-              "type": "string",
-              "description": "AES-256-GCM ciphertext, at most 64 KiB decoded (04-crypto.md E8)",
-              "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
-              "minLength": 22,
-              "maxLength": 87382
             },
             "sig": {
               "$ref": "#/$defs/b64u_64"

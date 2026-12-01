@@ -6,7 +6,7 @@ absent: no profile, every right). The guest is the third of three checks (hub, r
 * ``disallowed_tools(profile)``: the tools the agent is not offered at all (``--disallowedTools``): the work VM tools
   without ``workvm.request`` and the browser tools without ``browser.open`` among the allowed types, and the model's
   own ``WebSearch`` for the profile ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs
-  no outside source) and ``orchestrator``; for the profile ``orchestrator`` (ADR-113 section 3) also every file tool,
+  no outside source) and ``orchestrator``; for the profile ``orchestrator`` (ADR-320 section 3) also every file tool,
   ``AskUserQuestion`` and every platform tool but its reads of tasks (``ORCHESTRATOR_READS``) - it works only through
   the tools of its MCP server ``orchestrator`` (the PreToolUse policy denies ``Write`` and ``Edit`` of such a session
   with its own sentence, ``writes_files``). The PreToolUse hook denies every tool listed here, not only the
@@ -28,15 +28,15 @@ from agent_guest.policy import PLATFORM_PREFIX, PLATFORM_TOOLS, WEB_SEARCH_TOOL
 TOOL_TYPES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "browser.open", "dfx_debug": "dfx.debug"}
 """Name prefixes of the platform tools that stand for an operation type (`contracts/ops/classes.json` `tools`)."""
 ORCHESTRATOR = "orchestrator"
-"""The profile of the hosted orchestrator (ADR-113 section 3, the owner's decision of 2026-12-01): it captures tasks and
+"""The profile of the hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it captures tasks and
 manages other sessions through the tools of its MCP server ``orchestrator`` and does nothing else itself."""
 NO_WEB_SEARCH = frozenset({"analysis", ORCHESTRATOR})
-"""Profiles whose sessions are not offered the model's own web search (ADR-097 section 2; the orchestrator, ADR-113)."""
+"""Profiles whose sessions are not offered the model's own web search (ADR-097 section 2; the orchestrator, ADR-320)."""
 FILE_WRITE_TOOLS = ("Edit", "NotebookEdit", "Write")
 """Claude Code's tools that write files: never offered to a session with the profile ``orchestrator``."""
 ORCHESTRATOR_WITHHELD = ("AskUserQuestion", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write")
 """Claude Code's own tools the orchestrator is not offered: no file is read or written, and a question to the user is
-asked in its own chat, never as the operation ``human.question`` (ADR-113 section 3)."""
+asked in its own chat, never as the operation ``human.question`` (ADR-320 section 3)."""
 ORCHESTRATOR_READS = frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"})
 """The platform tools the orchestrator keeps: reading the state and messages of tasks. Every other platform tool
 (``request_operation`` included: its profile allows no type) is withheld."""

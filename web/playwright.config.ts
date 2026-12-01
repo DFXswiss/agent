@@ -67,7 +67,14 @@ export default defineConfig({
   reporter: [['list']],
   globalSetup: './e2e/fixtures/global-setup.ts',
   globalTeardown: './e2e/fixtures/global-teardown.ts',
-  use: { baseURL: ORIGIN, browserName: 'chromium', headless: true, trace: 'retain-on-failure' },
+  // text only (KONZEPT E-46): a failed test keeps a trace of DOM snapshots and sources, never screenshots or a video
+  use: {
+    baseURL: ORIGIN,
+    browserName: 'chromium',
+    headless: true,
+    trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: true },
+    video: 'off',
+  },
   projects: [
     // the lanes first: the dispatcher hands out workers in this order, so each lane starts at once
     // one worker each (one signed-in user per project); the data set is seeded once per lane (`volume/data.ts`)

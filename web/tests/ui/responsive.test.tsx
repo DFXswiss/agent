@@ -17,8 +17,6 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { KEYBOARD_MIN, keyboardInset, useAboveKeyboard, useKeyboardInset } from '../../src/ui/responsive/keyboard';
 import { LoadError } from '../../src/ui/screens/errors/pages';
-import { PositionTime } from '../../src/ui/terminal/TerminalView';
-import { chunkAt } from '../../src/core/terminal/chunks';
 import { Unsupported } from '../../src/ui/screens/errors/Unsupported';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { missingFeatures, type SupportScope } from '../../src/ui/shell/support';
@@ -127,26 +125,6 @@ describe('on-screen keyboard', () => {
     expect(screen.queryByTestId('shell.bottom')).toBeNull();
     Reflect.deleteProperty(window, 'visualViewport');
     expect(ids.org).not.toBe('');
-  });
-});
-
-describe('terminal position time', () => {
-  it('shows the absolute time of a position when the chunks know it', () => {
-    const at = Date.parse('2026-11-22T10:00:01.500Z');
-    const chunk = chunkAt(1, { offsetMs: 0, frames: [[1000, 'o', 'x']], cols: 80, rows: 24 }, at);
-    const { container, rerender } = render(
-      <I18nProvider value={createI18n('en')}>
-        <PositionTime chunks={[]} position={0} />
-      </I18nProvider>,
-    );
-    expect(container.innerHTML).toBe('');
-    rerender(
-      <I18nProvider value={createI18n('en')}>
-        <PositionTime chunks={[chunk]} position={500} />
-      </I18nProvider>,
-    );
-    expect(screen.getByTestId('terminal.position.time')).toHaveAttribute('dateTime', '2026-11-22T10:00:01.000Z');
-    expect(screen.getByTestId('terminal.position.time').textContent).toMatch(/\d{2}:\d{2}:01\.000$/);
   });
 });
 

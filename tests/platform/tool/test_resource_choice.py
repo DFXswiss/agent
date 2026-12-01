@@ -335,6 +335,41 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
     assert both["text"].endswith(f"; continued after a device failure (from session {lost})")
 
 
+def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: HubFake, account: User) -> None:
+    """The web's tab "Details" (06-web.md section 5.2b): the state of the agent from the task's attention record, the
+    later of the last activity and the last state change; an older hub sends no record."""
+    wg = hub.orgs[private_org(hub, account)].log.state.default_wg
+    task = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]["task_id"]
+    answer = hub.tasks[task]
+    row = answer["task"]
+    row |= {"state": "working", "main_session_id": uuid7()}
+
+    def show(record: object = None, **fields: object) -> Any:
+        row.update(fields)
+        answer["attention"] = record
+        return tool.run("task", "show", "--task", task)[1]
+
+    def record(category: str, reason: str, of: str = task) -> dict[str, object]:
+        return {"task_id": of, "category": category, "reason": reason}
+
+    assert show(record("working", "working"))["agent"] == "working"
+    assert show(record("needs_decision", "question"))["agent"] == "waiting"
+    assert show(record("blocked", "session_failed"))["agent"] == "no_agent"
+    assert show(record("done", "idle"))["agent"] == "no_agent"
+    assert show(record("done", "closed"))["agent"] == "closed"
+    # no usable record: an unknown category, another task's record, none at all
+    assert show(record("sleeping", "idle"))["agent"] == "unknown"
+    assert show(record("working", "working", uuid7()))["agent"] == "unknown"
+    assert show("junk")["agent"] == "unknown"
+    assert show(None, main_session_id=None)["agent"] == "no_agent"
+    assert show(record("working", "working"), state="closed")["agent"] == "closed"
+    early, late = "2026-11-21T12:00:00.000Z", "2026-11-21T12:00:05.000Z"
+    assert show(last_activity_at=early, state_at=late)["last_change"] == late
+    assert show(last_activity_at=late, state_at=early)["last_change"] == late
+    assert show(last_activity_at="yesterday", state_at=early)["last_change"] == early
+    assert show(last_activity_at=None, state_at=7)["last_change"] is None
+
+
 # --- diagnose ---
 
 

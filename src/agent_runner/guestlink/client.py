@@ -22,10 +22,13 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `answer_pending(pending_id, answer)` | `POST /v1/pending/{id}/answer` |
 | `orchestrator_keys(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/keys` (05-runner.md section 17.3) |
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
-| `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-113 section 4) |
+| `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
 | `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
+
+The tar answers go chunk by chunk to an awaitable `write`: the caller writes them outside the event loop's thread
+(`bulkio.FileSink`, HOT-49), never with a blocking call in it.
 
 Failures raise the classes of `guestlink.errors`. Path segments (session and pending IDs) are checked before they
 are put into a URL. The token is only ever sent in the header, never logged and never part of an error.
@@ -34,7 +37,7 @@ are put into a URL. The token is only ever sent in the header, never logged and 
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any
@@ -286,13 +289,13 @@ class GuestClient:
         self,
         session_id: str,
         directory: str,
-        write: Callable[[bytes], object],
+        write: Callable[[bytes], Awaitable[object]],
         *,
         paths: Sequence[str] | None = None,
         known: Sequence[str] | None = None,
     ) -> str:
-        """Stream the tar answer chunk by chunk to `write`; returns the `X-Manifest-Sha256` header. `known` are the
-        keys of files the caller already has (their content is left out, FIX-02)."""
+        """Stream the tar answer chunk by chunk to `await write`; returns the `X-Manifest-Sha256` header. `known` are
+        the keys of files the caller already has (their content is left out, FIX-02)."""
         path = f"/v1/sessions/{_segment(session_id, 'files_export')}/files/export"
         body: dict[str, Any] = {"dir": directory}
         if paths is not None:
@@ -306,7 +309,7 @@ class GuestClient:
                 if not re.fullmatch(r"[0-9a-f]{64}", manifest):
                     raise GuestProtocolError("files_export")
                 async for chunk in response.aiter_bytes():
-                    write(chunk)
+                    await write(chunk)
         except httpx.TransportError:
             raise GuestUnreachable("files_export") from None
         return manifest
@@ -314,19 +317,19 @@ class GuestClient:
     async def export_context(
         self,
         session_id: str,
-        write: Callable[[bytes], object],
+        write: Callable[[bytes], Awaitable[object]],
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
     ) -> None:
-        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `write`."""
+        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
         body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}
         try:
             async with self._client.stream("POST", path, json=body, timeout=CONTEXT_TIMEOUT_S) as response:
                 await self._check("context_export", response)
                 async for chunk in response.aiter_bytes():
-                    write(chunk)
+                    await write(chunk)
         except httpx.TransportError:
             raise GuestUnreachable("context_export") from None
 
@@ -376,12 +379,12 @@ class GuestClient:
         await self._json("orchestrator", "POST", path, json={"pairing_id": pairing_id})
 
     async def orchestrator_export(self, session_id: str) -> dict[str, Any]:
-        """The claimed orchestrator's `{pairing_id, files}` (ADR-113 section 4)."""
+        """The claimed orchestrator's `{pairing_id, files}` (ADR-320 section 4)."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/export"
         return await self._json("orchestrator", "POST", path, json={})
 
     async def orchestrator_import(self, session_id: str, state: Mapping[str, Any]) -> None:
-        """Put an exported orchestrator state into this VM for the session (ADR-113 section 4)."""
+        """Put an exported orchestrator state into this VM for the session (ADR-320 section 4)."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/import"
         await self._json("orchestrator", "POST", path, json=dict(state))
 

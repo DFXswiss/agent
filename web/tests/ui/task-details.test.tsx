@@ -1,0 +1,507 @@
+// The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration right after
+// "Claude Code" (still the default), `?tab=details` on the task page with every field of the summary, the fields panel
+// shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
+// refuses it, a failure), the state of the agent from the task's attention record and its live frames, writers with
+// "Edit" against readers without, the link of the task list, German, and the guards (no row yet, unknown names). The
+// Playwright specs (`e2e/devices/tickets.spec.ts`, `e2e/volume/task-tabs.spec.ts`) run it against the hub.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setQueue } from '../../src/core/store/slices/jobs';
+import { type AttentionRow, putAttention } from '../../src/core/store/slices/attention';
+import { putEvents } from '../../src/core/store/slices/events';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { taskTabs } from '../../src/ui/registries/task-tabs';
+import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
+import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import { tab } from '../../src/ui/task-tabs/details';
+import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
+import { T0 } from '../core/log/world';
+import { sealedRow } from '../core/pulls/rows';
+import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { mount, TASK, verified } from './chat-world';
+import { names } from './org-world';
+
+afterEach(() => vi.useRealTimers());
+
+const PAGE = '/o/:org/t/:task';
+/** The org's job queue after a finished catch-up: a missing key is then "being unlocked" (ADR-058 section 2). */
+const SETTLED = { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: T0 } };
+const PR = { repo: 'Org/App', number: 7 };
+
+/** The task's attention record (`attention_row`). */
+const record = (overrides: Partial<AttentionRow> = {}): AttentionRow => ({
+  task_id: TASK,
+  category: 'working',
+  reason: 'working',
+  ref_kind: null,
+  ref_id: null,
+  since: '2026-11-21T12:00:01.000Z',
+  seq: 1,
+  subagents_total: 0,
+  subagents_active: 0,
+  updated_at: '2026-11-21T12:00:01.000Z',
+  ...overrides,
+});
+
+interface Options {
+  readonly task?: Partial<TaskRow>;
+  /** The `attention` of `GET /v1/tasks/{task}` (`undefined`: an older hub without it). */
+  readonly attention?: unknown;
+  /** The answer to `GET /v1/tasks/{task}/charges` (a function that throws refuses). */
+  readonly charges?: () => unknown;
+  readonly locale?: 'en' | 'de';
+  readonly search?: string;
+  /** Open the page while the workgroup's key is missing. */
+  readonly locked?: boolean;
+}
+
+/** The task page of a task with a title, a named owner and workgroup and one linked pull request. */
+async function detailsPage(options: Options = {}) {
+  const t = await taskWorld();
+  const row = taskRow(t, {
+    number: 42,
+    state: 'working',
+    title_event_id: 'id-1',
+    created_at: '2026-11-20T09:15:00.000Z',
+    last_activity_at: '2026-11-21T10:30:00.000Z',
+    state_at: '2026-11-21T08:00:00.000Z',
+    status: 'inProgress',
+    urgency: 'high',
+    assignee_id: t.me.id,
+    ...options.task,
+  }) as TaskRow;
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+    task: row,
+    sessions: [],
+    transitions: [],
+    ...(options.attention === undefined ? {} : { attention: options.attention }),
+  }));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(
+    `GET /v1/tasks/${TASK}/charges`,
+    options.charges ?? (() => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null })),
+  );
+  t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async () => ({
+    items: [await sealedRow(t, { task: TASK, ref: PR, linkedBy: t.me.id })],
+    next_cursor: null,
+  }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+  t.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
+  names(t as never, { [t.me.id]: 'Ada Lovelace' }, { [t.wg]: 'Research' });
+  putEvents(t.store, t.wg, [
+    verified(
+      t,
+      'task.meta',
+      { title: 'Review the invoices', description: 'Check the totals.', github_org: 'acme', github_repo: 'acme/web' },
+      { seq: 1 },
+    ),
+  ]);
+  // without the workgroup's key (ADR-058 section 2): `unlock()` gives it back
+  const keys = t.store.getState().orgs.byId[t.org]!.keys;
+  const setKeys = (value: typeof keys) =>
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: value } },
+    }));
+  if (options.locked) {
+    setKeys(new Map());
+    setQueue(t.store, t.org, SETTLED);
+  }
+  const unlock = () => act(() => setKeys(keys));
+  const search = options.search ?? '?tab=details';
+  const mounted = mount(t, [{ path: PAGE, element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}${search}`, options.locale);
+  await screen.findByTestId('task.screen');
+  return { t, row, unlock, ...mounted };
+}
+
+const field = (id: string) => screen.getByTestId(`task.details.${id}`);
+
+describe('registration', () => {
+  it('registers "Details" after "Claude Code" (the default) and "Chat" (the second tab, E-43)', () => {
+    expect(tab).toMatchObject({ id: 'details', labelKey: 'task.tab.details', Component: DetailsTab });
+    expect(
+      taskTabs()
+        .map((entry) => entry.id)
+        .slice(0, 4),
+    ).toEqual(['terminal', 'chat', 'details', 'sessions']);
+  });
+});
+
+describe('the tab Details', () => {
+  it('opens with ?tab=details and shows every field of the task', async () => {
+    const { t, router } = await detailsPage({ attention: record() });
+    expect(router.state.location.search).toBe('?tab=details');
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('task.tabs.details')).toHaveTextContent('Details');
+    // the light page with the header, not the terminal over the whole window
+    expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
+    const summary = screen.getByTestId('task.details.summary');
+    expect(within(summary).getByRole('heading', { name: 'About this task' })).toBeInTheDocument();
+    expect(summary).toHaveAccessibleName('About this task');
+    expect(field('number')).toHaveTextContent('#42');
+    expect(field('title')).toHaveTextContent('Review the invoices');
+    expect(field('title')).toHaveAttribute('data-state', 'verified');
+    expect(field('workgroup')).toHaveTextContent('Research');
+    expect(field('created-by')).toHaveTextContent('Ada Lovelace');
+    const created = within(field('created')).getByText(/\d/);
+    expect(created.tagName).toBe('TIME');
+    expect(created).toHaveAttribute('dateTime', '2026-11-20T09:15:00.000Z');
+    // the last change is the later of the last activity and the last state change
+    expect(within(field('changed')).getByText(/\d/)).toHaveAttribute('dateTime', '2026-11-21T10:30:00.000Z');
+    // the agent's state comes with the task's read (`attention`)
+    await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
+    expect(field('agent')).toHaveTextContent('In progress');
+    // the charges total links the tab Costs
+    const charges = await screen.findByTestId('task.details.charges.link');
+    expect(charges).toHaveTextContent('$1.23');
+    expect(charges).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=charges`);
+    expect(field('charges')).toHaveAttribute('data-state', 'ready');
+    // labels: every value has its term
+    const terms = within(summary)
+      .getAllByRole('term')
+      .map((node) => node.textContent);
+    expect(terms).toEqual(['Number', 'Title', 'Workgroup', 'Agent', 'Created by', 'Created', 'Last change', 'Costs']);
+    // the ticket fields of the panel, exactly once on the page (not repeated below the header)
+    expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
+    expect(within(screen.getByTestId('task.details')).getByTestId('task.fields')).toBeInTheDocument();
+    expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
+    expect(screen.getByTestId('task.fields.urgency')).toHaveTextContent('High');
+    expect(screen.getByTestId('task.fields.person')).toHaveTextContent('Ada Lovelace');
+    expect(screen.getByTestId('task.fields.github-org')).toHaveTextContent('acme');
+    expect(screen.getByTestId('task.fields.github-repo')).toHaveTextContent('acme/web');
+    expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
+    // the linked pull requests with their state
+    const pulls = screen.getByTestId('task.details.pulls');
+    expect(pulls).toHaveAccessibleName('Pull requests');
+    const item = await within(pulls).findByTestId('pulls.item');
+    expect(item).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(within(item).getByTestId('pulls.state')).toBeInTheDocument();
+  });
+
+  it('reads the costs again when the task changes its state and after a reconnect', async () => {
+    const { t } = await detailsPage();
+    const reads = () => t.client.of(`GET /v1/tasks/${TASK}/charges`).length;
+    await screen.findByTestId('task.details.charges.link');
+    expect(reads()).toBe(1);
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({
+      sessions: [],
+      total_micro_usd: 3_000_000,
+      next_before: null,
+    }));
+    // a change of the row that is no change of state reads nothing
+    act(() =>
+      putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, last_activity_at: '2026-11-21T11:00:00.000Z' }]),
+    );
+    expect(reads()).toBe(1);
+    act(() =>
+      putTasks(t.store, [
+        { ...t.store.getState().tasks.tasks[TASK]!, state: 'idle', state_at: '2026-11-21T11:00:01.000Z' },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByTestId('task.details.charges.link')).toHaveTextContent('$3.00'));
+    expect(reads()).toBe(2);
+    // a resync of the live channel (frames may have been lost) reads again
+    act(() => applyFrame(t.store, 'resync', {}, 0, frameHandlers()));
+    await waitFor(() => expect(reads()).toBe(3));
+  });
+
+  it('shows the tab with the "being unlocked" line above it while the key of the workgroup is missing', async () => {
+    const { t, router, unlock } = await detailsPage({ locked: true });
+    const links = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
+    // the line above the tab (the dead-end variant: in this world nobody else holds the key) and in place of the
+    // sealed pull requests, which are not read yet
+    const [page, pulls] = screen.getAllByTestId('unlocking');
+    expect(page).toHaveAttribute('data-status', 'lost');
+    expect(page!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(screen.getByTestId('task.details.pulls')).toContainElement(pulls!);
+    expect(screen.queryByTestId('pulls.list')).toBeNull();
+    expect(links()).toBe(0);
+    // the metadata stays: number, agent, fields of the hub
+    expect(field('number')).toHaveTextContent('#42');
+    expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
+    // the key arrives: the pull requests are read now and verified
+    unlock();
+    expect(screen.queryByTestId('unlocking')).toBeNull();
+    const item = await screen.findByTestId('pulls.item');
+    expect(item).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(links()).toBe(1);
+    // another tab waits for the key instead of its content
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
+      })),
+    );
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=sessions`));
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('sessions')).toBeNull();
+  });
+
+  it('lets a writer edit with the existing form and shows everything read-only to a reader', async () => {
+    const { t, row } = await detailsPage();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, (body) => ({ task: { ...row, ...(body as object) } }));
+    expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'true');
+    expect(screen.getByTestId('task.fields.status')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('task.fields.edit'));
+    expect(screen.getByTestId('task.fields.form.title')).toHaveValue('Review the invoices');
+    fireEvent.change(screen.getByTestId('task.fields.form.urgency'), { target: { value: 'urgent' } });
+    fireEvent.click(screen.getByTestId('task.fields.save'));
+    await waitFor(() => expect(screen.queryByTestId('task.fields.form')).toBeNull());
+    // the same request as the panel always sent: no write path of its own
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`).map((call) => call.body)).toEqual([{ urgency: 'urgent' }]);
+    expect(await within(screen.getByTestId('task.details.pulls')).findByTestId('pulls.unlink')).toBeInTheDocument();
+    // the same page for a reader
+    act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
+    expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'false');
+    expect(screen.queryByTestId('task.fields.edit')).toBeNull();
+    expect(screen.getByTestId('task.fields.status')).toBeDisabled();
+    expect(screen.queryByTestId('pulls.unlink')).toBeNull();
+    expect(screen.queryByTestId('task.menu')).toBeNull();
+    // a reader still sees every field
+    expect(field('number')).toHaveTextContent('#42');
+    expect(field('title')).toHaveTextContent('Review the invoices');
+    expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
+  });
+
+  it('shows the fields panel below the header on the other tabs, and the tab is one click from there', async () => {
+    const { router } = await detailsPage({ search: '?tab=chat' });
+    expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
+    expect(screen.queryByTestId('task.details')).toBeNull();
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    await screen.findByTestId('task.details');
+    expect(router.state.location.search).toBe('?tab=details');
+    expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
+    // "Claude Code" stays the default and one click away
+    fireEvent.click(screen.getByTestId('task.tabs.terminal'));
+    await waitFor(() => expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal'));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('names the state of the agent from the record, its frames and the task row', async () => {
+    const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
+    await waitFor(() => expect(field('agent')).toHaveTextContent('Waiting for a question'));
+    // a newer record (a live frame) moves it; an older one is ignored
+    act(() =>
+      putAttention(
+        t.store,
+        t.org,
+        record({ category: 'blocked', reason: 'session_failed', seq: 3, updated_at: '2026-11-21T12:00:03.000Z' }),
+      ),
+    );
+    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    expect(field('agent')).toHaveTextContent('No agent');
+    act(() => putAttention(t.store, t.org, record({ seq: 2, updated_at: '2026-11-21T12:00:02.000Z' })));
+    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    act(() =>
+      putAttention(
+        t.store,
+        t.org,
+        record({ category: 'done', reason: 'closed', seq: 4, updated_at: '2026-11-21T12:00:04.000Z' }),
+      ),
+    );
+    expect(field('agent')).toHaveTextContent('Task closed');
+    // a closed task has no agent, whatever its record says
+    act(() => putAttention(t.store, t.org, record({ seq: 5, updated_at: '2026-11-21T12:00:05.000Z' })));
+    expect(field('agent')).toHaveAttribute('data-state', 'working');
+    act(() =>
+      putTasks(t.store, [
+        { ...t.store.getState().tasks.tasks[TASK]!, state: 'closed', state_at: '2026-11-21T12:00:06.000Z' },
+      ]),
+    );
+    expect(field('agent')).toHaveAttribute('data-state', 'closed');
+  });
+
+  it('says "Not known yet" without a record from an older hub, and "No agent" for a task never started', async () => {
+    const { t } = await detailsPage();
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
+    expect(field('agent')).toHaveAttribute('data-state', 'unknown');
+    expect(field('agent')).toHaveTextContent('Not known yet');
+    cleanup();
+    await detailsPage({ task: { main_session_id: null }, attention: null });
+    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    // a record of another task, or a malformed one, is ignored
+    cleanup();
+    const other = await detailsPage({ attention: record({ task_id: '0190f000-0000-7000-8000-000000000099' }) });
+    await waitFor(() => expect(other.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
+    expect(other.t.store.getState().attention.rows).toEqual({});
+    expect(field('agent')).toHaveAttribute('data-state', 'unknown');
+    cleanup();
+    const malformed = await detailsPage({ attention: { ...record(), category: 'nope' } });
+    await waitFor(() => expect(malformed.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
+    expect(malformed.t.store.getState().attention.rows).toEqual({});
+  });
+
+  it('leaves the charges out when the hub refuses them and alerts like the tab Costs when they failed', async () => {
+    let release: () => void = () => undefined;
+    await detailsPage({
+      charges: () =>
+        new Promise((_, reject) => {
+          release = () => reject(new HubError('forbidden', 403));
+        }),
+    });
+    expect(field('charges')).toHaveAttribute('data-state', 'loading');
+    expect(field('charges')).toHaveTextContent('Loading the costs…');
+    act(() => release());
+    await waitFor(() => expect(screen.queryByTestId('task.details.charges')).toBeNull());
+    cleanup();
+    await detailsPage({
+      charges: () => {
+        throw new HubError('not_found', 404);
+      },
+    });
+    await waitFor(() => expect(screen.queryByTestId('task.details.charges')).toBeNull());
+    cleanup();
+    let fail = true;
+    await detailsPage({
+      charges: () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return { sessions: [], total_micro_usd: 4_000_000, next_before: null };
+      },
+    });
+    await waitFor(() => expect(field('charges')).toHaveAttribute('data-state', 'error'));
+    const alert = within(field('charges')).getByRole('alert');
+    expect(alert).toHaveAttribute('data-code', 'unavailable');
+    // the text and the reasons of the tab Costs (`billing.load-failed` with `useReason`)
+    const en = createI18n('en');
+    expect(alert).toHaveTextContent(en.t('billing.load-failed', { reason: en.error('unavailable').title }));
+    expect(screen.queryByTestId('task.details.charges.link')).toBeNull();
+    // "Reload" reads again
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.details.charges.reload'));
+    expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$4.00');
+  });
+
+  it('never shows the charges of the task it showed before', async () => {
+    // the tab of task A, then of task B; A's answer arrives last and must not replace B's total
+    const t = await taskWorld();
+    const B = '0190f000-0000-7000-8000-000000000002';
+    putTasks(t.store, [taskRow(t) as TaskRow, taskRow(t, { task_id: B }) as TaskRow]);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const late: ((value: unknown) => void)[] = [];
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => new Promise((resolve) => late.push(resolve)));
+    t.client.on(`GET /v1/tasks/${B}/charges`, () => ({ sessions: [], total_micro_usd: 2_000_000, next_before: null }));
+    const Tab = () => {
+      const task = useParams().task!;
+      return <DetailsTab orgId={t.org} taskId={task} />;
+    };
+    const { router } = mount(t, [{ path: '/t/:task', element: <Tab /> }], `/t/${TASK}`);
+    expect(field('charges')).toHaveAttribute('data-state', 'loading');
+    await act(() => router.navigate(`/t/${B}`));
+    expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$2.00');
+    await act(async () => late[0]!({ sessions: [], total_micro_usd: 9_000_000, next_before: null }));
+    expect(screen.getByTestId('task.details.charges.link')).toHaveTextContent('$2.00');
+    // the same for a refusal of A's read that arrives after B's total
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => new Promise((_, reject) => late.push(reject)));
+    await act(() => router.navigate(`/t/${TASK}`));
+    await act(() => router.navigate(`/t/${B}`));
+    expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$2.00');
+    await act(async () => late[1]!(new HubError('unavailable', 503)));
+    expect(field('charges')).toHaveAttribute('data-state', 'ready');
+  });
+
+  it('shows the dashes and neutral labels of what is not known', async () => {
+    // a hub before task numbers, no names yet and no signed task.meta: the neutral labels
+    const t = await taskWorld();
+    putTasks(t.store, [taskRow(t) as TaskRow]);
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 0, next_before: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    mount(t, [{ path: '/', element: <DetailsTab orgId={t.org} taskId={TASK} /> }], '/');
+    expect(field('number')).toHaveTextContent('–');
+    expect(field('title')).toHaveAttribute('data-state', 'missing');
+    expect(field('title')).toHaveTextContent('Loading title …');
+    expect(field('workgroup')).toHaveTextContent('Workgroup without a name');
+    expect(field('created-by')).toHaveTextContent('Member');
+    expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$0.00');
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+  });
+
+  it('shows an unverifiable title with its code', async () => {
+    const { t } = await detailsPage();
+    act(() =>
+      putEvents(t.store, t.wg, [
+        { ...verified(t, 'task.meta', null, { seq: 2 }), status: 'unverifiable', code: 'sig_invalid' },
+      ]),
+    );
+    act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, title_event_id: 'id-2' }]));
+    expect(field('title')).toHaveAttribute('data-state', 'unverifiable');
+    expect(field('title')).toHaveTextContent('sig_invalid');
+  });
+
+  it('waits for the task row', async () => {
+    const t = await taskWorld();
+    mount(t, [{ path: '/', element: <DetailsTab orgId={t.org} taskId={TASK} /> }], '/');
+    expect(screen.getByTestId('task.details.loading')).toHaveTextContent('Loading the task…');
+    expect(screen.queryByTestId('task.details')).toBeNull();
+  });
+
+  it('speaks German', async () => {
+    await detailsPage({ locale: 'de', attention: record({ category: 'needs_decision', reason: 'approval' }) });
+    expect(screen.getByTestId('task.tabs.details')).toHaveTextContent('Details');
+    expect(screen.getByTestId('task.details.summary')).toHaveAccessibleName('Zu diesem Task');
+    const terms = within(screen.getByTestId('task.details.summary'))
+      .getAllByRole('term')
+      .map((node) => node.textContent);
+    expect(terms).toEqual([
+      'Nummer',
+      'Titel',
+      'Workgroup',
+      'Agent',
+      'Erstellt von',
+      'Erstellt',
+      'Letzte Änderung',
+      'Kosten',
+    ]);
+    await waitFor(() => expect(field('agent')).toHaveTextContent('Wartet auf eine Frage'));
+    expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
+    cleanup();
+    await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });
+    expect(field('agent')).toHaveTextContent('Task geschlossen');
+  });
+
+  it('stacks in one column on a phone and wraps long values', async () => {
+    await detailsPage();
+    const list = screen.getByTestId('task.details.summary').querySelector('dl')!;
+    expect(list.className).toContain('grid-cols-1');
+    expect(list.className).toContain('sm:grid-cols-2');
+    for (const id of ['number', 'title', 'workgroup', 'created-by']) expect(field(id)).toHaveClass('break-words');
+    for (const id of ['task.details', 'task.details.summary', 'task.details.pulls'])
+      expect(screen.getByTestId(id)).toHaveClass('min-w-0');
+  });
+});
+
+describe('the task list', () => {
+  it('links every task to its tab Details', async () => {
+    const t: TaskWorld = await taskWorld();
+    const row = taskRow(t, { number: 42 }) as TaskRow;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [row], next_before: null }));
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 0, next_before: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    t.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
+    const { router } = mount(
+      t,
+      [
+        { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
+        { path: PAGE, element: <TaskScreen /> },
+      ],
+      `/o/${t.org}/w/${t.wg}`,
+    );
+    const [entry] = await screen.findAllByTestId('tasks.row');
+    const link = within(entry!).getByRole('link');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=details`);
+    fireEvent.click(link);
+    await screen.findByTestId('task.details');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}`);
+    expect(router.state.location.search).toBe('?tab=details');
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+  });
+});

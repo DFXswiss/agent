@@ -221,7 +221,7 @@ def test_the_hub_refusals_pass_through(tool: Tool, hub: HubFake, account: User) 
 
 
 def test_the_orchestrator_in_a_session_neither_starts_nor_adopts() -> None:
-    """ADR-113 section 3: the main orchestrator in a session only captures tasks and manages sessions."""
+    """ADR-320 section 3: the main orchestrator in a session only captures tasks and manages sessions."""
     assert relay.refused_in_session(["optimize", "--org", uuid7()])
     assert relay.refused_in_session(["optimize", "adopt", "--task", uuid7()])
 

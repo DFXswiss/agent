@@ -184,7 +184,7 @@ describe('startLongTaskMonitor', () => {
     t.check();
     expect(t.fetch).not.toHaveBeenCalled();
     t.block(240);
-    t.state.view = 'session.terminal';
+    t.state.view = 'session.children';
     t.block(2600);
     t.block(120);
     t.check();
@@ -203,7 +203,7 @@ describe('startLongTaskMonitor', () => {
       version: '1.4.0',
       views: {
         'task.chat': { count: 1, blocked_ms: 240, max_bucket: 0 },
-        'session.terminal': { count: 1, blocked_ms: 2600, max_bucket: 3 },
+        'session.children': { count: 1, blocked_ms: 2600, max_bucket: 3 },
       },
     });
     await flush();
@@ -212,7 +212,7 @@ describe('startLongTaskMonitor', () => {
     expect(t.fetch).toHaveBeenCalledOnce();
     t.check(1);
     expect(t.fetch).toHaveBeenCalledTimes(2);
-    expect(t.sent(1).body.views).toEqual({ 'session.terminal': { count: 1, blocked_ms: 700, max_bucket: 1 } });
+    expect(t.sent(1).body.views).toEqual({ 'session.children': { count: 1, blocked_ms: 700, max_bucket: 1 } });
     await flush();
     t.check(SEND_INTERVAL_MS);
     expect(t.fetch).toHaveBeenCalledTimes(2);

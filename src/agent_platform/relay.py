@@ -42,7 +42,7 @@ MAX_LINE = 16 * 1024 * 1024
 TIMEOUT_S = 60.0
 """The guest waits 40 s for the runner's answer; the tool waits a little longer for the guest's answer."""
 # Commands allowed in session mode (an allow-list, review KOR-57 b no. 4). The main orchestrator in a session only
-# captures tasks and manages other sessions (ADR-113 section 3, the owner's decision of 2026-12-01: "der Orchestrator
+# captures tasks and manages other sessions (ADR-320 section 3, the owner's decision of 2026-12-01: "der Orchestrator
 # darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen. jegliche andere
 # arbeit ist ihm verboten"): create a task with its title and fields, prompt a task (instructions, answers, approvals,
 # resuming or restarting its session), read a task's state and messages, stop or interrupt a session, close a task. No

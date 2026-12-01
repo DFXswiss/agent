@@ -1,4 +1,4 @@
-"""Retire hook of the orchestrator area (`vm.extensions`, `<area>/vm_retire.py:RETIRE_HOOKS`; ADR-113 section 4).
+"""Retire hook of the orchestrator area (`vm.extensions`, `<area>/vm_retire.py:RETIRE_HOOKS`; ADR-320 section 4).
 
 - `flush`: before a running VM is stopped or deleted, the state of every claimed orchestrator of its sessions is read
   and kept under the owner's credential key (`moves.save`), so the session continues on another VM without a new

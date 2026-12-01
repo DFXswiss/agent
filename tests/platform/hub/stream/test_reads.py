@@ -1,6 +1,7 @@
 """U-HUB-stream (ADR-063 section 3): the browser live channel is a read. Opening `GET /v1/stream` records
-`read.stream` of the organization and `read.stream.terminal` of every watched session before the first frame; a
-stream whose terminal rows cannot be recorded is refused and forgotten."""
+`read.stream` of the organization and `read.stream.browser` of every watched session before the first frame; a
+stream whose rows cannot be recorded is refused and forgotten. There is no terminal stream (E-46): a `terminal`
+parameter is refused like every unknown parameter."""
 
 from __future__ import annotations
 
@@ -22,15 +23,26 @@ def reads(scene: Scene) -> list[tuple[Any, ...]]:
     )
 
 
-def test_a_stream_records_the_organization_and_each_watched_terminal(scene: Scene, live: LiveHub) -> None:
+def test_a_stream_records_the_organization_and_each_watched_browser(scene: Scene, live: LiveHub) -> None:
     task, session = scene.start_session()
-    stream = live.stream(cast(SigningKey, scene.writer.browser.key), org=scene.org, terminal=session)
+    stream = live.stream(cast(SigningKey, scene.writer.browser.key), org=scene.org, browser=session)
     assert stream.frames(1)[0].event == "hello"
-    # the route records the stream and its terminals before the stream starts
+    # the route records the stream and its watched sessions before the stream starts
     assert reads(scene) == [
         ("read.stream", "ok", scene.org, None, None, None),
-        ("read.stream.terminal", "ok", scene.org, scene.wg, task, session),
+        ("read.stream.browser", "ok", scene.org, scene.wg, task, session),
     ]
+
+
+def test_a_terminal_parameter_is_refused(scene: Scene, live: LiveHub) -> None:
+    """E-46: there is no terminal stream - the parameter is unknown (`400 request_invalid`), nothing is watched and no
+    `read.stream.terminal` row is written."""
+    _task, session = scene.start_session()
+    with pytest.raises(Refused) as refused:
+        live.stream(cast(SigningKey, scene.writer.browser.key), org=scene.org, terminal=session)
+    assert (refused.value.status, refused.value.body["error"]) == (400, "request_invalid")
+    assert [row for row in reads(scene) if row[0] == "read.stream.terminal"] == []
+    assert UUID(scene.org) not in live.service.by_org
 
 
 def test_a_refused_stream_is_recorded_as_refused(scene: Scene, live: LiveHub) -> None:
@@ -42,7 +54,7 @@ def test_a_refused_stream_is_recorded_as_refused(scene: Scene, live: LiveHub) ->
     assert reads(scene) == [("read.stream", "denied", None, None, None, None)]
 
 
-@pytest.mark.parametrize("failing", ["read.stream", "read.stream.terminal"])
+@pytest.mark.parametrize("failing", ["read.stream", "read.stream.browser"])
 def test_rows_that_cannot_be_recorded_refuse_the_stream(
     scene: Scene, live: LiveHub, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
@@ -57,7 +69,7 @@ def test_rows_that_cannot_be_recorded_refuse_the_stream(
 
     monkeypatch.setattr(log, "admit", admit)
     with pytest.raises(Refused) as refused:
-        live.stream(cast(SigningKey, scene.writer.browser.key), org=scene.org, terminal=session)
+        live.stream(cast(SigningKey, scene.writer.browser.key), org=scene.org, browser=session)
     assert (refused.value.status, refused.value.body) == (503, {"error": "unavailable"})
     # the opened stream was forgotten: nothing is left to serve
     assert UUID(scene.org) not in live.service.by_org

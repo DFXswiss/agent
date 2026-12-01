@@ -27,11 +27,6 @@
       "vm_level": false
     },
     {
-      "kind": "session.terminal",
-      "body": "guest/journal/session.terminal.json",
-      "vm_level": false
-    },
-    {
       "kind": "session.tools_ready",
       "body": "guest/journal/session.tools_ready.json",
       "vm_level": false

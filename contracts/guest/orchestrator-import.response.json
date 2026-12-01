@@ -2,6 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-import.response.json",
   "title": "guest POST /v1/sessions/{id}/orchestrator/import response",
-  "description": "Response of POST /v1/sessions/{id}/orchestrator/import (ADR-113 section 4).",
+  "description": "Response of POST /v1/sessions/{id}/orchestrator/import (ADR-320 section 4).",
   "$ref": "../common.json#/$defs/empty"
 }

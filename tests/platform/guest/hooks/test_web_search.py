@@ -105,7 +105,7 @@ ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
 @pytest.mark.parametrize(
     ("tool", "arguments", "expected"),
     [
-        # one tool of every forbidden group of the owner's decision of 2026-12-01 (ADR-113 section 3)
+        # one tool of every forbidden group of the owner's decision of 2026-12-01 (ADR-320 section 3)
         ("WebSearch", SEARCH, ("deny", 2)),
         ("mcp__platform__workvm_exec", {"command": "ls"}, ("deny", 2)),
         ("mcp__platform__browser_navigate", {"url": "https://example.com/"}, ("deny", 2)),
@@ -137,7 +137,7 @@ def test_the_hook_denies_every_tool_the_orchestrator_profile_withholds(
     arguments: dict[str, object],
     expected: tuple[str, int],
 ) -> None:
-    """ADR-113 section 3: a withheld tool is denied by the PreToolUse hook (rule 2, before every other rule), not only
+    """ADR-320 section 3: a withheld tool is denied by the PreToolUse hook (rule 2, before every other rule), not only
     left out of the offer - also `WebSearch` of a subscription session; the reads of tasks and the MCP server
     `orchestrator` stay."""
     decision, rule = expected
@@ -154,7 +154,7 @@ def test_the_hook_denies_every_tool_the_orchestrator_profile_withholds(
 def test_the_orchestrator_keeps_its_own_sentence_for_writing(
     hook_client: HookClient, context: ControlContext, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`Write`/`Edit` of the orchestrator are left to rule 5 and its sentence `write_orchestrator` (ADR-113)."""
+    """`Write`/`Edit` of the orchestrator are left to rule 5 and its sentence `write_orchestrator` (ADR-320)."""
     monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: ORCHESTRATOR)
     body = tool_body("PreToolUse", "Write", {"file_path": f"{session.workspace}/x.txt"})
     answer = hook_client.post("PreToolUse", body).json()

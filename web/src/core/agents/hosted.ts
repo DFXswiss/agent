@@ -1,7 +1,7 @@
-// The user's hosted orchestrator behind the menu entry "Orchestrator" (ADR-113; 11-agent-access.md section 11a).
+// The user's hosted orchestrator behind the menu entry "Orchestrator" (ADR-320; 11-agent-access.md section 11a).
 //
 // `startHosted` runs everything in the background, without a dialog and without another passkey gesture (decision of
-// the owner, ADR-113 section 2): the unlocked identity of the signed-in browser session is the approval. Steps, each
+// the owner, ADR-320 section 2): the unlocked identity of the signed-in browser session is the approval. Steps, each
 // reported through `progress`:
 //
 // 1. `find`: `GET /v1/me/orchestrator` names the hosted orchestrator (task, newest main session, its agent) or none.

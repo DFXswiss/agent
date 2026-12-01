@@ -1,4 +1,4 @@
-"""What the relay forwards for a session with the rights profile `orchestrator` (ADR-113 section 3; the owner's decision
+"""What the relay forwards for a session with the rights profile `orchestrator` (ADR-320 section 3; the owner's decision
 of 2026-12-01: the orchestrator captures tasks and manages other sessions, nothing else).
 
 The runner's copy of the hub's rule (`agent_hub.agents.scope.ORCHESTRATION_WRITES`; a test holds both equal): every

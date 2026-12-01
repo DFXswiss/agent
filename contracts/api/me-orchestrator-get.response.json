@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-orchestrator-get.response.json",
   "title": "GET /v1/me/orchestrator response",
-  "description": "the user's hosted orchestrator (ADR-113): its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; null without one",
+  "description": "the user's hosted orchestrator (ADR-320): its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; null without one",
   "type": "object",
   "properties": {
     "orchestrator": {

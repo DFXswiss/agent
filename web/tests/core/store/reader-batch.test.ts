@@ -172,7 +172,7 @@ describe('live bulk events no view shows (ADR-086)', () => {
         live(1, 'session.output', 'hidden', 's2'),
         live(2, 'session.output', 'shown', 's1'),
         live(3, 'task.meta', 'hidden', null),
-        live(4, 'session.terminal', 'hidden', 's2'),
+        live(4, 'session.tool', 'hidden', 's2'),
         { scope_seq: 5, received_at: null, event: 'raw' },
       ],
       { defer: true, skipUnshown: true },

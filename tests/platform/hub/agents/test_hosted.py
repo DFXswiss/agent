@@ -1,4 +1,4 @@
-"""U-HUB-agents (the hosted orchestrator, ADR-113; 11-agent-access.md section 11a): `POST /v1/tasks` with
+"""U-HUB-agents (the hosted orchestrator, ADR-320; 11-agent-access.md section 11a): `POST /v1/tasks` with
 `orchestrator: true` creates the user's one hosted orchestrator in the user's private organization with the built-in
 profile `orchestrator` (audit `task.create` with `orchestrator`), a second one is refused while the first is not closed;
 `GET /v1/me/orchestrator` names the task, its newest main session and that session's agent; the profile never
@@ -222,7 +222,7 @@ FORBIDDEN_WRITES = [
 
 
 def test_the_hosted_agent_passes_only_the_orchestration_routes() -> None:
-    """ADR-113 section 3: writes only to capture tasks and manage sessions; reads and the agent's own routes stay."""
+    """ADR-320 section 3: writes only to capture tasks and manage sessions; reads and the agent's own routes stay."""
     for method, path in sorted(ORCHESTRATION_WRITES):
         assert agent_allowed(method, path, "browser", "active", orchestrator=True)
     assert agent_allowed("GET", "/v1/tasks/{task}", "browser", "active", orchestrator=True)

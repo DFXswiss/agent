@@ -263,6 +263,21 @@ TABLES = {
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request
+    "branch_keeper": [
+        "session_id",
+        "repo",
+        "number",
+        "base_sha",
+        "head_sha",
+        "outcome",
+        "merge_sha",
+        "conflicts",
+        "created_at",
+        "notified_at",
+    ],
+    # 0049 (ADR-320 section 4): the sealed state of a claimed orchestrator, kept for its move to another VM
+    "orchestrator_state": ["session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],

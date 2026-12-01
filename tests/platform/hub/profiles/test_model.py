@@ -19,7 +19,7 @@ def test_every_type_has_the_class_of_the_contract() -> None:
     assert set(CLASSES.values()) <= set(data["classes"]) == set(model.CLASS_NAMES)
 
 
-# one type of every forbidden group of the owner's decision of 2026-12-01 (ADR-113 section 3)
+# one type of every forbidden group of the owner's decision of 2026-12-01 (ADR-320 section 3)
 FORBIDDEN_GROUPS = {
     "GitHub": ["github.create_issue", "github.create_pull_request", "github.merge", "review.verdict", "github.comment"],
     "workspace": ["github.checkout", "github.commit", "github.push"],
@@ -32,7 +32,7 @@ FORBIDDEN_GROUPS = {
 
 
 def test_the_orchestrator_allows_no_operation_type() -> None:
-    """ADR-113 section 3: it only captures tasks and manages other sessions through its agent tool; every operation
+    """ADR-320 section 3: it only captures tasks and manages other sessions through its agent tool; every operation
     type is refused, one of every forbidden group checked by name, all of them by the empty set."""
     orchestrator = BUILTIN[model.ORCHESTRATOR]
     assert orchestrator.operations == frozenset()

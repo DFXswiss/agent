@@ -338,8 +338,12 @@ def test_the_start_reconciliation_resolves_every_assignment_left_over(world: Wor
         await fresh.reconcile()
         return await records.used_slots(vms.deps.db)
 
-    assert world.run(body) == set()
-    assert {(row["state"], row["delete_reason"]) for row in rows(world)} == {("deleted", "restart")}
+    # HOT-42: both VMs go on after the restart - the running one keeps its slot, the stopped one its disk
+    assert len(world.run(body)) == 1
+    assert sorted((row["state"], row["delete_reason"]) for row in rows(world)) == [
+        ("running", None),
+        ("stopped", None),
+    ]
     assert "runner.workvm waits_cleared count=1" in world.logs
     assert waits(world) == 1  # the request of the running daemon stays
 

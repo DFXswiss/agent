@@ -10,13 +10,13 @@ export const VIEW_PATTERNS = {
   'tasks.overview': ['/o/:org/tasks'],
   'task.terminal': ['/o/:org/t/:task#terminal'],
   'task.chat': ['/o/:org/t/:task#chat'],
+  'task.details': ['/o/:org/t/:task#details'],
   'task.sessions': ['/o/:org/t/:task#sessions'],
   'task.pulls': ['/o/:org/t/:task#pulls'],
   'task.operations': ['/o/:org/t/:task#operations'],
   'task.charges': ['/o/:org/t/:task#charges'],
   'task.whiteboard': ['/o/:org/t/:task#whiteboard'],
   'task.audit': ['/o/:org/t/:task#audit'],
-  'session.terminal': ['/o/:org/s/:session#terminal'],
   'session.chat': ['/o/:org/s/:session#chat'],
   'session.children': ['/o/:org/s/:session#children'],
   'session.browser': ['/o/:org/s/:session#browser'],
@@ -39,7 +39,7 @@ export const VIEW_PATTERNS = {
   recover: ['/recover'],
   connect: ['/connect'],
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
-  // so is the menu entry "Orchestrator" (ADR-113), a passage that opens the hosted orchestrator's task
+  // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task
   other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task', '/orchestrator'],
 } as const satisfies Record<string, readonly string[]>;
 

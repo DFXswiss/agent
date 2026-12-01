@@ -53,7 +53,7 @@ def test_the_analysis_is_not_offered_web_search() -> None:
 
 
 def test_the_orchestrator_is_offered_only_the_reads_of_tasks() -> None:
-    """ADR-113 section 3 (the owner's decision of 2026-12-01): no file tool, no question tool, no web search and of the
+    """ADR-320 section 3 (the owner's decision of 2026-12-01): no file tool, no question tool, no web search and of the
     platform tools only the reads of tasks; every other profile keeps the file tools."""
     orchestrator = {"name": "orchestrator", "operations": [], "reads": "all"}
     hidden = set(profiles.disallowed_tools(orchestrator))

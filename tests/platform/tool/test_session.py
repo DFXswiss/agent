@@ -393,7 +393,7 @@ ORCHESTRATION = [
     ["session", "stop", "--session", "s"],
     ["session", "interrupt", "--session", "s"],
 ]
-"""ADR-113 section 3: capture tasks and manage other sessions, nothing else."""
+"""ADR-320 section 3: capture tasks and manage other sessions, nothing else."""
 
 
 @pytest.mark.parametrize("argv", ORCHESTRATION, ids=lambda argv: " ".join(argv[:2]))
@@ -422,7 +422,7 @@ def test_the_orchestration_commands_are_allowed_in_a_session(argv: list[str]) ->
     ],
 )
 def test_every_other_command_is_refused_in_a_session(argv: list[str]) -> None:
-    """ADR-113 section 3: GitHub, members, workgroups, devices, whiteboards, billing, tests and any other work."""
+    """ADR-320 section 3: GitHub, members, workgroups, devices, whiteboards, billing, tests and any other work."""
     assert relay.refused_in_session(argv) is True
 
 

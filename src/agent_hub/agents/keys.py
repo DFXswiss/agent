@@ -8,7 +8,7 @@ An agent signs every request with its Ed25519 key under the key ID `agent.<32 he
 - otherwise the principal of kind `agent` acting for its user (`principal_id` = user ID, audit actor `user`) with
   `attributes` `agent_id`, `state` (`confirmed` or `active`) and `own_identity` (the agent signs log entries, events,
   wraps and records under its own ID, ADR-082; `agents.identity.actor`) and `orchestrator` (the agent of a hosted
-  orchestrator's session, ADR-113: the pipeline admits only its orchestration routes) and the verifier of the agent's
+  orchestrator's session, ADR-320: the pipeline admits only its orchestration routes) and the verifier of the agent's
   key.
 
 The pipeline then admits the principal only on the routes of `agent_hub.agents.scope`. `last_used_at` is written by

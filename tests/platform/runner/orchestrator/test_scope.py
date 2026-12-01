@@ -1,4 +1,4 @@
-"""U-RUN-orchestrator (ADR-113 section 3, the owner's decision of 2026-12-01): the relay forwards for a session with the
+"""U-RUN-orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): the relay forwards for a session with the
 rights profile `orchestrator` only reads, the agent's own routes and the orchestration writes - capture a task, prompt
 it, withdraw a waiting prompt, close it, stop or interrupt a session; every other write is refused before the hub."""
 

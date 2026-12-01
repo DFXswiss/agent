@@ -103,13 +103,13 @@ def test_the_rules_of_the_image_have_the_section_of_the_brief(repo_root: Path) -
 
 
 def test_the_main_session_of_the_hosted_orchestrator_is_told_to_orchestrate_only() -> None:
-    """ADR-113 section 3: the fixed instructions of the profile ``orchestrator`` for its main session only; no fact
+    """ADR-320 section 3: the fixed instructions of the profile ``orchestrator`` for its main session only; no fact
     line (the profile of that task never changes)."""
     text = harness.render(RULES, facts(profile_name="orchestrator"), CONTEXT)
     assert text.endswith("\n\n## Hosted orchestrator\n\n" + harness.ORCHESTRATOR_BRIEF + "\n")
     assert 'the section "Hosted orchestrator" of the rules' in harness.ORCHESTRATOR_BRIEF
     assert "do no other work yourself" in harness.ORCHESTRATOR_BRIEF
-    # the owner's directives of 2026-12-01 (ADR-113 section 3a)
+    # the owner's directives of 2026-12-01 (ADR-320 section 3a)
     assert "A new directive of the user becomes a task at once" in harness.ORCHESTRATOR_BRIEF
     assert "implementation decisions yourself" in harness.ORCHESTRATOR_BRIEF
     assert "for business decisions" in harness.ORCHESTRATOR_BRIEF

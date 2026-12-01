@@ -185,14 +185,14 @@ class Load:
             await asyncio.sleep(0.2)
 
 
-async def prepared(env: Env, dsn: str) -> tuple[Load, HubContexts]:
+async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[Load, HubContexts]:
     """The daemon's pools (default size, short pool timeout), 30 working sessions and their exports."""
     await env.context.pool.close()
     pool = await open_store(dsn, store_size(None, TASKS), log=io.StringIO())
     pool.timeout = POOL_TIMEOUT_S
     reader(pool).timeout = POOL_TIMEOUT_S
     env.context.pool = pool
-    guest = LoadGuest()
+    guest = guest or LoadGuest()
     pk = await setup(env, guest=guest)
     hub = HubContexts(env.hub).install()
     OpsHub(env).install()

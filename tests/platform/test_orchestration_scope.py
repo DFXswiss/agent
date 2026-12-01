@@ -1,4 +1,4 @@
-"""E-19 (ADR-113 section 3): the hub's writes of the hosted orchestrator's agent and the runner's relay rule name the
+"""E-19 (ADR-320 section 3): the hub's writes of the hosted orchestrator's agent and the runner's relay rule name the
 same routes, and every one of them is a route the hub registers."""
 
 from __future__ import annotations

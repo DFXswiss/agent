@@ -68,7 +68,8 @@ from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
+from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement, Placement
+from agent_hub.sessions import localinput as local_sessions
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -154,7 +155,19 @@ class Given:
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
     ticket: Ticket = field(default_factory=Ticket)
     orchestrator: bool = False
-    """The request named `orchestrator: true` (ADR-113): a repetition names it too."""
+    """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
+    local_session: bool = False
+    """A local session on the caller's own Mac (ADR-308): a repetition names it as well."""
+
+
+def _first_local(connection: Connection, task_id: UUID) -> UUID | None:
+    """The device of the task's first main session when it is local (ADR-308), else None."""
+    row = connection.execute(
+        "SELECT device_id FROM hub.session WHERE task_id = %s AND depth = 0 AND local_session"
+        " ORDER BY created_at, id LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return None if row is None else cast(UUID, row[0])
 
 
 def _replayed_create(
@@ -181,7 +194,12 @@ def _replayed_create(
         found[5].get(name) != value for name, value in (given.analysis or {}).items()
     ):
         raise HubError("id_conflict")
-    if given.requested is not None and (found[3], found[4]) != given.requested:
+    local_device = _first_local(connection, task_id)
+    if given.local_session:
+        # a local task keeps no placement: its session's device is the one named
+        if local_device != cast(tuple[UUID, str | None], given.requested)[0]:
+            raise HubError("id_conflict")
+    elif local_device is not None or (given.requested is not None and (found[3], found[4]) != given.requested):
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
         raise HubError("id_conflict")
@@ -219,7 +237,7 @@ def _profile_snapshot(
     connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
 ) -> Jsonb | None:
     """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
-    (ADR-113) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
+    (ADR-320) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
     in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
     against the task at the commit); else none."""
     if orchestrator:
@@ -229,6 +247,45 @@ def _profile_snapshot(
         hosted.mark(connection, new.user, new.task_id, new.now)
         return Jsonb(BUILTIN[ORCHESTRATOR].as_json())
     return None if checked is None else Jsonb(checked.profile().as_json())
+
+
+def _check_local(
+    local: bool,
+    events: Sequence[Any],
+    requested: tuple[UUID, str | None] | None,
+    analysis: object,
+    *,
+    orchestrator: bool,
+) -> None:
+    """A local task (ADR-308) names only its `task.meta` and a device without a VM, and is no analysis and never the
+    user's hosted orchestrator (ADR-320), which runs on a VM."""
+    if local and orchestrator:
+        raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
+    if local and (len(events) != 1 or requested is None or requested[1] is not None or analysis is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/local"]})
+
+
+def _placed(
+    context: HubContext,
+    connection: Connection,
+    *,
+    user: UUID,
+    wg_id: UUID,
+    requested: tuple[UUID, str | None] | None,
+    now: datetime,
+    local: bool,
+    captured: bool,
+) -> tuple[Any, Decision | None]:
+    """The stored placement of a new task and the decision for its main session: a local session goes to the
+    caller's own Mac without the scheduler and stores no placement (ADR-308), a captured task has none (ADR-107)."""
+    if local:
+        device = cast(tuple[UUID, str | None], requested)[0]
+        local_sessions.require_own_device(connection, user, wg_id, device)
+        return None, Placement(str(device), 0)
+    pin = placement.for_new_task(connection, wg_id, requested)
+    if captured:
+        return pin, None
+    return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
 
 
 def create_task(
@@ -244,13 +301,16 @@ def create_task(
     analysis: Mapping[str, Any] | None = None,
     ticket: Ticket | None = None,
     orchestrator: bool = False,
+    local: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
-    analysis (ADR-097), `ticket` its ticket fields (ADR-107), `orchestrator` the user's hosted orchestrator (ADR-113:
-    only in the user's private organization, one per user, with the built-in profile `orchestrator`; never captured or
-    an analysis). `events` holds the `task.meta` and the `prompt`, or only the `task.meta` of a captured task: no
-    session, no scheduler decision, state `idle`, status `todo`."""
+    analysis (ADR-097), `ticket` its ticket fields (ADR-107), `orchestrator` the user's hosted orchestrator (ADR-320:
+    only in the user's private organization, one per user, with the built-in profile `orchestrator`; never captured,
+    an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the `task.meta` of a captured
+    task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308): only the `task.meta` and
+    a device without a VM; the main session is local and placed on that device, which the caller enrolled
+    (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -259,9 +319,11 @@ def create_task(
         analysis=None if analysis is None else dict(analysis),
         ticket=fields_given,
         orchestrator=orchestrator,
+        local_session=local,
     )
     actor = Actor("user", user)
-    captured = len(events) == 1
+    _check_local(local, events, requested, analysis, orchestrator=orchestrator)
+    captured = len(events) == 1 and not local
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
     with context.pool.connection() as connection, connection.transaction():
@@ -285,11 +347,8 @@ def create_task(
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
-        pin = placement.for_new_task(connection, wg_id, requested)
-        decision = (
-            None
-            if captured
-            else load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
+        pin, decision = _placed(
+            context, connection, user=user, wg_id=wg_id, requested=requested, now=now, local=local, captured=captured
         )
         stored = append_events(
             connection, list(events), author or str(user), now=now, root_key=context.config.platform_root_key
@@ -335,6 +394,7 @@ def create_task(
             detail["analysis"] = checked.scope
         if captured:
             detail["captured"] = True
+        detail.update({"local": True} if local else {})
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         if decision is None:
@@ -349,7 +409,15 @@ def create_task(
             return outcome
         session_id = new_session_id(now)
         create_main_session(
-            connection, task, session_id, decision, now, actor=actor, effects=outcome.effects, triggered_by=user
+            connection,
+            task,
+            session_id,
+            decision,
+            now,
+            actor=actor,
+            effects=outcome.effects,
+            triggered_by=user,
+            local=local,
         )
         outcome.body = {
             "task": rows.task_json(connection, task_id),
@@ -425,6 +493,9 @@ def add_prompt(
         # a support person with a `write` release prompts in an existing task (ADR-096 section 4)
         rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True, support_write=True)
         check_event(event, "/event", "prompt", task_id, found[0])
+        if local_sessions.live_local(connection, task_id):
+            # a local session takes keys, not prompts (ADR-308 section 6)
+            raise HubError("session_local")
         now = _prompt_time(connection, context, task_id)
         stored = append_events(
             connection, [event], author or str(user), now=now, root_key=context.config.platform_root_key

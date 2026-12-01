@@ -17,7 +17,7 @@ claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_R
 their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks every
 registered route against this rule.
 
-The one narrower agent is the hosted orchestrator's (ADR-113 section 3, the owner's decision of 2026-12-01: "der
+The one narrower agent is the hosted orchestrator's (ADR-320 section 3, the owner's decision of 2026-12-01: "der
 Orchestrator darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen."): its
 writes are limited to `ORCHESTRATION_WRITES`.
 """
@@ -52,7 +52,7 @@ ORCHESTRATION_WRITES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/sessions/{session}/control"),
     }
 )
-"""The only writes of the hosted orchestrator's agent (ADR-113 section 3, the owner's decision of 2026-12-01: it
+"""The only writes of the hosted orchestrator's agent (ADR-320 section 3, the owner's decision of 2026-12-01: it
 captures tasks and manages other sessions, nothing else): create a task with its title and fields, prompt a task (an
 instruction, an answer, an approval, the resume or the new start of its session), withdraw its own waiting prompt,
 close a task, stop or interrupt a session. Its reads (`GET`) stay open: reading a task's state and messages needs the
