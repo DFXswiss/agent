@@ -1724,16 +1724,18 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a slim brand-and-bell top bar that
-  also carries the joined notice and credential toasts,
-  bottom navigation (Home, Tasks (the overview of §5.1a), Notifications, Monitoring, More), full-width screens and
-  drawers as full-screen sheets. The organization switcher, credit and platform-invitation controls are reachable
+- Mobile-first Tailwind uses breakpoints `sm` 640, `md` 768 and `lg` 1024 px. Below `md`, a slim brand-and-bell top bar
+  also shows the joined notice. Bottom navigation offers Home, Tasks (the overview of §5.1a), Notifications,
+  Monitoring and More. Screens are full-width and drawers open as full-screen sheets. The organization switcher,
+  credit and platform-invitation controls are reachable
   from More; without an active organization the organization switcher, every applicable header control and Settings
   stay in the top bar because there is no bottom navigation or More sheet. From `md` to `lg`: a
   slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
   plus content, with the bell in the brand row; `Arbeit`, `Workgroups` and `Organisation` navigation groups; and a
-  footer for billing, joined and platform-invitation notices, credential toasts, the person, organization switcher
+  footer for billing, joined and platform-invitation notices, the person, organization switcher
   and connection state. Settings is the last organization navigation entry instead of a header link.
+- Credential rotation toasts are fixed near the bottom right of the viewport at every breakpoint. See the
+  [ACC-M3 decision on toast positioning](../decisions/ACC-M3.md).
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
