@@ -277,6 +277,37 @@ describe('the card of the home page', () => {
     await waitFor(() => expect(screen.queryByTestId('subscriptions.provider.details')).toBeNull());
   });
 
+  it('shows no Fable information, also with a week of Fable in the reading (ADR-091 section 3a)', async () => {
+    const t = await world();
+    const reset = NOW + 27 * 3600_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([
+            win('five_hour', 20, reset),
+            win('seven_day', 40, reset),
+            win('weekly:Fable', 100, reset),
+          ]),
+          state: state(true, 'seven_day'),
+          fable_state: state(false, 'weekly:Fable', reset),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Alpha', use: POOL });
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    // counted without Fable: 5 hours 80 % × week 60 % = 48 %, usable
+    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('net 48% free');
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 1 of 1');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    toggle(within(account(id(1))).getByTestId('subscriptions.account.details'), true);
+    const windows = await within(account(id(1))).findAllByTestId('subscriptions.account.window');
+    expect(windows.map((line) => line.dataset.window)).toEqual(['five_hour', 'seven_day']);
+    expect(screen.getByTestId('subscriptions.card')).not.toHaveTextContent('Fable');
+    expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
+  });
+
   it('says "not measured yet" while no account was read and "no data" when a read has no window', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));

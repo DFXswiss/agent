@@ -64,7 +64,9 @@ export function PlacementSelect({ org, devices, value, onChange, testId, disable
         <option value={AUTO}>{t('home.device.auto')}</option>
         {devices.devices.map((device) => (
           <option key={device.device_id} value={device.device_id}>
-            {device.online ? name(device.device_id) : t('home.device.offline', { name: name(device.device_id) })}
+            {device.online
+              ? name(device.device_id, device.name_hint)
+              : t('home.device.offline', { name: name(device.device_id, device.name_hint) })}
           </option>
         ))}
       </select>

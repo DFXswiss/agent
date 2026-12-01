@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §3, §5, §8
+- Deviates from DESIGN.md: no
+- Summary: Resource choice: several VMs and devices per workgroup (sessions per VM as a setting), a device for the whole organization (`device_assign_org`, what it receives and when), choosing device and VM, "full" and "no device" are waiting states with a category, never refusals
+
 ## Context
 - Concept idea 38 ([KONZEPT](../KONZEPT.md#k-idee-38)): at session start the platform chooses a suitable device and Lima VM by
   rights and free capacity, a workgroup can use several VMs on several devices, authorised users can choose device

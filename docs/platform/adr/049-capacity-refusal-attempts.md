@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §3, §14.3
+- Deviates from DESIGN.md: no
+- Summary: A session the device refuses for lack of capacity gets a new attempt of the task, placed away from the refusing device until it reports a free slot
+
 ## Context
 - `05-runner.md` §3.4: a device that needs a VM slot and has none (and no idle VM of another workgroup to stop) fails
   the request with `capacity_exhausted` "(the hub then re-schedules)". The hub only re-ran the scheduler for sessions

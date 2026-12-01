@@ -18,8 +18,8 @@ from .kit import Env
 from .test_operator import ORG, make, pool_dir, put, token
 from .test_operator_limits import install, run
 
-FREE = {"ruben": 98.0, "hugo": 76.0, "c": 60.0, "d": 51.0, "e": 48.0}
-"""The pool of 30.11. at 09:00: per file the share of its fullest window that is free."""
+FREE = {"a": 98.0, "b": 76.0, "c": 60.0, "d": 51.0, "e": 48.0}
+"""A pool of five files: per file the share of its fullest window that is free."""
 
 
 def session(n: int) -> str:
@@ -56,8 +56,8 @@ def test_eleven_starts_of_the_morning_spread_over_several_files(store_dsn: str, 
         await operator.load(env.context, pool)
         measured(pool, FREE)
         chosen = await burst(env, pool, 11)
-        # before: {"ruben": 11}; now the levels fill up like water (used 2, 24, 40, 49, 52 + 10 per start)
-        assert chosen == {"ruben": 5, "hugo": 3, "c": 2, "d": 1}
+        # before: {"a": 11}; now the levels fill up like water (used 2, 24, 40, 49, 52 + 10 per start)
+        assert chosen == {"a": 5, "b": 3, "c": 2, "d": 1}
 
     run(store_dsn, body)
 
@@ -67,7 +67,7 @@ def test_a_single_file_with_room_takes_every_start(store_dsn: str, tmp_path: Pat
         pool = install(env, files(tmp_path, list(FREE)))
         await operator.load(env.context, pool)
         measured(pool, FREE)
-        for name in ("ruben", "hugo", "c", "d"):  # a full five-hour window: 0 % free, used up until its reset
+        for name in ("a", "b", "c", "d"):  # a full five-hour window: 0 % free, used up until its reset
             await limits.mark(env.context, Limit(limits.operator_key(name), EXHAUSTED, AT + HOUR, True, T0))
         assert await burst(env, pool, 11) == {"e": 11}  # no cap: the estimate never excludes a file
 
@@ -76,16 +76,34 @@ def test_a_single_file_with_room_takes_every_start(store_dsn: str, tmp_path: Pat
 
 def test_a_reading_with_a_full_five_hour_window_takes_the_file_out(store_dsn: str, tmp_path: Path) -> None:
     async def body(env: Env) -> None:
-        pool = install(env, files(tmp_path, ["ruben", "hugo"]))
+        pool = install(env, files(tmp_path, ["a", "b"]))
         await operator.load(env.context, pool)
         pool.scan()
-        measured(pool, {"hugo": 40.0})
+        measured(pool, {"b": 40.0})
         windows = ({"window": "five_hour", "used_percent": 100, "resets_at": "2026-11-30T12:00:00Z"},)
         reading = Reading(readable=True, windows=windows, fetched_at=T0)
-        exhaustion.note_quota(env.context, limits.operator_key("ruben"), reading)
-        await limits.apply(env.context, limits.operator_key("ruben"), reading)
-        assert pool.state("ruben") == operator.EXHAUSTED
-        assert await burst(env, pool, 5) == {"hugo": 5}
+        exhaustion.note_quota(env.context, limits.operator_key("a"), reading)
+        await limits.apply(env.context, limits.operator_key("a"), reading)
+        assert pool.state("a") == operator.EXHAUSTED
+        assert await burst(env, pool, 5) == {"b": 5}
+
+    run(store_dsn, body)
+
+
+def test_a_file_without_a_reading_takes_its_share_of_a_burst(store_dsn: str, tmp_path: Path) -> None:
+    async def body(env: Env) -> None:
+        pool = install(env, files(tmp_path, ["a", "b", "x"]))
+        await operator.load(env.context, pool)
+        pool.scan()
+        measured(pool, {"a": 90.0, "b": 70.0})  # used 10 and 30
+        # `x` cannot be read (the usage endpoint refused its token): no figure, the mean of the others (20) instead
+        exhaustion.note_quota(env.context, limits.operator_key("x"), Reading(readable=False, fetched_at=T0))
+        assert "x" not in pool.quota
+        assert pool.load("x") == 20.0
+        chosen = await burst(env, pool, 6)
+        # levels: a 10 -> 20 -> 30 -> 40, x 20 -> 30, b 30 -> 40; the unreadable file is no last resort
+        assert chosen == {"a": 3, "x": 2, "b": 1}
+        assert pool.load("x") == 20.0 + 2 * operator.START_SHARE
 
     run(store_dsn, body)
 
@@ -104,8 +122,11 @@ def test_a_new_reading_replaces_the_estimate(tmp_path: Path) -> None:
     pool.measure("a", 12.0)  # the figure contains them now: they count as live sessions
     assert pool.load("a") == 12.0 + 3 * operator.LIVE_SHARE
     assert pool.choose() == "a"
-    pool.measure("a", None)  # no longer readable: after the files with a known quota
-    assert pool.load("a") is None
+    pool.measure("a", None)  # no longer readable: the mean of the others (`b`: 20), its sessions count in full
+    assert pool.load("a") == 20.0 + 3 * operator.START_SHARE
+    assert pool.choose() == "b"
+    pool.measure("b", None)  # no reading anywhere: from 0, the sessions alone decide
+    assert pool.load("b") == 0.0
     assert pool.choose() == "b"
 
 

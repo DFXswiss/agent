@@ -263,10 +263,11 @@ agent-platform status                                   # what exists already
 agent-platform settings set --model-access subscription
 agent-platform org list
 agent-platform org create --name "Acme"                 # only when your user wants a team organization
+agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"
-agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name
+agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
 agent-platform wg create --org <org_id> --name "Research"
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)

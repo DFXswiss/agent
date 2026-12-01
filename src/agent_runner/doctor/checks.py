@@ -8,6 +8,11 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `vz`: ok when `limactl info` lists the `vz` VM type; fail `vz_unavailable`.
 - `postgresql`: ok when the runner store answers (value `auth=trust_loopback`, 05 section 1.4); warn `store_missing`
   before the first `run`/`enroll`; fail `store_unavailable`.
+- `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
+  ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
+  `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.LOCK_WAITS_WARN` or more of them wait for the
+  outbox lock (`pg_locks`: exactly the key `sync.outbox.LOCK_ID`, no other advisory lock); value
+  `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
 - `golden`: ok with a `ready` golden image; fail `no_golden`.
 - `guest_stand` (HOT-38): ok `supported` (value: the VMs); warn `guest_unsupported` (value: the VMs whose guest is
   below the runner's minimum while the current golden reaches it, `vm.guest_stand`).
@@ -87,7 +92,9 @@ from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
+from agent_runner.store import pool as store_pool
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
+from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
 from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
@@ -159,6 +166,8 @@ class StoreFacts:
     reachable: bool = False
     golden: str | None = None
     state: dict[str, str] = field(default_factory=dict)
+    connections: dict[str, tuple[int, int]] = field(default_factory=dict)
+    """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
     goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
     """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
 
@@ -203,10 +212,28 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 " DESC LIMIT 1"
             ).fetchone()
             state = {str(key): str(value) for key, value in conn.execute("SELECT key, value FROM runner.sync_state")}
+            connections = {
+                str(name): (int(busy), int(waits))
+                for name, busy, waits in conn.execute(
+                    "SELECT a.application_name, count(*) FILTER (WHERE a.state <> 'idle'),"
+                    " count(*) FILTER (WHERE EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid"
+                    " AND l.locktype = 'advisory' AND NOT l.granted AND l.classid::bigint = 0"
+                    " AND l.objid::bigint = %s AND l.objsubid = 1))"
+                    " FROM pg_stat_activity a WHERE a.datname = current_database() AND a.pid <> pg_backend_pid()"
+                    " GROUP BY a.application_name",
+                    (OUTBOX_LOCK_ID,),
+                )
+            }
             goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
     except psycopg.Error:
         return StoreFacts()
-    return StoreFacts(reachable=True, golden=None if row is None else str(row[0]), state=state, goldens=goldens)
+    return StoreFacts(
+        reachable=True,
+        golden=None if row is None else str(row[0]),
+        state=state,
+        connections=connections,
+        goldens=goldens,
+    )
 
 
 def check_store(facts: StoreFacts) -> Check:
@@ -215,6 +242,22 @@ def check_store(facts: StoreFacts) -> Check:
     if not facts.reachable:
         return Check("postgresql", FAIL, "store_unavailable")
     return Check("postgresql", OK, "reachable", "auth=trust_loopback")
+
+
+def check_store_connections(facts: StoreFacts) -> Check:
+    """The daemon's store connections (HOT-40): its pools are full (`saturated`) or `store.pool.LOCK_WAITS_WARN` or
+    more connections wait for the outbox lock (`outbox_lock_waits`); value `busy=<n>/<size>,lock_waits=<n>`."""
+    if not facts.reachable:
+        return Check("store_connections", WARN, "unknown")
+    sizes = facts.state.get(store_pool.SIZE_KEY, "").split()
+    size = int(sizes[0]) if sizes and sizes[0].isdigit() else None
+    busy, waits = facts.connections.get(store_pool.NAME, (0, 0))
+    value = f"busy={busy}/{size if size is not None else '-'},lock_waits={waits}"
+    if size is not None and busy >= size:
+        return Check("store_connections", WARN, "saturated", value)
+    if waits >= store_pool.LOCK_WAITS_WARN:
+        return Check("store_connections", WARN, "outbox_lock_waits", value)
+    return Check("store_connections", OK, "free", value)
 
 
 def check_golden(facts: StoreFacts) -> Check:

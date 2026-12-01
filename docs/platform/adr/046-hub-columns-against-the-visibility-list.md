@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: 04 §7; 07 §2.1
+- Deviates from DESIGN.md: no
+
 ## Context
 - `04-crypto.md` section 7 lists exhaustively what the hub sees in plaintext; everything confidential (`00-overview.md`
   section 3) reaches it only as ciphertext (ADR-003). E2E-09 has to show "no deviation from section 7" for the real

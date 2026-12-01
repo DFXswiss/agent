@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-30)
 
+- KONZEPT: –
+- Deviates from DESIGN.md: no
+
 Changes the checkpoint content of [ADR-072](072-session-context-resume.md) §2 and §6. Keeps the zero-knowledge hub of
 [ADR-003](003-zero-knowledge-hub.md) and the restore rules of ADR-072 §7 and [ADR-087](087-device-failure.md) §3.
 

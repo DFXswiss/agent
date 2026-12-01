@@ -368,6 +368,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         facts = checks.StoreFacts()
     found += [
         checks.check_store(facts),
+        checks.check_store_connections(facts),
         checks.check_golden(facts),
         checks.check_guest_stand(facts),
         checks.check_golden_disk(facts),

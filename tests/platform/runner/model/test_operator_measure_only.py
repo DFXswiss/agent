@@ -10,19 +10,27 @@ from __future__ import annotations
 
 import asyncio
 import io
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from agent_runner.model import access, gateways, limits, operator, provision
+from agent_runner.model.limits import EXHAUSTED, Limit
 
 from ..credentials.kit import ALICE, Env
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
+from ..sessions.kit import ORG as KIT_ORG
+from ..sessions.kit import desired, session_id
+from .fallback_kit import AT, HOUR, T0, entry, fallback_kit, state, usage_document
+from .kit import model_env
+from .test_operator import token
 from .test_operator_shared import ORG, OTHER, VALID, add_shared, listing, platform, run, shared_pool
 
 MEASURE = {"pool": False, "orgs": []}
 NAME = "sub-measure"
+BINDINGS = "SELECT session_id::text, file_name FROM runner.operator_binding"
 
 
 def granting_everything() -> Any:
@@ -132,3 +140,80 @@ def test_a_measure_only_record_listed_by_mistake_is_never_picked(
         assert pool.bindings == {}
 
     run(store_dsn, body)
+
+
+# -- through the real chain of a start, a resume probe and a subagent (`access.resolve`, `access.decide`) -----------
+
+
+MEASURED_TOKEN = token(5)
+ORG_TOKEN = token(6)
+
+
+def test_a_start_a_probe_and_a_subagent_never_get_the_measure_only_subscription(store_dsn: str, tmp_path: Path) -> None:
+    """The walk of `access` (owner step, operator step, platform step, wait and release) with a measure-only record
+    and one shared with the organization, both listed to the device, the pool and the organization granted: a main
+    session, the probe of a resume and a subagent get the organization's entry; with that entry used up the main
+    session waits on it, the probe names the wait and the subagent fails - the measured entry is never bound."""
+
+    async def body(env: Env) -> None:
+        hub = SubscriptionHub(env.hub).install()
+        measured = hub.add(subscription_body(token=MEASURED_TOKEN, name="Viewed", use=MEASURE), owner=ALICE)
+        shared = hub.add(subscription_body(token=ORG_TOKEN, use={"pool": False, "orgs": [KIT_ORG]}), owner=ALICE)
+        rows = [{"subscription_id": record, "owner_id": ALICE} for record in (measured, shared)]
+        # no own subscription of the owner, no platform after a used-up pool: the operator's pool decides alone
+        listed = state(
+            *(entry(n, to_platform=False) for n in (1, 2, 4, 5)),
+            subscriptions={"api": 1, "shared": rows},
+        )
+        async with fallback_kit(env, None, files=(), own=False, desired_state=listed) as found:
+            found.quotas.documents[MEASURED_TOKEN] = usage_document(five=0.0)  # the most room
+            found.quotas.documents[ORG_TOKEN] = usage_document(five=50.0)
+            context, senv = env.context, found.kit.session_env
+            pool = await operator.refreshed(context)
+            assert pool is not None
+            mine, theirs = "sub-" + measured, "sub-" + shared
+            assert sorted(pool.entries()) == sorted([mine, theirs])  # the measured one is there by mistake
+            pool.platform = lambda: platform({(ALICE, "operator")}, {KIT_ORG: True})
+
+            async def bound() -> set[str]:
+                return {str(row[1]) for row in await env.rows(BINDINGS)}
+
+            # a main session
+            resolved = await access.resolve(senv, desired(1))
+            assert (resolved.label, resolved.wait) == (access.OPERATOR, None)
+            assert resolved.stamp.operator is not None
+            assert resolved.stamp.operator[0] == theirs
+            assert resolved.credential["auth_value"] == f"Bearer {ORG_TOKEN}"
+            # the probe of a resume
+            probed = await access.decide(senv, desired(2))
+            assert isinstance(probed, access.Resolved)
+            assert probed.stamp.operator is not None
+            assert probed.stamp.operator[0] == theirs
+            # a subagent of the main session
+            child = await access.resolve(senv, desired(3, depth=1, parent_session_id=session_id(1)))
+            assert child.stamp.operator is not None
+            assert child.stamp.operator[0] == theirs
+            assert await bound() == {theirs}
+
+            # the organization's entry used up: a wait on it, never the measured entry
+            await limits.mark(context, Limit(limits.operator_key(theirs), EXHAUSTED, AT + HOUR, True, T0))
+            assert pool.state(theirs) == operator.EXHAUSTED
+            assert pool.state(mine) == operator.USABLE
+            waiting = await access.resolve(senv, desired(4))
+            assert waiting.wait is not None
+            assert waiting.stamp.operator is not None
+            assert waiting.stamp.operator[0] == theirs
+            assert waiting.credential["auth_value"] == f"Bearer {ORG_TOKEN}"
+            assert isinstance(await access.decide(senv, desired(5)), access.Wait)
+            with pytest.raises(access.AccessRefused) as refused:
+                await access.resolve(senv, desired(6, depth=1, parent_session_id=session_id(4)))
+            assert refused.value.reason == "model_quota_exhausted"
+            assert mine not in await bound()
+            assert mine not in pool.bindings.values()
+            assert MEASURED_TOKEN not in found.log()
+
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            await body(env)
+
+    asyncio.run(main())

@@ -15,7 +15,7 @@
 //   `operation.params` event of the record's operation, and only for the two asking operation types;
 // - the window of a group (`groupWindow`): at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
 import { selectOperationParts } from '../operations/parts';
-import { type AttentionRow, attentionGroup, CATEGORIES, type Category } from '../store/slices/attention';
+import type { AttentionRow, Category } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 
@@ -31,6 +31,7 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'operation_refused',
     'device_failed',
     'limit_reached',
+    'vm_set_aside',
   ],
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'quota_wait'],
   done: ['idle', 'closed'],
@@ -53,6 +54,8 @@ export const RETRY_REASONS: ReadonlySet<string> = new Set([
   'guest_error',
   'device_unreachable',
   'no_capacity',
+  // the runner makes the replacement of a VM set aside again (HOT-34)
+  'vm_set_aside',
 ]);
 
 export type Action =
@@ -190,14 +193,17 @@ export function selectTaskRows(ids: readonly string[]): (state: StoreState) => r
   };
 }
 
-/** Whether every group of `org` answered and none has an entry (the organization shows no task). */
+/**
+ * Whether the organization shows no task: its counters are known and count no open task and none finished today (the
+ * start page shows one list at a time, so its counters answer for all of them).
+ */
 export const selectNoTask =
   (org: string) =>
-  (state: StoreState): boolean =>
-    CATEGORIES.every((category) => {
-      const group = attentionGroup(state.attention, org, category);
-      return group.status === 'ready' && group.ids.length === 0;
-    });
+  (state: StoreState): boolean => {
+    const summary = state.attention.summaries[org];
+    if (summary === undefined) return false;
+    return summary.open_waiting + summary.open_no_agent + summary.open_working + summary.done_since === 0;
+  };
 
 /** The text of a count badge: the number, `99+` above 99. */
 export const badgeText = (count: number): string => (count > 99 ? '99+' : String(count));

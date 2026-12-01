@@ -23,10 +23,13 @@ runner log and the metrics.
 - **Choice** (`Pool.choose`, ADR-081 section 3): among the usable files (not used up, ADR-081) the one with the
   lowest **estimated load** (`Pool.load`): the `used_percent` of its fullest window of the last reading
   (`quota.operator`) plus `START_SHARE` points for each session bound to it since that reading (not yet in the
-  figure) and `LIVE_SHARE` points for each other session bound to it (it keeps drawing until the next reading); files
-  without a known quota after those with one. Then the one with the fewest bound sessions, then the one unused the
-  longest (bound or answered last), then by name. The estimate only orders the usable files: it never excludes one
-  (no cap per file), so when only one file has room every start goes there.
+  figure) and `LIVE_SHARE` points for each other session bound to it (it keeps drawing until the next reading). A file
+  without a reading (its usage endpoint refused the token, or the reading had no window of the whole subscription)
+  is on the same scale: it starts from the mean `used_percent` of the usable files with a reading (0 without any),
+  and every session bound to it in this daemon counts `START_SHARE` (no figure ever contains it). Then the one with
+  the fewest bound sessions, then the one unused the longest (bound or answered last), then by name. The estimate
+  only orders the usable files: it never excludes one (no cap per file), so when only one file has room every start
+  goes there.
 - **Binding** (`bind`, table `runner.operator_binding`): a session is bound to a file, never to a value. The gateway
   of the guest holds the token it was provisioned with; whenever the identity of the bound file changes the runner
   provisions the current content again (`model.gateways`, the task `operator_subscriptions` checks every
@@ -400,19 +403,25 @@ class Pool:
         if not usable:
             return None
         counts = Counter(self.bindings.values())
+        base = self.base(usable)
 
-        def order(name: str) -> tuple[bool, float, int, float, str]:
-            load = self.load(name)
-            used = (load is None, load or 0.0)
-            return (*used, counts[name], self.last_used.get(name, float("-inf")), name)
+        def order(name: str) -> tuple[float, int, float, str]:
+            return (self.load(name, base), counts[name], self.last_used.get(name, float("-inf")), name)
 
         return min(usable, key=order)
 
-    def load(self, name: str) -> float | None:
-        """The estimated load of an entry for the choice (module docstring), None without a known quota."""
+    def base(self, names: Iterable[str]) -> float:
+        """The `used_percent` an entry without a reading counts with: the mean of the known ones among `names`, 0.0
+        without any (module docstring)."""
+        known = [self.quota[name] for name in names if name in self.quota]
+        return sum(known) / len(known) if known else 0.0
+
+    def load(self, name: str, base: float | None = None) -> float:
+        """The estimated load of an entry for the choice (module docstring); without a reading of its own the entry
+        starts from `base` (by default that of the usable entries)."""
         used = self.quota.get(name)
         if used is None:
-            return None
+            used = self.base(n for n in self.entries() if self.state(n) == USABLE) if base is None else base
         since = self.measured.get(name, float("-inf"))
         fresh = live = 0
         for session_id, bound in self.bindings.items():
