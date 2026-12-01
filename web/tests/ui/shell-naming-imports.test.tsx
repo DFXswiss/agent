@@ -19,7 +19,9 @@ interface NamingModules {
     typeof vi.fn<(context: TasksContext, org: string, orgs: readonly string[]) => Promise<unknown>>
   >;
   readonly labelDevices: ReturnType<typeof vi.fn<(context: TasksContext, org: string) => Promise<void>>>;
-  readonly ensureNames: ReturnType<typeof vi.fn<(context: TasksContext, org: string) => Promise<void>>>;
+  readonly ensureNames: ReturnType<
+    typeof vi.fn<(context: TasksContext, org: string, mode?: 'all' | 'default-workgroup') => Promise<void>>
+  >;
   readonly ownName: ImportControl;
   readonly devices: ImportControl;
   readonly orgNames: ImportControl;
@@ -47,7 +49,7 @@ function mockNamingModules(): NamingModules {
   const modules = {
     ensureOwnName: vi.fn((_context: TasksContext, _org: string, _orgs: readonly string[]) => ownNameResult.promise),
     labelDevices: vi.fn(async (_context: TasksContext, _org: string) => undefined),
-    ensureNames: vi.fn(async (_context: TasksContext, _org: string) => undefined),
+    ensureNames: vi.fn(async (_context: TasksContext, _org: string, _mode?: 'all' | 'default-workgroup') => undefined),
     ownName: importControl(),
     devices: importControl(),
     orgNames: importControl(),
@@ -250,54 +252,57 @@ describe('layout deferred naming imports', () => {
         expect(context.store).toBe(harness.app.store);
         expect(calledOrg).toBe(org);
       }
+      if (failed === 'own name') {
+        expect(modules.ensureNames.mock.calls[0]?.[2]).toBe('default-workgroup');
+      }
       await act(async () => harness.router.navigate('/settings'));
       await screen.findByTestId('settings.page');
       expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
     },
   );
 
-  it.each(['resolves', 'rejects'] as const)(
-    'starts organization naming only after own-name propagation %s',
-    async (outcome) => {
-      const graph = await loadGraph();
-      const modules = mockNamingModules();
-      const { harness, org } = await renderOnboarded(graph);
-      await screen.findByTestId('settings.page');
-      await act(async () => harness.router.navigate(`/o/${org}`));
+  it.each([
+    { ownName: 'written' as const, mode: undefined, reports: false },
+    { ownName: 'failed' as const, mode: 'default-workgroup' as const, reports: true },
+  ])('starts the $ownName organization-naming path only after own-name propagation', async (outcome) => {
+    const graph = await loadGraph();
+    const modules = mockNamingModules();
+    const { harness, org } = await renderOnboarded(graph);
+    await screen.findByTestId('settings.page');
+    await act(async () => harness.router.navigate(`/o/${org}`));
+    await Promise.all([
+      modules.ownName.requested.promise,
+      modules.devices.requested.promise,
+      modules.orgNames.requested.promise,
+    ]);
+    await act(async () => {
+      modules.ownName.release.resolve(undefined);
+      modules.devices.release.resolve(undefined);
+      modules.orgNames.release.resolve(undefined);
       await Promise.all([
-        modules.ownName.requested.promise,
-        modules.devices.requested.promise,
-        modules.orgNames.requested.promise,
+        modules.ownName.finished.promise,
+        modules.devices.finished.promise,
+        modules.orgNames.finished.promise,
       ]);
-      await act(async () => {
-        modules.ownName.release.resolve(undefined);
-        modules.devices.release.resolve(undefined);
-        modules.orgNames.release.resolve(undefined);
-        await Promise.all([
-          modules.ownName.finished.promise,
-          modules.devices.finished.promise,
-          modules.orgNames.finished.promise,
-        ]);
-        await vi.dynamicImportSettled();
-      });
-      await waitFor(() => {
-        expect(modules.ensureOwnName).toHaveBeenCalledTimes(1);
-        expect(modules.labelDevices).toHaveBeenCalledTimes(1);
-      });
-      expect(modules.ensureNames).not.toHaveBeenCalled();
-      await act(async () => {
-        if (outcome === 'resolves') modules.ownNameResult.resolve(undefined);
-        else modules.ownNameResult.reject(new Error('own-name propagation failed'));
-        await modules.ownNameResult.promise.catch(() => undefined);
-      });
-      await waitFor(() => expect(modules.ensureNames).toHaveBeenCalledTimes(1));
-      const [context, calledOrg] = modules.ensureNames.mock.calls[0]!;
-      expect(context.store).toBe(harness.app.store);
-      expect(calledOrg).toBe(org);
-      if (outcome === 'rejects') expect(screen.getByTestId('shell.naming.failed')).toBeInTheDocument();
-      else expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
-    },
-  );
+      await vi.dynamicImportSettled();
+    });
+    await waitFor(() => {
+      expect(modules.ensureOwnName).toHaveBeenCalledTimes(1);
+      expect(modules.labelDevices).toHaveBeenCalledTimes(1);
+    });
+    expect(modules.ensureNames).not.toHaveBeenCalled();
+    await act(async () => {
+      modules.ownNameResult.resolve(outcome.ownName);
+      await modules.ownNameResult.promise;
+    });
+    await waitFor(() => expect(modules.ensureNames).toHaveBeenCalledTimes(1));
+    const [context, calledOrg, mode] = modules.ensureNames.mock.calls[0]!;
+    expect(context.store).toBe(harness.app.store);
+    expect(calledOrg).toBe(org);
+    expect(mode).toBe(outcome.mode);
+    if (outcome.reports) expect(screen.getByTestId('shell.naming.failed')).toBeInTheDocument();
+    else expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
+  });
 
   it('abandons organization naming while own-name propagation is still pending', async () => {
     const graph = await loadGraph();

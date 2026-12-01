@@ -17,7 +17,7 @@ import { closeSettledInvites, giveName } from '../../../src/core/org/names';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { EMPTY_DIRECTORY, MEMBER_NAME, selectDirectory } from '../../../src/core/tasks/directory';
 import { type Actor, EXPIRES, idOf, inviteFor, T0 } from '../log/world';
-import { type OrgWorld, orgWorld } from './world';
+import { type OrgWorld, orgWorld, resetSignIn } from './world';
 
 const HUB_KEY = { id: 'hub-test', public_key: b64uEncode(new Uint8Array(32).fill(9)) };
 
@@ -463,13 +463,23 @@ describe('ensureOwnName', () => {
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
       throw new HubError('unavailable', 503);
     });
-    expect(await ensureOwnNameOnce(w.context, w.org, ['other'])).toBeNull();
+    const failed = ensureOwnNameOnce(w.context, w.org, ['other']);
+    expect(ensureOwnNameOnce(w.context, w.org, ['other'])).toBe(failed);
+    expect(await failed).toBe('failed');
     expect(w.client.of('POST /v1/events')).toHaveLength(0);
-    // a failure is tried again at the next open; a success only once
+    // a failure clears the shared in-flight attempt; the retry is shared too, then a success is remembered
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null }));
-    expect(await ensureOwnNameOnce(w.context, w.org, ['other'])).toBe('written');
+    const written = ensureOwnNameOnce(w.context, w.org, ['other']);
+    expect(ensureOwnNameOnce(w.context, w.org, ['other'])).toBe(written);
+    expect(await written).toBe('written');
     expect(await ensureOwnNameOnce(w.context, w.org, ['other'])).toBeNull();
     expect(w.client.of('POST /v1/events')).toHaveLength(1);
+    // the same store and user are eligible in a fresh sign-in generation
+    resetSignIn(w);
+    elsewhere(w);
+    expect(await ensureOwnNameOnce(w.context, w.org, ['other'])).toBe('written');
+    expect(await ensureOwnNameOnce(w.context, w.org, ['other'])).toBeNull();
+    expect(w.client.of('POST /v1/events')).toHaveLength(2);
     // another store (a new sign-in) tries again, once
     const next = await setup();
     elsewhere(next.w);
@@ -477,6 +487,49 @@ describe('ensureOwnName', () => {
     expect(await ensureOwnNameOnce(next.w.context, next.w.org, ['other'])).toBeNull();
     expect(next.w.client.of('POST /v1/events')).toHaveLength(1);
     // another org of the same store is its own attempt
-    expect(await ensureOwnNameOnce(next.w.context, 'unverified', ['other'])).toBeNull();
+    expect(await ensureOwnNameOnce(next.w.context, 'unverified', ['other'])).toBe('failed');
+  });
+
+  it('abandons an old attempt after its profile pull completes in a new sign-in', async () => {
+    const { w, a } = await setup();
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    w.client.on(
+      'GET /v1/scopes/other/events',
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+          opened();
+        }),
+    );
+
+    const old = ensureOwnNameOnce(w.context, w.org, ['other']);
+    await started;
+    const ingestsBeforeReset = w.context.ingest.mock.calls.length;
+    resetSignIn(w, a.bob);
+    release({ events: [], next_after: null });
+
+    expect(await old).toBe('failed');
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingestsBeforeReset);
+  });
+
+  it('does not ingest an accepted own-name write into the next sign-in', async () => {
+    const { w, a } = await setup();
+    elsewhere(w);
+    let callsBeforeReset = 0;
+    w.client.on('POST /v1/events', () => {
+      callsBeforeReset = w.context.ingest.mock.calls.length;
+      resetSignIn(w, a.bob);
+      return { results: [{ scope_id: w.org, scope_seq: 200 }] };
+    });
+
+    expect(await ensureOwnNameOnce(w.context, w.org, ['other'])).toBe('failed');
+    expect(w.client.of('POST /v1/events')).toHaveLength(1);
+    expect(w.context.ingest).toHaveBeenCalledTimes(callsBeforeReset);
+    expect(w.store.getState().me.userId).toBe(a.bob.id);
   });
 });

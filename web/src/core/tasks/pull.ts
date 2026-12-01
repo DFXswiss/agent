@@ -11,7 +11,7 @@
 // the log job of an org (refresh after `seq_conflict`) and the event reader (pulled events enter the store exactly like
 // streamed ones, 04-crypto.md section 5.12). `AppSession.tasks` provides it; tests pass doubles.
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
-import type { SignedClient } from '../net/signedFetch';
+import { HubError, type SignedClient } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
 import type { Store } from '../store/store';
 
@@ -33,6 +33,36 @@ export interface PullQuery {
   readonly ref?: string;
   /** Pages (newest first) to read at most (default 1). */
   readonly pages?: number;
+}
+
+/** Refuses asynchronous work that belongs to a signed-out store generation. */
+export function assertStoreGeneration(store: Store, generation: number): void {
+  if (store.generation !== generation) throw new HubError('unauthorized', 401);
+}
+
+/** Shares a pull while refusing to hand its result to a later signed-in generation. */
+export async function pullOnceAtGeneration(
+  context: TasksContext,
+  generation: number,
+  org: string,
+  scopeId: string,
+  query: PullQuery,
+): Promise<number> {
+  assertStoreGeneration(context.store, generation);
+  const count = await pullOnce(
+    {
+      ...context,
+      ingest: (eventOrg, eventScopeId, items) => {
+        assertStoreGeneration(context.store, generation);
+        return context.ingest(eventOrg, eventScopeId, items);
+      },
+    },
+    org,
+    scopeId,
+    query,
+  );
+  assertStoreGeneration(context.store, generation);
+  return count;
 }
 
 /**
