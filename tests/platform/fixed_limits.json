@@ -109,9 +109,6 @@
    "MAX_LIMIT": "page",
    "MAX_WAIT_SECONDS": "time"
   },
-  "src/agent_guest/limits.py": {
-   "max_age_ms": "rate"
-  },
   "src/agent_guest/mcp.py": {
    "MAX_BUCKETS": "rate",
    "MAX_DEREF_DEPTH": "structure"
@@ -322,8 +319,7 @@
    "MAX_SAFE_INTEGER": "integer"
   },
   "src/agent_hub/crypto/event.py": {
-   "MAX_CT_BYTES": "size",
-   "MAX_TERMINAL_CT_BYTES": "size"
+   "MAX_CT_BYTES": "size"
   },
   "src/agent_hub/crypto/fields.py": {
    "KIND_MAX": "size"
@@ -495,7 +491,6 @@
    "KBPS_MAX": "rate",
    "MAX_BROWSERS": "open",
    "MAX_CURSORS": "open",
-   "MAX_TERMINALS": "open",
    "REPLAY_LIMIT": "page",
    "byte_limit": "size"
   },
@@ -616,8 +611,7 @@
    "MAX_SAFE_INTEGER": "integer"
   },
   "src/agent_runner/crypto/event.py": {
-   "MAX_CT_BYTES": "size",
-   "MAX_TERMINAL_CT_BYTES": "size"
+   "MAX_CT_BYTES": "size"
   },
   "src/agent_runner/crypto/fields.py": {
    "KIND_MAX": "size"
@@ -721,6 +715,9 @@
    "MAX_COUNT": "integer",
    "MAX_LABELS": "answer"
   },
+  "src/agent_runner/github/keeper.py": {
+   "NAMED_MAX": "size"
+  },
   "src/agent_runner/github/listing.py": {
    "MAX_ENTRIES": "page"
   },
@@ -728,6 +725,7 @@
    "TEXT_LIMIT": "size"
   },
   "src/agent_runner/github/merge_base.py": {
+   "LIMIT_S": "time",
    "MAX_BLOB_READS": "answer",
    "MAX_CONFLICTS_LISTED": "page",
    "MAX_PATHS_NAMED": "size"
@@ -1045,6 +1043,10 @@
   "src/agent_runner/sessions/journal.py": {
    "MAX_COUNT": "integer"
   },
+  "src/agent_runner/sessions/lookahead.py": {
+   "DISPATCH_MAX_S": "time",
+   "MAX_DEFERRED": "rate"
+  },
   "src/agent_runner/sessions/service.py": {
    "BACKOFF_MAX_S": "time"
   },
@@ -1091,12 +1093,6 @@
    "LOSS_LIMIT": "integer",
    "MAX_BATCH_BYTES": "size",
    "MAX_ITEMS": "page"
-  },
-  "src/agent_runner/sync/seal.py": {
-   "MAX_COUNT": "integer",
-   "MAX_TERMINAL_BODY": "size",
-   "MAX_TERMINAL_DATA": "size",
-   "MAX_TERMINAL_FRAMES": "size"
   },
   "src/agent_runner/sync/ws.py": {
    "MAX_FRAME_BYTES": "size",
