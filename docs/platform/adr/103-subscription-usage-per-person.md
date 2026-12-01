@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-26)
 
+- KONZEPT: [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
+- Deviates from DESIGN.md: no
+- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the page "My subscriptions" and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use
+
 Builds on [ADR-090](090-every-subscription-logged-in-centrally.md) (subscriptions as records, `use.orgs`, the
 readings), [ADR-091](091-subscriptions-at-a-glance.md) (the page "My subscriptions") and
 [ADR-083](083-who-speaks-in-a-shared-session.md) §2 (`triggered_by`, the consumption per person through DFX access).

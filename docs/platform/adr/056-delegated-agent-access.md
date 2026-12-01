@@ -1,6 +1,11 @@
 # ADR-056: Delegated agent access – the user's own AI agent sets up the account
 
 Status: Accepted (2026-11-23); amended 2026-11-23 by the owner's decision "Nachtrag 2" (one main orchestrator
+
+- KONZEPT: §1, §4, §5, §8
+- Deviates from DESIGN.md: no
+- Summary: Delegated agent access: the user's own AI agent pairs with one passkey gesture (loopback handover secret, sealed identity, scoped allow-list) and sets the account up, incl. the transfer of the local Claude Code login
+
 per user, concept idea 34; §4a, §9)
 
 ## Context

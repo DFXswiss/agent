@@ -1,6 +1,11 @@
 # ADR-079: No approval as a precondition – the register of prerequisites, root-signed switches and lists, and every missing prerequisite is started
 
 Status: Accepted (2026-11-24). Amends ADR-026 (platform access), ADR-052 (operator subscriptions), ADR-053 (protected
+
+- KONZEPT: Grundprinzip, §1, §3, §4, E-05, E-11, E-19
+- Deviates from DESIGN.md: no
+- Summary: No approval as a precondition: the register of prerequisites with a completeness test, root-signed switches (`open_platform_access`, `open_platform_invites`), the operator-subscription list in the platform log and the role `operator`, no protected-branch default, and missing model access, credit and devices are asked for
+
 branches no longer protect the operator's account on the platform side), ADR-075 §7 (operator's waiting list) and
 ADR-076 §5 and §8 (notifications, actions).
 

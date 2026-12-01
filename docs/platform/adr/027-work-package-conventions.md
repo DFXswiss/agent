@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: – (PROJECT.md)
+- Deviates from DESIGN.md: no (beyond 001)
+
 ## Context
 The specification is implemented by many agents working in parallel (up to four at a time) on the integration
 branches `ad5f2026-agent-platform` of `agent-core` and `agent` (ADR-001). Each agent sees only the board preamble and

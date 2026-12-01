@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-28)
 
+- KONZEPT: – (06 §2.1, §5.2, §12)
+- Deviates from DESIGN.md: no
+- Summary: GitHub Flavored Markdown (`remark-gfm`) for outputs and whiteboards: bare URLs are links and tables are tables in a scroll box of their own; bare URLs in plain texts (prompts, fallbacks, operation cards) are links under the same `safeUrl` rule
+
 ## Context
 - Sessions write GitHub Flavored Markdown: bare URLs ("SEC-020: https://github.com/…/pull/6371") and tables. The web
   client rendered Markdown with `react-markdown` alone (decision WEB-05 8: "No GFM plugin (tables are plain text)").
