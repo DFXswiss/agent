@@ -1069,7 +1069,8 @@
   color: #f14c4c;
 }
 .claude-protocol .text-green-700,
-.claude-protocol .text-green-800 {
+.claude-protocol .text-green-800,
+.claude-protocol .text-green-900 {
   color: #23d18b;
 }
 .claude-protocol .text-amber-800,

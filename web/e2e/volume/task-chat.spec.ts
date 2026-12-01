@@ -27,6 +27,7 @@ const KINDS = [
   'workvm.run',
   'workvm.state',
 ] as const;
+const CURRENT_KINDS = KINDS.filter((kind) => kind !== 'session.input');
 
 export const COVERS = [
   'route:/o/:org/t/:task',
@@ -128,7 +129,7 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
       .first()
       .waitFor({ timeout: 15_000 })
       .catch(() => undefined);
-    for (const kind of KINDS) {
+    for (const kind of CURRENT_KINDS) {
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
     }
@@ -141,29 +142,7 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
   const big = await measureHere(volume, info, since + ownTime, view);
   // a kind not in the newest window must appear once the window moved to earlier rows
   if (big.elements >= 0) {
-    // The local session inputs have authentic earlier timestamps, so use the chat's own viewport and paging controls
-    // until one of those historical rows is visible. The measurement above remains limited to its existing moves.
-    const historicalInput = page
-      .locator('[data-testid="chat.item"][data-kind="session.input"]')
-      .getByTestId('chat.prompt.text')
-      .filter({ hasText: /^Session input \d+: continue$/ })
-      .first();
-    await expect
-      .poll(
-        async () => {
-          if (await historicalInput.isVisible().catch(() => false)) return historicalInput.textContent();
-          const earlier = page
-            .locator(
-              'button[data-testid="chat.earlier"]:not([disabled]), button[data-testid="chat.load-more"]:not([disabled])',
-            )
-            .first();
-          if (await earlier.isVisible().catch(() => false)) await earlier.click();
-          return null;
-        },
-        { timeout: 15_000 },
-      )
-      .toMatch(/^Session input \d+: continue$/);
-    for (const kind of KINDS) {
+    for (const kind of CURRENT_KINDS) {
       if (shown.includes(`chat:${kind}`)) continue;
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
@@ -173,6 +152,42 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
     if (!shown.includes('list:chat.files') && (await showFiles(page))) shown.push('list:chat.files');
   }
   record(big, shown);
+
+  // Keep the 1 000 / 10 000 current-route comparison above independent. A fresh view measures the native history
+  // controls from the unlock through paging and rendering, then applies the same DOM, heap, long-task and scroll
+  // budgets. The event API pages by scope_seq while the timeline orders by event time, so authentic historical local
+  // input is reached at the earlier edge of the loaded page.
+  const historySince = await volume.open(view.path);
+  const historyPage = volume.page;
+  const historicalText = /^Session input \d+: continue$/;
+  const historicalInput = historyPage
+    .locator('[data-testid="chat.item"][data-kind="session.input"]')
+    .getByTestId('chat.prompt.text')
+    .filter({ hasText: historicalText })
+    .first();
+  await expect
+    .poll(
+      async () => {
+        if (await historicalInput.isVisible().catch(() => false)) return true;
+        const earlier = historyPage
+          .locator(
+            'button[data-testid="chat.earlier"]:not([disabled]), button[data-testid="chat.load-more"]:not([disabled])',
+          )
+          .first();
+        if (await earlier.isVisible().catch(() => false)) await earlier.click();
+        return historicalInput.isVisible().catch(() => false);
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  await expect(historicalInput).toHaveText(historicalText);
+  await measureHere(volume, info, historySince, {
+    id: 'chat:session.input',
+    ready: () => historicalInput,
+    primary: () => historyPage.getByTestId('chat.composer.prompt'),
+  });
+  shown.push('chat:session.input');
+
   const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent', 'list:chat.files'].filter(
     (id) => !shown.includes(id) && !(id in UNSEEDABLE),
   );
