@@ -24,10 +24,13 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from agent_platform import devices, errors, ownmac
 from agent_platform.account import Account
+from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner import hardware
 from agent_runner.crypto import invite as invite_format
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.keys import Identity
 from agent_runner.errors import RunnerError
 from agent_runner.install import admin, release, update
 from agent_runner.install.layout import Layout
@@ -516,6 +519,48 @@ def installs(mac: Mac, **final: Any) -> Seen:
 def invite_of(hub: HubFake, org: str, code: str) -> Any:
     invite_id = invite_format.invite_secrets(invite_format.parse_code(code.strip())).invite_id
     return hub.orgs[org].log.state.invites[invite_id]
+
+
+def enrolls(mac: Mac, hub: HubFake, org: str) -> list[str]:
+    """The administrator step enrolls a real org device with the invitation's code: its `accept` reaches the org log
+    only now, after `device add` read (and cached) the log for the invitation. The device's ID is appended."""
+    enrolled: list[str] = []
+
+    def hook(argv: list[str]) -> None:
+        code = Path(argv[4]).read_text(encoding="utf-8").strip()
+        secrets_of = invite_format.invite_secrets(invite_format.parse_code(code))
+        device, ident = uuid7(), Identity.generate()
+        accept = {"type": "accept", "invite_id": secrets_of.invite_id, "subject": device, "kind": "device"}
+        found = hub.orgs[org]
+        found.log = build_batch(
+            found.log,
+            org=org,
+            author=device,
+            identity=ident,
+            fields=[{**accept, "pub": ident.public()}],
+            ts="2026-11-24T12:00:00.000Z",
+            held={},
+            invite=secrets_of.signing,
+            held_only=True,
+        ).log
+        enrolled.append(device)
+        mac.state(updated_at=STARTED, enrolled=True, enrollment="enrolled", device_id=device, golden="ready")
+
+    mac.run.on([SEAM, "install"], hook)
+    return enrolled
+
+
+def test_device_add_names_the_device_that_enrolled_after_the_invitation(
+    mac: Mac, hub: HubFake, account: User, opened: Account
+) -> None:
+    org = private_org(hub, account)
+    mac.fetch.files = feed_files(mac.keys, hub.origin)
+    profile = "Hardware Overview:\n  Model Name: Mac Studio\n  Chip: Apple M5 Ultra\n"
+    mac.run.answer(list(hardware.PROFILER), stdout=profile)
+    enrolled = enrolls(mac, hub, org)
+    result = ownmac.device_add(opened, mac.machine, None, [])
+    assert (result["device_id"], result["name"]) == (enrolled[0], "Mac Studio M5 Ultra")
+    assert devices.labels(opened, org) == {enrolled[0]: "Mac Studio M5 Ultra"}
 
 
 def test_name_device_names_the_new_device_after_this_mac(

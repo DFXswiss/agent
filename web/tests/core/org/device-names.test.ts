@@ -4,7 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { ORG } from '../../../src/core/log/state';
 import { keyRing } from '../../../src/core/org/batch';
-import { labelUnnamedDevices, labelUnnamedDevicesOnce, MAX_PAGES, unnamed } from '../../../src/core/org/device-names';
+import {
+  labelUnnamedDevices,
+  labelUnnamedDevicesOnce,
+  MAX_PAGES,
+  PROFILE_PAGES,
+  unnamed,
+} from '../../../src/core/org/device-names';
 import { type HubDevice, loadOrgDevices } from '../../../src/core/org/devices';
 import { NAME_MAX, nameHint, withNameHint } from '../../../src/core/org/name-hint';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -42,21 +48,21 @@ async function setup(options: { as?: 'ada' | 'bob' } = {}) {
       await world.admitDevice(a.ada, a.dev2, [world.defaultWg]);
     },
   });
-  w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_before: null, head: 0 }));
   return { w, a: w.others as Record<string, Actor> };
 }
 
-/** A verified `device.profile` label (one a person set). */
-function label(w: OrgWorld, device: string, text: string) {
+/** A `device.profile` label (one a person set), verified unless said otherwise. */
+function label(w: OrgWorld, device: string, text: string, status: 'verified' | 'unverifiable' = 'verified') {
   putEvents(w.store, w.org, [
     {
       org: w.org,
       scopeId: w.org,
-      scopeSeq: 50,
+      scopeSeq: status === 'verified' ? 50 : 51,
       receivedAt: null,
       event: {},
-      status: 'verified' as const,
-      code: null,
+      status,
+      code: status === 'verified' ? null : 'signature_invalid',
       header: { kind: 'device.profile', ref: device, author: w.me.id, wg: '', id: 'label' },
       body: { label: text },
     },
@@ -113,6 +119,40 @@ describe('labelling devices without a label', () => {
     expect(await labelsWritten(w, a.ada!)).toEqual([[a.dev1!.id, 'Mac Studio M5 Ultra']]);
     const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
     expect(pulls.some((target) => target.includes('kinds=device.profile'))).toBe(true);
+  });
+
+  it('reads every page of the device profiles before it writes', async () => {
+    const { w, a } = await setup();
+    w.client.on(`GET /v1/scopes/${w.org}/events`, (_body, target) =>
+      target.includes('before=7&')
+        ? { events: [], next_before: null, head: 9 }
+        : { events: [], next_before: 7, head: 9 },
+    );
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([a.dev1!.id]);
+    const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
+    expect(pulls).toHaveLength(2);
+    expect(pulls.every((target) => target.includes('kinds=device.profile') && target.includes('limit=1000'))).toBe(
+      true,
+    );
+  });
+
+  it('writes nothing when the profiles have more than PROFILE_PAGES pages', async () => {
+    const { w, a } = await setup();
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_before: 7, head: 9 }));
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(PROFILE_PAGES);
+    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(0);
+    expect(w.hub.events).toEqual([]);
+  });
+
+  it('counts a label the reader could not verify as a label', async () => {
+    const { w, a } = await setup();
+    label(w, a.dev1!.id, 'Studio', 'unverifiable');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(w.hub.events).toEqual([]);
   });
 
   it('reads at most MAX_PAGES pages of the hub list', async () => {
