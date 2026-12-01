@@ -62,19 +62,20 @@ def test_a_clean_workspace_needs_no_tarball(store_dsn: str, start_github: Any, t
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_without_an_export_only_the_head_tarball_is_read(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_without_an_export_only_the_base_tarball_is_read(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world())
     advance(github, "main", {"docs/new.md": "new\n"})
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        merge_base.MAX_BLOB_READS, old = 1, merge_base.MAX_BLOB_READS
-        try:
-            op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
-        finally:
-            merge_base.MAX_BLOB_READS = old
+        monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 1)
+        monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 1)
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
         assert op.state == "succeeded", op.answer
-        # the base's one new file is read on its own, not with a second tarball
+        # the base's archive first (HOT-52: one kept download per base tip); the head's one own change is read on
+        # its own, not with a second tarball
         assert len(tarballs(r)) == 1
         assert len(blob_reads(r)) == 1
         assert (root_of(r, sid) / "docs" / "new.md").read_text() == "new\n"

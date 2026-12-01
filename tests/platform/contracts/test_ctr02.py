@@ -96,6 +96,9 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/keys"): ("hub_url hub_key platform_root_key", "pairing_id pub pop fp"),
     ("POST", "/v1/sessions/{id}/orchestrator/handover"): ("pairing_id ct user_id user_pub", ""),
     ("POST", "/v1/sessions/{id}/orchestrator/end"): ("pairing_id", ""),
+    # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
+    ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
+    ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions"),
 }
@@ -776,6 +779,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # KOR-39 (ADR-076 section 3)
     "human.question": ("question", "", "", None),
     "human.approval": ("question", "", "", None),
+    # ADR-351: another person, through a task the hub captures for that person
+    "person.request": ("person title text urgency", "task_id", "", None),
     # ADR-078 (contracts/changes/KOR-47.md)
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
@@ -835,6 +840,8 @@ SPEC_TEXT_LIMITS = [
     ("task.set_title", "title", 120),
     ("human.question", "question", 4000),
     ("human.approval", "question", 4000),
+    ("person.request", "text", 4000),
+    ("person.request", "title", 120),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
 ]

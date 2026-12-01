@@ -343,14 +343,17 @@ def last_change(row: dict[str, Any]) -> str | None:
 
 
 def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
-    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`: sealed
-    and uploaded before the prompt names them)."""
+    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`). Every
+    file and the prompt are sealed first, so a refusal on this computer leaves nothing at the hub; then the files are
+    uploaded and committed, and only then the prompt names them."""
     row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     prompt = _prompt(text)
-    refs = attachments.upload(account, org, wg, files) if files else []
+    sealed = attachments.seal(account, org, wg, files) if files else []
+    refs = [ref for ref, _object, _chunks in sealed]
     event = _seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt})
+    attachments.send(account, wg, sealed)
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
     found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
     return {**found, "attachments": [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]}

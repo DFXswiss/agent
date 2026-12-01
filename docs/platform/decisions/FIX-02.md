@@ -99,7 +99,16 @@ posting waited for a new prompt (the person wrote twice, 17:04:39 and 17:06:04).
   session ended, or a credit or model pause holds the session (that pause continues it). Migration `0041`, table
   `runner.turn_retry`; run by the daemon task `model_fallback`.
 
-## 6. Task commits pushed unsigned
+## 6. Measurement
+
+The result's `a38.timings_ms` and the log line `runner.github a38_review` record every step from the operation
+reaching the runner ("comment text ready") to the posted comment: `queued`, `account`, `check`, `post`, `total`; a
+refused check logs the same steps with `posted=false`. Before: several minutes from the finished text to the first
+comment (several timed-out work VM calls of about a minute each, the hand-written format check, then `github.comment`).
+After: one operation whose duration is the sum of a handful of GitHub requests; the values of a real run are in the
+result and the log.
+
+## 7. Task commits pushed unsigned
 
 Observed: DFXswiss/backend #6391-#6394, DFXswiss/app #1703 and DFXswiss/packages #270 carry commits with
 `verification.verified == false`; DFXswiss/app #1706 is verified. `github.commit` signed only when the record the
@@ -117,9 +126,9 @@ so GitHub verifies the commit as the committer's. A key of another account is ne
 signing off; only when no record of the account holds a key does the commit stay unsigned, as before. A hub that does
 not answer leaves a commit without `signing` unsigned rather than refused. `github.rebase` signs every commit it writes the same way.
 
-Guest version 0.16.0: the bundled `ops/objects.json` gains `github.rebase` (an older guest refuses the type locally).
+Guest version 0.17.0: the bundled `ops/objects.json` gains `github.rebase` (an older guest refuses the type locally).
 
-## 7. A task could not rebase its pull-request branch
+## 8. A task could not rebase its pull-request branch
 
 `github.push` only fast-forwards, and `github.merge_base` needs the pull request's head in the base repository (a fork's
 head is `merge_unsupported`), so on a fork - the usual case without write access to the base repository - a task
@@ -137,12 +146,3 @@ so a repeated attempt after a lost answer writes the same commits and finds the 
 The signing key: `commit.account_signer` takes another record only when it names the committer's account and its
 token is that account's at GitHub (`identity.check_account`); at execution `signing_seed` opens the record again and
 uses its key only when it still names the committer's account (pre-check data `account`), else `identity_unavailable`.
-
-## 8. Measurement
-
-The result's `a38.timings_ms` and the log line `runner.github a38_review` record every step from the operation
-reaching the runner ("comment text ready") to the posted comment: `queued`, `account`, `check`, `post`, `total`; a
-refused check logs the same steps with `posted=false`. Before: several minutes from the finished text to the first
-comment (several timed-out work VM calls of about a minute each, the hand-written format check, then `github.comment`).
-After: one operation whose duration is the sum of a handful of GitHub requests; the values of a real run are in the
-result and the log.

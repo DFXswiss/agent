@@ -68,6 +68,9 @@ async def run(context: Any) -> None:
         except Exception as exc:
             _line(context, f"tick_failed error={type(exc).__name__}")
         await context.host.sleep(TICK_S)
+    further = getattr(context, FURTHER, None)
+    if isinstance(further, FurtherPoller):
+        await further.stop()  # the platform's own logins end with the daemon
 
 
 TASKS = [TaskSpec("quota", run)]

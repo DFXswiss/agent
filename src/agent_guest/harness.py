@@ -25,6 +25,9 @@ The context block has a fixed structure (decisions/GST-02.md):
    this session is the process analysis of its task and follows the section "Process analysis" of the rules. Its
    subagents carry the profile's name but get no such block. The block is not a fact line: the profile of an
    analysis task never changes, so it never needs a notice
+5a. ``## Hosted orchestrator`` (only for a main session whose rights profile is ``orchestrator``; ADR-320 section 3):
+   this session is the user's hosted orchestrator and follows the section "Hosted orchestrator" of the rules; like
+   block 5 it is no fact line (the profile of that task never changes)
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
    session learns what changed from the session notice
@@ -77,6 +80,16 @@ ANALYSIS_PROFILE = "analysis"
 ANALYSIS_BRIEF = (
     'This session is the process analysis of its task. Follow the section "Process analysis" of the rules: read with'
     " the platform tools, answer with the report of six sections and change nothing."
+)
+
+ORCHESTRATOR_PROFILE = "orchestrator"
+"""The built-in rights profile of the user's hosted orchestrator (ADR-320 section 3)."""
+ORCHESTRATOR_BRIEF = (
+    'This session is the user\'s hosted orchestrator. Follow the section "Hosted orchestrator" of the rules: you only'
+    " capture tasks and manage other sessions through the tools of the MCP server orchestrator and do no other work"
+    " yourself. A new directive of the user becomes a task at once, with the user's words verbatim. You make the"
+    " implementation decisions yourself and record them in the task; you ask the user, in this chat only, for business"
+    " decisions."
 )
 
 TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
@@ -245,6 +258,8 @@ def render(rules: Rules, facts: SessionFacts, context_markdown: str) -> str:
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
     if facts.profile_name == ANALYSIS_PROFILE and facts.depth == 0:
         lines += ["", "## Process analysis", "", ANALYSIS_BRIEF]
+    if facts.profile_name == ORCHESTRATOR_PROFILE and facts.depth == 0:
+        lines += ["", "## Hosted orchestrator", "", ORCHESTRATOR_BRIEF]
     if facts.restarted:
         example = _example("get_task_messages", {"task_id": facts.task_id})
         lines += [
