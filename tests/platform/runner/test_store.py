@@ -475,6 +475,10 @@ TABLES = {
         "mdm_sent_at",
         "package_command",
     ],
+    # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
+    "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
+    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at"],
+    "mode_rate": ["identity", "window_start", "used"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [
