@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §10, §11, §14.5
+- Deviates from DESIGN.md: partly (§19.3 kept in spirit)
+- Summary: Operations, formal checks and idempotency
+
 ## Context
 - KONZEPT §10/§11: only explicitly defined actions; deterministic, formal (not content) checks; every operation recorded with ID, task/session, type, parameters, timestamp, status and result; duplicate detection by deterministic rules (e.g. the same PR comment twice); idempotency key optional; retry rules per type; rejected and deduplicated requests audited.
 - Zero-knowledge hub (ADR-003): the hub cannot read parameters. Spike B prototype hashed parameters with non-canonical JSON and accepted extra parameters.

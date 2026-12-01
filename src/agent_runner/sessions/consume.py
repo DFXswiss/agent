@@ -2,18 +2,20 @@
 `GET /v1/journal`, `POST /v1/journal/ack`; 02-data-model.md section 4 `guest_cursor`; R-6.1).
 
 `VmJournal(env, row, ...).run(stopping)` reads the guest journal of one VM with the long poll (`JournalReader`, at
-most 25 s per call) from the stored `guest_cursor`. Each page is handled in **one** store transaction: every record
-goes to the handler of its kind (`registry.journal_handlers`, `<area>/journal.py:HANDLERS`) in journal order, each
-in its own savepoint, and the cursor is stored with the last sequence number of the page; only after the commit is
-the guest acknowledged. So everything a record produced (transitions, events, audit items, usage) is stored locally
-before it goes to the network, a crash before the commit re-reads the page, and a crash after it re-reads nothing
-(exactly once). Records of a kind without a handler only move the cursor.
+most 25 s per call) from the stored `guest_cursor`. A page is handled in parts of at most `PART_RECORDS` records,
+each part in **one** store transaction: every record goes to the handler of its kind (`registry.journal_handlers`,
+`<area>/journal.py:HANDLERS`) in journal order, each in its own savepoint, and the cursor is stored with the last
+sequence number of the part; only after the commit of the page's last part is the guest acknowledged. So everything a
+record produced (transitions, events, audit items, usage) is stored locally before it goes to the network, a crash
+before a commit re-reads from the cursor of the last committed part, and a crash after it re-reads nothing (exactly
+once). Records of a kind without a handler only move the cursor. The outbox items of a part are written at the end
+of its transaction (`sync.outbox.deferred`, HOT-40): the part never holds the outbox lock while its handlers run.
 
 A handler that refuses a record (`JournalRecordInvalid`, a `ValueError`/`CryptoError` of the outbox checks) rolls
-back its savepoint; the record is skipped with a fact line. Any other error (store) rolls the whole page back and
-ends the run (the caller restarts it from the stored cursor). A guest whose journal head fell below the cursor (its
-journal was replaced) is read again from the start (`runner.journal rewound`); its records are new records of the new
-journal.
+back its savepoint and the outbox items it collected; the record is skipped with a fact line. Any other error (store)
+rolls the part back and ends the run (the caller restarts it from the stored cursor). A guest whose journal head fell
+below the cursor (its journal was replaced) is read again from the start (`runner.journal rewound`); its records are
+new records of the new journal.
 
 The guest is not trusted by the host (00-overview.md section 3, B4): a record names a session only by a canonical
 UUID of a session that runs on this VM, and a page must be strictly ascending in `seq` within the store's range, else
@@ -39,9 +41,13 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.records import LocalSession
+from agent_runner.sync import outbox
 from agent_runner.vm.records import VmRow
 
 MAX_SEQ = 2**63 - 1
+PART_RECORDS = 25
+"""Records of a page per store transaction: every transaction holds the device's outbox lock until its commit, so a
+smaller part lets the other writers in between (HOT-40)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -97,23 +103,29 @@ class VmJournal:
         return session
 
     async def handle(self, page: Sequence[JournalRecord]) -> None:
-        """Handle one page and store the cursor in one transaction (see the module docstring)."""
+        """Handle one page, `PART_RECORDS` records and their cursor per transaction (see the module docstring)."""
+        for start in range(0, len(page), PART_RECORDS):
+            await self._handle_part(page[start : start + PART_RECORDS])
+
+    async def _handle_part(self, part: Sequence[JournalRecord]) -> None:
         async with self.env.transaction() as conn:
-            for record in page:
+            for record in part:
                 handler = self.handlers.get(record.kind)
                 if handler is None:
                     continue
+                kept = outbox.mark(conn)
                 try:
                     async with conn.transaction():
                         await handler(self, conn, record)
                     self.handled += 1
                 except (ValueError, CryptoError) as exc:
+                    outbox.forget(conn, kept)  # the record's outbox items go with its savepoint
                     self.skipped += 1
                     self.env.log(
                         f"runner.journal record_skipped vm_id={self.vm.id} kind={record.kind} seq={record.seq}"
                         f" error={type(exc).__name__}"
                     )
-            await store_cursor(conn, self.vm.id, page[-1].seq)
+            await store_cursor(conn, self.vm.id, part[-1].seq)
 
     async def run(self, stopping: asyncio.Event) -> None:
         """Read, handle and acknowledge pages until `stopping` (guest errors propagate to the caller)."""

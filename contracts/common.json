@@ -239,9 +239,13 @@
         "agent_gen_mismatch",
         "placement_forbidden",
         "placement_invalid",
+        "input_forbidden",
+        "session_ended",
+        "session_local",
         "identity_forbidden",
         "not_watched",
-        "orchestrator_unavailable"
+        "orchestrator_unavailable",
+        "subscription_duplicate_account"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -305,7 +309,8 @@
         "unassigned",
         "hook_unavailable",
         "model_quota_exhausted",
-        "device_failed"
+        "device_failed",
+        "vm_set_aside"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -325,6 +330,12 @@
     "label_text": {
       "type": "string",
       "pattern": "^[ -~]{1,64}$"
+    },
+    "device_name_hint": {
+      "type": "string",
+      "description": "the hardware name a runner proposes for its device (header Agent-Device-Name of GET /v1/device/ws): one line of 1-100 code points, the label limit of device.profile",
+      "minLength": 1,
+      "maxLength": 100
     },
     "log_head": {
       "type": "object",
@@ -536,6 +547,7 @@
         "task.meta",
         "task.agent_name",
         "prompt",
+        "session.input",
         "session.output",
         "session.tool",
         "session.hook",
@@ -1033,6 +1045,7 @@
             "task.meta",
             "task.agent_name",
             "prompt",
+            "session.input",
             "session.output",
             "session.tool",
             "session.hook",

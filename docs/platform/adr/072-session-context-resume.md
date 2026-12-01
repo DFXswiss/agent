@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §15 ideas 39, 40, 43, 44, §16
+- Deviates from DESIGN.md: no
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas, deleted with the task), restore with `claude --resume` of the same conversation on any VM or device, the fresh session only as a reported emergency path, PR → task as an opaque tag
+
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
   **the original Claude Code session with its complete context**, also on another suitable Lima VM; "it is not enough
@@ -125,8 +129,10 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
   `context_reason`.
 
 ### 6. Quotas and deletion (settings with generous defaults, PROJECT.md 13/14)
-Hub: `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default 8 GiB per checkpoint), `AGENT_HUB_CONTEXT_KEEP` (default 3 complete
-checkpoints per task; older ones are deleted when a newer one completes), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
+Hub (HOT-37, [ADR-111](111-bounded-hub-storage.md) §1: a checkpoint holds only what git does not hold, and a closed
+task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default
+8 GiB per checkpoint), `AGENT_HUB_CONTEXT_KEEP` (default 3 complete
+checkpoints per task; older ones are deleted when a newer one completes, never one pinned for a successor), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
 `session.context_refused {reason, scope, limit, used, requested}`, the runner keeps the local copy and a restore on
 the same device uses it), uploads without a new chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_bytes`

@@ -2,11 +2,13 @@
 // countdowns), the queue of waiting instructions (ADR-083, `PromptQueue.tsx`) and – for writers – the composer with the
 // session controls; readers see "You have read access" and no controls (section 1: controls the rights do not allow
 // are not rendered). A main session that failed for want of model access shows the card that starts the connection
-// (`ModelAccessCard`, ADR-079).
+// (`ModelAccessCard`, ADR-079). While the main session is a live local session (ADR-308) there is no composer: it
+// takes keys in the tab "Claude Code", not prompts.
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline } from '../../../core/chat/timeline';
+import { localSession } from '../../../core/sessions/input';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -57,7 +59,11 @@ function ChatView({ task }: { readonly task: TaskRow }) {
       />
       <ModelAccessCard task={task} main={main} userId={userId} />
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {writer ? (
+      {localSession(main, userId).live ? (
+        <p className="rounded bg-gray-100 p-3 text-sm" data-testid="chat.local-session">
+          {t('task.chat.local-session')}
+        </p>
+      ) : writer ? (
         <ChatComposer task={task} main={main} />
       ) : (
         <p className="rounded bg-gray-100 p-3 text-sm" data-testid="chat.read-only">

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §5, §6; 07 §3, §4
+- Deviates from DESIGN.md: no
+- Summary: One repository: agent-core is merged into agent (history kept, no path changes); one distribution with a separate `hub` extra; one coverage gate
+
 ## Context
 - The platform was built in two repositories (ADR-001, `00-overview.md` §5): hub, web client, contracts and the E2E
   suite in `agent-core`, runner, guest, doubles, images and the agent tool in `agent`. Both carried the same
@@ -31,7 +35,8 @@ Status: Accepted (2026-11-23)
 - Rules for the differing files: a decision note `docs/platform/decisions/<ID>.md` becomes one file with both notes
   (agent part first); other `docs/platform/` files take the newer side; root files and tests are merged by hand
   (pyproject, Makefile, `.gitignore`, README, CONTRIBUTING, `.github/a38.json`, legacy `tests/conftest.py`, the
-  top-level platform tests). One `contracts/`, one `contracts/VERSION`, one `docs/platform/`.
+  top-level platform tests). One `contracts/`, one `contracts/VERSION`, one `docs/platform/`. (Since 2026-12-01 the
+  contracts version is computed, not a file: `docs/platform/spec/07-testing.md` section 4.)
 
 ### 2. Packaging: one distribution with separate extras
 - `pyproject.toml` stays the distribution `dfx-agent` (`src/` layout, every package of `src/`). Its base

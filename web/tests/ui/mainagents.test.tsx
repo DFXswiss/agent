@@ -140,18 +140,18 @@ describe('switch', () => {
     const toggle = await screen.findByTestId('agents.switch');
     expect(toggle).toHaveAttribute('data-by', 'situation');
     expect(screen.getByTestId('agents.switch.situation')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('attention.group.working')).toBeInTheDocument();
+    expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument();
     expect(screen.queryByTestId('agents.people')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.switch.person'));
     expect(router.state.location.search).toBe('?by=person');
     expect(screen.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
-    // the counters stay, the groups give way to the people
-    expect(screen.getByTestId('attention.counters')).toBeInTheDocument();
-    expect(screen.queryByTestId('attention.group.working')).toBeNull();
+    // the tiles of the one overview stay, the list gives way to the people
+    expect(screen.getByTestId('overview.counts')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention.group.needs_decision')).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('agents.switch.situation'));
     expect(router.state.location.search).toBe('');
-    expect(screen.getByTestId('attention.group.working')).toBeInTheDocument();
+    expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument();
   });
 });
 

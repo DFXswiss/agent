@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §3, §5, §8
+- Deviates from DESIGN.md: no
+- Summary: Resource choice: several VMs and devices per workgroup (sessions per VM as a setting), a device for the whole organization (`device_assign_org`, what it receives and when), choosing device and VM, "full" and "no device" are waiting states with a category, never refusals
+
 ## Context
 - Concept idea 38 ([KONZEPT](../KONZEPT.md#k-idee-38)): at session start the platform chooses a suitable device and Lima VM by
   rights and free capacity, a workgroup can use several VMs on several devices, authorised users can choose device
@@ -33,6 +37,119 @@ Status: Accepted (2026-11-24)
 8 GiB and roughly 0.5 GiB per Claude Code session; operators raise it with larger VMs. The runner reports both of its
 settings in every capacity report, so the hub schedules with the device's own values; a runner that reports none
 counts as "no limit" (the behaviour before this ADR).
+
+> **Addendum (2026-11-26): no fixed number of sessions per VM.** Decision of the client (the same day as ADR-059
+> addendum 4, "kein fester Deckel"; at the time 11 tasks of the DFX workgroup ran in one VM): `SESSIONS_PER_VM` is
+> only an optional upper bound for special cases, **empty (0) by default**. A running VM takes one more session while
+> its own free resources last, measured on the VM (`agent_runner.vm.room`: the guest's `GET /v1/metrics` - RAM
+> available less the mean `memory.current` of its sessions, at least 512 MiB (since addendum 3: the largest measured
+> session, no floor), must leave 10 % of the VM's RAM; the load
+> per vCPU at most `VM_LOAD_MAX_PERCENT`, default 85). A VM that does not answer is judged by the bound alone (since
+> addendum 5: it has no room for a new session). The same
+> measurement decides whether a subagent fits on its parent's VM. When no running VM has room, the existing order of
+> section 4 and of the scheduler applies unchanged - a stopped VM, then a new VM on a free slot of the device, else
+> `capacity_exhausted` and the hub places the next attempt (section 7, ADR-013, ADR-049); no new rule. The device
+> reports `sessions_per_vm` 0, which the hub's scheduler already reads as "no limit". Specification: 05-runner.md
+> §1.3 and §3.3 step 2.
+
+> **Addendum 2 (2026-11-26): every fixed number of what may run at once is removed.** Precision of the client, it
+> replaces the "optional upper bound" of the addendum above: "diese anderen deckel alle restlos entfernen, der platz
+> soll für das gebraucht werden was halt gebraucht wird". Only the physically free resources of a device decide -
+> RAM above `MEMORY_RESERVE_MIB`, disk and quota, CPU load (`CPU_LOAD_MAX_PERCENT`, `VM_LOAD_MAX_PERCENT`); when they do
+> not suffice, the request waits or the hub places it on another device. Between the kinds (sessions, work/browser/test
+> VMs, later CI) there is no rank and no share: the waiting request of the kind with the fewest active instances on the
+> device goes first, on a tie the older one (final rule of the client, 2026-11-26; 05-runner.md §3.8). Removed,
+> setting, code and documentation:
+>
+> | Former limit | Where |
+> |---|---|
+> | `AGENT_RUNNER_SESSIONS_PER_VM` | runner config; `vm.lifecycle` choice; `subagents.limits` (sessions on the parent's VM) |
+> | `AGENT_RUNNER_MAX_VMS` | runner config; `vm.capacity.compute` (`vm_slots_total`), `vm.pool`, enrollment and capacity report (`vms_max`) |
+> | `AGENT_RUNNER_WORKVM_SLOTS` | runner config; `workvm.accounts`, `workvm.manager`/`service`/`cli` (ADR-059 addendum 4) |
+> | `AGENT_RUNNER_WORKVM_MAX_PER_TASK`, `_OWNER`, `_ORG` | runner config; `workvm.manager` (work, browser and test VMs, 13-work-vm.md §2) |
+> | `AGENT_HUB_VMS_PER_WG` | hub config; scheduler allowance (`wg_vm_limit`), device state `vm_new_allowed` |
+> | `AGENT_HUB_SUBAGENT_MAX_RUNNING` | hub config, check H4 (ADR-088 §2); runner pre-check and harness line |
+>
+> An older `runner.env` or hub environment that still sets one of them starts: the value is ignored and the start
+> names it once (`config.ignored name=<NAME> reason=fixed_limit_removed`), never `config_invalid`. For older peers the
+> contracts keep their fields: the hub publishes `subagent_max_running` 0 (no limit) and no longer sends
+> `vm_new_allowed`; the runner reads both past and no longer reports `sessions_per_vm`/`vms_max`; the hub still bounds
+> a VM's room by a `sessions_per_vm` an older runner reports. `wg_vm_limit` stays a known waiting reason of stored
+> tasks but is no longer given. Unchanged: the hub's rate limits, credit and budget, and the size and time limits of
+> single requests (subagent depth and total per task stay settings, ADR-088). The only fixed number of the device
+> admission is Apple's: at most 2 macOS VMs per Mac (16-ci-runners.md §8.4); CI has no share of its own either
+> (16-ci-runners.md §6.6: `MIN_SHARE`, `MAX_SHARE`, `HEADROOM_INTERACTIVE`, `CI_ORG_SHARE`, `CI_CLASS_SHARE` dropped).
+
+> **Addendum 3 (2026-11-26): a full workgroup VM gets a further VM, it does not grow.** Measurement in the DFX
+> workgroup VM (26.11., 18:34): 4 vCPU, 8 GiB RAM, 20 GiB disk; 7 active Claude sessions of about 350-510 MB each at
+> about 3 % of a CPU (they mostly wait for the model); 3.6 GB in use, 4.3 GB available, no swap, no OOM, memory
+> pressure 0, load 1.4 on 4 vCPU. At that use the VM's memory runs short at about 13-15 sessions - because of the VM's
+> fixed size, not of the device's free resources.
+>
+> - **What one more session needs is measured, no number:** the largest `memory.current` among the VM's sessions that
+>   have not ended (`agent_runner.vm.room`; the former floor of 512 MiB per session and the mean are gone). A session
+>   costs little CPU, so in practice the VM's RAM decides; the load per vCPU (`VM_LOAD_MAX_PERCENT`) stays the second
+>   check.
+> - **Decision: a further VM of the workgroup, no growing.** When no running VM of the workgroup has room, the existing
+>   order of section 4 applies: a stopped VM of the workgroup, then a further VM on a free slot of the device, admitted
+>   by the device admission (05-runner.md §3.8), else `capacity_exhausted` and the hub places the next attempt on a
+>   device where it fits (ADR-013, ADR-049). The VM is not grown: Lima with Apple's Virtualization framework fixes a
+>   VM's RAM and CPUs when it starts - `limactl edit --memory/--cpus` works only on a stopped instance, and the
+>   framework has no memory hot-plug (its balloon device can only give back memory below the size the VM started
+>   with). Growing would mean stopping the VM and with it every session running there, which the rule "running work is
+>   never ended" forbids.
+> - **Not chosen:** starting every VM larger and shrinking it with the balloon (Lima does not expose the balloon, and
+>   the host would count the full size against its budget); restarting a VM with more RAM once it has no session
+>   (possible later through `golden_switch`-like moves, but a second mechanism besides the existing order).
+> - Specification: 05-runner.md §3.3 step 3.
+
+> **Addendum 4 (2026-11-26): the host reserve is a measured base need plus a share per VM.** `MEMORY_RESERVE_MIB` was
+> a fixed 32 GiB on platform devices; a Mac mini of 32 GB would have kept nothing for VMs. A first correction applied
+> the own devices' quarter rule (ADR-074) to every device; the closer measurement on the platform device replaced it
+> (processes without the VMs about 7.2 GB: `limactl` 1.96 GB for 9 VMs, the store's PostgreSQL 1.73 GB, the runner
+> 0.23 GB, macOS services about 1 GB; wired 6.6 GB, growing with RAM and VMs): the reserve is a base need of 4 GiB
+> (macOS, runner, store - measured, not estimated; `vm.capacity.HOST_BASE_MIB`) on every device, plus the host share of
+> each VM, about 0.2 GiB for its Lima helper (`VM_HOST_MIB` = 208 MiB), which the admission counts when the VM is
+> admitted (`vm_footprint_mib`). A set `MEMORY_RESERVE_MIB` replaces the base need; the installer of own devices no
+> longer writes one. The store's PostgreSQL runs with its defaults (128 MB shared buffers); its 1.73 GB is resident
+> size summed over its processes, the shared buffers counted per process - measured with the same defaults, 8 busy
+> connections show 305 MiB resident but hold 50 MiB (proportional) - so a small device needs no smaller buffers
+> (05-runner.md §1.3.1). The CPU has no
+> fixed reserve either: the admission starts new VMs while about 1-2 cores stay free for macOS, the runner and the
+> VMs' input and output (an eighth of the cores, at least 1, at most 2, `vm.capacity.host_cpu_ratio`);
+> `CPU_LOAD_MAX_PERCENT`, empty by default, replaces that rule when set. 05-runner.md §1.3, §1.3.1, §3.4, §3.8.
+
+> **Addendum 5 (2026-11-27, HOT-32): look first, then place; small VMs, more of them.** Finding on the platform
+> device at about 10:00: every session of a workgroup ran in one VM of 4 vCPU and 8 GiB - the device ran without the
+> measured room of the addenda above, and `SESSIONS_PER_VM=0` meant unlimited room, so no second VM ever started -,
+> 11 sessions at a load of 4.3 on 4 cores, tool calls timing out, while the device (36 cores, 512 GB) was 70 % free.
+> Client: "die verteilung muss dynamisch sein nach bedarf, nicht auf eine spezifische zahl"; "du kanst doch nicht
+> einfach laufende sessions beenden"; "du musst schon erst kucken hats noch platz und wenn nicht dann eine neue vm
+> nehmen".
+>
+> - **Room check before every placement of a new task** (05-runner.md §3.3.1): the runner measures a running VM
+>   before it places a new task there; the task fits while one more task as large as the largest one on the VM (its
+>   main session and its subagents, measured) still fits - RAM left ≥ 10 % of the VM, load per vCPU of the VM's own
+>   vCPUs ≤ `VM_LOAD_MAX_PERCENT` (85). A VM whose guest does not answer in 2 s is **not** a VM with room any more (it
+>   was in addendum 1): that is the overloaded VM of the finding. No room: another VM with room, a stopped VM, else a
+>   new VM from the pool or a clone through the device admission; else `capacity_exhausted`.
+> - **Nothing running is refused**: subagents run in the VM of their task and are no longer refused when it is full
+>   (`subagents.limits.vm_room_refusal` is gone, also for resuming a suspended child; ADR-088 §2 "Room of the VM"
+>   replaced). Their reserve is the "one more task as large as the largest" kept at the placement of new tasks.
+>   Preferred VMs (the user's choice, the parent's VM, the VM of `resume_from`) are taken without refusal even when
+>   full - the task's work lives there - and measured for the log. Not chosen: a fixed number of subagents reserved per
+>   task, a second lower threshold for new tasks, refusing subagents above a hard bound.
+> - **One small size, more VMs** (05-runner.md §3.3.2): client, 2026-11-27: "die grösse der vm sollten wir zum start
+>   immer gleich halten für claude sachen und eher klein, lieber mehrere vm". Every session VM keeps `VM_CPUS` /
+>   `VM_MEMORY_MIB` at 4 vCPUs and 8 GiB; more need means more VMs through the room check. Not chosen: larger VMs
+>   (16 vCPUs / 32 GiB) or a size per device. A size per workspace learned from experience is a separate concept.
+> - **Never end a running session**: a size change applies to new VMs only. A VM of an older size keeps its sessions,
+>   takes no new one and stops when its last session ended; a stopped one is replaced when its sessions may move
+>   (ADR-093 rule), pool VMs of an older size are replaced as soon as the refill runs. A restart of the runner ends no
+>   VM and no session (05-runner.md §1.1). Not chosen: growing a VM (addendum 3) and moving running sessions.
+> - **Visible**: every placement is logged with the chosen VM, the measured room and the reason
+>   (`runner.vm.placement`) and counted (`agent_runner_vm_placements_total{reason}`,
+>   `agent_runner_vm_room_checks_total{result}`, 08-monitoring.md).
 
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,

@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21); the relay reads the program's screen (ADR-051, 2026-11-23)
 
+- KONZEPT: §4
+- Deviates from DESIGN.md: no
+
 ## Context
 - KONZEPT §4: reuse the existing "SMTP e-mail login automation" of the `agent` repository for Claude authentication.
 - Correction: `agent/src/agent_cli/account_login.py` reads mail via **IMAP** (polls INBOX and junk for the magic link) and is **semi-manual**: a human pastes the e-mail address and clicks "Authorize" in the normal desktop browser (`open`/`xdg-open`). `opener` and `clipboard` are injectable.

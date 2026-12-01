@@ -10,6 +10,9 @@
 - `set_default` / `default` (`GET`/`PUT /v1/workgroups/{wg}/placement`, audit `wg.placement`) and `set_task`
   (`PUT /v1/tasks/{task}/placement`, audit `task.placement`). A changed choice re-runs the scheduler for the
   workgroup's waiting sessions after the commit (`agent_hub.scheduler.signals`).
+- `vm_per_task` (ADR-112): the workgroup is a test workgroup - every task runs in a fresh VM of its own, which the
+  device state marks per session (`vm_dedicated`, `sessions.device_state`); set with the same `PUT` (optional
+  `vm_per_task`, `hub.wg_vm_policy`), so the workgroup's answer to "where do its tasks run" stays in one place.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.scheduler.load import Pin
+from agent_hub.workgroups import read
 
 Connection = psycopg.Connection[Any]
 
@@ -80,6 +84,11 @@ def json(pin: Pin | None) -> dict[str, Any] | None:
     return None if pin is None else {"device_id": pin.device_id, "vm_id": pin.vm_id}
 
 
+def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
+    """The workgroup is a test workgroup: every task runs in a fresh VM of its own (ADR-112)."""
+    return read.vm_per_task(connection, wg_id)
+
+
 def _audit(
     connection: Connection,
     action: str,
@@ -90,6 +99,7 @@ def _audit(
     wg_id: UUID,
     pin: Pin | None,
     task_id: UUID | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     append_audit(
         connection,
@@ -105,15 +115,34 @@ def _audit(
             device_id=None if pin is None else UUID(pin.device_id),
             target_kind="task" if task_id is not None else "wg",
             target_id=str(task_id if task_id is not None else wg_id),
-            detail={"device_id": None if pin is None else pin.device_id, "vm_id": None if pin is None else pin.vm_id},
+            detail={
+                "device_id": None if pin is None else pin.device_id,
+                "vm_id": None if pin is None else pin.vm_id,
+                **(extra or {}),
+            },
         ),
     )
 
 
 def set_default(
-    connection: Connection, user: UUID, wg_id: UUID, *, device: UUID | None, vm: str | None, now: datetime
+    connection: Connection,
+    user: UUID,
+    wg_id: UUID,
+    *,
+    device: UUID | None,
+    vm: str | None,
+    now: datetime,
+    per_task: bool | None = None,
 ) -> Pin | None:
-    """Store the workgroup default (None device = automatic) and audit it."""
+    """Store the workgroup default (None device = automatic) and, unless `per_task` is None, whether the workgroup
+    is a test workgroup (ADR-112); audit both (`vm_per_task` the value after the change)."""
+    if per_task is not None:
+        connection.execute(
+            "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (wg_id) DO UPDATE SET vm_per_task = EXCLUDED.vm_per_task, set_by = EXCLUDED.set_by,"
+            " set_at = EXCLUDED.set_at",
+            (wg_id, per_task, user, now),
+        )
     if device is None:
         if vm is not None:
             raise HubError("request_invalid", detail={"pointers": ["/vm_id"]})
@@ -127,7 +156,16 @@ def set_default(
             " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
             (wg_id, device, vm, user, now),
         )
-    _audit(connection, "wg.placement", user, now, org_id=org_of(connection, wg_id), wg_id=wg_id, pin=pin)
+    _audit(
+        connection,
+        "wg.placement",
+        user,
+        now,
+        org_id=org_of(connection, wg_id),
+        wg_id=wg_id,
+        pin=pin,
+        extra={"vm_per_task": vm_per_task(connection, wg_id)},
+    )
     return pin
 
 

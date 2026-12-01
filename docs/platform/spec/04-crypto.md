@@ -153,6 +153,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
+| `session.input` (`task` and `session` set, `ref` empty; the keys the starter typed into a local session, ADR-308; the hub also requires the author to be the session's `triggered_by`) | wg | user | wg write |
 | `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status` | wg | device | assigned to wg, and the session runs on this device |
 | `operation.params`, `operation.result` (`ref` = operation) | wg | device | assigned to wg |
 | `platform.read` (`ref` = read target) | wg | device | assigned to wg |
@@ -509,7 +510,7 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
 
 1. `invite_id` resolves to a platform invitation (no package). After registration the browser creates org
    `O`, default workgroup `W`, `OK_1`, `WK_1`, appends `genesis{private:true}` (`POST /v1/orgs` with
-   `platform_invite_id`) with self-wraps for `OK_1` and `WK_1` (its `CK_1` exists since registration), and sends `org.profile` (name: "Private"), `wg.profile` (name: "Default") and
+   `platform_invite_id`) with self-wraps for `OK_1` and `WK_1` (its `CK_1` exists since registration), and sends `org.profile` (name: "Privat <display name>"), `wg.profile` (name: the org's name) and
    `member.profile` (display name entered during onboarding) events.
 2. The hub marks the platform invitation used and sets `org.platform_access = true` (ADR-026). Without a platform
    invitation bound to the user, `genesis{private:true}` is refused (`platform_invite_required`); any user may
@@ -714,7 +715,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078) | lifecycle, identity choice |
 | The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use |
 | User settings (model access preference, model choice, locale) | session start |
-| Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log) | direct admission without consent steps |
+| Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
 | Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
 | Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object | storage, quotas, removal of abandoned uploads |
 | Agents of a user (`11-agent-access.md` §2): agent ID, public keys, state, times, claim hash, the source address of an open pairing (≤ 70 min), which login confirmed which pairing, which actions were taken by an agent (`agent_id` of audit rows), whether a pairing is a remote one and its nonce; the sealed identity, the sealed label and the sealed handover of a remote pairing are ciphertexts the hub cannot open | delegated agent access (ADR-056, ADR-067) |

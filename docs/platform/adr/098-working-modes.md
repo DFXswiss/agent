@@ -1,6 +1,11 @@
 # ADR-098: Working modes – what runs locally today becomes a selectable mode of a task, never mandatory and never on by default; the local tool and the legacy hub retire
 
 Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named in §9; the draft was reviewed by two
+
+- KONZEPT: [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
+- Deviates from DESIGN.md: no
+- Summary: Working modes: everything that runs locally today becomes a selectable mode of a task (catalogue `a38`, `orchestrator`, `coordinator`, `merge_lane`, `mac_checks`, `release_ops`, `notifications`, `prod_error_fix`, `subscription_login`), never mandatory and never on by default; chosen in the web, with the agent tool or by a sentence of the instruction (`task.mode` with a quote the runner checks against the verified prompt), recorded, visible and revocable; deterministic work by runner drivers, the session only asks; A38 through the guard's comment formats; accesses (Apple, production, mailboxes, Telegram, subscriptions, GitHub accounts, test Macs) as owner decisions; retirement of the legacy tool and hub
+
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
 worked in)
 

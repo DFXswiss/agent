@@ -17,8 +17,7 @@ one **section** `Section(name, build)` and is written as `<name>.json`: `json.du
 sort_keys=True, ensure_ascii=False) + "\n"` (UTF-8). All inputs are fixed – derived from labels by
 `fixed(label) = SHA-256("agent.dfx.swiss vectors v1 " || label)[:n]`, including AES-GCM nonces, HKDF salts, HPKE
 ephemeral keys and UUIDv7 values – so the output never changes unless the code does. `test_vectors_file_is_current`
-(`tests/platform/hub/crypto/test_vectors.py`) fails while a file is stale; then `make contracts-version` updates
-`contracts/VERSION`.
+(`tests/platform/hub/crypto/test_vectors.py`) fails while a file is stale.
 
 Further sections are **added, not registered by editing**: a module `agent_hub/<area>/vectors.py` or a file
 `contracts/tools/vectors_<name>.py` with a list `SECTIONS` of `agent_hub.crypto.vectors.Section` is discovered

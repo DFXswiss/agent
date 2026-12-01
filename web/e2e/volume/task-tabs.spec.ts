@@ -7,6 +7,7 @@ import { knownGap } from './gaps.ts';
 
 export const COVERS = [
   'tab:terminal',
+  'tab:details',
   'tab:sessions',
   'list:task.sessions',
   'tab:operations',
@@ -28,6 +29,16 @@ test('tab:terminal', async ({ volume }, info) => {
     path: orgPath(volume.data, `/t/${volume.data.big_task}`),
     ready: (page) => page.getByTestId('task.terminal'),
     primary: (page) => page.getByTestId('chat.composer.prompt'),
+  });
+});
+
+// the task itself as a ticket: the summary, the fields panel and the linked pull requests
+test('tab:details', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:details',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'details'),
+    ready: (page) => page.getByTestId('task.details.summary'),
+    primary: (page) => page.getByTestId('task.fields.status'),
   });
 });
 

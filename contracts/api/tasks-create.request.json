@@ -72,6 +72,10 @@
     "topic_id": {
       "$ref": "../common.json#/$defs/uuid",
       "description": "the topic: the ref of a topic.profile event of the organization (ADR-107 section 3)"
+    },
+    "local_session": {
+      "type": "boolean",
+      "description": "a local session on the caller's own Mac (ADR-308): only the task.meta event and placement.device_id without vm_id; default false"
     }
   },
   "required": [

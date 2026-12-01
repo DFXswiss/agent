@@ -13,10 +13,11 @@ test('the first task assigns a platform device and lands on the task page', asyn
   });
   const user = await freshUser(page, baseURL!);
   await expect(page.getByTestId('home.screen')).toBeVisible();
-  await expect(page.getByTestId('home.org')).toHaveText('Private');
+  await expect(page.getByTestId('home.org')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('home.wg')).toHaveValue(/.+/);
-  // a new organization: every group of the situation view is empty and the suggestions are open
-  await expect(page.getByTestId('attention.empty')).toHaveCount(4);
+  // a new organization: the overview counts no task, its first list is empty and the suggestions are open
+  await expect(page.getByTestId('overview.total')).toHaveAttribute('data-count', '0');
+  await expect(page.getByTestId('attention.empty')).toHaveCount(1);
   await expect(page.getByTestId('composer.chips')).toBeVisible();
   const task = await sendPrompt(page, 'What is 2+2?', 'terminal');
   expect(posts).toEqual(expect.arrayContaining([`/v1/orgs/${user.org}/log`, '/v1/wraps', '/v1/tasks']));
@@ -38,6 +39,9 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
   // the second task needs no assignment
   await page.getByTestId('shell.nav.home').click();
+  // the task runs: the overview counts it under "Running", whose list shows it
+  await expect(page.getByTestId('overview.count.working')).toHaveAttribute('data-count', '1');
+  await page.getByTestId('overview.count.working').click();
   await expect(page.getByTestId('attention.item')).toHaveCount(1);
   await expect(page.getByTestId('attention.item').getByTestId('tasks.row.title')).toHaveText('What is 2+2?');
   // with a task the suggestions wait behind their toggle
@@ -92,7 +96,7 @@ test('the workgroup choice lists only writable workgroups and the task lands in 
   await api.createWorkgroup(user.org, 'Archive readers', 'read');
   // the `log` frame brings the new workgroups (log and wrap jobs) without a reload
   const select = page.getByTestId('home.wg');
-  await expect(select.locator('option')).toHaveText(['Default', 'Research']);
+  await expect(select.locator('option')).toHaveText(['Privat Ada Lovelace', 'Research']);
   await select.selectOption(research);
   const task = await sendPrompt(page, 'A research task');
   const session = await mainSession(task);

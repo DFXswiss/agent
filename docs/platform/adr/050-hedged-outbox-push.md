@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §6, §14.6
+- Deviates from DESIGN.md: no
+- Summary: An outbox push whose answer is late is sent once more on another connection; the first answer counts
+
 ## Context
 - PERF-03 (07-testing.md §2.2) requires runner outbox write → browser frame p95 < 300 ms on T1 and T2. After ADR-048
   the exclusive measurements on T2 (hub device and runner device on a wireless link) gave 291.1 ms (KOR-13) and, in

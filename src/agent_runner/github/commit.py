@@ -66,6 +66,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.encoding import b64u_decode
@@ -457,10 +458,21 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if merge is not None:
             await merge_prep.committed(conn, str(data["prep_id"]), commit)
         digest = data.get("workspace_digest")
+        directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
             known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
-            directory = checkout.directory(str(ctx.params["repo"]))
             await merge_prep.remember(conn, ctx.session.id, directory, known)
+        # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
+        await gittree.record_commit(
+            conn,
+            ctx.session.id,
+            directory=directory,
+            repo=repo,
+            branch=str(ctx.params["branch"]),
+            parent=parent,
+            commit=commit,
+            entries=entries,
+        )
     if merge is not None:
         result["merge_parent"] = merge
     if forked is not None:

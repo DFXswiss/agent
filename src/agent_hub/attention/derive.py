@@ -58,6 +58,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "operation_refused",
                 "device_failed",
                 "limit_reached",
+                "vm_set_aside",
             ),
         ),
         WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "quota_wait")),
@@ -81,6 +82,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "guest_unreachable": (BLOCKED, "guest_error"),
         "sandbox_failed": (BLOCKED, "guest_error"),
         "capacity_exhausted": (BLOCKED, "no_capacity"),
+        # the workgroup's VM could not be started again and no replacement could be made (HOT-34): said as it is
+        "vm_set_aside": (BLOCKED, "vm_set_aside"),
     }
 )
 FAILED_DEFAULT: Outcome = (BLOCKED, "session_failed")
