@@ -10,6 +10,7 @@
 //   half of the merged coverage, decision WEB-03 section 18c).
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
+import { contrastRatio } from '../helpers/contrast.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { sessionEvents } from '../helpers/sessions.ts';
@@ -71,8 +72,16 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(look.field.bottom).toBeLessThanOrEqual(look.viewport.height + 1);
   expect(look.field.height).toBeGreaterThanOrEqual(44);
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
+  const darkCountdown = protocol.getByTestId('countdown.summary');
+  await expect(darkCountdown).toBeVisible();
+  expect(await contrastRatio(darkCountdown)).toBeGreaterThanOrEqual(4.5);
   expect(await layoutProblems(page)).toEqual([]);
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
+
+  await page.getByTestId('task.tabs.chat').click();
+  const lightCountdown = page.getByTestId('countdown.summary');
+  await expect(lightCountdown).toBeVisible();
+  expect(await contrastRatio(lightCountdown)).toBeGreaterThanOrEqual(4.5);
 });
 
 test('is used like Claude Code: Enter sends, Shift+Enter starts a line, Esc interrupts', async ({ page, baseURL }) => {
@@ -126,4 +135,30 @@ test('shows a send that failed and being offline as lines of the TUI above the i
   await expect(offline).not.toHaveAttribute('data-code');
   await context.setOffline(false);
   await expect(offline).toHaveCount(0);
+});
+
+test('shows a finite protocol load failure, then reloads the real decrypted protocol', async ({ page, baseURL }) => {
+  const { task } = await openTask(page, baseURL!);
+  const taskEvents = (url: URL) =>
+    /^\/v1\/scopes\/[^/]+\/events$/.test(url.pathname) &&
+    url.searchParams.has('before') &&
+    url.searchParams.get('task') === task &&
+    url.searchParams.get('kinds')?.split(',').includes('session.output') === true;
+  await page.route(
+    taskEvents,
+    (route) => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    },
+    { times: 1 },
+  );
+
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  const failure = page.getByTestId('chat.error');
+  await expect(failure).toHaveAttribute('role', 'alert');
+  await expect(failure).toHaveAttribute('data-code', 'unavailable');
+  await page.getByTestId('chat.reload').click();
+  await expect(failure).toHaveCount(0);
+  await expect(page.getByTestId('task.terminal.protocol')).toContainText('Reading the expiry check.');
 });

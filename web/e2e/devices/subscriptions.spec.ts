@@ -346,10 +346,8 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await page.keyboard.press('Escape');
 });
 
-test('the readings show once, in their category on three levels, sorted, with an (i) at every figure', async ({
-  page,
-  baseURL,
-}, info) => {
+test('the readings show in three levels, sorted and in the table', async ({ page, baseURL }, info) => {
+  await page.clock.install({ time: new Date() });
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   await page.goto('/settings');
@@ -519,4 +517,12 @@ test('the readings show once, in their category on three levels, sorted, with an
     await expect(used).toHaveAttribute('data-usable', 'yes');
     await expect(used.getByTestId('subscriptions.account.free')).toHaveText(free);
   }
+  await expect(used.getByTestId('subscriptions.account.old')).toHaveCount(0);
+  await used.getByTestId('subscriptions.account.summary').click();
+  const age = used.getByTestId('subscriptions.account.age');
+  await expect(age).toHaveAttribute('data-old', 'no');
+  // The real 30-second display tick turns a reading older than one hour red on both levels.
+  await page.clock.fastForward(61 * 60_000);
+  await expect(used.getByTestId('subscriptions.account.old')).toBeVisible();
+  await expect(age).toHaveAttribute('data-old', 'yes');
 });
