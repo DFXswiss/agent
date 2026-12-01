@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §4
+- [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no
 - Summary: Claude Code as the only agent software in v1
 

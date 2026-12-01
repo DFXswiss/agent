@@ -14,7 +14,7 @@ Started by the unit ``agent-guest-control.service`` as ``python3 -m agent_guest.
 
 Start-up hooks: ``control_routes/*:STARTUP`` (``hook(context)``, discovered in sorted module order) run once at the
 end of ``ControlService.start``, after both sockets serve, so a restarted process (``Restart=always``) attaches
-again to the sessions that kept running: agent watchers, terminal and transcript capture, TUI-ready watchers
+again to the sessions that kept running: agent watchers, transcript and workspace capture, TUI-ready watchers
 (KOR-02). A failing hook is logged and never stops the process; a ``STARTUP`` that is not callable is
 ``registry_invalid``.
 

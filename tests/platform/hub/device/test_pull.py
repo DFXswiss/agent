@@ -25,11 +25,12 @@ def kinds(answer: dict[str, Any]) -> list[tuple[str, int, str]]:
 
 
 def fill(scene: Scene) -> str:
-    """Org-scope profiles exist from the creation; add wg events, a terminal chunk and a foreign workgroup's event."""
+    """Org-scope profiles exist from the creation; add wg events, a browser action (a watched kind) and a foreign
+    workgroup's event."""
     task, session = scene.start_session()
     response = scene.post(scene.writer, scene.prompt(scene.writer, task), scene.wg_event(scene.writer))
     assert response.status_code == 200, response.text
-    scene.append(scene.device, scene.session_event(scene.device, session, "session.terminal"))
+    scene.append(scene.device, scene.session_event(scene.device, session, "browser.action"))
     scene.append(scene.device, scene.session_event(scene.device, session, "session.output"))
     default = scene.draft.event(
         scene.writer, "settings.workgroup", scope="wg", scope_id=scene.draft.default_wg, wg=scene.draft.default_wg
@@ -58,8 +59,8 @@ def test_cursors_kinds_and_pages(world: World, fleet: Fleet) -> None:
     assert kinds(after) == [(scene.wg, 2, "settings.workgroup"), (scene.wg, 4, "session.output")]
     prompts = client.get("/v1/device/pull", params={"cursor": [f"{scene.wg}:0", f"{scene.org}:0"], "kinds": "prompt"})
     assert kinds(prompts.json()) == [(scene.wg, 1, "prompt")]
-    terminal = client.get("/v1/device/pull", params={"cursor": f"{scene.wg}:0", "kinds": "session.terminal"})
-    assert terminal.json() == {"events": [], "more": False}
+    watched = client.get("/v1/device/pull", params={"cursor": f"{scene.wg}:0", "kinds": "browser.action"})
+    assert watched.json() == {"events": [], "more": False}
     ordered = client.get("/v1/device/pull", params={"cursor": [f"{scene.wg}:0", f"{scene.org}:0"], "limit": "4"})
     assert kinds(ordered.json()) == [
         (scene.wg, 1, "prompt"),

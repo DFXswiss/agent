@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §3, §14.3
+- [KONZEPT](../KONZEPT.md): §3, §14.3
 - Deviates from DESIGN.md: no
 - Summary: A session the device refuses for lack of capacity gets a new attempt of the task, placed away from the refusing device until it reports a free slot
 

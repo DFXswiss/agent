@@ -19,7 +19,6 @@ VIEWS = (
     "task.charges",
     "task.whiteboard",
     "task.audit",
-    "session.terminal",
     "session.chat",
     "session.children",
     "session.browser",

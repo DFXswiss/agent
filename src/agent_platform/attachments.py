@@ -2,9 +2,10 @@
 `task attachment`.
 
 A file is sealed on this computer under the current key of the task's workgroup (`agent_runner.crypto.attachment`, the
-copy of the reference), uploaded chunk by chunk (`PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`) and
-committed with its count, sealed size and digest (`POST …/commit`); the prompt names it with the returned reference,
-inside its own ciphertext and under the author's signature. `task attachment` finds the reference in the task's prompts,
+copy of the reference). Once every file and the prompt are sealed, each file is uploaded chunk by chunk
+(`PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`) and committed with its count, sealed size and digest
+(`POST …/commit`); the prompt names it with the returned reference, inside its own ciphertext and under the author's
+signature. `task attachment` finds the reference in the task's prompts,
 reads the chunks (`GET …/chunks/{index}`), checks and opens them with the key of the reference's epoch and writes the
 file (mode 0600, never through a link). The hub sees ciphertext, sizes and the digest only.
 """
@@ -49,15 +50,21 @@ def _read(path: str) -> bytes:
         raise PlatformError("invalid_argument", reason="file_unreadable", file=path) from None
 
 
-def upload(account: Account, org: str, wg: str, paths: list[str]) -> list[dict[str, object]]:
-    """Seal, upload and commit each file for workgroup `wg` of `org`; the references in the order of `paths`."""
+Sealed = tuple[dict[str, object], str, list[bytes]]
+"""A file sealed on this computer: its reference for the prompt, its object ID and its sealed chunks."""
+
+
+def seal(account: Account, org: str, wg: str, paths: list[str]) -> list[Sealed]:
+    """Every file sealed for workgroup `wg` of `org`, in the order of `paths`, before anything is sent: one refused
+    file (unreadable, empty, too large, a name the contract does not allow) refuses them all and leaves nothing at the
+    hub, where a committed object no prompt names would stay and count toward the organisation's quota."""
     if len(paths) > attachment.MAX_ATTACHMENTS:
         raise PlatformError("invalid_argument", reason="too_many_files")
     epoch = seal_epoch(account.org_log(org).state, WG, wg)
     key = account.keys(org).get((WG, wg, epoch))
     if key is None:
         raise PlatformError("hub_refused", reason="epoch_stale")
-    refs: list[dict[str, object]] = []
+    sealed: list[Sealed] = []
     for path in paths:
         object_id = uuid7()
         try:
@@ -73,13 +80,18 @@ def upload(account: Account, org: str, wg: str, paths: list[str]) -> list[dict[s
         except CryptoError as error:
             # an empty or too large file (`size_exceeded`) or a name the contract does not allow (`header_invalid`)
             raise PlatformError("invalid_argument", reason=error.code, file=path) from None
+        sealed.append((ref, object_id, chunks))
+    return sealed
+
+
+def send(account: Account, wg: str, sealed: list[Sealed]) -> None:
+    """Upload each sealed file of workgroup `wg` chunk by chunk and commit it with its count, sealed size and digest."""
+    for ref, object_id, chunks in sealed:
         for index, chunk in enumerate(chunks):
             account.call("PUT", f"{_path(wg, object_id)}/chunks/{index}", {"ct": b64u_encode(chunk)})
         size = sum(len(chunk) for chunk in chunks)
         commit = {"chunks": len(chunks), "size": size, "digest": ref["digest"]}
         account.call("POST", f"{_path(wg, object_id)}/commit", commit)
-        refs.append(ref)
-    return refs
 
 
 def download(account: Account, place: tuple[str, str], ref: dict[str, Any], output: str) -> dict[str, Any]:

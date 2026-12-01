@@ -186,7 +186,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the fixed chart ranges and the charts of one entity kind (closed lists)',
   },
-  'src/ui/terminal/TerminalView.tsx': { count: 2, reason: 'the fixed modes and replay speeds of the terminal' },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
     reason: 'the notices above the Claude Code input: at most a failure and "offline" (KONZEPT E-43)',
@@ -323,6 +322,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set), and " +
       'the counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+  },
+  'src/ui/subscriptions/SubscriptionRequests.tsx': {
+    count: 1,
+    reason:
+      "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/UsageOverview.tsx': {
     count: 4,

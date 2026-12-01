@@ -1054,7 +1054,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Auftraggeber nicht gewählt; was deshalb anders bleibt als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab,
   Pfeiltasten, Slash-Befehle), nennt [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“).
 - **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
-  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)).
+  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)); seit
+  [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
 
 <a id="e-44"></a>
 
@@ -1109,8 +1110,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
   Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
-- **Umsetzung:** offen – Aufzeichnung in Gast, Runner, Hub und Web entfernen, vorhandene Aufzeichnungen löschen,
-  Prüfung gegen Rückfall (eigener PR).
+- **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
+  Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
+  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
+  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions sind nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  [ADR-308](adr/308-local-agent-desktop-launcher.md)); die Prüfung gegen Rückfall ist
+  `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
 
 <a id="e-47"></a>
 

@@ -60,6 +60,44 @@ def test_reopen_keeps_records_and_head(tmp_path: Path, clock: FakeClock) -> None
         second.close()
 
 
+def test_open_deletes_the_recordings_of_an_older_image(tmp_path: Path, clock: FakeClock) -> None:
+    """E-46: a journal written by an older guest image may hold `session.terminal` records (its schema still allows
+    the kind); opening it deletes them before the runner can read them, every other record stays."""
+    path = tmp_path / "journal.db"
+    Journal.open(str(path), clock).close()
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA ignore_check_constraints = ON")  # the check of an older image's schema allowed the kind
+        rows = [
+            ("2026-11-30T12:00:00.000Z", SESSION_ID, "session.terminal", '{"frames":[[0,"o","secret"]]}'),
+            ("2026-11-30T12:00:01.000Z", None, "guest.error", canonical(ERROR)),
+            ("2026-11-30T12:00:02.000Z", SESSION_ID, "session.terminal", '{"frames":[[1,"o","more"]]}'),
+        ]
+        db.executemany("INSERT INTO journal (ts, session_id, kind, body) VALUES (?, ?, ?, ?)", rows)
+    journal = Journal.open(str(path), clock)
+    try:
+        records, head = journal.read(0, 10)
+        assert [(record["seq"], record["kind"]) for record in records] == [(2, "guest.error")]
+        assert head == 3  # the numbering goes on: deleted records never reappear under their numbers
+        assert "session.terminal" not in KINDS
+        with pytest.raises(JournalError) as refused:
+            journal.append("session.terminal", {"frames": []}, SESSION_ID)
+        assert refused.value.code == "kind_invalid"
+    finally:
+        journal.close()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM journal WHERE kind = 'session.terminal'").fetchone() == (0,)
+
+
+def test_the_schema_of_a_new_journal_refuses_a_recording_kind(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "journal.db"
+    Journal.open(str(path), clock).close()
+    with sqlite3.connect(path) as db, pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO journal (ts, session_id, kind, body) VALUES (?, ?, ?, ?)",
+            ("2026-11-30T12:00:00.000Z", SESSION_ID, "session.terminal", "{}"),
+        )
+
+
 def test_refuses_other_schema_version(tmp_path: Path, clock: FakeClock) -> None:
     path = tmp_path / "journal.db"
     with sqlite3.connect(path) as db:

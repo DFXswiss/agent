@@ -524,6 +524,10 @@ class TranscriptFollower:
         if fd >= 0:
             try:
                 candidates = self._candidates(fd)
+                if self.current is not None and self.current not in candidates:
+                    # Vanished: a file that comes back under this name is new, even when the file system gives it
+                    # the old inode number and it is not shorter than the old offset.
+                    self.reader = LineReader()
                 chosen = self._choose(candidates)
                 if chosen is not None and chosen != self.current:
                     if self.current is not None:

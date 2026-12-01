@@ -11,14 +11,16 @@ measure only). The token is created on the device and never printed here.
   user's agent or a device the verified logs entitle to the user's `CK`, signature, the user's `CK` of the record's
   epoch, a body of `contracts/credentials/claude_subscription.json`). Per subscription: `name` (the primary one is
   `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
-  `relogin`: the measuring device could not renew it, KOR-71; `not_readable`: the usage endpoint refused the token,
-  with `since`; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
+  `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
+  `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
+  `{cause, blocker}` and `since`; a refused token without a need (an older hub) is `login_needed` since the refusal;
+  `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
-  further subscription that is not logged in, must log in again or is not readable, `next` with the command that
-  logs it in. An own subscription whose account is already a subscription of one of the user's organizations (the
-  hub's `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it;
-  the selection skips it meanwhile.
+  further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
+  An own subscription whose account is already a subscription of one of the user's organizations (the hub's
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
+  selection skips it meanwhile.
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to a device that announced the feature `subscriptions` (online
   first; `no_device` with `reason: device_outdated` when only older devices are there); the answer is the
@@ -305,13 +307,16 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
         _header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
         return {**entry, "status": "unverifiable", "code": error.code}
-    reading = meta.get("reading")
-    if "token" not in body:
+    reading, need = meta.get("reading"), meta.get("need")
+    unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
+    if isinstance(need, dict):
+        # what is to be done (SUB-NEED), never "not readable"
+        blocker = need.get("blocker")
+        status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
+    elif "token" not in body:
         status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
-    elif isinstance(reading, dict) and reading.get("unreadable") is True:
-        status = "not_readable"
     else:
-        status = "logged_in"
+        status = "login_needed" if unreadable else "logged_in"
     entry.update(
         name=PRIMARY_NAME if meta["primary"] else body.get("name"),
         note=body.get("note"),
@@ -323,12 +328,15 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
         plan=_plan(body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
-    if status != "logged_in" and not meta["primary"]:
+    if status not in ("logged_in", "renewing") and not meta["primary"]:
         entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
         entry.update(duplicate=True, next=f"agent-platform subscriptions remove --id {meta['id']}")
-    if status == "not_readable":
+    if isinstance(need, dict):
+        entry.update(need={"cause": need.get("cause"), "blocker": need.get("blocker")}, since=need.get("since"))
+    elif unreadable and status == "login_needed":
+        # an older hub names no need: since the refusal
         entry["since"] = reading["fetched_at"] if isinstance(reading, dict) else None
     return entry
 

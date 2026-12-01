@@ -99,7 +99,8 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'not_readable' | 'unverifiable';
+/** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). */
+export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable';
 
 export interface SubscriptionReading {
   readonly measuredAt: string;
@@ -276,7 +277,7 @@ async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnK
   const { body } = opened;
   let status: SubscriptionStatus = 'logged_in';
   if (body.token === undefined) status = 'not_logged_in';
-  else if (reading?.unreadable === true) status = 'not_readable';
+  else if (reading?.unreadable === true) status = 'login_needed';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   return {
     ...base,

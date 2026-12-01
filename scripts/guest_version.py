@@ -129,5 +129,5 @@ def main(argv: Sequence[str] | None = None, init: Path = INIT) -> int:
     return 0
 
 
-if __name__ == "__main__":  # pragma: no cover - the command line
+if __name__ == "__main__":
     sys.exit(main())

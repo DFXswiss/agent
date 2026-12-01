@@ -88,8 +88,8 @@ agent-platform guide --topic connect        # one section of this guide (`topics
 agent-platform task create --help           # the options of one command, its purpose and an example
 ```
 
-Commands whose output grows (lists, `task show`, `task follow`, `session terminal`, `audit`, `notifications list`)
-take `--limit N` (at most N items; for a chat or terminal the newest) and `--fields a,b` (only these keys of each
+Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
+take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
 the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
@@ -382,7 +382,6 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session terminal --session <session_id> [--after <next_after>]   # the terminal output as text
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task

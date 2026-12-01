@@ -23,9 +23,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
   home and launchctl is skipped (pattern of `agent_cli.daemon`).
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
-  per VM, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
+  per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
+  (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
+  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
-  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`). A task that raises is restarted with backoff
+  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
+  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
   1 s → 30 s; more than 10 restarts in 60 s of the same task terminates the daemon with exit 1 (launchd restarts
   it). SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
   within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
@@ -224,7 +227,14 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
   keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
-  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped.
+  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
+  item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
+  to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
+  `agent_runner_device_outbox_rejected_total`, alert `agent-runner-outbox-rejected`). After a refused
+  `session_transition` the runner reports the session's full current state from `runner.session` as a
+  `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
+  session), which the hub takes from every state that has not begun to end. Hub and runner allow the same
+  transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
   with the highest `origin_seq` always stays; nothing while the hub's position is unknown); `prompt_event` rows whose
   delivery is final and unchanged for 24 h are deleted.
@@ -360,8 +370,9 @@ point 9).
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
   lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
   names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
-  for a main session with `resume_from` the VM of that session – all three regardless of their room and size: a
-  running one is measured for the log and then taken even when full, never refused (§3.3.1 "Preferred VMs"); (3) for
+  for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
+  their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
+  it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48); (3) for
   a new task a running VM of the workgroup of the current size whose room was measured **before** the placement and
   that still takes one more task as large as its largest one, subagents included (§3.3.1) - no fixed number of
   sessions per VM (ADR-075 addendum 2, HOT-32) -, smallest VM ID first. A VM keeps the size it started with (it does
@@ -376,11 +387,16 @@ point 9).
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
   `capacity_exhausted`.
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
-  fits= available_mib= need_mib= load_pct= after_pct= passed_over= [session_id=] [code=]` - the chosen VM, its size,
-  the room measured there (also on a preferred VM: `reason=preferred fits=no` shows a task whose VM runs full), the VMs passed over with their result (`<vm_id>:full|unmeasured|size`) and the reason `preferred`,
-  `room` (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step
-  path=` names which) or `refused`; each measurement also as `runner.vm.session_room vm_id= fits=yes|no|unknown …`.
-  Metrics `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
+  fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [session_id=] [code=]` - the
+  chosen VM, its size, the room measured there, the VMs passed over with their result
+  (`<vm_id>:full|unmeasured|size`, a preferred VM left without room included) and the reason `preferred`, `room`
+  (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
+  names which), `moved` (HOT-48: the session left the full preferred VM `from=`; `via=` names the step that found the
+  new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
+  `runner.vm.session_room vm_id= fits=yes|no|unknown …`. A session that stays on a preferred VM without room
+  (`reason=preferred fits=no|unknown`) names why (`stay=`, §3.3.1), and the runner writes the alert line
+  `runner.alert vm_placed_full vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
+  `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
   `unmeasured`, `size`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
@@ -413,12 +429,28 @@ of the same size; it is measured, so it grows with tasks that use many subagents
 single sessions. Not chosen: a fixed number of reserved subagents per task (a number, and wrong for most tasks), a
 separate lower threshold for new tasks (a second number without a measured reason), and refusing subagents above a
 hard bound (refuses running work). A task whose subagents outgrow its VM slows down instead of being refused; the
-placement log (`reason=preferred fits=no`) and `agent_runner_vm_placements_total` show it.
+placement log (`reason=preferred fits=no stay=subagent`), the alert line `runner.alert vm_placed_full` and
+`agent_runner_vm_placements_total` show it.
 
-**Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from` session)
-stay without refusal, also when full: the task's work - its workspace, its parent - lives there, and a different VM
-would start the task without it or refuse it. They are measured all the same, so the log shows when such a VM runs
-full. New tasks avoid that VM by the rule above.
+**Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
+session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6). Owner,
+2026-12-01: "warum sollte das system eine aufgabe in einem überlasteten vm starten? wenn das system nicht von alleine
+automatisch den neuen freien vm nimmt, dann ist das ein bug". With room, the session takes the VM. Without room
+(full or not measured) it leaves the VM for the next preferred VM, a running VM with room, a stopped VM or a new VM,
+in the order of §3.3, when nothing live ties it there:
+
+| Session | Leaves a preferred VM without room | Why |
+|---|---|---|
+| main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
+| main session, resumed (§6.3) | yes, when its newest checkpoint is complete (the rule of the golden switch, §3.6: `Retire.checkpoints`) and no other session of its task works there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34). A checkpoint still due, missing, with an incomplete workspace or impossible keeps it (`stay=checkpoint_due` …): moving would lose work. |
+| subagent | no (`stay=subagent`) | It lives in its parent's VM (§13); a resumed child never moves. |
+| any session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
+
+"Works" means any state but `suspended`, `stopped` and `failed`. A session that may leave but whose move finds no VM
+(no slot, no ready golden, the clone failed) stays on the full VM with that code (`stay=capacity_exhausted` …), as
+before HOT-48: a running session is never refused. Every stay on a VM without room is logged (`reason=preferred
+fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
+avoid a full VM by the rule above.
 
 A VM whose guest does not answer within 2 s is **not measured** and counts as having no room for a new task: a
 guest that cannot answer its own metrics in 2 s is the overloaded VM of the finding, not a VM with room ("first look
@@ -1063,8 +1095,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
   only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
   unchanged ends there; gzip level 6, 2 MiB pieces sealed with `k_ctx` under the workgroup's current epoch
-  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). Every CPU or
-  disk bound step runs in a worker thread. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
+  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
+  the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
+  (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
+  pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
+  scratch directory - in the thread pool `agent_runner.bulkio` (eight threads, separate from the default executor
+  that short blocking calls of session requests use). A working session is exported again every interval even when
+  its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
+  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
   route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
@@ -1328,6 +1366,27 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
   renewal); the only exception is the login's own plaintext store in `tmp/login-<id>` while a full login runs (§11.6),
   removed on every path and, after a crash, at the next start of the daemon.
+
+### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
+
+A subscription is never left "not readable". The device that measures a record judges from the opened record and
+from the usage endpoint's answer (`quota/need.py`):
+
+- **cause** - why it is, or soon will be, not measurable: `token_expiring` (a token without refresh token - a
+  `login_token` of the agent tool, a full login without one - ends within 6 h), `token_expired` (`expires_at` passed),
+  `token_refused` (the endpoint refuses a token that has not ended by its own time), `renewal_failed` (the refresh token
+  was refused - `relogin`, no token any more - or the renewed login is still refused). A full login with a refresh
+  token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
+- **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
+  its owner logs it in).
+
+Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
+record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
+record whose own login just ended is measured again at once. The hub keeps the need until a reading without one,
+names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
+keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
+cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
@@ -1704,6 +1763,21 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `scopes` without `user:profile` and `user:inference` → `scope_missing`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
+
+### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+
+The device that measures the owner logs a further subscription in again by itself - without a request and without a
+person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
+(KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`). It runs the full login of §11.6 with
+`--email` (the record's address, else the mailbox's) and the automation of §11.3 in the login's own sandbox (§11.3,
+`LOGIN_SANDBOX`), types the code and writes the login as the record's next version without a request (the measuring
+device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes). A check for humans
+is never answered: the login gives up at once (`human_check`) and the owner is asked (§10.6a); the owner's next
+`claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
+Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
+`login_failed`; without a mailbox nothing starts (`mailbox_missing`). The poller tries again after 6 h (`human_check`)
+or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon. Logged:
+`runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
 
 ## 12. Operations (ADR-012)
 

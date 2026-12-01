@@ -19,7 +19,7 @@
   "unnamed": "Subscription",
   "status.logged_in": "Logged in",
   "status.not_logged_in": "Not logged in",
-  "status.not_readable": "Logged in – the provider does not show its quota",
+  "status.login_needed": "Login needed – the provider no longer accepts the login",
   "status.unverifiable": "Cannot be opened",
   "login-now": "Log in now",
   "login-again": "Log in again",

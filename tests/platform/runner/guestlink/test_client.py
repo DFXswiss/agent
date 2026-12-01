@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -31,6 +31,19 @@ SESSION = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 
 def run(coro: Any) -> Any:
     return asyncio.run(coro)
+
+
+async def discard(_data: bytes) -> None:
+    return None
+
+
+def collector(chunks: list[bytes]) -> Callable[[bytes], Awaitable[None]]:
+    """An awaitable `write` (HOT-49) that keeps the chunks."""
+
+    async def write(data: bytes) -> None:
+        chunks.append(data)
+
+    return write
 
 
 # -- real guest -------------------------------------------------------------------------------------------------
@@ -207,9 +220,9 @@ def test_files_import_and_export() -> None:
         chunks: list[bytes] = []
         async with mock(handler) as client:
             imported = await client.import_files(SESSION, "work", b"abc", replace=True)
-            got = await client.export_files(SESSION, "work", chunks.append, paths=["a.txt"])
-            await client.export_files(SESSION, "out", chunks.append)
-            await client.export_files(SESSION, ".", chunks.append, known=["0" * 32])
+            got = await client.export_files(SESSION, "work", collector(chunks), paths=["a.txt"])
+            await client.export_files(SESSION, "out", collector(chunks))
+            await client.export_files(SESSION, ".", collector(chunks), known=["0" * 32])
         return imported, got, b"".join(chunks)
 
     imported, got, data = run(body())
@@ -262,7 +275,7 @@ def test_export_failures() -> None:
 
         async with mock(handler) as client:
             with pytest.raises(GuestError) as caught:
-                await client.export_files(SESSION, "work", lambda _b: None)
+                await client.export_files(SESSION, "work", discard)
             return caught.value
 
     refused = run(body(httpx.Response(404, json={"error": "not_found"})))
@@ -433,7 +446,7 @@ def test_ids_and_actions_are_checked_before_sending() -> None:
                 client.control("", "stop"),
                 client.ping("x y", {}),
                 client.import_files("..", "d", b""),
-                client.export_files("?", "d", lambda _b: None),
+                client.export_files("?", "d", discard),
                 client.answer_pending("a/../b", {}),
             ):
                 with pytest.raises(GuestProtocolError):
@@ -461,7 +474,7 @@ def test_context_export_and_stage() -> None:
 
     async def body() -> Any:
         async with mock(handler) as client:
-            await client.export_context(SESSION, chunks.append, workspace_max_bytes=5, transcript_max_bytes=6)
+            await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
             return await client.stage_context(SESSION, pieces(), 4)
 
     assert run(body()) == {"files": 2, "bytes": 4}
@@ -482,7 +495,7 @@ def test_context_export_failures() -> None:
 
         async with mock(handler) as client:
             with pytest.raises(GuestError) as caught:
-                await client.export_context(SESSION, lambda _b: None, workspace_max_bytes=0, transcript_max_bytes=1)
+                await client.export_context(SESSION, discard, workspace_max_bytes=0, transcript_max_bytes=1)
             return caught.value
 
     refused = run(body(httpx.Response(413, json={"error": "size_exceeded"})))

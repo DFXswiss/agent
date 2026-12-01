@@ -219,13 +219,12 @@ def test_every_named_format_is_exercised(contracts: Contracts) -> None:
 def test_size_limits(contracts: Contracts) -> None:
     """Event ciphertext ≤ 256 KiB decoded (04-crypto.md E8), 1 MiB request bodies hold at most that."""
     defs = contracts.schemas["common.json"]["$defs"]
-    other, terminal = defs["event"]["anyOf"]
+    (other,) = defs["event"]["anyOf"]  # E-46: no terminal event with a limit of its own
     assert other["properties"]["ct"]["maxLength"] == len(b64u(bytes(256 * 1024)))
-    assert terminal["properties"]["ct"]["maxLength"] == len(b64u(bytes(64 * 1024)))
     assert other["properties"]["ct"]["minLength"] == len(b64u(bytes(16)))
-    assert defs["event_header_terminal"]["properties"]["kind"] == {"type": "string", "const": "session.terminal"}
+    assert "event_header_terminal" not in defs
     assert "session.terminal" not in defs["event_header_other"]["properties"]["kind"]["enum"]
-    for name in ("event_header_terminal", "event_header_other", "event_header_prompt"):
+    for name in ("event_header_other", "event_header_prompt"):
         assert defs[name]["required"] == defs["event_header"]["required"]
     assert defs["prf_input"]["const"] == b64u(hashlib.sha256(b"agent.dfx.swiss/prf/v1").digest())
     assert defs["event_header"]["required"] == [

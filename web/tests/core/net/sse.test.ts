@@ -76,7 +76,6 @@ describe('backoff', () => {
 function setup(
   options: {
     cursors?: Record<string, number>;
-    terminals?: string[];
     monitoring?: boolean;
     now?: boolean;
     resyncKinds?: string[];
@@ -95,7 +94,6 @@ function setup(
     timers,
     random: () => 0.5,
     ...(options.now !== false && { now: () => timers.now }),
-    ...(options.terminals !== undefined && { terminals: options.terminals }),
     ...(options.monitoring !== undefined && { monitoring: options.monitoring }),
     ...(options.resyncKinds !== undefined && { resyncKinds: options.resyncKinds }),
     handlers: {
@@ -116,20 +114,21 @@ const hello = (heads: Record<string, number>) => ({ stream_id: ORG, heads, hub_t
 const frame = (scope: string, seq: number) => ({ scope_id: scope, ...stored(seq) });
 
 describe('live channel', () => {
-  it('builds the stream target from org, terminals, cursors and monitoring', async () => {
-    const t = setup({ cursors: { [SCOPE_B]: 3, [SCOPE_A]: 5 }, terminals: ['s1', 's2'], monitoring: true });
+  it('builds the stream target from org, cursors and monitoring', async () => {
+    const t = setup({ cursors: { [SCOPE_B]: 3, [SCOPE_A]: 5 }, monitoring: true });
     t.channel.start();
     await settle();
     const url = new URL(t.client.last.target, 'https://hub.example');
     expect(url.pathname).toBe('/v1/stream');
     expect(url.searchParams.get('org')).toBe(ORG);
-    expect(url.searchParams.getAll('terminal')).toEqual(['s1', 's2']);
     expect(url.searchParams.get('cursors')).toBe(`${SCOPE_A}:5,${SCOPE_B}:3`);
     expect(url.searchParams.get('monitoring')).toBe('1');
+    expect(url.searchParams.get('account')).toBe('1');
     const plain = setup();
     plain.channel.start();
     await settle();
-    expect(plain.client.last.target).toBe(`/v1/stream?org=${ORG}`);
+    // the account notifications (no org) always come along: a subscription that needs its owner arrives live
+    expect(plain.client.last.target).toBe(`/v1/stream?org=${ORG}&account=1`);
   });
 
   it('pulls behind cursors after hello, sets new scopes to their head and only then is live', async () => {
@@ -159,7 +158,7 @@ describe('live channel', () => {
 
   it('delivers in order, drops duplicates and repairs gaps with one delayed pull per scope', async () => {
     const t = setup({ cursors: { [SCOPE_A]: 1 } });
-    // the hub holds 2..7; seq 4 is an unwatched terminal chunk the pull does not return
+    // the hub holds 2..7; seq 4 is an event the pull does not return (a kind the client does not read)
     t.client.pull = (_scope, after) => ({
       events: [7, 3, 2, 5, 6, 99].filter((seq) => seq > after).map((seq) => stored(seq)),
       next_after: null,
@@ -190,18 +189,18 @@ describe('live channel', () => {
     expect(t.timers.pending).toEqual([HEARTBEAT_TIMEOUT_MS]);
   });
 
-  it('delivers a watched terminal chunk at once although the gap pull never returns it', async () => {
+  it('delivers an event at once although the gap pull never returns it', async () => {
     const t = setup({ cursors: { [SCOPE_A]: 5 } });
     t.client.pull = () => ({ events: [], next_after: null, head: 7 });
     t.channel.start();
     await settle();
     t.client.last.frame('hello', hello({ [SCOPE_A]: 5 }));
-    t.client.last.frame('terminal', frame(SCOPE_A, 7));
+    t.client.last.frame('event', frame(SCOPE_A, 7));
     await settle();
     expect(t.seqs()).toEqual(['a7']);
     t.timers.advance(REPAIR_DELAY_MS);
     await settle();
-    t.client.last.frame('terminal', frame(SCOPE_A, 7));
+    t.client.last.frame('event', frame(SCOPE_A, 7));
     await settle();
     expect(t.seqs()).toEqual(['a7']);
     expect(t.cursors.get(SCOPE_A)).toBe(7);
