@@ -194,6 +194,7 @@ describe('startHosted', () => {
     expect(mocks.sendTask.mock.calls[0]![1].body.orchestrator).toBe(true);
     // a task without a session yet is prompted once, then waited for
     expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
+    expect(mocks.checkSessionPairing.mock.calls[0]![3]).toBe(s.t.world.state);
     expect(mocks.checkSessionPairing.mock.calls[0]![4]).toBe(s.t.me.id);
     expect(mocks.preparePairing.mock.calls[0]![1]).toMatchObject({ name: 'My hosted orchestrator', host: 'DFX' });
     expect(mocks.confirmPairing).toHaveBeenCalledTimes(1);
