@@ -88,9 +88,11 @@ export function isImage(ref: AttachmentRef): boolean {
   return IMAGE_TYPES.has(ref.type);
 }
 
-function path(wg: string, object: string, tail: string): string {
-  return `/v1/workgroups/${encodeURIComponent(wg)}/attachments/${encodeURIComponent(object)}/${tail}`;
-}
+// the routes written out in full, so the agent tool's parity check finds them (`docs/platform/agent-parity.md`)
+const chunkPath = (wg: string, object: string, index: number): string =>
+  `/v1/workgroups/${encodeURIComponent(wg)}/attachments/${encodeURIComponent(object)}/chunks/${index}`;
+const commitPath = (wg: string, object: string): string =>
+  `/v1/workgroups/${encodeURIComponent(wg)}/attachments/${encodeURIComponent(object)}/commit`;
 
 /** Seals, uploads and commits one file of workgroup `wg`; the reference for the prompt body. `objectId` keeps the
  *  object of an earlier attempt (a retry replays it). */
@@ -110,10 +112,10 @@ export async function uploadAttachment(
     data: file.data,
   });
   for (const [index, chunk] of chunks.entries()) {
-    await context.client.request('PUT', path(wg, objectId, `chunks/${index}`), { body: { ct: b64uEncode(chunk) } });
+    await context.client.request('PUT', chunkPath(wg, objectId, index), { body: { ct: b64uEncode(chunk) } });
   }
   const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  await context.client.request('POST', path(wg, objectId, 'commit'), {
+  await context.client.request('POST', commitPath(wg, objectId), {
     body: { chunks: chunks.length, size, digest: ref.digest },
   });
   return ref;
@@ -140,7 +142,7 @@ export async function downloadAttachment(
   const key = await keyOf(context, org, wg, ref.epoch);
   const chunks = [];
   for (let index = 0; index < chunkCount(ref.bytes); index += 1) {
-    const answer = await context.client.request('GET', path(wg, ref.object, `chunks/${index}`));
+    const answer = await context.client.request('GET', chunkPath(wg, ref.object, index));
     if (!isRecord(answer) || typeof answer.ct !== 'string') throw new HubError('unavailable', 200);
     chunks.push(b64uDecode(answer.ct));
   }

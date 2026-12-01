@@ -1,4 +1,4 @@
-// Settings section "Personal rules" (ADR-344 section 6, rule E-46): the user's rules as a `personal_rules` credential
+// Settings section "Personal rules" (ADR-344 section 6, rule E-48): the user's rules as a `personal_rules` credential
 // record, sealed in the browser under the user's `CK`; load, save, remove, a record that does not open, failures.
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';

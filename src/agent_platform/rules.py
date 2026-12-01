@@ -1,4 +1,4 @@
-"""The user's personal harness rules (ADR-344, rule E-46; 11-agent-access.md section 8.4, twin of the web's settings
+"""The user's personal harness rules (ADR-344, rule E-48; 11-agent-access.md section 8.4, twin of the web's settings
 section "Personal rules").
 
 The rules are one `personal_rules` record of the user (`contracts/credentials/personal_rules.json`, body `{text}`),

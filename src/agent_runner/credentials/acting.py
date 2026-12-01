@@ -97,7 +97,7 @@ NO_ACTOR = (
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry"})
+CAUSES = frozenset({"credit", "model", "retry", "branch"})
 
 
 class Acting(Protocol):

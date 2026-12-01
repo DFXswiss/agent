@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, BinaryIO
 
+from agent_runner import bulkio
 from agent_runner.github import gitobj, tarsafe
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
@@ -126,6 +127,22 @@ class Bounded:
         self.out.write(data)
 
 
+class BoundedSink:
+    """The awaitable `write` of a guest export into a `bulkio.FileSink` (outside the event loop's thread, HOT-49) that
+    refuses more than `limit` bytes in total (`TooLarge`)."""
+
+    def __init__(self, out: bulkio.FileSink, limit: int) -> None:
+        self.out = out
+        self.limit = limit
+        self.total = 0
+
+    async def write(self, data: bytes) -> None:
+        self.total += len(data)
+        if self.total > self.limit:
+            raise TooLarge
+        await self.out.write(data)
+
+
 # -- guest ---------------------------------------------------------------------------------------------------------
 
 
@@ -158,8 +175,8 @@ async def take(
 ) -> Snapshot:
     """One export of `directory` (or `paths` below it) into `scratch`, checked and stored by blob SHA."""
     target = scratch / "export.tar"
-    with target.open("wb") as out:
-        digest = await guest.export_files(session_id, directory, Bounded(out, MAX_EXPORT_BYTES).write, paths=paths)
+    async with bulkio.FileSink(target) as out:
+        digest = await guest.export_files(session_id, directory, BoundedSink(out, MAX_EXPORT_BYTES).write, paths=paths)
     try:
         return await asyncio.to_thread(read_export, target, digest, scratch / "blobs")
     finally:

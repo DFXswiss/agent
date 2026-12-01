@@ -159,6 +159,9 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-hub-database-per-task": "30m",  # HOT-37
+    "agent-runner-reads-slow": "0m",  # HOT-46
+    "agent-runner-outbox-rejected": "0m",  # HOT-44
 }
 
 
@@ -303,6 +306,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-capacity-low") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-vm-probe-failed") == "max by (server, vm) (agent_runner_vm_probe_ok)"
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
+    assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
+    assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-sync-fatal") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-hub-disconnected") == {"type": "lt", "params": [1]}
 
@@ -357,7 +362,13 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
             if any((at + 1, True) in evaluations for at, firing in evaluations if not firing):
                 pairs.add(uid)
     # the rules without `for` fire at their first evaluation (no silent minute before)
-    without_for = {"agent-runner-session-oom", "agent-runner-sync-fatal", "agent-runner-vm-broken"}
+    without_for = {
+        "agent-runner-session-oom",
+        "agent-runner-sync-fatal",
+        "agent-runner-vm-broken",
+        "agent-runner-reads-slow",
+        "agent-runner-outbox-rejected",
+    }
     assert pairs == set(assets.RULE_UIDS) - without_for
 
 

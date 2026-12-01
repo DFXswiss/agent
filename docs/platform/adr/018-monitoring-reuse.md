@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §7
+- [KONZEPT](../KONZEPT.md): §7
 - Deviates from DESIGN.md: no
 - Summary: Monitoring reuses the existing stack
 

@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-11-30)
 
-- KONZEPT: [E-46](../KONZEPT.md#e-46), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04)
+- KONZEPT: [E-48](../KONZEPT.md#e-48), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Personal harness rules: one `personal_rules` credential record per user (Markdown, sealed under the user's `CK`), edited in the settings and with `agent-platform rules`; the runner's amender gives them to every new session of the user (`harness.personal_rules`, guest 0.15.0, quoted in the context block for older guests), the guest renders them as the last block of the harness, `RULES.md` says they never lift a rule; `rules sync` writes them to `~/.claude/rules/` for the Claude Code sessions of the user's own computer
+- Summary: Personal harness rules: one `personal_rules` credential record per user (Markdown, sealed under the user's `CK`), edited in the settings and with `agent-platform rules`; the runner's amender gives them to every new session of the user (`harness.personal_rules`, guest 0.16.0, quoted in the context block for older guests), the guest renders them as the last block of the harness, `RULES.md` says they never lift a rule; `rules sync` writes them to `~/.claude/rules/` for the Claude Code sessions of the user's own computer
 
-Implements [E-46](../KONZEPT.md#e-46) and extends the standardised harness of every session
+Implements [E-48](../KONZEPT.md#e-48) and extends the standardised harness of every session
 ([§10 Punkt 1](../KONZEPT.md#k-10-b1)); the rules are confidential content ([§5 Punkt 1](../KONZEPT.md#k-5-b1),
 [§5 Punkt 2](../KONZEPT.md#k-5-b2)) and agents manage them like people do ([E-04](../KONZEPT.md#e-04)).
 
@@ -30,12 +30,12 @@ user starts on their own computer (the local launcher of part 1), whatever the r
    (`credentials_changed`). One record per user, written only by the user or the user's agent
    (`PUT /v1/me/credentials/personal_rules`); deleting it removes the rules.
 2. **Hub.** No new endpoint: the credential endpoints take the new kind (`agent_hub.crypto.credential.KINDS`); the
-   change notices learn it (migration `0050_personal_rules`); the audit details `credential.put`/`credential.delete`
+   change notices learn it (migration `0055_personal_rules`); the audit details `credential.put`/`credential.delete`
    name it.
 3. **Runner.** A request amender `rules.personal` (`agent_runner/rules/session_request.py`) gives every session start
    the owner's rules: a main session, a subagent (the task owner's rules, not its parent's text) and a session started
    again. It reads the cached record and, when this device has none yet, fetches it once within 0.5 s, so a start never
-   waits longer. A guest from 0.15.0 gets the text as `harness.personal_rules`; an older guest, whose contract is
+   waits longer. A guest from 0.16.0 gets the text as `harness.personal_rules`; an older guest, whose contract is
    closed, gets it quoted (`  > `) after one introducing line at the end of the context block, so no line of the user
    can start a heading of the harness. Rules that do not open, a body outside the contract or a hub that does not
    answer in time start the session without them and log the reason (never the text).
@@ -75,8 +75,8 @@ Reused:
 - the command tree of the agent tool and the background service `claude watch` (`src/agent_platform/claude.py`,
   `src/agent_platform/cli.py`), and the Claude Code configuration directory of `claude.credentials_file`.
 
-Added: the credential kind and its body schema, migration `0050_personal_rules`, the amender
-`src/agent_runner/rules/session_request.py`, the guest field `harness.personal_rules` (guest 0.15.0), the web core
+Added: the credential kind and its body schema, migration `0055_personal_rules`, the amender
+`src/agent_runner/rules/session_request.py`, the guest field `harness.personal_rules` (guest 0.16.0), the web core
 `web/src/core/credentials/rules.ts` and the section `web/src/ui/settings/sections/personal-rules/index.tsx`, the
 command module `src/agent_platform/rules.py`.
 
@@ -92,7 +92,7 @@ not be able to change ([ADR-045](045-final-attack-gate-hardening.md)); the harne
   `credential_kind`, [04-crypto.md](../spec/04-crypto.md) §4.4) and the fixed structure of the harness file of
   GST-02 (a seventh block). [Idee 43](../KONZEPT.md#k-idee-43) (fresh context per task) stays: the rules are
   instructions of the user, not history of other tasks.
-- The guest's contract changes, so the guest version is 0.15.0; the runner sends the field only to guests from that
+- The guest's contract changes, so the guest version is 0.16.0; the runner sends the field only to guests from that
   version (HOT-23).
 - Each start of a session whose owner's rules this device has not cached costs one hub read (at most 0.5 s); the
   change notices keep the cache current afterwards.
@@ -104,6 +104,6 @@ not be able to change ([ADR-045](045-final-attack-gate-hardening.md)); the harne
 - **A file in the session's home (`~/.claude/CLAUDE.md`).** Rejected: the session could change it, and protected names
   exist precisely so it cannot (ADR-045).
 - **The rules inside the context block for every guest.** Rejected as the main path: the context block is one fact
-  per line and its lines become the facts of a session notice; kept only for guests before 0.15.0.
+  per line and its lines become the facts of a session notice; kept only for guests before 0.16.0.
 - **A Claude Code `SessionStart` hook for local sessions.** Not needed: `~/.claude/rules/` is read at every start
   without a hook, and the agent tool prints one JSON object per call, not a hook's answer.

@@ -21,6 +21,12 @@ The guest is not trusted by the host (00-overview.md section 3, B4): a record na
 UUID of a session that runs on this VM, and a page must be strictly ascending in `seq` within the store's range, else
 it is refused as a protocol error before anything is handled (the loop restarts from the stored cursor with backoff;
 a guest can only stall its own VM's journal).
+
+The calls a session waits for (`lookahead.FAST_KINDS`) do not wait for this loop (HOT-46): with `lookahead=True` (the
+production wiring of `SessionService`) `run` starts the VM's priority lane (`sessions.lookahead.Lookahead`) beside the
+loop, which reads ahead and hands them to their handlers at once; the loop tells it after each part which records it
+committed (`passed`) and when the journal was replaced (`rewound`). Such a record that the lane did not hand over is
+measured here for the alarm of slow calls (`readwatch`, pickup older than `readwatch.ALARM_S`).
 """
 
 from __future__ import annotations
@@ -40,6 +46,8 @@ from agent_runner.guestlink.reader import JournalReader, JournalRewound
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import StateObserver
+from agent_runner.sessions.lookahead import FAST_KINDS, Lookahead
+from agent_runner.sessions.readwatch import ALARM_S, age, watch_for
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import outbox
 from agent_runner.vm.records import VmRow
@@ -79,12 +87,15 @@ class VmJournal:
         handlers: Mapping[str, Callable[..., Any]],
         observers: Sequence[StateObserver] = (),
         reached: Callable[[str, str], None] | None = None,
+        lookahead: bool = False,
     ) -> None:
         self.env = env
         self.vm = vm
         self.handlers = dict(handlers)
         self.observers = list(observers)
         self._reached = reached
+        self.lookahead = lookahead
+        self.lane: Lookahead | None = None
         self.handled = 0
         self.skipped = 0
 
@@ -107,12 +118,24 @@ class VmJournal:
         for start in range(0, len(page), PART_RECORDS):
             await self._handle_part(page[start : start + PART_RECORDS])
 
+    async def _picked(self, conn: AsyncConnection[Any], record: JournalRecord) -> None:
+        """A call the lane did not hand over is taken now: the alarm when it waited too long (module docstring)."""
+        if record.kind not in FAST_KINDS or (self.lane is not None and self.lane.took(record.seq)):
+            return
+        if age(record.ts, self.env.wall()) <= ALARM_S:
+            return
+        sid = record.session_id
+        session = None if sid is None or not _UUID_RE.fullmatch(sid) else await records.get(conn, sid)
+        if session is not None and session.vm_id == self.vm.id:
+            watch_for(self.env).picked(self.env, session, kind=record.kind, ts=record.ts)
+
     async def _handle_part(self, part: Sequence[JournalRecord]) -> None:
         async with self.env.transaction() as conn:
             for record in part:
                 handler = self.handlers.get(record.kind)
                 if handler is None:
                     continue
+                await self._picked(conn, record)
                 kept = outbox.mark(conn)
                 try:
                     async with conn.transaction():
@@ -126,10 +149,27 @@ class VmJournal:
                         f" error={type(exc).__name__}"
                     )
             await store_cursor(conn, self.vm.id, part[-1].seq)
+        if self.lane is not None:
+            self.lane.passed(part[-1].seq)
 
     async def run(self, stopping: asyncio.Event) -> None:
-        """Read, handle and acknowledge pages until `stopping` (guest errors propagate to the caller)."""
+        """Read, handle and acknowledge pages until `stopping` (guest errors propagate to the caller); with
+        `lookahead`, the VM's priority lane runs beside (module docstring)."""
         after = await cursor.load_cursor(self.env.db, self.vm.id)
+        if not self.lookahead:
+            await self._run(after, stopping)
+            return
+        lane = self.lane = Lookahead(self, after)
+        reading = asyncio.ensure_future(lane.run(stopping))
+        try:
+            await self._run(after, stopping)
+        finally:
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
+            await lane.close()
+            self.lane = None
+
+    async def _run(self, after: int, stopping: asyncio.Event) -> None:
         async with await self.env.client(self.vm) as client:
             reader = JournalReader(client, after=after)
             while not stopping.is_set():
@@ -139,6 +179,8 @@ class VmJournal:
                     self.env.log(f"runner.journal rewound vm_id={self.vm.id} cursor={reader.cursor}")
                     await cursor.delete_cursor(self.env.db, self.vm.id)
                     reader.cursor = 0
+                    if self.lane is not None:
+                        self.lane.rewound()
                     continue
                 if not page:
                     continue

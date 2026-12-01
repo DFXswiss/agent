@@ -1,5 +1,5 @@
 """Request amender of the rules area (`sessions.extensions`, `<area>/session_request.py:AMENDERS`; ADR-344, rule
-E-46): every new session of a user carries the user's personal harness rules.
+E-48): every new session of a user carries the user's personal harness rules.
 
 The rules are the owner's credential record of the kind `personal_rules` (`contracts/credentials/personal_rules.json`,
 body `{text}`), sealed under the owner's `CK` and opened on this device like the owner's other records
@@ -31,7 +31,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents.guest_features import current_guest
 
 KIND = "personal_rules"
-RULES_GUEST = (0, 15, 0)
+RULES_GUEST = (0, 16, 0)
 """The first guest version that takes `harness.personal_rules` (ADR-344)."""
 FETCH_TIMEOUT_S = 0.5
 RULES_MAX_CHARS = 20000

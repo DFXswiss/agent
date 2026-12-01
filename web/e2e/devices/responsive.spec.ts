@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { childSession, sessionEvents, terminalChunk } from '../helpers/sessions.ts';
+import { childSession, sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/whiteboard.ts';
@@ -62,21 +62,19 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
       body: { path: 'src/app.py', op: 'edit', sha256: 'a'.repeat(64), size: 12, patch: `-old\n+${'new '.repeat(40)}` },
     },
     { kind: 'session.hook', body: { event: 'PreToolUse', tool: 'Bash', decision: 'deny', reason: 'network' } },
-    terminalChunk([[0, `$ ${'wide terminal output '.repeat(8)}`]]),
   ]);
   await childSession(session);
   const routes: [string, string][] = [
     [`/o/${user.org}`, 'home.screen'],
     [`/o/${user.org}/w/${wg}`, 'tasks.screen'],
-    // the default tab "Claude Code" (KONZEPT E-43), then the chat
-    [`/o/${user.org}/t/${task}`, 'terminal.viewport'],
+    // the default tab "Claude Code" (KONZEPT E-43, E-46: the text protocol), then the chat
+    [`/o/${user.org}/t/${task}`, 'task.terminal.protocol'],
     [`/o/${user.org}/t/${task}?tab=chat`, 'chat.item'],
     [`/o/${user.org}/t/${task}?tab=sessions`, 'task.screen'],
     [`/o/${user.org}/t/${task}?tab=operations`, 'task.screen'],
     [`/o/${user.org}/t/${task}?tab=whiteboard`, 'task.screen'],
     [`/o/${user.org}/t/${task}?tab=audit`, 'task.screen'],
-    [`/o/${user.org}/s/${session}`, 'terminal.viewport'],
-    [`/o/${user.org}/s/${session}?tab=chat`, 'session.screen'],
+    [`/o/${user.org}/s/${session}`, 'chat.item'],
     [`/o/${user.org}/s/${session}?tab=children`, 'session.screen'],
     [`/o/${user.org}/whiteboard`, 'whiteboard.screen'],
     [`/o/${user.org}/w/${wg}/whiteboard`, 'whiteboard.screen'],

@@ -1,12 +1,11 @@
 # ADR-059: Work VM on request – the session asks for its own Ubuntu VM and may do anything in it
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
+Threat model: `docs/platform/security/work-vm-threat-model.md`
 
-- KONZEPT: §3, §9, §10, §11, ideas 27, 28, 44, 46
+- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no
 - Summary: Work VM on request: the session asks for its own isolated Ubuntu VM and may do anything inside it; internet only through the device's Cloudflare client, fail-closed (client's decision)
-
-Threat model: `docs/platform/security/work-vm-threat-model.md`
 
 ## Context
 A session on the platform refused to open a web page: it has no shell and no web access ([KONZEPT §10](../KONZEPT.md#k-10), 05-runner.md

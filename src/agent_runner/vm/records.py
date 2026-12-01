@@ -287,6 +287,18 @@ async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
     return [SessionOnVm(**row) for row in rows]
 
 
+async def task_active_on(db: Any, vm_id: str, task_id: str, other_than: str) -> bool:
+    """Whether a session of the task other than `other_than` lives on the VM and may work there (neither ended nor
+    suspended): a session placed for that task does not leave the VM without room (HOT-48)."""
+    rows = await _rows(
+        db,
+        "SELECT 1 AS found FROM runner.session WHERE vm_id = %s AND task_id = %s AND id <> %s"
+        " AND state NOT IN ('stopped', 'failed', 'suspended') LIMIT 1",
+        (vm_id, task_id, other_than),
+    )
+    return bool(rows)
+
+
 async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
     """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
     `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once

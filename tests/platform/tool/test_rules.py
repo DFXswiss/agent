@@ -1,4 +1,4 @@
-"""`agent-platform rules show|set|clear|sync` and the rules round of `claude watch` (ADR-344 section 7, rule E-46).
+"""`agent-platform rules show|set|clear|sync` and the rules round of `claude watch` (ADR-344 section 7, rule E-48).
 
 The rules are the user's `personal_rules` record at the hub fake, sealed under the user's `CK`; the local file is
 `rules/agent-dfx-swiss.md` in the tool's Claude Code configuration directory (`CLAUDE_CONFIG_DIR`)."""
@@ -88,7 +88,7 @@ def test_the_file_write_leaves_no_temporary_file(tmp_path: Path, monkeypatch: py
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", broken)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="disk full"):
         rules.write_local(environ, TEXT)
     assert list((tmp_path / "rules").iterdir()) == []
     assert rules.rules_file({}) == Path.home() / ".claude" / "rules" / rules.FILE_NAME
