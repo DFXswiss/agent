@@ -415,7 +415,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `last_admin`, `not_found`, `credentials_blocked`,
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
-`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57).
+`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `claude_account_unreadable`,
+`subscription_duplicate_account` (HOT-39).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 
@@ -429,6 +430,17 @@ stored, sent, logged or printed; a parse failure reports `claude_login_missing` 
 `claude_login_expired` (next step: use Claude Code once, or `claude setup-token`). The login token carries the scopes
 of the Claude Code login (broader than the inference-only scope of a setup token); the guide recommends the setup
 token as the lasting way.
+
+Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's profile endpoint with it (`GET
+https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
+usage endpoint) and sends the account as `account_ref` (hex SHA-256 of `claude-account:` and the lower-case account
+UUID, never the address) beside the sealed record. `401`/`403` stores the token without it; any other failure is
+`claude_account_unreadable` and nothing is stored. A setup token has no profile scope and the usage endpoint refuses it
+too, so its account is never named: a setup-token copy of an organization's account (`claude setup-token`, or a device
+`claude.login` without `subscription_id`) is neither refused nor recognised - an accepted residual risk (ADR-081 §8). `409 subscription_duplicate_account` (the account is already a
+subscription of one of the user's organizations) ends as `subscription_duplicate_account`, nothing is stored; `claude
+watch` reports it once on stderr and then sends neither that token nor that account again until Claude Code is signed
+in with another one; `claude service install` syncs once first and installs nothing for such an account.
 
 ## 9. Threats
 

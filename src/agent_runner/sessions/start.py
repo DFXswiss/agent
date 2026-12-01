@@ -57,7 +57,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import access, selection
 from agent_runner.prompts import speaker
 from agent_runner.sessions import harness, profiles, records
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.extensions import InitialPrompt
@@ -295,6 +295,7 @@ class Starter:
                 desired.wg_id,
                 session_id=desired.session_id,
                 prefer=prefer,
+                **vm_choice(desired),
             )
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None

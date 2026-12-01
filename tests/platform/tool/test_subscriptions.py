@@ -121,6 +121,19 @@ def test_only_devices_that_announced_subscriptions_are_used(tool: Tool, hub: Hub
     assert (failed["error"], failed["failure"]) == ("device_request_failed", "login_cli_failed")
 
 
+def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, hub: HubFake, account: User) -> None:
+    """HOT-39 (ADR-081 section 8): the hub's `duplicate` is shown with the command that removes the copy."""
+    primary = sealed(hub, account, body())
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    further = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    state_of(hub).duplicates.add(primary["header"]["id"])
+    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    own = entries[primary["header"]["id"]]
+    assert (own["duplicate"], own["status"], own["name"]) == (True, "logged_in", "own sessions")
+    assert own["next"] == f"agent-platform subscriptions remove --id {primary['header']['id']}"
+    assert "duplicate" not in entries[further]
+
+
 def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     primary = sealed(hub, account, body())

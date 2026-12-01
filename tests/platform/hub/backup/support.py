@@ -404,6 +404,12 @@ class Estate:
                 " VALUES (%s, %s, false, %s, %s)",
                 (self.subscription, writer.id, Jsonb([org]), now),
             ),
+            # the account behind it (HOT-39)
+            (
+                "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+                " VALUES (%s, %s, %s, %s, 'measured')",
+                (self.subscription, writer.id, "a" * 64, now),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -527,6 +533,10 @@ class Estate:
                 "INSERT INTO hub.wg_placement (wg_id, device_id, vm_id, set_by, set_at)"
                 " VALUES (%s, %s, 'vm-0000000a', %s, %s)",
                 (wg, device.id, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+                (wg, writer.id, now),
             ),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",

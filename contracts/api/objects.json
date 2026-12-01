@@ -2301,6 +2301,10 @@
             }
           ]
         },
+        "duplicate": {
+          "type": "boolean",
+          "description": "HOT-39, ADR-081 section 8: the primary record's account is already a subscription of one of the caller's organizations (the selection skips it); false for every other record; absent from an older hub"
+        },
         "fable_state": {
           "anyOf": [
             {

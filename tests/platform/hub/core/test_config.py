@@ -46,6 +46,8 @@ def test_complete_configuration() -> None:
     assert config.context_max_object_bytes == 8 * 1024**3
     assert config.context_keep == 3
     assert config.context_org_bytes == 200 * 1024**3
+    # the storage bounds (HOT-37, ADR-111)
+    assert config.context_closed_days == 30
     assert config.log_keep == 500
     assert config.log_org_bytes == 100 * 1024**3
     assert config.platform_budget_usd_per_org_day is None
@@ -79,6 +81,12 @@ def test_optional_values(tmp_path: Path) -> None:
     assert (config.log_keep, config.log_org_bytes) == (999_999, 1)
     assert config.platform_budget_usd_per_org_day == Decimal("12.5")
     assert config.bind_host == "localhost"
+
+
+def test_storage_settings() -> None:
+    """HOT-37, ADR-111: the retention of closed tasks' checkpoints is a setting."""
+    config = load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="3650"))
+    assert config.context_closed_days == 3650
 
 
 def test_scheduler_settings(tmp_path: Path) -> None:
@@ -205,6 +213,8 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "1.1234567", "non-negative amount"),
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "01", "non-negative amount"),
         ("AGENT_HUB_DFX_KEY_HEADROOM_USD", "-5", "non-negative amount"),
+        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "0", "from 1 to 3650"),
+        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "3651", "from 1 to 3650"),
         ("AGENT_HUB_STATIC_DIR", "/nonexistent/static", "is not a directory"),
         ("AGENT_HUB_MODEL_CATALOG", "/nonexistent/catalog.json", "is not a file"),
     ],

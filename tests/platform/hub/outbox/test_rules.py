@@ -11,7 +11,11 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AuditRowInvalid
+from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
+from agent_hub.events.store import append_events
+from agent_hub.outbox import bodies
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.outbox.pacing import BURST, MIN_INTERVAL_SECONDS
 from agent_hub.outbox.process import process
@@ -247,6 +251,91 @@ def test_a_value_the_database_refuses_is_a_poison_item(outbox: Outbox) -> None:
         (2, "rejected", "request_invalid"),
         (3, "ok", None),
     ]
+
+
+CONTINUATION = "01930029-0000-7000-8000-000000000029"
+
+
+class _OldContinued(Strict):
+    """The outbox model of `session.continued` before HOT-41: it let the detail key `prompt_id` through, which the
+    audit chain's plaintext guard refuses."""
+
+    cause: str
+    prompt_id: str
+    triggered_by: str | None
+
+
+def test_an_audit_row_the_chain_refuses_is_a_poison_item_not_a_blocked_stream(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-41: an item whose body passes its model but whose audit row `validate_row` refuses (`AuditRowInvalid`) is
+    rejected on its own; the items after it are stored in the same push."""
+    task, session = outbox.session()
+    monkeypatch.setitem(bodies.AUDIT_DETAILS, "session.continued", _OldContinued)
+    old = {"cause": "credit", "prompt_id": CONTINUATION, "triggered_by": None}
+    response = outbox.push(
+        outbox.usage(1, session),
+        outbox.audit(2, "session.continued", old, session_id=session, task_id=task, target_id=session),
+        outbox.usage(3, session),
+        extensions=NOT_CONTRACT,
+    )
+    assert response.status_code == 200, response.text
+    assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
+        (1, "ok", None),
+        (2, "rejected", "request_invalid"),
+        (3, "ok", None),
+    ]
+    assert outbox.position() == 3
+    assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": "audit", "code": "request_invalid"}]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'session.continued'") == [(0,)]
+    assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
+    # the hub's own model refuses the old key the same way, only for that item
+    monkeypatch.setitem(bodies.AUDIT_DETAILS, "session.continued", bodies.Continued)
+    new = {"cause": "credit", "continuation_id": CONTINUATION, "triggered_by": None}
+    response = outbox.push(
+        outbox.audit(4, "session.continued", old, session_id=session, task_id=task, target_id=session),
+        outbox.audit(5, "session.continued", new, session_id=session, task_id=task, target_id=session),
+        extensions=NOT_CONTRACT,
+    )
+    assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
+        (4, "rejected", "request_invalid"),
+        (5, "ok", None),
+    ]
+    assert outbox.desk.rows("SELECT detail FROM hub.audit WHERE action = 'session.continued'") == [(new,)]
+
+
+@pytest.mark.parametrize("refusal", [AuditRowInvalid("detail"), ValueError("x")])
+def test_a_value_error_of_any_item_check_is_a_poison_item(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, refusal: ValueError
+) -> None:
+    """A check of an item that fails with a `ValueError` instead of a `HubError` rejects that item only - in a
+    handler and in the event phase."""
+    _task, session = outbox.session()
+
+    def refused(*_args: Any, **_kwargs: Any) -> None:
+        raise refusal
+
+    with monkeypatch.context() as patch:
+        patch.setattr("agent_hub.usage.outbox.session_on_device", refused)
+        assert outbox.statuses(outbox.usage(1, session), outbox.output(2, session)) == [
+            (1, "rejected", "request_invalid"),
+            (2, "ok", None),
+        ]
+
+    def picky(*args: Any, **kwargs: Any) -> Any:
+        if 4 in kwargs["origin_seqs"]:
+            raise refusal
+        return append_events(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("agent_hub.outbox.process.append_events", picky)
+        assert outbox.statuses(outbox.output(3, session), outbox.output(4, session), outbox.output(5, session)) == [
+            (3, "ok", None),
+            (4, "rejected", "request_invalid"),
+            (5, "ok", None),
+        ]
+    assert outbox.position() == 5
+    assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [1, 4]
 
 
 def test_two_concurrent_pushes_of_one_device_are_serialised(outbox: Outbox) -> None:

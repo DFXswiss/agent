@@ -23,6 +23,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   its `expires_at`, and a `401` of the usage endpoint for such a record renews it at once instead of marking it not
   readable (a record that was renewed is measured at the next tick, with the new token). The expiry of each record
   version is read once (`expiry`).
+- **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` the windows item carries
+  `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), so the hub
+  can tell which own subscriptions duplicate this one.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ import httpx
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import renewal
+from agent_runner.quota import account, renewal
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import (
@@ -83,6 +86,9 @@ class FurtherPoller:
     expiry: dict[str, tuple[int, float | None]] = field(default_factory=dict)
     """Record ID -> (version, expiry of its access token or None when it is no renewable full login)."""
     renewer: renewal.Renewer | None = None
+    refs: dict[str, tuple[int, str]] = field(default_factory=dict)
+    """Record ID -> (version, `account_ref` of its token), HOT-39."""
+    desired: Mapping[str, Any] | None = None
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -109,6 +115,7 @@ class FurtherPoller:
         return await self.renewals().renew(item, now, force=force)
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
+        self.desired = desired
         named = owners(desired) if api(desired) else []
         if api(desired):
             for waiting in await renewal.pending(self.context):
@@ -131,12 +138,14 @@ class FurtherPoller:
                 if await self.renew_due(item, now):
                     continue  # measured at the next tick, with the new token
                 await self.due(item, now)
-        for record_id in [name for name in self.records if name not in seen]:
-            del self.records[record_id]
-        for record_id in [name for name in self.reseal_after if name not in seen]:
-            del self.reseal_after[record_id]
-        for record_id in [name for name in self.expiry if name not in seen]:
-            del self.expiry[record_id]
+        self.forget(seen)
+
+    def forget(self, seen: set[str]) -> None:
+        """Drop what is kept per record for every record that is no longer listed."""
+        kept: tuple[dict[str, Any], ...] = (self.records, self.reseal_after, self.expiry, self.refs)
+        for per_record in kept:
+            for record_id in [name for name in per_record if name not in seen]:
+                del per_record[record_id]
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
@@ -174,7 +183,20 @@ class FurtherPoller:
             return
         finally:
             headers.clear()
+        if response.status_code == 200 and account.api(self.desired):
+            await self.learn(item, token)
         await self.answer(item, state, response, now)
+
+    async def learn(self, item: subscriptions.Subscription, token: str) -> None:
+        """The account behind the record's token, once per version (module docstring)."""
+        known = self.refs.get(item.id)
+        if known is not None and known[0] == item.version:
+            return
+        found = await account.read_ref(self.client, self.url, token)
+        if found is None:
+            self.line(f"account_unreadable id={item.id}")
+            return
+        self.refs[item.id] = (item.version, found)
 
     async def answer(
         self, item: subscriptions.Subscription, state: OwnerState, response: httpx.Response, now: float
@@ -206,7 +228,11 @@ class FurtherPoller:
         if not windows:
             self.line(f"no_windows id={item.id}")
             return
-        await self.enqueue({**base, "windows": windows, "fetched_at": time_text(now)})
+        reading: dict[str, Any] = {**base, "windows": windows, "fetched_at": time_text(now)}
+        known = self.refs.get(item.id)
+        if known is not None and known[0] == item.version and account.api(self.desired):
+            reading["account_ref"] = known[1]
+        await self.enqueue(reading)
         self.line(f"reported id={item.id} windows={len(windows)}")
 
     async def enqueue(self, item: dict[str, Any]) -> None:

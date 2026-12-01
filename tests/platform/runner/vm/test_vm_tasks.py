@@ -46,9 +46,26 @@ class Stopper:
         self.calls: list[str] = []
         self.reconciled = False
         self.golden_switch = self
+        self.golden_cleanup = SimpleNamespace(run_pass=self.cleanup)
 
     async def run_pass(self) -> list[str]:
         self.calls.append("switch")
+        return []
+
+    async def cleanup(self) -> list[str]:
+        self.calls.append("cleanup")
+        return []
+
+    async def dedicated_pass(self) -> list[str]:
+        self.calls.append("dedicated")
+        return []
+
+    async def replace_pass(self) -> list[str]:
+        self.calls.append("replace")
+        return []
+
+    async def rebuild_pass(self) -> list[str]:
+        self.calls.append("rebuild")
         return []
 
     def turn(self, name: str) -> None:
@@ -96,8 +113,11 @@ def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
         await tasks.run_pool(ctx)
         return fake.calls
 
-    # the golden switch (ADR-093) follows every refill
-    assert asyncio.run(body()) == ["reconcile", "refill", "switch", "wait:60", "refill", "switch", "wait:60"]
+    # the golden switch (ADR-093) and the clean-up of unused goldens (HOT-38) follow every refill
+    assert asyncio.run(body()) == [
+        "reconcile", "refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+    ]  # fmt: skip
 
 
 def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: Any) -> None:
@@ -136,6 +156,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
     assert manager.env.admission.cpu_load_max == 0.8
     assert manager.env.cpus() == os.cpu_count()
+    assert manager.golden_cleanup.records == manager.env.golden_records == tmp_path / "home" / "golden"
 
     async def usage() -> Usage:
         return await manager.env.other_usage()
@@ -366,4 +387,4 @@ def test_pool_task_reconciles_only_once(fake_clock: Any) -> None:
         await tasks.run_pool(ctx)
         return fake.calls
 
-    assert asyncio.run(body()) == ["refill", "switch", "wait:60"]
+    assert asyncio.run(body()) == ["refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60"]

@@ -47,8 +47,11 @@ signature nor the address nor the token reaches a session, a VM, an event, a log
 ### 3. Who may use it (E-31, A15)
 A query uses the sign-in only when, at the pre-check and again at the execution:
 - the session belongs to a task of the sign-in's owner (`session.owner_id`), and the person whose instruction
-  started the turn is that owner (`operation.actor_id`): another writer of a shared task, a turn of unknown origin and
-  the platform's own continuation use nobody's sign-in (`rights_denied`);
+  started the turn is that owner (`operation.actor_id`): another writer of a shared task and a turn of unknown origin
+  use nobody's sign-in (`rights_denied`). A continuation the platform writes itself for an interrupted turn (HOT-28,
+  `credentials.acting`) acts for the person of the turn it continues: a continuation of the owner's own turn counts as
+  the owner's instruction and uses the sign-in; a continuation of another person's turn, or of a turn without a
+  person, does not;
 - the owner's record verifies and opens on the device (`not_found` otherwise, naming the command that stores it);
 - its **sealed** release names the session's workgroup and the owner has explicit `read` or `write` access to that
   workgroup on the verified membership log now (`rights_denied` otherwise, naming the release command).
@@ -75,11 +78,20 @@ default. A hub that cannot be reached is `hub_unreachable`.
 Besides `request_operation {type: "dfx.debug", params}`, the guest offers the MCP tool `dfx_debug` whose arguments are
 the same DTO. It is a shorthand of `request_operation`: the call is checked against the operation's parameter schema,
 journaled as `operation.request` and answered with the operation's outcome, so records, audit, rights profiles (the
-tool stands for the type `dfx.debug` in `ops/classes.json`) and the operation budget apply unchanged. Its description
+tool stands for the type `dfx.debug` in `ops/classes.json`) and the runner's bounds of §6 apply unchanged; like
+`request_operation` the tool is not counted by the guest's read limit. Its description
 carries the text of the skill `dfx-debug`: the allowed tables, the classes of allowed and refused columns, the
 filter-only and presence-only columns and examples. Guest version 0.13.0 (an older guest refuses the type locally).
 
 ### 6. Refusals, limits and audit
+- The runner bounds the queries of one sign-in in the pre-check (`dfxdebug.limits`), over every session of the owner
+  on the device and for the tool and `request_operation` alike: at most 2 admitted queries open at once and at most 20
+  admitted in the last 60 s; beyond that `limit_exceeded` with what to do, and nothing reaches the API. Admission is
+  decided one query at a time per owner under a transaction lock on the owner and recorded on the operation
+  (`dfx_admitted_at`) in the same transaction, so the order in which queries are created or committed does not matter.
+  Only admitted queries count: a query refused by the guest, the access check or the bound never does, also while it
+  waits for the hub's decision, and an admitted one the hub refused or that expired does not count per minute. The hub
+  has no limit of its own for the type.
 - The endpoint's refusals reach the session in plain words (E-05): `400` → `params_invalid` with the endpoint's
   message (e.g. a column outside the allowlist); `403 PII_READ_LIMIT` → `limit_exceeded` with the endpoint's message,
   when the count starts again (00:00 UTC) and how to avoid it (no sensitive columns); `403 Endpoint disabled` →

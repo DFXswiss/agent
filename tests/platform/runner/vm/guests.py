@@ -279,13 +279,14 @@ class Harness:
             cursor = conn.execute(query, params)
             return list(cursor.fetchall()) if cursor.description else []
 
-    def add_golden(self, version: str = GOLDEN, *, state: str = "ready", minute: int = 0) -> str:
+    def add_golden(self, version: str = GOLDEN, *, state: str = "ready", minute: int = 0, guest: str = "0.1.0") -> str:
+        """A golden row (guest version `guest`) and its instance."""
         name = f"{PREFIX}golden-{version}"
         self.fake.add(name)
         self.sql(
             "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
-            " state) VALUES (%s, %s, '2.1.330', '0.1.0', 'sha256:x', %s, %s)",
-            (version, name, NOW.replace(minute=minute), state),
+            " state) VALUES (%s, %s, '2.1.330', %s, 'sha256:x', %s, %s)",
+            (version, name, guest, NOW.replace(minute=minute), state),
         )
         return name
 
