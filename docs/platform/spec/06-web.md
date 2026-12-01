@@ -124,7 +124,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Details (§5.2b), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: chat of that session, children (the Terminal tab was removed by E-46, §5.5) | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -639,6 +639,41 @@ superseded by E-46 as far as it rests on the terminal recording.
   and "Retry" for writers).
 - Model access card and queue as in §5.2; readers see the protocol without an input and a quiet "You have read
   access".
+
+**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8,
+[E-46](../KONZEPT.md#e-46)).** When the main session row says `local_session: true`, the session runs on its starter's
+own Mac. The tab shows its text protocol like that of every session – no recording, no terminal screen. For its
+starter, while it has not ended, the docked input sends text as `session.input` events (`core/sessions/input.ts`,
+`POST /v1/sessions/{id}/input`, at most 4096 characters per event) instead of a `prompt`; a refusal shows as a red
+`⎿` line. There is no chat composer (the chat shows `chat.local-session`). A line below the protocol names
+`agent-platform local open <session>`; every other reader sees the protocol without an input and a line saying so.
+After the session ended the tab is as for every task (a prompt starts a platform session).
+
+### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
+
+The task itself as a ticket: everything the platform knows about the task as an object, not its text protocol, chat or
+sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 and §5.1a opens `?tab=details`); "Claude
+Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
+the task keeps working.
+
+- **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
+  ("Workgroup without a name" until its name is known), the state of the task's agent – "In progress", "Waiting for a
+  question", "No agent" (the start page's three groups and words, from the task's attention record: `attention` of
+  `GET /v1/tasks/{task}`, then the `attention` frames), "Task closed", or "Not known yet" for a started task whose
+  record has not arrived (a task never started has no agent) –, created by (the signed author, KOR-04) and when, the
+  last change (the later of the last activity and the last state change), and the total of the task's charges as a link
+  to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
+  left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
+  "Reload").
+- **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
+  description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
+  it read-only. On this tab the panel is not repeated below the page header.
+- **Pull requests**: the linked pull requests with their state (the list of §5.6).
+- While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
+  it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
+  organisation, repository) as "–", as the panel shows them on the other tabs; the pull requests show the line in their
+  place and are read once the key is there.
+- Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
@@ -1312,8 +1347,8 @@ is caused, not later as a narrow timing failure. It is raised only together with
 load is three scripts: the framework, the app modules imported statically from the entry (chunk group `$initial`) and
 the bundler runtime; what only lazy chunks share stays out of it. The lazily loaded screens share one chunk
 (`screens`), loaded on the first switch to any of them; Markdown and charts keep chunks of their own with
-their libraries (the terminal chunk with xterm.js left with [E-46](../KONZEPT.md#e-46)). While a screen's chunk
-loads, its frame is shown at once (`screen.loading`), also on the first switch to it. A chunk that cannot be loaded or fails its integrity check
+their libraries (the terminal chunk with xterm.js left with [E-46](../KONZEPT.md#e-46)). While a screen's chunk loads, its frame is shown at
+once (`screen.loading`), also on the first switch to it. A chunk that cannot be loaded or fails its integrity check
 (section 10.2) shows "This page could not be loaded" with a reload in place of the screen, inside the shell, so the
 connection banner stays; other errors reach the route's error page. A direct link into a lazy screen waits for one more
 chunk after the first load.
@@ -1426,7 +1461,6 @@ after the configuration check (`ui/app/boot.tsx`).
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
   offline), chat and controls, read-only rights, the Claude Code view's text protocol and its one docked input (the
-  terminal follow/history checks left with the terminal, [E-46](../KONZEPT.md#e-46)),
-  whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
+  terminal follow/history checks left with the terminal, [E-46](../KONZEPT.md#e-46)), whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
   model settings, monitoring, audit, platform invites, security page, CSP-violation listener on every page, mobile
   viewports.

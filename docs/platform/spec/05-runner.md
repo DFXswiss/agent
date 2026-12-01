@@ -859,7 +859,7 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 
 | Service | User | Listens | Duties |
 |---|---|---|---|
-| `agent-guest-control` | root | `/run/agent-guest/control.sock` (root:`agent-ctl`, 0660) and `/run/agent-guest/api.sock` (root:`platform`, 0660) | control protocol `03-api.md` §7; session users, directories, units; tmux server on `/run/agent-guest/tmux.sock` (root 0600); recorder; transcript reader; file import/export; context export, staging and restore (ADR-072, `contexts.py`); workspace scanner; journal owner (SQLite); pending MCP calls; pings; metrics (cgroup files) |
+| `agent-guest-control` | root | `/run/agent-guest/control.sock` (root:`agent-ctl`, 0660) and `/run/agent-guest/api.sock` (root:`platform`, 0660) | control protocol `03-api.md` §7; session users, directories, units; tmux server on `/run/agent-guest/tmux.sock` (root 0600; no recorder since E-46); transcript reader; file import/export; context export, staging and restore (ADR-072, `contexts.py`); workspace scanner; journal owner (SQLite); pending MCP calls; pings; metrics (cgroup files) |
 | `agent-guest-api` | `platform` (system user, no login) | `127.0.0.1:7700` | `/mcp`, `/hooks/<Event>`, `/model/…`; forwards journal records and pending calls to control over `api.sock` (JSON lines request/response); the API process may journal only `session.hook`, `usage`, `ping.delivered`, `guest.error` and `platform.refused`, every other kind is written by control (KOR-07) |
 
 Group `agent-ctl` contains the Lima default user (so Lima's socket forwarder can connect) and nobody else.
@@ -1128,13 +1128,14 @@ kind `session.terminal`, no runner handler for it and no splitting of terminal r
   results (`session.tool`), hook decisions (`session.hook`), file changes (`session.file`) and states
   (`session.state`, `session.status`) – and as Git state through the operations. The web shows this protocol in the
   Claude Code look (`06-web.md` §5.2a). Latency target journal → browser p95 < 1 s.
-- Read-only by construction: no API accepts terminal input; the only writers to the pane are the prompt
-  delivery and interrupt of §6 (driven by verified prompt events and authorised control requests); nobody
+- Read-only by construction: no API accepts terminal input for a VM session; the only writers to the pane are the
+  prompt delivery and interrupt of §6 (driven by verified prompt events and authorised control requests); nobody
   attaches to tmux.
-- Deletion of stored recordings: the guest deletes leftover `terminal.cast` files and journal records of kind
-  `session.terminal` at start-up; the runner drops unsent outbox items of that kind before its first push; a hub
-  maintenance step deletes stored events of that kind (`02-data-model.md` §2.3). Checkpoints never contained
-  `terminal.cast`: they hold the transcript and `work/` only.
+- Deletion of leftover recordings: the guest deletes leftover `terminal.cast` files and journal records of kind
+  `session.terminal` at start-up; the runner drops unsent outbox items of that kind before its first push. Stored
+  hub events of that kind are deleted by the hub's prune step of #329 (`hub.prune_terminal`, `event_pruned`,
+  `storage-cleanup --phase terminal`). Checkpoints never contained `terminal.cast`: they hold the transcript and
+  `work/` only.
 
 ## 8. Harness
 
@@ -2139,3 +2140,30 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it). The runner deletes the row once the session ended, together with a checkpoint still due
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
+
+## 18. Local sessions on the own Mac (LCL-01, ADR-308, KONZEPT E-47)
+
+A local session runs Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
+started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:
+
+- `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
+  account; a link, another owner or group/other access is refused and the runner adopts nothing), the tmux binary (the
+  first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
+  options `@dfx_task` and `@dfx_user`, the pane size. Every tmux call goes through `agent_guest.tmux.Tmux`.
+- Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
+  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted
+  (`requested` → `working`); one that does not appear within 60 s of its first sight fails
+  (`agent_start_failed`, with its `session.status`); `stopping` ends the tmux session and reports `stopped`; an adopted
+  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (the tmux
+  session stays). One transition per state. The runner never creates a tmux session.
+- No recording ([E-46](../KONZEPT.md#e-46)): a local session is not recorded either – no `pipe-pane`, no FIFO, no
+  cast file, no `session.terminal`. The browser shows its text protocol (prompts, outputs, tool calls with their
+  results, states) like that of every other session (`06-web.md` §5.2a); leftover cast files below `home/local/` are
+  deleted.
+- Inbox consumer `local-input` (`session.input`, the starter's text): typed with `tmux send-keys -l` only for an adopted session, an author
+  equal to its owner, a signed time at most 60 s from the device clock and an event ID not typed before (in memory, at
+  most 4096); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
+- Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
+  the tmux session (`stopped`); other sessions as before.
+- Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and
+  idle suspend never see them.

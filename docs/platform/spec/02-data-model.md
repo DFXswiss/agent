@@ -75,9 +75,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | `event` [AO] | (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at` | indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`) |
 | `device_stream` | `device_id` PK, `last_origin_seq` bigint | gapless device outbox (§5) |
 
-Retention: events are kept for the lifetime of the organization (no deletion in v1), with one exception: a hub
-maintenance step deletes every stored event of the removed kind `session.terminal`, the terminal recording that
-[E-46](../KONZEPT.md#e-46) forbids. Size limits from `04-crypto.md` E8.
+Retention: events are kept for the lifetime of the organization (no deletion in v1), with one exception: stored
+events of the removed kind `session.terminal`, the terminal recording that [E-46](../KONZEPT.md#e-46) forbids, are
+deleted by the hub's prune step of #329 (`hub.prune_terminal`, `event_pruned`, `storage-cleanup --phase
+terminal`). Size limits from `04-crypto.md` E8.
 
 ### 2.4 Tasks, sessions, VMs
 

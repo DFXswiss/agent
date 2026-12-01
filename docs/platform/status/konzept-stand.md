@@ -16,10 +16,12 @@
   `ad5f2026-vnc` nennen, ist das die Nummer jenes Branches; auf `develop` ist 101 der Tresor, die Fernsteuerung braucht
   eine freie Nummer. Die Tabellen unten bleiben beim Stand vom 26.11.
 - **Nachtrag 2026-12-01 (E-46):** Die Regel [E-46](../KONZEPT.md#e-46) verbietet Bildschirm-, Terminal- und
-  Videoaufzeichnungen. Die Terminalaufzeichnung ist überall entfernt (Gast, Runner, Hub, Web, Agentenwerkzeug),
-  gespeicherte Aufzeichnungen werden gelöscht; der Tab „Claude Code“ zeigt das Textprotokoll des Tasks. ADR-016 und
-  ADR-105 sind durch E-46 abgelöst. Geändert sind deshalb die Zeile §6 P7 in Abschnitt 2.1 und die Zeilen
-  E-43 und E-46 in Abschnitt 2.5; die Zählung in Abschnitt 1 bleibt beim Stand `232b3fa7ce`.
+  Videoaufzeichnungen. Die Terminalaufzeichnung ist überall entfernt (Gast, Runner, Hub, Web, Agentenwerkzeug, auch
+  für lokale Sitzungen nach E-47); der Tab „Claude Code“ zeigt das Textprotokoll des Tasks. Übrig gebliebene
+  Aufzeichnungen löschen der Gast beim Start und der Runner vor dem ersten Push; gespeicherte Ereignisse im Hub löscht
+  dessen Aufräumschritt aus #329 (`hub.prune_terminal`). ADR-016 und ADR-105 sind durch E-46 abgelöst. Geändert sind
+  deshalb die Zeile §6 P7 in Abschnitt 2.1 und die Zeilen E-43 und E-46 in Abschnitt 2.5; die Zählung in Abschnitt 1
+  bleibt beim Stand `232b3fa7ce`.
 - **Produktion** (2026-11-26, 17 Uhr, Angabe des Auftraggebers): Hub und Weboberfläche auf `develop`-Commit
   `9273856bb`, Runner und Gast auf Release 34 (`682fc189`). Was danach auf `develop` kam, ist noch nicht live
   ([Abschnitt 5](#5-produktionsstand)).
@@ -268,7 +270,7 @@ and A23“) und sind dort schon fortlaufend nach E-36 nummeriert. Sie verlinken 
 | E-42 – Landing-Page wie dfx.swiss, gebaut mit Fable 5.2 (mit A23) | in Arbeit | Regel: „in Arbeit – Aufgabe auf agent mit Fable 5.2“; unter den Branches vom 26.11. keiner erkennbar zugeordnet | Seite selbst; die Plattform kennt keine Modellwahl je Task (laut Regel) | Aufgabe auf agent | M | Modellwahl je Task (Lücke) |
 | [E-44](../KONZEPT.md#e-44) – Sitzungs-VMs einheitlich und klein, lieber mehrere; Größe nach Erfahrung nur als Konzept | nur Konzept | PR 284: Regel in KONZEPT.md, Umsetzung „nicht beauftragt – nur Konzept“; präzisiert Idee 38 und E-08 | ausdrücklich nicht beauftragt („das aber nur als Konzept erfassen, noch nicht jetzt umsetzen“): einheitliche kleine Größe, mehr VMs statt einer größeren, große VM nach gemessenem Spitzenspeicher früherer Läufe | – | M | Auftrag des Auftraggebers; Platzprüfung des Geräts (HOT-32) |
 | [E-43](../KONZEPT.md#e-43) – Ein Task sieht aus wie Claude Code, lokal gestartet | erledigt | Task-Tab „Claude Code“ ([ADR-105](../adr/105-claude-code-view-as-task-default.md)); seit E-46 zeigt er das Textprotokoll des Tasks im Aussehen von Claude Code mit der Eingabe unten statt der aufgezeichneten TUI; die Bildschirmbilder des Nachweises [acceptance/E-43](../acceptance/E-43/README.md) sind unter E-46 entfernt | – | – | – | E-46 |
-| [E-46](../KONZEPT.md#e-46) – Nur Text, keine Bildschirm- oder Videoaufzeichnungen | erledigt | Aufzeichnung entfernt: Rekorder im Gast (`pipe-pane`, FIFO, `terminal.cast`), Runner-Handler, Ereignisart `session.terminal` (E8 jetzt 256 KiB für jede Art), SSE-Frame `terminal` und Parameter `terminal=`, `terminal_ct_bytes`, Audit `read.stream.terminal` (nicht mehr geschrieben), `agent-platform session terminal`, xterm-Ansicht und Terminal-Tab der Sitzung; gespeicherte Aufzeichnungen gelöscht (Wartungsschritt des Hubs, Gast beim Start, Runner vor dem ersten Push); ADR-016 und ADR-105 abgelöst; [spec/05-runner.md](../spec/05-runner.md) §7, [spec/06-web.md](../spec/06-web.md) §5.2a, §5.5 | – | – | – | – |
+| [E-46](../KONZEPT.md#e-46) – Nur Text, keine Bildschirm- oder Videoaufzeichnungen | erledigt | Aufzeichnung entfernt: Rekorder im Gast (`pipe-pane`, FIFO, `terminal.cast`), Runner-Handler, Ereignisart `session.terminal` (E8 jetzt 256 KiB für jede Art), SSE-Frame `terminal` und Parameter `terminal=`, `terminal_ct_bytes`, Audit `read.stream.terminal` (nicht mehr geschrieben), `agent-platform session terminal`, xterm-Ansicht und Terminal-Tab der Sitzung; lokale Sitzungen (E-47) ohne Aufzeichnung, Eingabe des Starters als Text; Reste gelöscht vom Gast beim Start und vom Runner vor dem ersten Push, gespeicherte Hub-Ereignisse vom Aufräumschritt aus #329 (`hub.prune_terminal`, `event_pruned`, `storage-cleanup --phase terminal`); ADR-016 und ADR-105 abgelöst; [spec/05-runner.md](../spec/05-runner.md) §7, §18, [spec/06-web.md](../spec/06-web.md) §5.2a, §5.5 | – | – | – | – |
 
 ## 3. Offene Entscheidungen des Auftraggebers
 
