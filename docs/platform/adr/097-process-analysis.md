@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-26, after a review of the draft with fresh context; its findings are worked in)
 
-- KONZEPT: [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
+- [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
 - Summary: Process analysis: the button "Prozesse optimieren" starts a task of the kind analysis with the read-only built-in profile `analysis` (never widened, no orchestrator); every session reads usage, audit, operations and metrics of one readable workgroup per call (`get_usage`, `list_audit`, `list_workgroup_operations`, `get_metrics`, owner ∩ instructing human, bounded and read-logged); a report in six sections with evidence, other workgroups only as totals; a person adopts it onto a whiteboard
 

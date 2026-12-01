@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §6, §13
+- [KONZEPT](../KONZEPT.md): §6, §13
 - Deviates from DESIGN.md: yes (§17, §19.4, §23, §25.9, §25.10)
 
 For local sessions on the user's own Mac superseded by [ADR-308](308-local-agent-desktop-launcher.md) (2026-11-30):

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription)
 
-- KONZEPT: [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
+- [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
 - Summary: Every subscription at a glance: card on the home page and page "My subscriptions" after the local dashboard (remaining quota: provider rows, windows, every account with all its windows and the binding one, table, detailed, least free first) from the readings of ADR-090 and, for the operator, the token-file subscriptions; opened in the browser, no new hub data
 

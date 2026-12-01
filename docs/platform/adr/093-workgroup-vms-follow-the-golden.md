@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25)
 
-- KONZEPT: [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
+- [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
 - Summary: Workgroup VMs move to the current golden by themselves: once every session on an outdated VM is a paused main session with a complete checkpoint the new VM is made ready and only then the old one deleted; the sessions are restored there at their next prompt; holds are visible with since-time; a member with administration rights can ask for it now (command and button)
 

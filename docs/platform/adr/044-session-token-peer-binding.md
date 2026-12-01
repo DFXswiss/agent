@@ -1,12 +1,11 @@
 # ADR-044: Session tokens are bound to the UID of the connecting process
 
 Status: Accepted (2026-11-22). Numbered ADR-043 in the agent repository until DOC-01; the decisions of ATS-02 and
+`atk/M2.md` written before then cite that number. ADR-043 is the invitation proof of KOR-01, accepted in parallel.
 
-- KONZEPT: 05 §4.4, §4.6; 07 §2.3
+- [KONZEPT](../KONZEPT.md): 05 §4.4, §4.6; 07 §2.3
 - Deviates from DESIGN.md: no
 - Summary: Session tokens are bound to the UID of the connecting process (numbered 043 in agent until DOC-01)
-
-`atk/M2.md` written before then cite that number. ADR-043 is the invitation proof of KOR-01, accepted in parallel.
 
 ## Context
 Every session of a VM authenticates to the guest API on `127.0.0.1:7700` (`/mcp`, `/hooks/<Event>`, `/model/…`) with

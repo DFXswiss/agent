@@ -54,7 +54,6 @@ ROW_RE = re.compile(r"^\| (R-\d+\.\d+|K-[\d.]+|E-\d{2}) \| ([^|]*) \|", re.MULTI
 SHORT_REF_RE = re.compile(r"KONZEPT (Grundprinzip|§\d+(?:\.\d+)?(?:, §\d+(?:\.\d+)?)*)")
 BARE_KONZEPT_RE = re.compile(r"\bKONZEPT\b(?!\.md)")
 ANCHOR_SPAN_RE = re.compile(r'<a\s+(?:name|id)="[^"]+"></a>')
-ADR_NUMBER_RE = re.compile(r"^(\d{3})-")
 INTERPRETATION_RE = re.compile(r'^<a id="a-(\d+)"></a>\n- \*\*A(\d+) ' + DASH + r" \S", re.MULTILINE)
 CONTENTS_C_RE = re.compile(r"^\| \[C " + DASH + r" Auslegungen\]\([^)]*\) \| A1" + DASH + r"A(\d+) \|$", re.MULTILINE)
 
@@ -161,10 +160,10 @@ def short_version_anchor(ref: str) -> str:
 def adr_problems(adrs: Path, offered: set[str]) -> list[str]:
     """Bare KONZEPT references: resolvable in the ADRs of the short version, absent from newer ADRs."""
     problems = []
-    for path in sorted(adrs.glob("[0-9][0-9][0-9]-*.md")):
+    for path in sorted(path for path in adrs.glob("*.md") if DOCS_RULES.ADR_RE.match(path.name)):
         text = path.read_text("utf-8")
         problems += link_problems(path, text, offered)
-        numbered = ADR_NUMBER_RE.match(path.name)
+        numbered = DOCS_RULES.ADR_RE.match(path.name)
         assert numbered is not None
         number = int(numbered.group(1))
         prose = DOCS_RULES.strip_code(re.sub(r"\[[^\]]*\]\([^)]*\)", "", text))
@@ -331,10 +330,14 @@ def test_adr_problems_by_era(tmp_path: Path) -> None:
     (tmp_path / "017-old.md").write_text("KONZEPT §13 and KONZEPT §16 and [x](../KONZEPT.md#k-99)\n")
     (tmp_path / "057-new.md").write_text("See [E-01](../KONZEPT.md#e-01) and [KONZEPT §3](../KONZEPT.md#k-3).\n")
     (tmp_path / "058-new.md").write_text("KONZEPT §3 says so.\n")
+    (tmp_path / "059-index.md").write_text("Status: Accepted\n\n- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3)\n")
+    (tmp_path / "1000-four-digits.md").write_text("KONZEPT §7 too.\n")
+    (tmp_path / "notes.md").write_text("KONZEPT §99\n")
     assert adr_problems(tmp_path, offered) == [
         "017-old.md: ../KONZEPT.md#k-99 names no anchor of KONZEPT.md",
         "017-old.md: KONZEPT §16 (#k-kurzfassung-16) is no anchor of KONZEPT.md",
         "058-new.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
+        "1000-four-digits.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
     ]
 
 

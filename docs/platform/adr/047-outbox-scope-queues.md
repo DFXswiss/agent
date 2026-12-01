@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-22)
 
-- KONZEPT: §6, §14.6
+- [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
 - Summary: Scope queues keep an event the runner cannot seal from holding back the device's other items (runner, agent repository)
 

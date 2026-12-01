@@ -294,7 +294,8 @@ orchestrator compares the hub's and the runner's checkout, which are the same co
 
 **Amendment (2026-12-01):** `VERSION` is no longer a file. `scripts/contracts_version.py` computes the value from
 `contracts/` with the same definition, CON-04 compares the values computed in the hub's and in the runner's
-checkout, and `tests/platform/test_derived_files.py` fails while a derived file such as `contracts/VERSION` exists.
+checkout, and `tests/platform/test_derived_files.py` fails while a file of its list `DERIVED_FILES` (today
+`contracts/VERSION`) exists.
 A committed value was rewritten by every change of `contracts/` and conflicted with every other such pull request.
 
 - `agent-core/contracts/` is the single source: `api/`, `ws/`, `guest/`, `mcp/`, `ops/`, `events/`,

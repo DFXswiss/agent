@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §5, §6; 07 §3, §4
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§6](../KONZEPT.md#k-6); 07 §3, §4
 - Deviates from DESIGN.md: no
 - Summary: One repository: agent-core is merged into agent (history kept, no path changes); one distribution with a separate `hub` extra; one coverage gate
 

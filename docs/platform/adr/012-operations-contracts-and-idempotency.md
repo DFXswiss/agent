@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §10, §11, §14.5
+- [KONZEPT](../KONZEPT.md): §10, §11, §14.5
 - Deviates from DESIGN.md: partly (§19.3 kept in spirit)
 - Summary: Operations, formal checks and idempotency
 

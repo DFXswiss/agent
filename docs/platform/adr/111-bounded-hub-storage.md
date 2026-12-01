@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30)
 
-- KONZEPT: –
+- [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
 
 Changes the checkpoint content of [ADR-072](072-session-context-resume.md) §2 and §6. Keeps the zero-knowledge hub of
