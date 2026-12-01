@@ -1,5 +1,5 @@
 """The comment gate: the pre-check of `github.comment`, `github.create_pull_request` and `github.update_pull_request`
-(ADR-113; RUN-07's registry hook `op_prechecks.PRECHECKS`).
+(ADR-382; RUN-07's registry hook `op_prechecks.PRECHECKS`).
 
 `checked(request)` runs the repository check of every type with `repo` (`precheck.repo_access`) and then judges the
 text the operation writes (`params.body`; none, or an empty one, is not judged) with `text_rules`:

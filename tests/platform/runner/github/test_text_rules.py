@@ -1,4 +1,4 @@
-"""U-RUN-github text rules (ADR-113): every rule and every reason of the comment gate on plain text, without GitHub -
+"""U-RUN-github text rules (ADR-382): every rule and every reason of the comment gate on plain text, without GitHub -
 the visible part, the team rule and a repository's `Visible summary:` rule, the kinds of text and the refusal."""
 
 from __future__ import annotations

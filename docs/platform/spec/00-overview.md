@@ -207,7 +207,7 @@ Rules for both repos:
   comment, behind `github.comment` `a38_review`, FIX-02: a copy would drift from the guard it must agree with;
   `check_comment` is part of the guard and maintained with it), with `looks_like_review` and
   `mixes_report_and_review` of the same module and `agent_cli.local_ci.parse_comment` (the existing parser of the local
-  CI report block) behind the comment gate (ADR-113: the gate classifies a comment the way the guard does). The usage
+  CI report block) behind the comment gate (ADR-382: the gate classifies a comment the way the guard does). The usage
   parsers of
   `agent_cli.usage` (`windows_snapshot`, `spend_snapshot`) are **copied and adapted** (they depend on
   `drivers.json` specs and the legacy store); the copy maps the windows explicitly: `five_hour` → `five_hour`,

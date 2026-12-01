@@ -1,4 +1,4 @@
-"""Texts of the comment gate's tests (ADR-113): the worked A38 comments of `examples/a38-review-comments.md`, read
+"""Texts of the comment gate's tests (ADR-382): the worked A38 comments of `examples/a38-review-comments.md`, read
 from that file so the tests follow it, and a progress comment of the shape that was posted without the gate."""
 
 from __future__ import annotations

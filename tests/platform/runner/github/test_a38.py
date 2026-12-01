@@ -259,7 +259,7 @@ def test_without_a38_review_the_comment_is_posted_unchecked(store_dsn: str) -> N
 
 
 def test_the_review_marker_alone_makes_the_guard_judge_the_comment(store_dsn: str) -> None:
-    # ADR-113: a body with the A38 review marker is a review comment, with or without the flag
+    # ADR-382: a body with the A38 review marker is a review comment, with or without the flag
     github = GitHub()
 
     async def body(env: Env) -> None:
@@ -278,7 +278,7 @@ def test_the_review_marker_alone_makes_the_guard_judge_the_comment(store_dsn: st
 
 
 def test_the_worked_examples_are_counted_by_the_guard(store_dsn: str) -> None:
-    # ADR-113: the comments of examples/a38-review-comments.md pass the gate and the guard's check
+    # ADR-382: the comments of examples/a38-review-comments.md pass the gate and the guard's check
     github = GitHub()
 
     async def body(env: Env) -> None:

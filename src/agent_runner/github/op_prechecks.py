@@ -4,7 +4,7 @@ Every `github.*` type resolves the GitHub identity it acts with first (`identity
 3), except `github.request_connection` (the acting human's own connection) and `github.list_identities` (no
 connection needed; its pre-check only notes the acting human and the identity the resolution picks now). The types
 that write a comment or a pull request text pass the comment gate after the repository check (`text_gate.checked`,
-ADR-113)."""
+ADR-382)."""
 
 from __future__ import annotations
 

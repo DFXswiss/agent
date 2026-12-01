@@ -1,4 +1,4 @@
-# ADR-113: The platform refuses comments and pull request texts that break the comment rules
+# ADR-382: The platform refuses comments and pull request texts that break the comment rules
 
 Status: Accepted (2026-12-01)
 

@@ -1,7 +1,7 @@
 """Executor `github.comment` (05-runner.md section 12.1, 03-api.md section 9):
 `POST /repos/{r}/issues/{n}/comments {body}` -> `{comment_id, url}`; an unknown issue or pull request is `not_found`.
 With `a38_review: true` (FIX-02), and for every body that carries the A38 review marker (`a38_review.looks_like_review`,
-ADR-113), the comment is posted only when the A38 guard would count it (`a38.check`); the result then carries
+ADR-382), the comment is posted only when the A38 guard would count it (`a38.check`); the result then carries
 `a38 {run, head, signal?, timings_ms}`. The comment gate (`text_gate`) judged the text before."""
 
 from __future__ import annotations

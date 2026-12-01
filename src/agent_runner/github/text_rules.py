@@ -1,4 +1,4 @@
-"""The comment rules on the text a session posts to GitHub (ADR-113): pure functions, no GitHub.
+"""The comment rules on the text a session posts to GitHub (ADR-382): pure functions, no GitHub.
 
 `text_gate` reads the binding rule of the target repository and calls these functions before the operation is
 registered. Every refusal names the broken rules as `CODES` and a sentence with the fix per rule.
@@ -39,7 +39,7 @@ CODES = (
     "review_unmarked",
     "local_ci_report_invalid",
 )
-"""Every reason of a refusal, in the order a refusal names them (ADR-113 section 3)."""
+"""Every reason of a refusal, in the order a refusal names them (ADR-382 section 3)."""
 
 MESSAGE_LIMIT = 1024
 REVIEW = "review"

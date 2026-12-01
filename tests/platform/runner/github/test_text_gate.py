@@ -1,4 +1,4 @@
-"""U-RUN-github comment gate (ADR-113): the pre-check of every type that writes a comment or a pull request text,
+"""U-RUN-github comment gate (ADR-382): the pre-check of every type that writes a comment or a pull request text,
 against a mocked GitHub - which rule binds (the repository's `CONTRIBUTING.md` at the base branch, else the team
 rule), what is refused with which reason, that the gate only reads, and the read failures."""
 
