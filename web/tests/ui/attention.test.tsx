@@ -5,7 +5,7 @@
 // unknown or unreadable tasks, the agent tree, the window of a long group, live frames, reconnects, errors, the
 // suggestions, the Home badge and the notification text; the overview of the open tasks at the top (three numbers over
 // every org, the list of a number, the other orgs). The Playwright specs run the same view against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup as cleanupAll, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -229,6 +229,68 @@ describe('situation view', () => {
       'No agent is running.',
       'Nothing finished in the last 7 days.',
     ]);
+  });
+
+  it('puts a subscription that needs its owner first into "Needs your decision" and counts it', async () => {
+    const SUB = '0190f000-0000-7000-8000-0000000006a1';
+    const at = '2026-11-21T00:00:00.000Z';
+    const need = { cause: 'token_expired', blocker: 'human_check', since: at };
+    const listed = (needs: boolean) => ({
+      subscriptions: [
+        {
+          id: SUB,
+          owner_id: 'x',
+          primary: false,
+          version: 1,
+          epoch: 1,
+          created_at: at,
+          updated_at: at,
+          reading: { fetched_at: at, device_id: null, unreadable: true, windows: [] },
+          need: needs ? need : null,
+        },
+      ],
+    });
+    // only the subscription asks: the group is not empty, its number counts it (2 tasks of the summary + 1)
+    const t = await world();
+    t.client.on('GET /v1/me/subscriptions', () => listed(true));
+    t.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(t);
+    const group = screen.getByTestId('attention.group.needs_decision');
+    const entry = await within(group).findByTestId('attention.subscription');
+    expect(entry).toHaveAttribute('data-key', SUB);
+    expect(entry).toHaveTextContent('Check needed – pass the check now');
+    expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
+      'href',
+      `/subscriptions?login=${SUB}`,
+    );
+    await waitFor(() => expect(within(group).getByTestId('attention.group.count')).toHaveTextContent('(3)'));
+    expect(within(group).queryByTestId('attention.empty')).toBeNull();
+    // with a task as well: the subscription stands first
+    const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'question' })] }));
+    both.client.on('GET /v1/me/subscriptions', () => listed(true));
+    both.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    cleanupAll();
+    mount(both);
+    const second = screen.getByTestId('attention.group.needs_decision');
+    const lead = await within(second).findByTestId('attention.subscriptions');
+    const list = await within(second).findByTestId('attention.list');
+    expect(lead.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // a subscription that needs nothing asks nobody: the empty group says so
+    const none = await world();
+    none.client.on('GET /v1/me/subscriptions', () => listed(false));
+    none.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    cleanupAll();
+    mount(none);
+    const third = screen.getByTestId('attention.group.needs_decision');
+    expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('Nothing waits for a decision.');
+    await waitFor(() => expect(within(third).getByTestId('attention.group.count')).toHaveTextContent('(2)'));
+    expect(within(third).queryByTestId('attention.subscription')).toBeNull();
   });
 
   it('answers a question from the view and reports a failed send', async () => {

@@ -212,8 +212,17 @@ export function SubscriptionsScreen() {
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
   const [loginKey, setLoginKey] = useState<string | null>(null);
+  // every click starts a new login (a new `claude.login`, so a new check for humans when the provider's one ran out)
+  const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
-    (row) => (row.primary ? void navigate(loginPath(row)) : setLoginKey(row.key)),
+    (row) => {
+      if (row.primary) {
+        void navigate(loginPath(row));
+      } else {
+        setLoginKey(row.key);
+        setRound((value) => value + 1);
+      }
+    },
     [navigate],
   );
   // one click from "Needs your decision" or a notification: `?login=<id>` starts that login at once (state derived
@@ -232,6 +241,11 @@ export function SubscriptionsScreen() {
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
   const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary) ?? null;
+  // the own subscription logs in in the settings: a link to it (the hub's notification names its ID) goes there
+  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
+  useEffect(() => {
+    if (own !== null) void navigate(loginPath(own));
+  }, [own, navigate]);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="subscriptions.page">
@@ -286,7 +300,7 @@ export function SubscriptionsScreen() {
             >
               <h2 className="font-semibold">{rowName(login)}</h2>
               <SubscriptionLogin
-                key={login.key}
+                key={`${login.key}:${round}`}
                 // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
                 input={{
                   subscriptionId: login.key,

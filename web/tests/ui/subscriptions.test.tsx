@@ -22,9 +22,13 @@ import { SubscriptionsCard } from '../../src/ui/subscriptions/SubscriptionsCard'
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { REFRESH_MS, useSubscriptions } from '../../src/ui/subscriptions/useSubscriptions';
 import { receive } from '../../src/core/store/slices/notifications';
+import { notificationTarget } from '../../src/core/notifications/text';
+import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
+
+const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -1230,16 +1234,59 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.hash).toBe('#credentials');
   });
 
+  it('a click after a check for humans ran out starts a new login with a new check', async () => {
+    const t = await needWorld();
+    features(t, PARALLEL);
+    const d = device(t);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const action = async () => within(cells(1)[3]!).getByTestId('subscriptions.need.action');
+    await screen.findByTestId('subscriptions.table');
+    // the need line of the subscription whose platform login stopped at the check: one click, an automatic login
+    fireEvent.click(await action());
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    const first = { mode: 'automatic', subscription_id: id(1), extended: true };
+    expect(await d.opened(0)).toEqual(first);
+    await d.respond(0, { step: 'verify', frame: 1, image: IMAGE });
+    expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
+    // nobody passed the check in time: the provider's check and the request ran out
+    await d.respond(0, { step: 'failed', code: 'timeout' }, true);
+    expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'timeout');
+    // the next click starts a new `claude.login` - and with it a new check, shown here again
+    fireEvent.click(await action());
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    expect(await d.opened(1)).toEqual(first);
+    expect(screen.queryByTestId('claude.failed')).toBeNull();
+    await d.respond(1, { step: 'verify', frame: 1, image: IMAGE });
+    expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
+    expect(screen.getAllByTestId('sublogin.flow')).toHaveLength(1);
+  });
+
+  it('a link to the own subscription (its notification) opens its login in the settings', async () => {
+    const t = await needWorld();
+    const { router } = mount(
+      t,
+      [
+        { path: '/subscriptions', element: <SubscriptionsScreen /> },
+        { path: '/settings', element: <p data-testid="settings">settings</p> },
+      ],
+      notificationTarget({ ref: `manual:${id(3)}:token_refused`, kind: 'subscription.attention' } as never),
+    );
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.pathname).toBe('/settings');
+    expect(router.state.location.hash).toBe('#credentials');
+  });
+
   it('a link to a subscription that is not there opens nothing', async () => {
     const t = await needWorld();
     const { router } = mount(
       t,
       [{ path: '/subscriptions', element: <SubscriptionsScreen /> }],
-      `/subscriptions?login=${id(3)}`,
+      `/subscriptions?login=${id(9)}`,
     );
     await screen.findByTestId('subscriptions.table');
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
+    expect(router.state.location.pathname).toBe('/subscriptions');
   });
 
   it('lists the subscriptions that ask their owner for "Needs your decision"', async () => {
