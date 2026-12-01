@@ -146,6 +146,7 @@ AUDIT_ACTIONS = frozenset(
         "platform.user_decertify",
         "platform.user_invite",
         "pr.linked",
+        "pr.outcome",
         "pr.unlinked",
         "prompt.withdraw",
         "read.agent.handover",

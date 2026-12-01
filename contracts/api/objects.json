@@ -205,6 +205,15 @@
             }
           ],
           "description": "the topic, the ref of a topic.profile event (ADR-107 section 3), null without one; absent from an older hub"
+        },
+        "completed_by": {
+          "type": "string",
+          "enum": [
+            "user",
+            "system",
+            "agent"
+          ],
+          "description": "who booked a closed task as completed (HOT-53): a person, the system after its pull requests ended, or its own agent; absent while the task is open and for a task closed before the hub recorded it"
         }
       },
       "required": [

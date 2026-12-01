@@ -1,0 +1,63 @@
+# ADR-387: Done tasks are booked as completed by the system and shown as such
+
+Status: Accepted (2026-12-01)
+
+- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
+- Deviates from DESIGN.md: no
+- Summary: A task whose pull requests all ended (merged or closed) and on which no agent works is booked as completed by the system: the device that opened the pull requests reads their state at GitHub and reports it to the hub (`POST /v1/device/pr-outcomes`), the hub closes the task with the reason and the pull requests in the audit row `task.close` and names who booked it (`completed_by` `user`, `system` or `agent`); a prompt afterwards opens it again; the first rounds after the update apply the rule to every existing task
+
+Implements HOT-53. On 2026-12-01 the owner saw the page "Alle Tasks" ("71 Kein Agent – Steckt fest oder ist fertig und
+nicht abgeschlossen") and asked: "72 tasks haben keinen agent, warum???". Of 72 tasks without an agent, 31 were long
+done (their pull request merged or closed, or a review delivered and processed); 17 waited only for the owner's merge,
+2 were assignments to a person (`task capture --assignee`) and one waited for a colleague's answer. All stood in the
+same tile until a person closed the 31 one by one with `task close`. The owner: "dann muss es auch im system so gebucht
+und angezeigt werden".
+
+Builds on the ticket status of [ADR-107](107-captured-tasks.md) (`todo`/`inProgress`/`completed`, closed ⇔ completed,
+hub migration 0044), the pull-request links of ADR-072 §8 and [ADR-084](084-fix-conflicts-by-merge-commit.md) §1 (the
+hub knows a task's pull requests only as opaque tags), the attention records of
+[ADR-076](076-situation-view-and-attention-categories.md) and the identity resolution of
+[ADR-078](078-github-identities.md). Coordinated with HOT-51 (#371): it keeps the restart of failed sessions, the
+guards of transitional states and the situation "Steckt fest"; this ADR takes the booking as completed and the other
+situations of the display.
+
+## Decision
+
+### 1. The system books a task as completed
+
+- **Who knows the state of a pull request.** Repository and number never reach the hub (zero knowledge). The device
+  that opened a pull request (`github.create_pull_request`) reads its state at GitHub and reports only the outcome to
+  the hub: `POST /v1/device/pr-outcomes {items: [{session_id, epoch, tag, outcome, at}]}` (`device:session`), with
+  `outcome` `merged`, `closed` or `open` and GitHub's time `at`. The hub stores the outcome with the link
+  (`pr_link.outcome`, `outcome_at`, `outcome_seen_at`).
+- **The rule** (`agent_hub.tasks.completion`): a task is booked as completed when it is open, it opened at least one
+  pull request and every one of them is merged or closed, no agent works on it and nobody is asked (its attention
+  record is `done` or `blocked`, no session runs or starts), and nobody reopened it since its last outcome arrived.
+  A pull request that waits for the merge keeps the task open.
+- **The booking** is the close of `POST /v1/tasks/{task}/close` with the hub as actor: live sessions stop, the status is
+  `completed` (trigger of migration 0044) and the audit row is `task.close {by: "system", reason: "pulls_done", pulls,
+  epoch, tag, outcome, at}` - the reason, the number of its pull requests and, by the tag, the link to the last one that
+  ended with GitHub's time (the web client opens the sealed body of the link to name it, "PR #N gemergt am …"; the audit
+  detail is flat, 02-data-model.md §2.9, so it names one link). The task row names who booked it: `completed_by`
+  `system`; a person's close is `user`, the agent's own report (stage 2) `agent`.
+- **Written to again, open again.** A prompt to a closed task reopens it as before (`add_prompt`); the rule then keeps
+  it open until a pull request ends again.
+- **Sparing GitHub** (HOT-52): one read of a pull request at most every 15 minutes and 20 per round of five minutes,
+  never while a session of its task works on the device; a merged or closed pull request is never read again, a task
+  booked or closed is never reported again.
+
+### 2. Applied once to every existing task
+
+The device's rounds reach every pull request it ever registered, also of tasks that ended long ago; a link registered
+before the runner kept its epoch and tag is named under every epoch the device holds. So the update applies the rule
+to every existing task within the first rounds; no separate migration of data is needed, and a task booked so carries
+the same audit row.
+
+## Consequences
+
+- The tile "Kein Agent" loses the tasks whose work is done; they count as done ("Heute fertig") once booked.
+- A task without a pull request of its own (a review, a research) is not booked by this rule; its agent books it
+  (stage 2).
+- A pull request opened by another device or linked by a person by its address does not count for the rule.
+- Not part of this decision yet: the agent's own report, the situations of the display and "Heute fertig" counting
+  the system's and the agent's bookings (stage 2 of HOT-53).

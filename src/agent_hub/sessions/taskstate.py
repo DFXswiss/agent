@@ -42,6 +42,14 @@ class Actor:
 
 
 HUB = Actor("hub")
+COMPLETED_BY = {"user": "user", "operator": "user", "session": "agent"}
+"""Who booked a closed task as completed (`task.completed_by`, HOT-53) by the kind of the closing actor; the hub and a
+device are the system."""
+
+
+def completed_by(actor: Actor) -> str:
+    """`user`, `agent` or `system` for the actor that closes a task (`COMPLETED_BY`)."""
+    return COMPLETED_BY.get(actor.kind, "system")
 
 
 @dataclass(frozen=True)
@@ -115,9 +123,11 @@ def _write_state(
     actor: Actor,
     effects: Effects,
 ) -> TaskRow:
+    closed = state == CLOSED
     connection.execute(
-        "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s WHERE id = %s",
-        (state, reason, now, now if state == CLOSED else None, task.id),
+        "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
+        " WHERE id = %s",
+        (state, reason, now, now if closed else None, completed_by(actor) if closed else None, task.id),
     )
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s,"

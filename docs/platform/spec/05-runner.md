@@ -1179,7 +1179,13 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   logged and torn down, and a failure no call saw is answered once to the next call; a restart forgets it. Each start
   of a work VM logs its phases (`runner.workvm start_phases`) and adds them to the counters of 08-monitoring.md §3.
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
-  (`POST /v1/device/pr-links`, ADR-072 §8).
+  (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
+- What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
+  reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
+  most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
+  operations would use (ADR-078), and reports the ended ones to `POST /v1/device/pr-outcomes`; the hub's answer per
+  task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
+  update reach every pull request the device ever registered (the one-time catch-up).
 
 ## 7. Terminal recording (ADR-016)
 
@@ -1775,6 +1781,15 @@ head_sha, head_repo, base_ref, url, updated_at}`; `404` → `not_found`, another
 else → `upstream_error` for that pull request. One final response `{step:"done", pulls}`. Log lines never name a
 repository or a number. The GitHub double computes `mergeable` asynchronously like GitHub (first read after head or
 base moved `null`) and offers `POST /_double/commits` to move a base in tests.
+
+**Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
+request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
+(`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
+migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number
+to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
+that take one of its numbers. Reads: the declaration and each directory once per repository and base
+(`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
+response cache. A read that fails leaves `migrations` out for that pull request.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
