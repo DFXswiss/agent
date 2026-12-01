@@ -4,7 +4,7 @@ Status: Accepted (2026-12-01)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
-- Summary: A main session that fails for a reason the platform is responsible for (its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the prompt did not arrive, the model sign-in could not be used, or the new watchdog ended it in a transitional state) is started again by the hub with the unanswered instruction, at most three times in a row with growing waits (30 s, 2 min, 10 min) and a visible note; only then is the task stuck. Every transitional state (`requested` on a device, the start chain, `resuming`, `stopping`) has a maximum duration; a session that stays longer is ended `stalled` and its device stops it; a prompt that waits more than 5 minutes undelivered for an idle or suspended session is delivered by a new attempt at once. A continuation the runner writes after a refused model access keeps the person of the interrupted turn, so GitHub actions of that person's instruction are not refused after it
+- Summary: A main session that fails for a reason the platform is responsible for (its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the prompt did not arrive, the model sign-in could not be used, or the new watchdog ended it in a transitional state) is started again by the hub with the unanswered instruction, at most three times in a row with growing waits (30 s, 2 min, 10 min) and a visible note; only then is the task stuck. Every transitional state (`requested` on a device, the start chain, `resuming`, `stopping`) has a maximum duration; a session that stays longer is ended `stalled` and its device stops it; a prompt that waits more than 5 minutes undelivered for an idle or suspended session is delivered by a new attempt at once; a session whose agent unit no longer runs in its VM ends `agent_exited` within about 30 seconds (the runner reads the units past the guest) and is started again. A continuation the runner writes after a refused model access keeps the person of the interrupted turn, so GitHub actions of that person's instruction are not refused after it
 
 Implements HOT-51, stage 1 (points 1, 2 and 7 of the owner's instruction), with [E-19](../KONZEPT.md#e-19) (exclude the
 class, not the case), [E-05](../KONZEPT.md#e-05) (what is missing is done, not explained) and
@@ -124,6 +124,19 @@ What existed (and is reused, not duplicated):
   `failed`/`stalled` like above, and the automatic attempt of §1 takes the prompt **at once**, without its wait (a
   person waits for the answer). A session that holds its prompts on purpose – a model-quota wait (`wait_until`), a
   credit or budget stop – is left alone.
+- **No "working" without a running agent** (addendum of the same night, measured on the device: at 21:40 CET the
+  session VM `vm-54eeaeb1` ran out of memory, six agents ended, their `agent-session-*` units were gone, the guest
+  answered `Request timed out`, the hub listed all six as working, without `agent_exited`, `failed` or an alarm; the
+  kernel's `oom_kill` counter stayed 0 and is no measure. The owner: "Eine Sitzung, deren Agenten-Prozess oder Dienst in
+  der VM nicht mehr läuft, muss die Plattform innerhalb von Sekunden als beendet erkennen und selbst neu starten, in
+  einer VM mit Reserve. „Arbeitet“ ohne Lebenszeichen darf es nicht geben."): the runner's daemon task
+  `agent_liveness` (`agent_runner.startguard.liveness`, every 10 s) reads the active agent units of each VM that holds a
+  `working`, `idle` or `prompt_delivering` session past the guest's control process (`VmManager.active_agents`:
+  `limactl shell … systemctl list-units agent-session-*`). A session whose unit is missing at three reads in a row
+  (about 30 s; a reload's restart or an idle session's suspend is over by then) ends `failed`/`agent_exited` under the
+  deliverer's lock and a fresh read of its state, its guest session is stopped in the background, and §1 starts it
+  again; the runner places that start only in a VM with room (`session_room`), so the full VM gets none. A VM that
+  does not answer the read is not judged.
 - "Not counted as running": a task whose session hangs in a transitional state no longer stays `starting` – after the
   maximum it is `scheduling/recovering` and then either runs or, after the last attempt, is `failed` and counts as
   stuck. The overview groups themselves change in stage 2 (the situation "Steckt fest" here, the other situations in
