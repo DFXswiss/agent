@@ -8,6 +8,7 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
+import { contrastRatio } from '../helpers/contrast.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
@@ -72,8 +73,12 @@ test('a question waits under "Waiting for an answer" and is answered from the pa
   await expect(entry.getByTestId('attention.item.state')).toHaveText('Question for you');
   await expect(entry.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
   await expect(entry.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
-  await expect(tile(page, 'answer')).toHaveAttribute('data-count', '1');
-  await expect(page.locator('[data-testid="shell.badge.attention"]:visible')).toHaveAttribute('data-count', '1');
+  await expect(tile(page, 'waiting')).toHaveAttribute('data-count', '1');
+  const badge = page.locator('[data-testid="shell.badge.attention"]:visible');
+  await expect(badge).toHaveAttribute('data-count', '1');
+  await expect(async () => {
+    expect(await contrastRatio(badge)).toBeGreaterThanOrEqual(4.5);
+  }).toPass({ timeout: 5000 });
   expect(await layoutProblems(page)).toEqual([]);
   await entry.getByTestId('attention.answer').fill('Version 2.4');
   await entry.getByTestId('attention.answer.send').click();

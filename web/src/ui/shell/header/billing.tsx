@@ -35,7 +35,7 @@ export function CreditBadge() {
   return (
     <Link
       to="/settings#billing"
-      className={`dw-btn dw-btn-ghost min-h-11 ${billing.exhausted ? 'font-semibold text-[var(--red-600)]' : ''}`}
+      className={`dw-btn dw-btn-ghost min-h-11 ${billing.exhausted ? 'font-semibold text-red-700' : ''}`}
       data-testid="credit.badge"
       data-exhausted={billing.exhausted ? 'yes' : 'no'}
     >

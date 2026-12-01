@@ -327,8 +327,7 @@ The DFX Work home begins with the daily Start title and the segment of §4.0a. I
 tasks, across every organization of the user and every workgroup they read (2026-12-01: "ich brauche eine grosse
 übersicht aller tasks, nicht zwei"). In this order: the overview with the list of its chosen tile (or the person view),
 the welcome card while the organization has no task, the composer and the subscriptions. The content stays one column
-at every supported width; the four overview tiles use two columns below 768 px. The root layout route restores scroll:
-a navigation opens at the top, and back or forward restores the previous position.
+at every supported width; the four overview tiles use two columns below 768 px.
 
 - **Page head and welcome.** The title asks what the agent should do (§4.1); the segment on its right is the switch of
   §4.0a (`?by=person`). The welcome card is shown only while the organization has no task. It uses the private wording
