@@ -15,7 +15,9 @@ after an error answer (``size_exceeded``). Ops are the core ops of the control p
 Interface:
 
 * ``ApiSockServer(path, ops, context)`` - threading unix-socket server (bound by the caller, see ``control.py``)
-* ``ApiClient(path, timeout=15.0)`` - thread-safe client with a small connection pool:
+* ``ApiClient(path, timeout=15.0)`` - thread-safe client with a small connection pool; a pooled connection whose
+  other end went away while idle (the control process started again: end of file, broken pipe, reset) empties the
+  pool and the request goes once more on a new connection, so a restart of the other end fails no hook (HOT-42);
   ``call(op, args, timeout=None) -> dict`` raises ``ApiSockError(code, detail)``; helpers ``hello()``,
   ``resolve_session(token, peer_uid=None) -> dict | None`` (raises ``AuthLimited`` while the failure limit of the
   connecting UID holds, ``authguard.py``), ``append(kind, body, session_id=None) -> int``,
@@ -120,6 +122,10 @@ class ApiSockHandler(socketserver.StreamRequestHandler):
         return {"id": ident, "ok": True, "result": result}
 
 
+class _Gone(Exception):
+    """A pooled connection the other end closed while it was idle (end of file instead of an answer)."""
+
+
 class _Connection:
     def __init__(self, path: str, timeout: float) -> None:
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -144,13 +150,17 @@ class ApiClient:
         self._lock = threading.Lock()
         self._next = 0
 
-    def _acquire(self, timeout: float) -> _Connection:
-        with self._lock:
-            connection = self._idle.pop() if self._idle else None
+    def _acquire(self, timeout: float, *, fresh: bool = False) -> tuple[_Connection, bool]:
+        """A connection and whether it was reused from the pool (`fresh`: always a new one)."""
+        connection = None
+        if not fresh:
+            with self._lock:
+                connection = self._idle.pop() if self._idle else None
+        reused = connection is not None
         if connection is None:
             connection = _Connection(self.path, timeout)
         connection.socket.settimeout(timeout)
-        return connection
+        return connection, reused
 
     def _release(self, connection: _Connection) -> None:
         with self._lock:
@@ -170,19 +180,34 @@ class ApiClient:
             self._next += 1
             ident = self._next
         limit = self.timeout if timeout is None else timeout
-        try:
-            connection = self._acquire(limit)
-        except OSError:
-            raise ApiSockError("unavailable") from None
-        try:
-            connection.socket.sendall(encode({"id": ident, "op": op, "args": dict(args or {})}))
-            line = connection.reader.readline(MAX_LINE + 1)
-            answer = parse_json(line)
-            if not isinstance(answer, dict) or answer.get("id") != ident:
-                raise ValueError("answer does not match the request")
-        except (OSError, ValueError):
-            connection.close()
-            raise ApiSockError("unavailable") from None
+        request = encode({"id": ident, "op": op, "args": dict(args or {})})
+        fresh = False
+        while True:
+            try:
+                connection, reused = self._acquire(limit, fresh=fresh)
+            except OSError:
+                raise ApiSockError("unavailable") from None
+            try:
+                connection.socket.sendall(request)
+                line = connection.reader.readline(MAX_LINE + 1)
+                if not line and reused:
+                    raise _Gone
+                answer = parse_json(line)
+                if not isinstance(answer, dict) or answer.get("id") != ident:
+                    raise ValueError("answer does not match the request")
+            except (_Gone, BrokenPipeError, ConnectionResetError):
+                connection.close()
+                if reused:
+                    # a pooled connection whose other end went away while it was idle (the control process started
+                    # again): the request never reached it - it is sent once more on a new connection (HOT-42)
+                    self.close()
+                    fresh = True
+                    continue
+                raise ApiSockError("unavailable") from None
+            except (OSError, ValueError):
+                connection.close()
+                raise ApiSockError("unavailable") from None
+            break
         self._release(connection)
         if answer.get("ok") is not True:
             raise ApiSockError(str(answer.get("error")), list(answer.get("detail", [])))

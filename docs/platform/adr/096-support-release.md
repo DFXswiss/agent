@@ -1,11 +1,6 @@
 # ADR-096: Release of a workgroup to DFX support – a root-signed support role, keys per person, revocation with rotation
 
 Status: Accepted (2026-11-25, KOR-56; refined after the design review with fresh context, §7). Implements concept [idea 29](../KONZEPT.md#k-idee-29) ("Nutzer können eine
-
-- KONZEPT: [Idee 29](../KONZEPT.md#k-idee-29), [Idee 30](../KONZEPT.md#k-idee-30), [§8 Punkt 4](../KONZEPT.md#k-8-b4), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A7](../KONZEPT.md#a-7), [A12](../KONZEPT.md#a-12), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
-- Deviates from DESIGN.md: no
-- Summary: Release of a workgroup to DFX support: root-signed role `support` bound to the person's certification, `support_grant`/`support_revoke` in the membership log by an admin or writer, wraps to each support person (every epoch, never `OK`/`CK`), revocation and role end rotate, support writes prompts and the whiteboard only, every read and write audited for the organization
-
 Workgroup dem DFX-Support mit Lese- oder Schreibrechten freigeben und die Freigabe widerrufen. Ohne Freigabe hat
 Support keinen Zugriff. Kryptografische Berechtigungen und Audit-Logging gelten auch hier."), the last sentence of
 [idea 30](../KONZEPT.md#k-idee-30) for support, [§8 point 4](../KONZEPT.md#k-8-b4) (rights enforced at the hub and in
@@ -14,6 +9,10 @@ the client) and [§8 point 6](../KONZEPT.md#k-8-b6) (reads are logged), and inte
 [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19). Key model: `key-model.md` §11
 "KOR-56" and rule KM-33. Builds on ADR-023 (platform root), ADR-058 (admins read every workgroup), ADR-060 (root
 certification of a user's identity keys) and ADR-082 (one entitlement function in three verifiers).
+
+- [KONZEPT](../KONZEPT.md): [Idee 29](../KONZEPT.md#k-idee-29), [Idee 30](../KONZEPT.md#k-idee-30), [§8 Punkt 4](../KONZEPT.md#k-8-b4), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A7](../KONZEPT.md#a-7), [A12](../KONZEPT.md#a-12), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
+- Deviates from DESIGN.md: no
+- Summary: Release of a workgroup to DFX support: root-signed role `support` bound to the person's certification, `support_grant`/`support_revoke` in the membership log by an admin or writer, wraps to each support person (every epoch, never `OK`/`CK`), revocation and role end rotate, support writes prompts and the whiteboard only, every read and write audited for the organization
 
 ## Context
 - Until now nobody outside an organization could read one of its workgroups: entitlement to a scope key is a function

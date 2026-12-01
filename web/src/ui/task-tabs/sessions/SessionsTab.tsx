@@ -5,7 +5,7 @@
 // `ui/screens/devices/labels.ts`), model and usage (tokens and cost of the session, slice `usage`), "Cancelled
 // because the device failed" for a session the hub ended when it moved the task to another device (ADR-087
 // section 3); each node links to the session detail `/o/:org/s/:session`
-// (terminal, session chat, children).
+// (session chat, children, browser).
 //
 // Many sessions (ADR-086 section 1): the tree is flattened depth first (the depth indents a row) into a
 // `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`); one selector delivers the task's

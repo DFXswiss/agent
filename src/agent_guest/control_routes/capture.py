@@ -1,15 +1,17 @@
-"""Capture of transcript, terminal and workspace at the session lifecycle (05-runner.md sections 5.5, 6.4, 7; GST-05).
+"""Capture of transcript and workspace at the session lifecycle (05-runner.md sections 5.5, 6.4; GST-05; E-46).
+
+The session is captured as text only (E-46): the transcript of Claude Code and the changed files. The terminal pane
+is never recorded, piped or copied.
 
 Attached through ``SESSION_EVENTS`` of GST-02 (``sessions.py``), no change to the session manager:
 
 * ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its thread: every
   ``SCAN_SECONDS`` it checks the file hints of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans
-* ``agent_starting`` - the tmux session exists: terminal recorder (``recorder.py``) and transcript follower
-  (``transcript.py``) of this run start; the transcript file names the Claude session (``transcript.tui_up``); the
-  move to ``prompt_delivering`` is the delivery watcher's alone (``delivery.py``: TUI up and platform tools listed,
-  HOT-09)
-* ``agent_ended`` - the pane command ended (exit, stop, suspend, failure): recorder and follower read and write what
-  is left, the scanner makes a last pass; everything of the session stops
+* ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts; the
+  transcript file names the Claude session (``transcript.tui_up``); the move to ``prompt_delivering`` is the
+  delivery watcher's alone (``delivery.py``: TUI up and platform tools listed, HOT-09)
+* ``agent_ended`` - the pane command ended (exit, stop, suspend, failure): the follower reads and writes what is
+  left, the scanner makes a last pass; everything of the session stops
 
 api.sock op ``capture.file_written {session_id, path, op}`` (the PostToolUse addon ``hook_addons/file_changes.py``)
 reports one written file at once: ``path`` absolute or relative to the workspace, lexically inside it, ``op``
@@ -23,14 +25,19 @@ writes the index file under the capture lock, so a later start does not report t
 
 A restart of ``agent-guest-control`` loses the threads; the capture of a session that is still running is attached
 again at once by the start-up hook ``STARTUP`` of the restarted process (KOR-02), and by every later event or op
-(``Capture.attach_running``): the recorder continues its cast file with a marker, the
-follower reads the transcript again and skips what the journal already holds, the scanner reports what changed
-since its index was written.
+(``Capture.attach_running``): the follower reads the transcript again and skips what the journal already holds, the
+scanner reports what changed since its index was written.
+
+The start-up hook also removes what an older guest image recorded (``purge_recordings``, E-46): the recording file
+``<session base>/terminal.cast`` of every session directory and the FIFO directory of its terminal recorder. The
+journal records of the removed kind are deleted when the journal opens (``journal.REMOVED_KINDS``).
 """
 
 from __future__ import annotations
 
-import subprocess
+import os
+import shutil
+import stat
 import sys
 import threading
 import time
@@ -45,7 +52,6 @@ from agent_guest import files, sessions, tmux
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.policy import JS_WHITESPACE, lexical
-from agent_guest.recorder import FIFO_DIR, TerminalRecorder
 from agent_guest.scanner import SCAN_SECONDS, Survey, WorkspaceScanner
 from agent_guest.state import Session, StateError
 from agent_guest.transcript import POLL_SECONDS, TranscriptFollower
@@ -54,6 +60,10 @@ RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "i
 # States in which a session's workspace may change; any other state ends its capture.
 CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
 MAX_PATH = 4096
+RECORDING_FILES = ("terminal.cast",)
+"""Files an older guest image recorded into a session directory (E-46); ``purge_recordings`` removes them."""
+RECORDING_DIRS = ("/run/agent-guest/capture",)
+"""Directories of the terminal recorder of an older guest image (its FIFOs); ``purge_recordings`` removes them."""
 
 
 @dataclass
@@ -63,7 +73,31 @@ class SessionCapture:
     stop: threading.Event
     thread: threading.Thread
     follower: TranscriptFollower | None = None
-    recorder: TerminalRecorder | None = None
+
+
+def purge_recordings(sessions_root: str, directories: tuple[str, ...] = RECORDING_DIRS) -> int:
+    """Delete the recordings an older guest image left (module docstring); returns the number of files and
+    directories removed. Only regular files are unlinked (never a link a session could have planted), a missing
+    root or entry is skipped."""
+    removed = 0
+    try:
+        names = sorted(os.listdir(sessions_root))
+    except OSError:
+        names = []
+    for name in names:
+        for file_name in RECORDING_FILES:
+            path = os.path.join(sessions_root, name, file_name)
+            try:
+                if stat.S_ISREG(os.lstat(path).st_mode):
+                    os.unlink(path)
+                    removed += 1
+            except OSError:
+                continue
+    for directory in directories:
+        if os.path.isdir(directory) and not os.path.islink(directory):
+            shutil.rmtree(directory, ignore_errors=True)
+            removed += 1
+    return removed
 
 
 def _logged(what: str, action: Callable[[], object]) -> None:
@@ -81,17 +115,13 @@ class Capture:
         self,
         context: ControlContext,
         terminal: tmux.Tmux | None = None,
-        run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
         *,
-        fifo_dir: str = FIFO_DIR,
         monotonic: Callable[[], float] = time.monotonic,
         scan_seconds: float = SCAN_SECONDS,
         poll: float = POLL_SECONDS,
     ) -> None:
         self.context = context
-        self.terminal = terminal or tmux.Tmux(run=run)
-        self.run = run
-        self.fifo_dir = fifo_dir
+        self.terminal = terminal or tmux.Tmux()
         self.monotonic = monotonic
         self.scan_seconds = scan_seconds
         self.poll = poll
@@ -184,27 +214,9 @@ class Capture:
                 journal, state, session_id, self.base(session), session.uid, monotonic=self.monotonic, poll=self.poll
             )
             capture.follower.start()
-            recorder = TerminalRecorder(
-                journal,
-                session_id,
-                self.base(session),
-                self.terminal,
-                self.run,
-                fifo_dir=self.fifo_dir,
-                monotonic=self.monotonic,
-            )
-            try:
-                recorder.start()
-            except (OSError, tmux.TmuxError):
-                sys.stderr.write("agent-guest-control: terminal capture could not start\n")
-                return
-            capture.recorder = recorder
 
     def _stop_run(self, capture: SessionCapture) -> None:
-        recorder, follower = capture.recorder, capture.follower
-        capture.recorder = capture.follower = None
-        if recorder is not None:
-            _logged("terminal capture", recorder.stop)
+        follower, capture.follower = capture.follower, None
         if follower is not None:
             _logged("transcript capture", follower.stop)
 
@@ -220,8 +232,8 @@ class Capture:
         _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
 
     def close(self) -> None:
-        """Stop every capture of this process and wait for its threads (the control process stops); recorder and
-        follower write what they read. A restarted process attaches again (``attach_running``)."""
+        """Stop every capture of this process and wait for its threads (the control process stops); the follower
+        writes what it read. A restarted process attaches again (``attach_running``)."""
         with self._lock:
             self.closed = True
             captures = list(self.sessions.values())
@@ -277,9 +289,7 @@ def capture(context: ControlContext) -> Capture:
         existing = vars(context).get(_CAPTURE)
         if isinstance(existing, Capture):
             return existing
-        terminal = sessions.manager(context).tmux
-        # pipe-pane is not part of the tmux client of GST-02: the same runner (and socket) is used for it.
-        return install(context, Capture(context, terminal, terminal._run))
+        return install(context, Capture(context, sessions.manager(context).tmux))
 
 
 def _event(handler: Callable[[Capture, str], None]) -> Callable[[ControlContext, str], None]:
@@ -311,6 +321,9 @@ def file_written(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
 
 
 def startup(context: ControlContext) -> None:
+    removed = purge_recordings(sessions.paths_of(context).sessions_root)
+    if removed:
+        sys.stderr.write(f"agent-guest-control: removed {removed} terminal recording(s) of an older image (E-46)\n")
     if any(session.state in RUNNING_STATES for session in context.state.sessions()):
         capture(context).attach_running()
 

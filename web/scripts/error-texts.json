@@ -1801,13 +1801,13 @@
   },
   "input_forbidden": {
     "en": {
-      "title": "Only the starter types here",
-      "body": "Only the person who started this local session can type into its terminal.",
+      "title": "Only the starter writes here",
+      "body": "Only the person who started this local session can write to it.",
       "action": "Watch the session, or start your own local agent on your Mac."
     },
     "de": {
-      "title": "Nur wer sie gestartet hat, tippt hier",
-      "body": "In das Terminal dieser lokalen Session kann nur die Person tippen, die sie gestartet hat.",
+      "title": "Nur wer sie gestartet hat, schreibt hier",
+      "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
       "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
     }
   },
@@ -1826,13 +1826,13 @@
   "session_local": {
     "en": {
       "title": "Local session",
-      "body": "This task runs as a local session that takes keys, not prompts.",
-      "action": "Type in the tab Claude Code."
+      "body": "This task runs as a local session that takes text messages of its starter, not prompts.",
+      "action": "Write your message in the chat as the starter, or in the local terminal."
     },
     "de": {
       "title": "Lokale Session",
-      "body": "Dieser Task läuft als lokale Session, die Tasten statt Prompts annimmt.",
-      "action": "Tippe im Tab Claude Code."
+      "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
+      "action": "Schreib als Starter im Chat oder im lokalen Terminal."
     }
   }
 }

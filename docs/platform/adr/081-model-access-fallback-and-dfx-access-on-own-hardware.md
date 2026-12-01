@@ -1,15 +1,14 @@
 # ADR-081: Model access with fallback, visible quotas and DFX access on own hardware
 
 Status: Accepted (2026-11-24, after a review of the draft with fresh context). Amends ADR-010 (selection), ADR-052 §4, §6 and Consequences (operator subscriptions:
-
-- KONZEPT: §4 Punkt 4, §6 Punkt 2, Idee 45, Idee 46, E-02, E-04, E-05, E-07, E-11, E-19, A4
-- Deviates from DESIGN.md: no
-- Summary: Model access with fallback, visible quotas and DFX access on own hardware: a used-up subscription is passed over within its cost class (never silently from own to paid DFX access: a setting or the card `quota_choice`), exhaustion confirmed by the provider and kept across restarts, waits that name their time and continue by themselves, quotas of own and operator subscriptions per organization, a limited provider key per org device booked from the provider's figures
-
 exhaustion moves running sessions, blocks survive a restart, the operator's subscriptions are polled), ADR-062 §1 and
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
+
+- [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
+- Deviates from DESIGN.md: no
+- Summary: Model access with fallback, visible quotas and DFX access on own hardware: a used-up subscription is passed over within its cost class (never silently from own to paid DFX access: a setting or the card `quota_choice`), exhaustion confirmed by the provider and kept across restarts, waits that name their time and continue by themselves, quotas of own and operator subscriptions per organization, a limited provider key per org device booked from the provider's figures
 
 ## Context
 - Rule [E-02](../KONZEPT.md#e-02): the platform grows with devices **and model accesses** and reports clearly when

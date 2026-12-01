@@ -20,6 +20,7 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON, PRIMARY } from './ActionDialog';
+import '../../../core/i18n/lazy/names';
 
 /** An admitted account with its name and whether the name could be saved (else it can be entered at the entry). */
 interface Admitted {

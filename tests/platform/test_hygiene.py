@@ -11,6 +11,7 @@ import hashlib
 import ipaddress
 import itertools
 import re
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -189,6 +190,48 @@ def scan(root: Path) -> list[str]:
 
 def test_new_paths_are_clean() -> None:
     assert scan(REPO_ROOT) == []
+
+
+BYTECODE_RE = re.compile(r"(^|/)__pycache__/|\.py[cod]$")
+
+
+def tracked_bytecode(root: Path) -> list[str]:
+    """Compiled Python files in the git index of `root` (#348 committed `src/agent_runner/crypto/__pycache__`)."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True)
+    return [name for name in listed.stdout.split("\0") if BYTECODE_RE.search(name)]
+
+
+def test_no_bytecode_is_tracked() -> None:
+    assert tracked_bytecode(REPO_ROOT) == []
+
+
+def test_gitignore_keeps_bytecode_out() -> None:
+    names = [
+        "src/agent_runner/crypto/__pycache__/aead.cpython-312.pyc",
+        "src/agent_runner/crypto/log/__pycache__/batch.cpython-312.pyc",
+        "scripts/affected_tests.pyc",
+    ]
+    done = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", "--", *names],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout.splitlines() == names
+
+
+def test_tracked_bytecode_is_found(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name in ("a.py", "pkg/__pycache__/a.cpython-312.pyc", "pkg/__pycache__/notes.txt", "b.pyo", "c.pyd"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", "."], check=True)
+    assert tracked_bytecode(tmp_path) == [
+        "b.pyo",
+        "c.pyd",
+        "pkg/__pycache__/a.cpython-312.pyc",
+        "pkg/__pycache__/notes.txt",
+    ]
 
 
 def test_scan_sees_the_platform_files() -> None:

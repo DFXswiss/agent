@@ -19,7 +19,8 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { relativeLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { ACCENT, TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
+import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
+import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 afterEach(() => vi.useRealTimers());

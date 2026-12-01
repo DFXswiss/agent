@@ -106,6 +106,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
                 "agent.profiles",
                 "platform.analysis",
                 "subscriptions.parallel",
+                "vnc",
             ),
         ),
         (
@@ -123,6 +124,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
                 "agent.profiles",
                 "platform.analysis",
                 "subscriptions.parallel",
+                "vnc",
             ),
         ),
         (
@@ -140,6 +142,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
                 "agent.profiles",
                 "platform.analysis",
                 "subscriptions.parallel",
+                "vnc",
                 "github.device_flow",
                 "github.oauth_app",
             ),
@@ -159,6 +162,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
                 "agent.profiles",
                 "platform.analysis",
                 "subscriptions.parallel",
+                "vnc",
                 "github.device_flow",
                 "github.operator",
             ),
