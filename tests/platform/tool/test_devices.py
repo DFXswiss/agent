@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 
 from agent_platform import devices
+from agent_platform.account import Account
+from agent_platform.state import Home
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import b64u_decode, parse_json
@@ -22,6 +24,8 @@ from .conftest import Tool
 from .fakes.membership import extra
 from .hubfake import HubFake, User
 from .teams import assign, decertify, grant_platform_access, join, private_org, team, wg_create
+
+PROFILE_OF_D1: Any = {"scope_seq": 1, "event": {"header": {"kind": "device.profile", "ref": "d1"}}}
 
 
 def own_ck(hub: HubFake, user: User, epoch: int) -> bytes:
@@ -96,6 +100,64 @@ def test_list_names_devices_without_a_label_by_their_hardware_once(tool: Tool, h
     assert "named" not in again
     labels = {row["device_id"]: row["label"] for row in again["devices"]}
     assert labels == {unnamed: "Mac Studio M5 Ultra", labelled: "Build machine", malformed: None}
+
+
+def test_list_never_names_a_device_whose_label_cannot_be_verified(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    labelled, _ = assign(tool, hub, wg)
+    unnamed, _ = assign(tool, hub, wg)
+    extra(hub).name_hints.update({labelled: "Mac Studio M5 Ultra", unnamed: "Mac mini M4"})
+    assert tool.run("device", "rename", "--device", labelled, "--name", "Build machine")[1]["label"] == "Build machine"
+    # the label a person set gets a broken signature: it is not shown, but it is still a label
+    event = hub.events[org][-1]["event"]
+    event["sig"] = event["sig"][:-4] + "AAAA"
+    written = len(hub.events[org])
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert listed["named"] == [unnamed]
+    rows = {row["device_id"]: row["label"] for row in listed["devices"]}
+    assert rows == {labelled: None, unnamed: "Mac mini M4"}
+    assert [item["event"]["header"]["ref"] for item in hub.events[org][written:]] == [unnamed]
+
+
+def test_list_names_nothing_while_a_label_names_no_device(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    labelled, _ = assign(tool, hub, wg)
+    unnamed, _ = assign(tool, hub, wg)
+    extra(hub).name_hints[unnamed] = "Mac mini M4"
+    assert tool.run("device", "rename", "--device", labelled, "--name", "Build machine")[1]["label"] == "Build machine"
+    odd: Any = json.loads(json.dumps(hub.events[org][-1]))
+    del odd["event"]["header"]["ref"]
+    hub.events[org].append({**odd, "scope_seq": hub.events[org][-1]["scope_seq"] + 1})
+    written = len(hub.events[org])
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in listed
+    assert len(hub.events[org]) == written
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ([PROFILE_OF_D1, {"scope_seq": 2, "event": {"header": {"kind": "task.title"}}}], {"d1"}),
+        ([PROFILE_OF_D1, {"scope_seq": 2, "event": {"header": {}}}], None),
+        ([{"scope_seq": 1, "event": "x"}], None),
+        (["x"], None),
+        ([{"scope_seq": 1, "event": {"header": {"kind": "device.profile", "ref": ""}}}], None),
+        ([{"scope_seq": 1, "event": {"header": {"kind": "device.profile", "ref": 7}}}], None),
+        ([], set()),
+    ],
+)
+def test_labelled_takes_the_raw_header_and_is_in_doubt_without_a_kind_or_a_device(
+    tool: Tool, hub: HubFake, account: User, events: list[Any], expected: set[str] | None
+) -> None:
+    org = private_org(hub, account)
+    hub.hooks[("GET", f"/v1/scopes/{org}/events")] = lambda b, r: (200, {"events": events, "next_after": None})
+    found = Account.open(Home.from_env(tool.env))
+    try:
+        assert devices.labelled(found, org) == expected
+    finally:
+        found.close()
 
 
 def test_list_names_only_as_an_admin_and_leaves_a_refused_write(

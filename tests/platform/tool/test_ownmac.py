@@ -590,6 +590,28 @@ def test_name_device_names_the_new_device_after_this_mac(
     assert devices.labels(opened, org) == {device: "Mac Studio M5 Ultra", other: "office-mac"}
 
 
+def test_name_device_never_replaces_a_label_that_cannot_be_verified(
+    tool: Tool, mac: Mac, hub: HubFake, account: User, opened: Account
+) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    device, _ = assign(tool, hub, wg)
+    other, _ = assign(tool, hub, wg)
+    assert tool.run("device", "rename", "--device", device, "--name", "Build machine")[1]["label"] == "Build machine"
+    # the label a person set gets a broken signature: it is not shown, but it is still a label
+    event = hub.events[org][-1]["event"]
+    event["sig"] = event["sig"][:-4] + "AAAA"
+    written = len(hub.events[org])
+    mac.run.answer(list(hardware.PROFILER), stdout="Hardware Overview:\n  Model Name: Mac Studio\n")
+    assert ownmac.name_device(opened, mac.machine, org, device) is None
+    assert (devices.labels(opened, org), devices.labelled(opened, org)) == ({}, {device})
+    # a label that names no device: in doubt nothing is written, not even for a device without any label
+    del event["header"]["ref"]
+    assert devices.labelled(opened, org) is None
+    assert ownmac.name_device(opened, mac.machine, org, other) is None
+    assert len(hub.events[org]) == written
+
+
 def test_device_add_to_the_default_workgroup(mac: Mac, hub: HubFake, account: User, opened: Account) -> None:
     org = private_org(hub, account)
     default = hub.orgs[org].log.state.default_wg

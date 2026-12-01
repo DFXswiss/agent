@@ -997,11 +997,18 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
   default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
-  when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
-  at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
-  set is never replaced: a device with any `device.profile` event, also one the reader could not verify, counts as
-  labelled. `agent-platform device list` does the same for an admin,
-  and `device add --this-computer` names the new device after its Mac right away.
+  when it opens the organization (no dialog; at most once per org and sign-in). A label a person set is never
+  replaced, by the web client and the CLI alike (`agent-platform device list` for an admin, and
+  `device add --this-computer`, which names the new device after its hardware right away):
+  - Every page of the org's `device.profile` events is read before anything is written. The web client reads at most
+    20 pages of 1 000, and a longer history writes nothing; the CLI reads every page.
+  - A device with any `device.profile` event counts as labelled, whatever the reader makes of the event (verified,
+    pending, locked or unverifiable). Kind and device come from the event's raw header, so a label that cannot be
+    verified, or that is not verified yet, is never overwritten.
+  - The web client collects the labelled devices from the pages it reads, not from its event store, which evicts its
+    oldest events (§2.3). The `device.profile` events the store holds count as well.
+  - When in doubt, nothing is written. That is the case for an event of these pages without a kind, or a
+    `device.profile` event that names no device (`ref`).
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 

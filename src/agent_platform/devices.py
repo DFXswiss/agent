@@ -7,7 +7,8 @@
   organization (`device_assign_org`, ADR-075 section 5); the hub's list (`GET /v1/orgs/{org}/devices`) only adds
   presence, version, capacity (with its counters and limits), the device's VMs with workgroup and sessions and the
   hardware name its runner proposed (`name_hint`), and a device the log does not know is not shown. For an admin a
-  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`).
+  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`); a
+  device with any `device.profile` event, also one that cannot be verified, has a label (`labelled`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
   with `--org` instead of `--wg` the end of an assignment to the whole organization (`device_unassign_org`, ADR-075).
 - `device rename`: a new `device.profile` event (org scope, `ref` = device) sealed with the current org key.
@@ -52,7 +53,7 @@ def device_label(text: str) -> str:
 
 
 def labels(account: Account, org: str) -> dict[str, str]:
-    """Device ID -> label from the verified `device.profile` events (the newest by position wins)."""
+    """Device ID -> label from the verified `device.profile` events (the newest by position wins); what is shown."""
     found: dict[str, str] = {}
     ring = account.keys(org)
     settled = [settle(account, org, item, ring) for item in scope_events(account, org, {"kinds": DEVICE_PROFILE})]
@@ -60,6 +61,28 @@ def labels(account: Account, org: str) -> dict[str, str]:
         body = event.body
         if event.status == VERIFIED and isinstance(body, dict) and isinstance(body.get("label"), str):
             found[str(event.header["ref"])] = body["label"]
+    return found
+
+
+def labelled(account: Account, org: str) -> set[str] | None:
+    """The devices that have a label, for the clients that write a proposal (`label_unnamed`, `ownmac.name_device`): a
+    device with any `device.profile` event of the org scope, whatever the reader makes of it (verified, locked or
+    unverifiable) - kind and device come from the event's raw header, so a label that cannot be verified is never
+    overwritten. Every page is read. None when in doubt (then nothing is written): an event without a kind, or a
+    `device.profile` event that names no device."""
+    found: set[str] = set()
+    for item in scope_events(account, org, {"kinds": DEVICE_PROFILE}):
+        event = item.get("event") if isinstance(item, dict) else None
+        header = event.get("header") if isinstance(event, dict) else None
+        kind = header.get("kind") if isinstance(header, dict) else None
+        if kind != DEVICE_PROFILE:
+            if not isinstance(kind, str):
+                return None
+            continue
+        ref = cast(dict[str, Any], header).get("ref")
+        if not isinstance(ref, str) or not ref:
+            return None
+        found.add(ref)
     return found
 
 
@@ -118,13 +141,17 @@ def device_rows(account: Account, org: str) -> list[dict[str, Any]]:
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
     """An admin names every device without a label once by the hardware name its runner proposed (`name_hint`): a
     `device.profile` sealed and signed like `device rename`, without a question. A label a person set is never
-    touched; a write that fails (no current org key, a refusal) is left for the next list. The devices named."""
+    touched, also one that cannot be verified (`labelled`); when in doubt nothing is written. A write that fails (no
+    current org key, a refusal) is left for the next list. The devices named."""
     if not account.org_log(org).state.is_admin(account.user_id):
+        return []
+    known = labelled(account, org)
+    if known is None:
         return []
     named = []
     for row in rows:
         hint = (row["hub"] or {}).get("name_hint")
-        if row["label"] is not None or hint is None:
+        if row["label"] is not None or row["device_id"] in known or hint is None:
             continue
         try:
             device_rename(account, row["device_id"], hint, org)
