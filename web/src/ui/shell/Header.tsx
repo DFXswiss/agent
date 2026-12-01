@@ -6,6 +6,7 @@ import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
+import { DfxLogo } from './DfxLogo';
 
 export function Header({
   items = headerItems(),
@@ -27,7 +28,7 @@ export function Header({
       data-testid="shell.header"
     >
       <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
-        <span className="dw-logo" role="img" aria-label={t('shell.logo.alt')} />
+        <DfxLogo label={t('shell.logo.alt')} />
         <span className="text-sm font-bold tracking-tight text-[var(--navy-900)]">{t('shell.brand')}</span>
       </Link>
       {unlocked &&
