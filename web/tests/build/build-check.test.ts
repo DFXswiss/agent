@@ -103,6 +103,21 @@ describe('absolute paths and release builds', () => {
     expect(absolutePathProblems(output())).toEqual([]);
   });
 
+  it('matches a machine path only as a whole path (a build as root keeps `./root.js` of a library)', () => {
+    const dir = output();
+    const map = (sources: string[]) => writeFileSync(join(dir, 'assets', 'a.js.map'), JSON.stringify({ sources }));
+    map(['../node_modules/mdast-util-to-hast/lib/handlers/root.js', 'import {root} from "./root.js"', 'x/root/y']);
+    expect(absolutePathProblems(dir, ['/root'])).toEqual([]);
+    for (const leak of ['/root/web/src/a.ts', 'file:///root/a.ts', '"/root"', 'at /root']) {
+      map([leak]);
+      expect(absolutePathProblems(dir, ['/root/'])).toEqual([
+        'assets/a.js.map: contains an absolute path of the build machine',
+      ]);
+    }
+    map(['/build/root.d/a.ts', '/build/rooted/a.ts']);
+    expect(absolutePathProblems(dir, ['/build/root'])).toEqual([]);
+  });
+
   it('refuses the test key, a missing key and a dirty tree for a release', () => {
     const clean = () => '';
     expect(releaseProblems({ VITE_PLATFORM_ROOT_KEY: 'A'.repeat(43) }, clean)).toEqual([]);

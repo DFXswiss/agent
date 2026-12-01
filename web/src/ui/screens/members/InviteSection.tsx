@@ -36,6 +36,7 @@ import { BUTTON, PRIMARY } from './ActionDialog';
 import { MAX_ROWS, PAGE, sameValue } from './lists';
 import { PagedNotes } from './PagedNotes';
 import { usePagedList } from './usePagedList';
+import '../../../core/i18n/lazy/names';
 
 const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 
