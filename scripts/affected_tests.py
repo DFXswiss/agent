@@ -62,14 +62,18 @@ def _script_tests(root: Path, name: str) -> list[str]:
     return found or [TESTS]
 
 
+def _test_targets(root: Path, path: str) -> list[str]:
+    directory = path.rpartition("/")[0]
+    if directory == TESTS:  # a top-level test: itself, never the whole suite
+        return [path] if (root / path).is_file() else []
+    return [directory if (root / directory).is_dir() else TESTS]
+
+
 def target(root: Path, path: str) -> list[str]:
     """The targets of one changed path (module docstring); `[]` for a path that needs none."""
     parts = path.split("/")
     if path.startswith(TESTS + "/"):
-        directory = "/".join(parts[:-1])
-        if directory == TESTS:  # a top-level test: itself, never the whole suite
-            return [path] if (root / path).is_file() else []
-        return [directory if (root / directory).is_dir() else TESTS]
+        return _test_targets(root, path)
     if parts[0] == "src" and len(parts) > 2 and parts[1] in PACKAGES:
         return [_area_tests(root, parts[1], parts[2:])]
     if parts[0] == "contracts":
