@@ -603,7 +603,7 @@ def register(tree: Tree) -> None:
         _enable,
         "enable a company GitHub account for workgroups of its organization (admins; the complete list)",
         writes=True,
-        example="agent-platform github enable --identity <identity_id> --wg <wg_id> --wg <wg_id>",
+        example="agent-platform github enable --identity <identity_id> --wg <wg_id>",
         words="freischalten firmenkontofreischalten arbeitsgruppen enable workgroups companyaccount",
     )
     sub.add_argument("--identity", required=True)
