@@ -73,6 +73,7 @@
   "chat.hook.summary": "Hooks: {count} routine calls allowed",
   "chat.hook.summary.tools": "Hooks: {count} routine calls allowed ({tools})",
   "chat.status.failed": "Session failed: {reason}",
+  "chat.status.local_not_adopted": "The local session was not taken over ({cause}). Claude Code may still run in the terminal of your Mac, but agent.dfx.swiss neither shows nor reaches it. End it there and start a new session with “DFX Agent”.",
   "chat.status.suspended": "Session suspended",
   "chat.status.stopped": "Session ended",
   "chat.status.closed": "Task closed",

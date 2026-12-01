@@ -56,6 +56,7 @@ ORG_MEMBER_SELF = "org_member_self"
 WG_WRITE = "wg_write"
 DEVICE_ASSIGNED_WG = "device_assigned_wg"
 DEVICE_ASSIGNED_WG_SESSION = "device_assigned_wg_session"
+LOCAL_SESSION_STARTER = "local_session_starter"
 WG_RELEASE = "wg_release"
 RIGHTS = {
     ORG_ADMIN: "author is an admin of the org",
@@ -64,6 +65,9 @@ RIGHTS = {
     WG_WRITE: "author has write access to the workgroup",
     DEVICE_ASSIGNED_WG: "author device is assigned to the workgroup",
     DEVICE_ASSIGNED_WG_SESSION: "author device is assigned to the workgroup and the session runs on it",
+    LOCAL_SESSION_STARTER: (
+        "author (an agent: its user) has write access to the workgroup and started the header's local session"
+    ),
     WG_RELEASE: "author is an admin of the org or has write access to the workgroup, which is not archived",
 }
 NOTIFY_ALLOWED = ("whiteboard.entry",)
@@ -141,6 +145,12 @@ KIND_RULES: tuple[KindRule, ...] = (
     *(
         KindRule(f"session.{name}", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION)
         for name in ("output", "tool", "hook", "file", "status", "error")
+    ),
+    # the text log of a local session, written by its starter's agent on the starter's own computer: no device
+    # (ADR-308, second revision)
+    *(
+        KindRule(f"session.{name}", "wg", (USER,), LOCAL_SESSION_STARTER, _SESSION, "only for a local session")
+        for name in ("output", "tool", "status")
     ),
     KindRule("operation.params", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
     KindRule("operation.result", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
@@ -231,6 +241,9 @@ def has_right(rule: KindRule, state: OrgState, header: Mapping[str, object], sup
         )
     if rule.right == WG_RELEASE:
         return state.writable(scope_id) and state.can_release(author, scope_id)
+    if rule.right == LOCAL_SESSION_STARTER:
+        # readers: the write right; that the author started the session is the hub's binding (E7, `session_starter`)
+        return state.can_write_wg(author, scope_id)
     return state.assigned(author, scope_id) and state.writable(scope_id)
 
 
@@ -321,6 +334,7 @@ def check_event_hub(
     session_device: str | None,
     excluded: Iterable[str] = (),
     support: Roster | None = None,
+    session_starter: str | None = None,
 ) -> dict[str, object]:
     """The hub's checks: reader checks, E5 at receipt, E6, E7. `rotated_at` is the receipt time of the entry that
     created the scope's current epoch; `session_device` the device the header's session runs on (None if the kind
@@ -334,6 +348,8 @@ def check_event_hub(
         fail("author_not_writer")
     check_epoch(state, header, now=now, rotated_at=rotated_at, excluded=skip, support=people)
     if rule.right == DEVICE_ASSIGNED_WG_SESSION and session_device != header["author"]:
+        fail("author_not_writer")
+    if rule.right == LOCAL_SESSION_STARTER and (session_starter is None or state.acting(author) != session_starter):
         fail("author_not_writer")
     return header
 

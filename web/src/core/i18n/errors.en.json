@@ -324,6 +324,11 @@
     "body": "A platform limit was reached.",
     "action": "Wait until running work finishes, then try again."
   },
+  "local_unreachable": {
+    "title": "Local session not reachable",
+    "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
+    "action": "On that computer, reopen the session with \"agent-platform local open\" or start a new one with \"DFX Agent\"."
+  },
   "log_accept": {
     "title": "Invalid acceptance",
     "body": "An invitation acceptance in the membership history is invalid.",

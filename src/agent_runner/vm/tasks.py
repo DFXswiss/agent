@@ -2,7 +2,7 @@
 
 | Task | Loop |
 |---|---|
-| `vm-pool` | reconciliation (once), refill, golden switch, golden clean-up, test task VMs, replace, rebuild |
+| `vm-pool` | reconciliation (once), on-demand pass, refill, golden switch and clean-up, test VMs, replace, rebuild |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
 
 `vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
@@ -12,7 +12,10 @@ requests and make the fresh VM of every workgroup VM whose instance was found mi
 Both tasks share one `VmManager` per daemon context: `manager_for(context)` builds it on first use from the
 configuration (`limactl` from `PATH`, the daemon's store pool, `$AGENT_RUNNER_HOME/vm/` for the tokens) and keeps it
 on the context, so the session start (RUN-04) calls `manager_for(context).ensure_vm(...)` on the same instance; the
-manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33).
+manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33). On an own device (identity kind `org`)
+it gets `vm.on_demand`: no golden and no pool VM until a VM session needs one; the first step of `vm-pool` removes the
+pool VMs and goldens of such a device that nobody asked for, and a missing golden starts `agent-runner image build`
+in the background (`start_build`).
 Every VM state change becomes an outbox item `vm_state` (RUN-02 `runtime(context).enqueue`, then the pusher is
 woken) and brings the next heartbeat forward (`WsClient.beat_soon`: the capacity, e.g. `pool_ready`, changed); a
 device that is not enrolled has no outbox, its `vm_state` items are written as fact lines to the log. Once the daemon
@@ -25,10 +28,12 @@ from __future__ import annotations
 import functools
 import json
 import os
+import subprocess
 from typing import Any, cast
 
 from agent_runner import admission, registry
 from agent_runner.errors import RunnerError
+from agent_runner.host import cli_program
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
@@ -36,6 +41,7 @@ from agent_runner.vm import lima, records, room
 from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, physical_memory_mib
 from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.lifecycle import VmManager
+from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import VmEnv, VmSettings
 from agent_runner.vm.records import TokenStore
 
@@ -116,7 +122,25 @@ def build_manager(context: Any) -> VmManager:
     env.session_room = room.checker(
         env, load_max=config.vm_load_max_percent / 100, tasks_of=lambda row: records.session_tasks(env.db, row.id)
     )
-    return VmManager(env, retire=Retire(context, retire_hooks(), log))
+    manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
+    identity = getattr(context, "identity", None)
+    if getattr(getattr(identity, "device", None), "kind", None) == "org":
+        # an own device: no golden and no pool VM until a VM session needs one (`vm.on_demand`, HOT-50 rule)
+        manager.on_demand = OnDemand(env, config.home, build=functools.partial(start_build, context))
+    return manager
+
+
+def start_build(context: Any) -> subprocess.Popen[bytes]:
+    """`agent-runner image build` of this installation in the background, with the daemon's settings; its output goes
+    to the image log (`<home>/log/image.log`, written by the command itself)."""
+    return subprocess.Popen(
+        [*cli_program(), "image", "build", "--json"],
+        env=dict(context.host.env),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
 
 def manager_for(context: Any) -> VmManager:
@@ -136,6 +160,8 @@ async def run_pool(context: Any) -> None:
     if not manager.reconciled:
         await manager.reconcile()
     while not context.stopping.is_set():
+        if manager.on_demand is not None:
+            await manager.on_demand.clean_pass()
         await manager.refill()
         await manager.golden_switch.run_pass()
         await manager.golden_cleanup.run_pass()

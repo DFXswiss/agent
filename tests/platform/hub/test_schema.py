@@ -353,6 +353,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("agent_path", T),  # KOR-52, migration 0037 (ADR-095)
         ("local_session", BOOL),  # LCL-01, migration 0050 (ADR-308)
+        ("local_seen_at", TS),  # migration 0061: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0061: a control kept for that call
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

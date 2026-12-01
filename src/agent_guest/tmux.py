@@ -105,7 +105,8 @@ class Tmux:
             unit = f"agent-tmux-{name[2:]}-{os.urandom(4).hex()}"
             argv = ["systemd-run", "--scope", "--quiet", "--collect", f"--unit={unit}", "--", *argv]
         self._call(argv)
-        self._call(self.argv("set-option", "-t", name, "remain-on-exit", "off"), check=False)
+        # `=<name>:` - the exact session for a command that takes a pane target (`=<name>` alone finds no pane)
+        self._call(self.argv("set-option", "-t", f"={name}:", "remain-on-exit", "off"), check=False)
 
     def has_session(self, name: str) -> bool:
         return self._call(self.argv("has-session", "-t", f"={name}"), check=False).returncode == 0

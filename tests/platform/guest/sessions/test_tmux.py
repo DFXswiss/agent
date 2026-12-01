@@ -70,7 +70,9 @@ def test_new_session_is_detached_160_by_48_in_its_own_scope(runner: TmuxRunner) 
         "exec",
         "/run/agent-guest/launch/x.json",
     ]
-    assert second == ["tmux", "-S", "/run/agent-guest/tmux.sock", "set-option", "-t", NAME, "remain-on-exit", "off"]
+    assert second == [
+        "tmux", "-S", "/run/agent-guest/tmux.sock", "set-option", "-t", f"={NAME}:", "remain-on-exit", "off"
+    ]  # fmt: skip
     assert re.fullmatch(rf"--unit=agent-tmux-{SESSION}-[0-9a-f]{{8}}", first[4])
     client.new_session(NAME, ["true"])
     assert runner.calls[2][4] != first[4], "a resumed session needs a new scope name"

@@ -138,6 +138,7 @@ from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
+from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
 from agent_runner.vm.records import GoldenRef, VmRow
 from agent_runner.vm.room import Room
@@ -229,6 +230,8 @@ class VmManager:
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
+        # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
+        self.on_demand: OnDemand | None = None
 
     # -- coordination ------------------------------------------------------------------------------------------
 
@@ -268,7 +271,7 @@ class VmManager:
         capacity = await self.capacity()
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
-        if vms == 0 and await records.ready_golden(env.db) is None:
+        if vms == 0 and await records.ready_golden(env.db) is None and self._golden_awaited():
             # a device without a ready golden (a new one builds it, KOR-67) has no room yet: the hub places nothing here
             free |= {"vm_slots_free": 0, "pool_ready": 0}
         report: dict[str, object] = {
@@ -284,6 +287,18 @@ class VmManager:
         for provider in registry.capacity_reports():
             report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
         return report
+
+    def _golden_awaited(self) -> bool:
+        """A golden is built or awaited: always on a platform device; on an own device only once a VM session asked
+        for it (`vm.on_demand`) - before, it reports its room, so the hub may place the VM session that is the
+        demand."""
+        return self.on_demand is None or self.on_demand.is_wanted()
+
+    async def _want_golden(self) -> None:
+        """No ready golden for a new VM: an own device notes the demand and starts the build (the session waits with
+        `capacity_exhausted` `golden`, as on every device without a golden)."""
+        if self.on_demand is not None:
+            await self.on_demand.want()
 
     async def touch(self, vm_id: str) -> None:
         """Record session activity on the VM (idle stop and LRU, sections 3.4 and 3.5)."""
@@ -359,6 +374,7 @@ class VmManager:
                     await self._unless_aside(exc, found)  # set aside: a fresh VM of the task's own below
         golden = await records.ready_golden(env.db)
         if golden is None:
+            await self._want_golden()
             raise RunnerError("capacity_exhausted", "golden")
         placement.reason = "new_vm"
         row = await self._new_vm(golden, org_id, wg_id)
@@ -463,6 +479,7 @@ class VmManager:
                 return await self.replacement(golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=True)
             placement.check(env, row.id, "size")
         if golden is None:
+            await self._want_golden()
             raise RunnerError("capacity_exhausted", "golden")
         placement.reason = "new_vm"
         if not lost:
@@ -1010,7 +1027,8 @@ class VmManager:
         if self.env.settings.pool_size == 0:
             return 0
         if golden is None:
-            self.env.log("vm.pool_no_golden", {})
+            if self.on_demand is None:  # an own device without demand keeps no pool and has nothing to say
+                self.env.log("vm.pool_no_golden", {})
             return 0
         return await self.pool.refill(golden)
 

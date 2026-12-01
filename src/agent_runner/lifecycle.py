@@ -27,7 +27,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import start_store, stop_store, store_exists
+from agent_runner.store.cluster import start_store, stop_store, store_exists, store_user
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -98,19 +98,21 @@ def run_daemon(
     specs = registry.tasks(host.package)
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(store_size(config.store_connections, len(specs)))
-    dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
-    try:
-        result = migrate(dsn)
-        announce("migrate", {"result": result.line})
-        if result.status == "failed":
-            raise RunnerError("migration_failed", result.step)
-        hooks = registry.shutdown_hooks(host.package)
-        for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
-            announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
-        announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
-        return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
-    finally:
-        stop_store(config.pg_dir, host.cluster)
+    # the daemon is a user of its cluster for its whole life: a command beside it never stops it (`store_user`)
+    with store_user(config.pg_dir):
+        dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
+        try:
+            result = migrate(dsn)
+            announce("migrate", {"result": result.line})
+            if result.status == "failed":
+                raise RunnerError("migration_failed", result.step)
+            hooks = registry.shutdown_hooks(host.package)
+            for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
+                announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
+            announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
+            return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
+        finally:
+            stop_store(config.pg_dir, host.cluster)
 
 
 async def _serve(

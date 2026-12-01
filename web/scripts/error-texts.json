@@ -755,6 +755,18 @@
       "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
     }
   },
+  "local_unreachable": {
+    "en": {
+      "title": "Local session not reachable",
+      "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
+      "action": "On that computer, reopen the session with \"agent-platform local open\" or start a new one with \"DFX Agent\"."
+    },
+    "de": {
+      "title": "Lokale Session nicht erreichbar",
+      "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
+      "action": "Öffne die Session auf diesem Rechner mit „agent-platform local open“ wieder oder starte mit „DFX Agent“ eine neue."
+    }
+  },
   "log_accept": {
     "en": {
       "title": "Invalid acceptance",

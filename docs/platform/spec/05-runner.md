@@ -149,7 +149,14 @@ So the host reserve is no share of the RAM but a small base need plus a share pe
   `wal_sync_method = fsync_writethrough` and sets it when it differs (`ALTER SYSTEM` and a reload, no restart: a
   command that opens the store beside the running daemon never stops its cluster), so new and existing installations
   run with it after their next start; a value that does not hold stops the daemon
-  (`store_not_durable`). Other systems keep PostgreSQL's default. Cost measured on a runner device (Apple silicon,
+  (`store_not_durable`). Other systems keep PostgreSQL's default.
+- Users of the cluster: the daemon and every command that opens the store beside it (`status`, `doctor`, `image ...`)
+  hold a shared lock on `$AGENT_RUNNER_HOME/store.lock` while they use it. A command that started the cluster stops it
+  afterwards only when it then holds the lock alone, so it never stops the cluster of a daemon that started meanwhile
+  (before: the maintenance run's `status` right after an installation stopped the starting daemon's cluster - a "fast
+  shutdown request" - and the daemon ran without its store). The daemon task `store-watch` asks every 5 s whether its
+  cluster runs and starts it again when not (`runner.store restarted`), then replaces the pool's broken connections.
+- Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.
 - Schema `runner` (`02-data-model.md` §4). Scope keys are stored encrypted with the storage key and decrypted
@@ -517,6 +524,17 @@ re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the 
 again). A device without a ready golden and without a VM (a new one that
 still builds its first golden, ADR-074 amendment KOR-67) reports `vm_slots_free = 0` and `pool_ready = 0`, so the hub
 places nothing on it until the golden is ready.
+
+**Own devices build on demand** (rule of HOT-50: a VM when one is needed; `agent_runner/vm/on_demand.py`). An own
+device (kind `org`) builds no golden and keeps no warm VM until a VM session needs one: its owner may only run local
+sessions (§18), which need neither. Its maintenance run builds and renews the golden only while the marker
+`<runner home>/golden-wanted` exists (else the golden state `on_demand`); the runner writes the marker when a session
+needs a new VM and no golden is ready (`capacity_exhausted` `golden` as above) and starts `agent-runner image build` at
+once. Until then the device reports its real room, so the hub may place the VM session that is the demand; while the
+demand waits for the build it reports no room like every device without a golden. The pool fills only from a ready
+golden, so the first VM session brings the warm VM of the ADR-009 addendum with it. After the update an own device
+without the marker on which no VM session ever ran removes its pool VMs and goldens (`vm.on_demand_removed`); one where
+a VM session ran gets the marker and keeps its golden. Platform devices are unchanged.
 
 The capacity report also carries (all optional for the hub, ADR-075): `cpus` and `memory_total_mib` of the host,
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
@@ -2274,9 +2292,17 @@ session runs on another VM, the runner opens the state and the new guest takes i
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
 
-## 18. Local sessions on the own Mac (LCL-01, ADR-308, KONZEPT E-47)
+## 18. Local sessions (removed from the runner; ADR-308 second revision)
 
-A local session runs Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
+A local session runs on its starter's own computer, which is no device: no runner follows it. The agent tool does
+(`agent-platform local bridge`, `11-agent-access.md` §8.4; `agent_platform/localhost.py`, `localtranscript.py`,
+`localbridge.py`), as the person and only while local sessions run. The runner area `agent_runner/localsessions/` and
+the device-state section `local_sessions` are gone; what follows describes the first version for its history only.
+
+<details>
+<summary>The first version (runner area, removed)</summary>
+
+A local session ran Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
 started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:
 
 - `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
@@ -2284,26 +2310,42 @@ started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area 
   first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
   options `@dfx_task` and `@dfx_user`, the session's working directory (`#{session_path}`) and Claude Code's config
   directory (`CLAUDE_CONFIG_DIR` of the session's or the server's environment, else `~/.claude`). Every tmux call goes
-  through `agent_guest.tmux.Tmux`.
+  through `agent_guest.tmux.Tmux`. A command that takes a pane or window target names the session as `=<name>:`
+  (`host.target`); `=<name>` alone is a session only for `has-session`, `kill-session` and `attach-session` - tmux
+  reads it as a pane elsewhere and finds none (`show-options -q` then answers an empty value with status 0), so no
+  session was adopted before (tested against a real tmux, `test_real_tmux.py`, 3.4 and 3.7b).
 - Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
   a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (its text log
   is followed; `requested` → `working`); one that does not appear within 60 s of its first sight fails
-  (`agent_start_failed`, with its `session.status`); `stopping` ends the tmux session and reports `stopped`; an adopted
-  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (its text
-  log is sent to its end, the tmux session stays). One transition per state. The runner never creates a tmux session.
+  (`agent_start_failed`, with its `session.status` and `details` `{local: not_adopted, cause}`, `cause`
+  `options_mismatch`, `session_missing` or `tmux_unavailable`; the web shows that a local session was not taken over);
+  `stopping` ends the tmux session and reports `stopped`; an adopted or working session whose tmux session is gone
+  reports `stopped` - both read its text log to its end; one the hub no longer lists is released (what is complete of
+  its text log is sent, nothing open is closed, the tmux session stays). One transition per state. The runner never
+  creates a tmux session.
+- Status line: what agent.dfx.swiss knows of the session is the tmux session's `status-right` - `connecting ...` (set
+  by `local start`), `connected` (adopted), or `NOT connected (<cause>) ...` when it failed with a tmux session that
+  exists (`host.show_state`; plain ASCII without `#`, so no tmux format reaches it). A session option, nothing typed.
 - Text log, never a terminal recording (KONZEPT E-46; `transcript.py`): Claude Code's transcript
   `<config dir>/projects/<cwd key>/<session_id>.jsonl` (the agent tool starts Claude Code with `--session-id`) is read
-  with the guest's `LineReader` and `TranscriptParser` (§6.4: no symlinks, a regular file of the account, at most
-  8 MiB per poll); the daemon task `local-sessions` turns its records every 500 ms into `session.output` and
-  `session.tool` events (`sessions.events.session_event`, clipped by `sessions.clip`); at shutdown each log is read to
-  its end. The keys of the records in the outbox are appended to `home/local/<id>/transcript-keys` (0600), so a
-  restart sends nothing twice. No `pipe-pane`, no `capture-pane`, no `session.terminal`.
+  with the guest's `LineReader` and `TranscriptParser` (§6.4: no symlinks, a regular file of the account); one poll
+  (`step`) makes one read of at most 8 MiB and the next polls continue a long transcript, an open message is written
+  after the guest's `QUIET_SECONDS`; only `finish` (the session ended) reads to the end and closes an open tool call as
+  `interrupted`. The daemon task `local-sessions` turns the records every 500 ms into `session.output` and
+  `session.tool` events (`sessions.events.session_event`, clipped by `sessions.clip`); a lock per session serialises
+  the task and the release of the reconcile step. At the daemon's shutdown only what is complete is sent: Claude Code
+  runs on, and a tool call open then gets its real result after the restart. The keys of the records in the outbox are
+  appended to `home/local/<id>/transcript-keys` (0600), so a restart sends nothing twice. No `pipe-pane`, no
+  `capture-pane`, no `session.terminal`.
 - Inbox consumer `local-input` (`session.input`): the message text is written into the session as one bracketed paste
   (`set-buffer`, `paste-buffer -p`) followed by Enter, only for an adopted session, an author equal to its owner, a
-  signed time at most 60 s from the device clock and an event ID not handled before (in memory, at most 4096);
-  everything else is a fact line `runner.local-sessions input_dropped reason=…`.
+  signed time at most 60 s from the device clock, an event ID not handled before (in memory, at most 4096) and a text
+  without control characters but line break and tab (`host.typable`: an ESC or the end of a bracketed paste would act
+  as keys); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
 - Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
   the tmux session (`stopped`); other sessions as before.
 - Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and
   idle suspend never see them.
+
+</details>
 

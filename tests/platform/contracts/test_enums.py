@@ -107,6 +107,8 @@ SPEC_SESSION_FAILURES = (
     " device_failed"
     # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
     " vm_set_aside"
+    # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
+    " local_unreachable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

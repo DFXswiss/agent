@@ -47,6 +47,11 @@ class Stopper:
         self.reconciled = False
         self.golden_switch = self
         self.golden_cleanup = SimpleNamespace(run_pass=self.cleanup)
+        self.on_demand: Any = None
+
+    async def clean_pass(self) -> dict[str, int]:
+        self.calls.append("on_demand")
+        return {}
 
     async def run_pass(self) -> list[str]:
         self.calls.append("switch")
@@ -120,6 +125,18 @@ def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
     ]  # fmt: skip
 
 
+def test_an_own_device_cleans_up_before_every_refill(fake_clock: Any) -> None:
+    async def body() -> list[str]:
+        ctx = context(fake_clock)
+        fake = Stopper(ctx.stopping, rounds=1)
+        fake.on_demand = fake  # `vm.on_demand`: what nobody asked for goes before the pool is filled
+        vars(ctx)[tasks.MANAGER_KEY] = fake
+        await tasks.run_pool(ctx)
+        return fake.calls
+
+    assert asyncio.run(body())[:3] == ["reconcile", "on_demand", "refill"]
+
+
 def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: Any) -> None:
     async def body() -> list[str]:
         ctx = context(fake_clock)
@@ -174,6 +191,15 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.stopping() is False
     ctx.stopping.set()
     assert manager.env.stopping() is True
+    # a platform device builds and pools as before; an own device only on demand (`vm.on_demand`)
+    assert manager.on_demand is None
+    own = context(fake_clock)
+    own.config, own.pool = config, object()
+    own.identity = SimpleNamespace(device=SimpleNamespace(kind="org"))
+    found = tasks.manager_for(own).on_demand
+    assert found is not None
+    assert found.home == tmp_path / "home"
+    assert found.is_wanted() is False
 
 
 # -- uninstall --------------------------------------------------------------------------------------------------

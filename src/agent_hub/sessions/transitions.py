@@ -92,6 +92,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "model_quota_exhausted",
         "device_failed",
         "vm_set_aside",
+        "local_unreachable",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""
