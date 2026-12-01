@@ -7,7 +7,8 @@
 //   visible below it; the screen fits the window (on a phone its rows fill the height, the columns scroll sideways and
 //   the input stays in view); no layout, touch-target or accessibility problem, no runtime <style> (CSP fixture).
 // - Use: Enter sends a signed prompt (it appears in the chat), Shift+Enter starts a line, Esc interrupts the turn
-//   (`interrupt` control); nothing is ever sent for keystrokes in the terminal.
+//   (`interrupt` control); nothing is ever sent for keystrokes in the terminal; a failed send and being offline are
+//   lines of the TUI above the input (the browser half of the merged coverage, decision WEB-03 section 18c).
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
@@ -140,4 +141,29 @@ test('is used like Claude Code: Enter sends, Shift+Enter starts a line, Esc inte
   // the prompt is a signed prompt of the task, as from the chat
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Also cover the boundary with a test');
+});
+
+test('shows a send that failed and being offline as lines of the TUI above the input', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await openTask(page, baseURL!);
+  const field = page.getByTestId('chat.composer.prompt');
+  const prompts = /\/v1\/tasks\/[^/]+\/prompts$/;
+  await page.route(prompts, (route) => route.abort());
+  await field.pressSequentially('This one does not arrive');
+  await field.press('Enter');
+  const failure = page.getByTestId('terminal.input.failure');
+  await expect(failure).toHaveAttribute('role', 'alert');
+  await expect(failure).toContainText('⎿');
+  await page.unroute(prompts);
+  // offline: a quiet line of its own, no alert; it goes when the browser is back online
+  await context.setOffline(true);
+  const offline = page.getByTestId('terminal.input.offline');
+  await expect(offline).toContainText('⎿');
+  await expect(offline).not.toHaveAttribute('role');
+  await expect(offline).not.toHaveAttribute('data-code');
+  await context.setOffline(false);
+  await expect(offline).toHaveCount(0);
 });
