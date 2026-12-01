@@ -145,13 +145,13 @@
   },
   "capacity_exhausted": {
     "en": {
-      "title": "All slots busy",
-      "body": "All execution slots are busy – the task starts as soon as one is free.",
+      "title": "Devices fully used",
+      "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
       "action": "No action needed."
     },
     "de": {
-      "title": "Alle Plätze belegt",
-      "body": "Alle Ausführungsplätze sind belegt – der Task startet, sobald einer frei ist.",
+      "title": "Geräte ausgelastet",
+      "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
       "action": "Keine Aktion nötig."
     }
   },

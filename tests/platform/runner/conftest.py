@@ -42,6 +42,7 @@ def _host_memory_unmeasured(monkeypatch: pytest.MonkeyPatch) -> None:
     """The runner's tests do not read the memory of the machine they run on (`vm_stat`, ADR-364): without the probe the
     capacity counts the promise, so every test sees the same host; a test that measures passes its own reading."""
     monkeypatch.setattr(vm_capacity, "VM_STAT", "/nonexistent/vm_stat")
+    monkeypatch.setattr(vm_capacity, "HELD", vm_capacity.HeldReading())
 
 
 @pytest.fixture(autouse=True)

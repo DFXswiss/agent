@@ -1068,7 +1068,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
         arrived: list[int] = []
         both = asyncio.Event()
 
-        async def capacity(in_flight: int = 0) -> Any:
+        async def capacity(in_flight: int = 0, *, cpu_short: bool = False) -> Any:
             # Both checks start before either finishes (the store query is the await between check and claim).
             arrived.append(in_flight)
             if len(arrived) == 2:
@@ -1076,7 +1076,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
             if len(arrived) <= 2:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(both.wait(), 0.5)
-            return await original(in_flight)
+            return await original(in_flight, cpu_short=cpu_short)
 
         manager.env.capacity = capacity  # type: ignore[method-assign]
         results = await asyncio.gather(

@@ -83,7 +83,8 @@ def test_slots_all_taken_at_26_percent_real_use_still_admit_a_vm() -> None:
     found = compute(
         physical_mib=PRODUCTION_MIB, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work, measured_used_mib=137216
     )
-    assert found.fits(VM) and found.fits(VM, now=True)
+    assert found.fits(VM)
+    assert found.fits(VM, now=True)
     assert found.fits(capacity.vm_footprint_mib(32768))  # an xlarge VM as well
     assert found.room_mib == PRODUCTION_MIB - 137216 - 4096
     assert found.used_mib == 137216
@@ -102,7 +103,8 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
     over = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised, measured_used_mib=0)
     assert (over.room_mib, over.balance_mib, over.fits(VM)) == (0, 0, False)
     one_less = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised[1:], measured_used_mib=0)
-    assert one_less.fits(VM) and one_less.room_mib == VM
+    assert one_less.fits(VM)
+    assert one_less.room_mib == VM
     full = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=10 * VM + 1)
     assert (full.room_mib, full.balance_mib, full.fits(1), full.capacity_low) == (0, -1, False, True)
     # VMs being cloned are not measured yet: their promise is taken off the real room
@@ -130,7 +132,8 @@ def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
         for size in (8192, 32768)
     )
     assert small.room_mib == large.room_mib > 0
-    assert small.fits(VM) and large.fits(VM)
+    assert small.fits(VM)
+    assert large.fits(VM)
     assert large.fits(capacity.vm_footprint_mib(32768))
     assert large.slots_free == large.room_mib // capacity.vm_footprint_mib(32768) > 0
 
@@ -161,10 +164,52 @@ def test_the_host_memory_is_read_from_vm_stat() -> None:
         return run
 
     assert capacity.measured_used_mib(answer(0, text)) == 32
+    capacity.HELD.mib = None  # no earlier reading stands in (`test_a_failed_probe_holds_the_last_reading_for_a_while`)
     assert capacity.measured_used_mib(answer(1, text)) is None
     assert capacity.measured_used_mib(raising(FileNotFoundError("vm_stat"))) is None
     assert capacity.measured_used_mib(raising(subprocess.TimeoutExpired("vm_stat", 2.0))) is None
     assert capacity.measured_used_mib() is None  # the runner's tests read no host (`conftest`)
+
+
+def test_a_failed_probe_holds_the_last_reading_for_a_while() -> None:
+    """A single `vm_stat` that fails (a timeout on a busy host) keeps the last reading for `VM_STAT_HOLD_S`; after that
+    the promise counts again (ADR-364 section 3)."""
+    text = "Mach Virtual Memory Statistics: (page size of 1048576 bytes)\nPages active: 10.\nPages wired down: 5.\n"
+    text += "Pages occupied by compressor: 1.\n"
+
+    def good(_argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+        return SimpleNamespace(returncode=0, stdout=text)
+
+    def failing(_argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+        raise subprocess.TimeoutExpired("vm_stat", 2.0)
+
+    assert capacity.measured_used_mib(failing, lambda: 0.0) is None  # nothing read yet
+    assert capacity.measured_used_mib(good, lambda: 1000.0) == 16
+    assert capacity.measured_used_mib(failing, lambda: 1000.0 + capacity.VM_STAT_HOLD_S) == 16
+    assert capacity.measured_used_mib(failing, lambda: 1001.0 + capacity.VM_STAT_HOLD_S) is None
+
+
+def test_an_implausible_reading_never_refuses_every_vm() -> None:
+    """A reading below 0 or above the RAM is a broken probe: the promise counts as without a measurement, so the
+    admission goes on with the old room instead of refusing everything (ADR-364 section 3)."""
+    host = 4096 + 10 * VM
+    vms = [("running", 8192)] * 3
+    unmeasured = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=vms)
+    for reading in (-1, host + 1, 10 * host):
+        broken = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=vms, measured_used_mib=reading)
+        assert broken == unmeasured
+        assert broken.room_mib == 7 * VM
+        assert broken.fits(VM)
+    assert capacity.plausible_used_mib(host, host) == host  # a host that uses all of its RAM is full, not broken
+    assert capacity.plausible_used_mib(1, 0) is None
+    assert capacity.plausible_used_mib(None, host) is None
+
+
+def test_a_really_full_host_refuses_and_says_so() -> None:
+    """A plausible reading that leaves less than a VM above the reserve: nothing fits and the warning is up."""
+    host = 4096 + 10 * VM
+    full = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=host - 4096)
+    assert (full.room_mib, full.slots_free, full.fits(VM), full.capacity_low) == (0, 0, False, True)
 
 
 def test_physical_memory_from_sysconf() -> None:

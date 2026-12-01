@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-01)
 
-- KONZEPT: §3, §5, §8
+- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
 - Summary: A VM is created when it is needed, with the size it needs; there is no count of slots, accounts, work VMs, CI runners or workgroup VMs. Admission looks at the real host only: the memory it really has free beyond a reserve (measured with `vm_stat`), its CPU load, and a bounded promise of the memory given to VMs. Idle VMs give their room back before anyone is refused or waits; a refusal names the short resource. Heartbeat and web show true numbers. This pull request builds the admission, the reclaim of idle work VMs, the pressure watch and the true warning; free sizes, accounts on demand, the workgroup VM sized per task and CI follow as numbered steps
 
@@ -95,7 +95,9 @@ when all of these hold, checked in the device's one admission transaction (05 §
 4. Disk, the macOS licence and the turn (fewest active first) as before.
 
 When the host's memory cannot be read (not macOS, the probe failed) the promise counts as the use: the room is never
-larger than with the old rule, but never cut by a count of slots either.
+larger than with the old rule, but never cut by a count of slots either. A single failed probe (a timeout on a busy
+host) does not switch that way at once: the last reading stands in for up to two minutes (`VM_STAT_HOLD_S`). A reading
+that cannot be true - below 0 or above the RAM - counts as no reading, so a broken probe never refuses every VM.
 
 **Idle VMs give way first.** When the RAM is short for a request, idle work VMs are stopped before it is refused or
 made to wait - least recently used first, `limactl stop`, their disks stay and they start again on their next call

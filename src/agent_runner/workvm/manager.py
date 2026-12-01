@@ -1238,7 +1238,8 @@ class WorkVms:
         """The running task and session VMs that give way on demand (`give_way`), least recently used first: no call
         in progress, `_unused` and - with `jobs` - no job running (asked in the guest). Run and browser VMs belong to
         their owner. Without `jobs` (no guest call) they count as yielding in the device's capacity
-        (`workvm.capacity.usage`, ADR-059 addendum 4); `stop(..., unless_busy=True)` still spares a VM whose job runs."""
+        (`workvm.capacity.usage`, ADR-059 addendum 4); `stop(..., unless_busy=True)` still spares a VM whose job
+        runs."""
         found: list[tuple[datetime, str, WorkVm]] = []
         for vm in await records.live(self.deps.db, "running"):
             if vm.scope in OWNED_SCOPES or self.calls[vm.id] or not await self._unused(vm):

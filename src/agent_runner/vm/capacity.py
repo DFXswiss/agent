@@ -10,8 +10,10 @@ ADR-364: the real host is the only limit).
     room_mib     = min(real room, promise room)       the RAM a new VM of any size may take now
 
 A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. When the
-host's memory cannot be measured (`measured_used_mib` None: not macOS, the probe failed) the real use is taken to be
-the promise, so the room is never larger than without measurement. Stopped VMs hold nothing (the host gets their RAM
+host's memory cannot be measured (`measured_used_mib` None: not macOS, the probe failed for longer than
+`VM_STAT_HOLD_S`) or the reading cannot be true (below 0 or above the RAM, `plausible_used_mib`) the real use is taken
+to be the promise: the room is never larger than without measurement, and a broken probe never refuses every VM.
+Stopped VMs hold nothing (the host gets their RAM
 back on stop). VMs of other runner areas (e.g. work VMs) are reported by their `<area>/capacity.py:USAGE` providers as
 a `Usage`; the part they report as yielding (the work VM pool and the idle work VMs, ADR-059 addendum 4) is given back
 at once through the areas' `RECLAIM` when a VM needs the room, so it counts as room for a workgroup VM (`room_mib`)
@@ -33,6 +35,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -50,6 +53,8 @@ are given (2026-12-01: 134 GiB of 512 GiB in use with 54 VMs admitted); the hard
 pressure pass (`WorkVms.pressure_pass`) protect the host."""
 VM_STAT = "/usr/bin/vm_stat"
 VM_STAT_TIMEOUT_S = 2.0
+VM_STAT_HOLD_S = 120.0
+"""How long the last readable `vm_stat` reading stands in for a failed probe (two heartbeats and pressure passes)."""
 
 
 @dataclass(frozen=True)
@@ -142,6 +147,7 @@ def compute(
     never bounds what runs."""
     reserve = host_reserve_mib(reserve_mib)
     budget = max(physical_mib - reserve, 0)
+    measured_used_mib = plausible_used_mib(measured_used_mib, physical_mib)
     size = vm_footprint_mib(vm_memory_mib)
     occupying = [memory for state, memory in vms if state in SLOT_STATES]
     pool_ready = sum(1 for state, _ in vms if state == "pool")
@@ -149,7 +155,7 @@ def compute(
     promised = sum(vm_footprint_mib(memory) for memory in occupying) + flight + other.memory_mib
     promised += other.vms * VM_HOST_MIB
     yielding = other.yielding_mib + other.yielding_vms * VM_HOST_MIB
-    used = promised if measured_used_mib is None else max(measured_used_mib, 0)
+    used = promised if measured_used_mib is None else measured_used_mib
     real = physical_mib - used - reserve - (0 if measured_used_mib is None else flight)
     promise_room = budget * MEMORY_OVERCOMMIT - promised
     balance = min(real, promise_room)
@@ -183,13 +189,41 @@ def parse_vm_stat_mib(text: str) -> int | None:
         return None
 
 
-def measured_used_mib(run: Callable[..., Any] = subprocess.run) -> int | None:
-    """The memory the host really uses now in MiB (`vm_stat`), None when it cannot be read (not macOS, a failure)."""
+@dataclass
+class HeldReading:
+    """The last readable `vm_stat` reading: a single failed probe (a timeout on a busy host) does not turn the
+    admission back to the promise (ADR-364 section 3, fail safe)."""
+
+    at: float = 0.0
+    mib: int | None = None
+
+
+HELD = HeldReading()
+
+
+def measured_used_mib(
+    run: Callable[..., Any] = subprocess.run, clock: Callable[[], float] = time.monotonic
+) -> int | None:
+    """The memory the host really uses now in MiB (`vm_stat`). When the probe fails, the last reading of at most
+    `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the promise counts)."""
+    now = clock()
     try:
         done = run([VM_STAT], capture_output=True, text=True, check=False, timeout=VM_STAT_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
+        done = None
+    found = parse_vm_stat_mib(done.stdout) if done is not None and done.returncode == 0 else None
+    if found is not None:
+        HELD.at, HELD.mib = now, found
+        return found
+    return HELD.mib if HELD.mib is not None and now - HELD.at <= VM_STAT_HOLD_S else None
+
+
+def plausible_used_mib(measured_mib: int | None, physical_mib: int) -> int | None:
+    """The measurement when it can be true, else None (the promise counts, ADR-364 section 3): a host never uses less
+    than nothing nor more than its RAM, so such a reading is a broken probe and must not refuse every VM."""
+    if measured_mib is None or physical_mib <= 0 or not 0 <= measured_mib <= physical_mib:
         return None
-    return parse_vm_stat_mib(done.stdout) if done.returncode == 0 else None
+    return measured_mib
 
 
 async def own_usage(_context: Any) -> Usage:
