@@ -76,10 +76,78 @@ the database.**
   `--plain` (`VACUUM` without `FULL`) takes no exclusive lock and needs no extra disk; the space is then reused by the
   table instead of given back.
 
+### 2. The terminal recording lives as long as it is watched (part 2)
+The owner's rule of 1 December: *what is a copy, derivable or only passing through is not kept.* The
+`session.terminal` events are the screen bytes of a session: a browser that watches the session shows them live, and
+the Claude Code view replays at most 2 Mi characters of the newest ones when it opens. What the session did is kept
+already, in a form a person reads: the conversation (`session.output`), every tool call with its result
+(`session.tool`) and the file changes (`session.file`). The recording is a second copy of the same work - 3.4 million
+events and 3.9 GB of the 6.4 GB event table, against 10 MB for all conversations. Kept therefore:
+- **while the session lives** a window of the newest events per session, at most 4 MiB and 4000 events (more than the
+  view replays), so a live view and its reload stay as they are;
+- **from an hour after the session ended** (`stopped`, `failed`) nothing. A person who opens an ended session sees the
+  conversation and the tool calls; the terminal tab of an ended session is empty after that hour.
+Compacting the recording into a summary was rejected: the summary of a screen is the conversation that is stored
+anyway. The job `storage.terminal_retention` (every 10 minutes) removes the rest through `hub.prune_terminal` (hub
+migration 0048), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
+`session.terminal` rows the audit job has summarised (ADR-063 §4) and adds count, XOR of the `scope_seq` and bytes of
+what it removed to `hub.event_pruned`. The trigger `hub.refuse_change` lets exactly that delete through; every other
+change of an append-only row is refused as before. Every kept event keeps its signature. The org export carries
+`event_pruned`, and the restore checks that the kept events of a scope and the pruned count make up its head and that
+the XORs match (`agent_hub.backup.restore.verify_events`): no other event can be missing unnoticed. The web already
+treats a seq it is not given as a terminal chunk of others (`web/src/core/net/sse.ts`), the runner's pull never asks
+for terminal output.
+
+### 3. No full copies of outputs; passing-through rows go (part 2)
+- **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
+  `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
+  transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
+  (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
+  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone with the checkpoints of a task closed 30 days ago.
+  Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
+  `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
+- **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
+- **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
+  acknowledged (`device_stream.last_origin_seq`). Receipts below that position go an hour after they were stored (7
+  days before), every 10 minutes in batches; a resend of a pruned item is answered `replayed` as before (ADR-030).
+- **Raw metric samples**: 6 hours (48 before); the 5-minute rollups stay 90 days. The charts of 6 hours and less read
+  the raw samples, 24 hours and more the rollups.
+
+### 4. The lock against relapse (part 2)
+- **Every table has a named bound** (`agent_hub.storage.bounds.BOUNDS`: `retention`, `latest`, `entity` or `record`
+  with its rule). `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an
+  entry, and for a table that grows with time (`event`, the checkpoint tables, receipts, samples, rollups) without a
+  `retention`: a new table cannot be merged without its rule.
+- **Database size per active task**: the job `storage.textfile` writes `agent_hub.prom` every minute into
+  `AGENT_HUB_TEXTFILE_DIR` (the hub host's node_exporter textfile directory, like the runner's file) with the database
+  and table sizes, the active (not closed) tasks and `agent_hub_database_bytes_per_active_task`. The alert rule
+  `agent-hub-database-per-task` fires when that stays above 50 MiB for 30 minutes.
+- **The measured test** `tests/platform/hub/storage/test_measured_sizes.py` fills a hub like the production hub of
+  1 December at 1/100 and asserts what the cleanup and the reclaim leave.
+
+### 5. The audit of reads (part 2, a review without a change)
+Every authenticated read writes `read.<resource>` before its answer leaves the hub (03-api.md §1, KONZEPT §8 P6
+"Lesezugriffe protokolliert"), and ADR-063 §3 already counts the repeats of one read key within 300 s in one
+`audit.repeat` row. A summary per reader and hour would drop which pages and filters were read within the hour - the
+query fingerprint is part of the read key on purpose (ADR-063 §3) - and would need a new decision against P6; the
+chain is never shortened (ADR-063). The audit table (224 MB, 300 000 rows) is the hub's record and stays; nothing is
+changed. Its growth is one row per distinct read in five minutes, not per request.
+
+### 6. Measured (part 2)
+`test_measured_sizes` at 1/100 of the production hub of 1 December, sizes after `VACUUM FULL` before and after the
+cleanup (`--closed-days 1`): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
+`metric_sample` 4.3 → 0.6 MB; together 187.6 → 32.8 MB. What remains: one checkpoint per open task, still the full
+archive of before part 1 until the task takes its next (reduced) checkpoint; the sealed tool, file and run events
+already stored; the live sessions' terminal windows. At full size that is about 3.3 GB right after the cleanup, plus
+the audit (224 MB), going down as the open tasks take new checkpoints; growth from then on is the tasks' own work.
+
 ## Consequences
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
   and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
-  the tasks go on (at most three per task) or go with the cleanup.
+  the tasks go on (one per task since part 2) or go with the cleanup.
+- The terminal recording of an ended session is not available after an hour; the session's conversation and tool
+  calls are. New hub migration 0048 (`hub.event_pruned`, `hub.prune_terminal`); new setting
+  `AGENT_HUB_TEXTFILE_DIR`; new alert rule `agent-hub-database-per-task`.
 - A restore on another device depends on a checkout by the session for the committed files; on the device that took the
   checkpoint nothing changes for the session. The runner keeps encrypted copies of those files, bounded like its cache.
 - New setting `AGENT_HUB_CONTEXT_CLOSED_DAYS`; new runner table `runner.git_tree` (migration 0043); new member

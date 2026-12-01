@@ -89,7 +89,7 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 ## 4. Sink B – hub (web display and user-owned devices)
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
-  (raw, 48 h) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
+  (raw, 6 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
   (`usage_counter`, `quota_snapshot`).
@@ -120,6 +120,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-session-oom` | `increase(agent_runner_session_oom_kills_total[15m]) > 0` | 0m |
 | `agent-runner-sync-fatal` | `agent_runner_device_sync_fatal == 1` | 0m |
 | `agent-runner-hub-disconnected` | `agent_runner_device_hub_connected == 0` | 10m |
+| `agent-hub-database-per-task` (HOT-37, ADR-111 §4) | `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`) | 30m |
 
 Runner alerts outside the textfile: `runner.alert <name>` log lines, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),

@@ -28,6 +28,7 @@ UIDS = [
     "agent-runner-session-oom",
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
+    "agent-hub-database-per-task",
 ]
 
 

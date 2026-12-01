@@ -158,6 +158,7 @@ SPEC_RULES = {
     "agent-runner-session-oom": "0m",
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
+    "agent-hub-database-per-task": "30m",
 }
 
 

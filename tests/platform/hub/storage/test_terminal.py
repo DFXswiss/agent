@@ -164,4 +164,6 @@ def test_the_jobs_are_registered(hub: HubHarness) -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert found["storage.context_retention"].interval_seconds == 3600
     assert found["storage.terminal_retention"].interval_seconds == 600
-    assert [job.name for job in jobs.JOBS] == ["storage.context_retention", "storage.terminal_retention"]
+    assert found["storage.textfile"].interval_seconds == 60
+    names = ["storage.context_retention", "storage.terminal_retention", "storage.textfile"]
+    assert [job.name for job in jobs.JOBS] == names
