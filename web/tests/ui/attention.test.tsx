@@ -26,7 +26,7 @@ import {
 } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { addKeys, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -39,8 +39,7 @@ import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
-import { type CredWorld, storedRecord } from '../core/credentials/world';
-import { idOf } from '../core/log/world';
+import { idOf, World } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 
@@ -81,6 +80,13 @@ const EMPTY_SUMMARY = {
   open_waiting: 0,
   open_no_agent: 0,
 };
+
+const taskCounts = (total: number) => ({
+  by_status: { todo: 0, inProgress: 0, completed: total },
+  by_urgency: { low: 0, normal: total, high: 0, urgent: 0 },
+  by_overview: { working: 0, waiting: 0, no_agent: 0 },
+  total,
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -133,9 +139,15 @@ async function world(groups: (t: TaskWorld) => Groups = () => ({}), options: Wor
     return { items: items[category] ?? [], next_before: null };
   });
   t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => taskCounts(1));
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   return t;
+}
+
+function emptyOrg(t: TaskWorld): void {
+  t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => taskCounts(0));
 }
 
 const item = (
@@ -277,7 +289,7 @@ describe('situation view', () => {
 
   it('opens the composer suggestions when the organization has no task and says when a list is empty', async () => {
     const t = await world();
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    emptyOrg(t);
     mount(t);
     await waitFor(() => expect(screen.getAllByTestId('attention.empty')).toHaveLength(1));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
@@ -309,9 +321,77 @@ describe('situation view', () => {
     ]);
   });
 
-  it('leaves the welcome task anchor default intact when the composer field is unavailable', async () => {
+  it('keeps the daily suggestions but omits first steps when an earlier task exists', async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    mount(t);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(1));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)[0]?.target).toBe(
+      `/v1/orgs/${t.org}/tasks/counts`,
+    );
+    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.suggestions')).toBeNull();
+    expect(screen.queryByTestId('home.welcome')).toBeNull();
+  });
+
+  it('stops claiming first steps when the all-time count becomes unavailable', async () => {
+    const t = await world();
+    emptyOrg(t);
+    mount(t);
+    expect(await screen.findByTestId('home.welcome')).toBeInTheDocument();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(2));
+    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('home.welcome')).toBeNull());
+  });
+
+  it('does not carry a verified empty count across an organization switch', async () => {
+    const t = await world();
+    emptyOrg(t);
+    const router = mount(t);
+    expect(await screen.findByTestId('home.welcome')).toBeInTheDocument();
+
+    const other = new World(await idOf('switch org'), await idOf('switch default wg'));
+    other.add(t.ada);
+    await other.batch(t.ada, [
+      {
+        type: 'genesis',
+        subject: t.ada.id,
+        pub: t.ada.identity.public(),
+        default_wg: other.defaultWg,
+        private: false,
+      },
+    ]);
+    ensureOrg(t.store, other.org);
+    setLog(t.store, other.org, other.log!);
+    addKeys(t.store, other.org, other.held.get(t.me.id)!);
+    putSummary(t.store, other.org, EMPTY_SUMMARY);
+    t.client.on(`GET /v1/orgs/${other.org}/attention`, () => ({ items: [], next_before: null }));
+    t.client.on(`GET /v1/orgs/${other.org}/attention/summary`, () => EMPTY_SUMMARY);
+    for (const scope of [other.org, other.defaultWg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    let answer!: (value: unknown) => void;
+    t.client.on(
+      `GET /v1/orgs/${other.org}/tasks/counts`,
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+
+    await act(() => router.navigate(`/o/${other.org}`));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${other.org}/tasks/counts`)).toHaveLength(1));
+    expect(screen.queryByTestId('home.welcome')).toBeNull();
+    await act(async () => answer(taskCounts(0)));
+    expect(await screen.findByTestId('home.welcome')).toHaveTextContent('Your organization is ready.');
+  });
+
+  it('leaves the welcome task anchor default intact when the composer field is unavailable', async () => {
+    const t = await world();
+    emptyOrg(t);
     mount(t);
     const task = await screen.findByTestId('home.welcome.task');
     const query = vi.spyOn(document, 'querySelector').mockReturnValueOnce(null);
@@ -324,7 +404,7 @@ describe('situation view', () => {
 
   it('uses a neutral welcome when the organization is not private, and keeps analysis in the bar', async () => {
     const t = await world(() => ({}), { private: false });
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    emptyOrg(t);
     mount(t);
     await waitFor(() => expect(screen.getByTestId('home.welcome')).toBeInTheDocument());
     const welcome = screen.getByTestId('home.welcome');
@@ -338,7 +418,7 @@ describe('situation view', () => {
 
   it('uses the neutral welcome for an admitted non-founder of a private organization', async () => {
     const t = await world(() => ({}), { member: true });
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    emptyOrg(t);
     expect(t.world.state.private).toBe(true);
     expect(t.world.state.member(t.me.id)?.sig).not.toBe(t.world.state.founder);
     mount(t);
@@ -353,7 +433,7 @@ describe('situation view', () => {
     const t = await world(() => ({}), { member: true });
     await t.world.batch(t.ada, [{ type: 'remove', subject: t.me.id }]);
     setLog(t.store, t.org, t.world.log!);
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    emptyOrg(t);
     mount(t);
     const welcome = await screen.findByTestId('home.welcome');
     expect(welcome).toHaveTextContent('Your organization is ready.');

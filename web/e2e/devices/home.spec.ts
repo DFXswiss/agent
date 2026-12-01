@@ -19,6 +19,8 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('overview.total')).toHaveAttribute('data-count', '0');
   await expect(page.getByTestId('attention.empty')).toHaveCount(1);
   await expect(page.getByTestId('composer.chips')).toBeVisible();
+  await expect(page.getByTestId('home.welcome')).toContainText('First steps');
+  await expect(page.getByTestId('home.welcome.task')).toContainText('Write the first task');
   const task = await sendPrompt(page, 'What is 2+2?', 'terminal');
   expect(posts).toEqual(expect.arrayContaining([`/v1/orgs/${user.org}/log`, '/v1/wraps', '/v1/tasks']));
   expect(posts.indexOf(`/v1/orgs/${user.org}/log`)).toBeLessThan(posts.indexOf('/v1/tasks'));

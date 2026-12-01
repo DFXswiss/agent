@@ -209,8 +209,9 @@ export function selectTaskRows(ids: readonly string[]): (state: StoreState) => r
 }
 
 /**
- * Whether the organization shows no task: its counters are known and count no open task and none finished today (the
- * start page shows one list at a time, so its counters answer for all of them).
+ * Whether the organization's daily situation is empty: its counters are known and count no open task and none
+ * finished today (the start page shows one list at a time, so its counters answer for all of them). This opens the
+ * composer suggestions; first steps use the task dashboard's all-time total instead.
  */
 export const selectNoTask =
   (org: string) =>

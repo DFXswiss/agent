@@ -128,9 +128,6 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
       .first()
       .waitFor({ timeout: 15_000 })
       .catch(() => undefined);
-    await expect(
-      page.locator('[data-testid="chat.item"][data-kind="session.input"]').first().getByTestId('chat.prompt.text'),
-    ).toHaveText(/^Session input \d+: continue$/, { timeout: 15_000 });
     for (const kind of KINDS) {
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
@@ -144,6 +141,28 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
   const big = await measureHere(volume, info, since + ownTime, view);
   // a kind not in the newest window must appear once the window moved to earlier rows
   if (big.elements >= 0) {
+    // The local session inputs have authentic earlier timestamps, so use the chat's own viewport and paging controls
+    // until one of those historical rows is visible. The measurement above remains limited to its existing moves.
+    const historicalInput = page
+      .locator('[data-testid="chat.item"][data-kind="session.input"]')
+      .getByTestId('chat.prompt.text')
+      .filter({ hasText: /^Session input \d+: continue$/ })
+      .first();
+    await expect
+      .poll(
+        async () => {
+          if (await historicalInput.isVisible().catch(() => false)) return historicalInput.textContent();
+          const earlier = page
+            .locator(
+              'button[data-testid="chat.earlier"]:not([disabled]), button[data-testid="chat.load-more"]:not([disabled])',
+            )
+            .first();
+          if (await earlier.isVisible().catch(() => false)) await earlier.click();
+          return null;
+        },
+        { timeout: 15_000 },
+      )
+      .toMatch(/^Session input \d+: continue$/);
     for (const kind of KINDS) {
       if (shown.includes(`chat:${kind}`)) continue;
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
