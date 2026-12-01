@@ -111,9 +111,15 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(2);
 
-  // the task page: the fields, "Edit", the status choice and "Start agent"
+  // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
   await rows.filter({ hasText: 'Review the invoices' }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${invoices}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
+  await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'no_agent');
+  await expect(page.getByTestId('task.details.title')).toHaveText('Review the invoices');
+  await expect(page.getByTestId('task.details.created-by')).toHaveText('Ada Lovelace');
+  await expect(page.getByTestId('task.details.charges.link')).toBeVisible();
+  await expect(page.getByTestId('task.fields')).toHaveCount(1);
+  expect(await layoutProblems(page)).toEqual([]);
   const fields = page.getByTestId('task.fields');
   await expect(fields.getByTestId('task.fields.status')).toHaveValue('todo');
   await expect(fields.getByTestId('task.fields.person')).toHaveText('Ada Lovelace');

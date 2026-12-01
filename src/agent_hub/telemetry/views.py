@@ -11,6 +11,7 @@ VIEWS = (
     "tasks",
     "tasks.overview",
     "task.terminal",
+    "task.details",
     "task.chat",
     "task.sessions",
     "task.pulls",
