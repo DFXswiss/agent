@@ -284,6 +284,12 @@
   border-color: #3a3a3a;
 }
 
+/* Outside Tailwind's layers so this placement context wins over the menu's `bottom-full` utility. The switcher opens
+   below in the top header; its other registered hosts (sidebar and phone More) open above. */
+.dw-top-header .dw-org-switcher-menu {
+  bottom: auto;
+}
+
 /* Start composer box (draft `.box` / `.bar`). Outside @layer so it beats utilities such as the textarea border.
    The hint uses --text-secondary: --text-tertiary is below 4.5:1 on white. The shortcut stays visible on a phone. */
 .dw-start-composer [data-testid='composer'] {

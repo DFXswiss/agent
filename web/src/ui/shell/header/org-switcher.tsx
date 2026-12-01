@@ -119,7 +119,7 @@ export function OrgSwitcher() {
         >
           {active === null ? t('orgs.switcher.label') : <OrgName org={active} fallback={t('orgs.unnamed')} />}
         </summary>
-        <div className="absolute bottom-full right-0 z-10 flex w-64 flex-col gap-1 rounded-[var(--r-lg)] border border-[var(--border)] bg-[var(--surface-raised)] p-2 shadow-[0_12px_32px_rgba(11,20,38,0.12)] md:bottom-auto lg:bottom-full">
+        <div className="dw-org-switcher-menu absolute bottom-full right-0 z-10 flex w-64 flex-col gap-1 rounded-[var(--r-lg)] border border-[var(--border)] bg-[var(--surface-raised)] p-2 shadow-[0_12px_32px_rgba(11,20,38,0.12)]">
           <ul aria-label={t('orgs.switcher.label')} data-testid="org-switcher.list">
             {orgs.map((org) => (
               <li key={org.org_id}>

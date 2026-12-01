@@ -150,4 +150,14 @@ describe('lazy screens', () => {
     fireEvent.click(screen.getByTestId('shell.naming.reload'));
     expect(onReload).toHaveBeenCalledOnce();
   });
+
+  it('reloads the document by default from the naming failure status', () => {
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <NamingUnavailable />
+      </I18nProvider>,
+    );
+    // jsdom cannot navigate; the default handler still runs without failing, as it does for ScreenUnavailable above
+    expect(() => fireEvent.click(screen.getByTestId('shell.naming.reload'))).not.toThrow();
+  });
 });
