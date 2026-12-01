@@ -1,0 +1,285 @@
+"""U-RUN-github text rules (ADR-113): every rule and every reason of the comment gate on plain text, without GitHub -
+the visible part, the team rule and a repository's `Visible summary:` rule, the kinds of text and the refusal."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END
+from agent_cli.local_ci import BEGIN_MARK, END_MARK
+from agent_runner.github import text_rules
+from agent_runner.github.text_rules import TEAM, Rule, kind, message, repo_rule, shape, summary, visible
+
+from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, ONE_SENTENCE, ROUNDS_COMMENT, SECOND_RUN, example
+
+ROOT = Path(__file__).resolve().parents[4]
+REPO_RULE = Rule(en=4, de=4, labels=True, source="CONTRIBUTING.md of o/r at develop")
+HEAD = "b" * 40
+
+
+def codes(text: str, rule: Rule = TEAM) -> list[str]:
+    return [item.code for item in summary(text, rule)]
+
+
+def report(payload: object) -> str:
+    return (
+        "EN:\nLocal CI report\nAll jobs passed.\n\nDE:\nLokaler CI-Bericht\nAlle Jobs bestanden.\n\n<details>\n"
+        f"<summary>Details</summary>\n\n{BEGIN_MARK}\n```json\n{json.dumps(payload)}\n```\n{END_MARK}\n\n</details>\n"
+    )
+
+
+REPORT_PAYLOAD = {
+    "schema": "dfx-local-ci/v1",
+    "repo": "o/r",
+    "head": HEAD,
+    "private": False,
+    "recorded_at": "2026-09-02T15:00:00Z",
+    "required": ["test"],
+    "runs": [
+        {
+            "id": "test",
+            "name": "Test",
+            "command": "pytest",
+            "result": "pass",
+            "exit_code": 0,
+            "duration_s": 1.5,
+            "timeout_s": 900,
+        }
+    ],
+}
+
+
+def test_the_rule_of_this_repository_is_read_from_its_contributing_md() -> None:
+    text = (ROOT / "CONTRIBUTING.md").read_text("utf-8")
+    assert repo_rule(text, "here") == Rule(en=4, de=4, labels=True, source="here")
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("Visible summary: at most two sentences of English, labeled `EN:` / `DE:` on their own lines.", (2, 0)),
+        (
+            "Visible summary: at most 3 sentences of English, then at most one sentence of German, labeled `EN:` /"
+            " `DE:` on their own lines.",
+            (3, 1),
+        ),
+        ("Visible summary: at most eleven sentences of English, labeled `EN:` / `DE:` on their own lines.", None),
+        ("Visible summary: at most 0 sentences of English, labeled `EN:` / `DE:` on their own lines.", None),
+        ("Visible summary: at most 11 sentences of English, labeled `EN:` / `DE:` on their own lines.", None),
+        (
+            "Visible summary: at most one sentence of English, then at most many sentences of German, labeled `EN:` /"
+            " `DE:` on their own lines.",
+            None,
+        ),
+        ("Keep the summary short.", None),
+    ],
+)
+def test_a_repository_rule_needs_its_exact_line(line: str, found: tuple[int, int] | None) -> None:
+    rule = repo_rule(f"# Contributing\n\n{line}\n", "src")
+    assert (None if rule is None else (rule.en, rule.de)) == found
+
+
+def test_the_example_comment_of_several_review_rounds_is_refused() -> None:
+    assert len(ROUNDS_COMMENT.splitlines()) == 21
+    assert shape(ROUNDS_COMMENT, a38_review=False) == []
+    assert codes(ROUNDS_COMMENT) == ["summary_too_long"]
+    assert codes(ROUNDS_COMMENT, REPO_RULE) == ["summary_labels", "summary_too_long"]
+    refusal = message(summary(ROUNDS_COMMENT, TEAM))
+    # 16 non-blank lines of 21, each one sentence
+    assert refusal.startswith("comment_rules=summary_too_long: 16 English sentences or lines are visible")
+    assert "the team rule (one English sentence visible) allows 1" in refusal
+    assert "<details><summary>Details</summary> ... </details>" in refusal
+
+
+def test_one_sentence_needs_no_details_under_every_rule() -> None:
+    assert codes(ONE_SENTENCE) == []
+    assert codes(ONE_SENTENCE, REPO_RULE) == []
+    assert codes("EN:\n" + ONE_SENTENCE) == []
+    assert codes("Looks good to me") == []  # a sentence without its full stop is still one
+
+
+def test_an_en_de_summary_with_details_follows_the_repository_rule() -> None:
+    assert codes(EN_DE_SUMMARY, REPO_RULE) == []
+    # the team rule allows one English sentence and no German one
+    assert codes(EN_DE_SUMMARY) == ["summary_too_long", "summary_too_long"]
+
+
+def test_the_a38_examples_are_review_comments_with_their_own_format() -> None:
+    for title in (FIRST_RUN, SECOND_RUN):
+        text = example(title)
+        for flagged in (True, False):
+            assert kind(text, a38_review=flagged) == text_rules.REVIEW
+            assert shape(text, a38_review=flagged) == []
+            assert text_rules.exempt(text, a38_review=flagged)
+        assert codes(text) != []  # the visible rule would refuse them: only their kind exempts them
+
+
+def test_a_flag_makes_any_text_a_review_comment() -> None:
+    assert kind(ONE_SENTENCE, a38_review=True) == text_rules.REVIEW
+    assert kind(ONE_SENTENCE, a38_review=False) == text_rules.TEXT
+    assert not text_rules.exempt(ONE_SENTENCE, a38_review=False)
+
+
+def test_hidden_parts_are_not_visible() -> None:
+    assert visible("A.\n<details>\nB.\n<details>\nC.\n</details>\nD.\n</details>\nE.") == "A.\n\nE."
+    assert visible("A.<!-- B.\nC. -->") == "A."
+    assert visible("A.\n<DETAILS open>\nB.\n</Details>") == "A.\n"
+    assert codes("One.\n<!-- a\nhidden\nnote -->\n<details>\n<summary>More</summary>\n\nTwo.\nThree.\n</details>") == []
+
+
+@pytest.mark.parametrize("text", ["One.\n<details>\nTwo.", "</details>\nOne.", "<details>\n</details>\n</details>"])
+def test_an_unpaired_details_tag_is_refused(text: str) -> None:
+    assert codes(text) == ["details_unclosed"]
+    assert codes(text, REPO_RULE) == ["details_unclosed"]
+
+
+@pytest.mark.parametrize(
+    ("text", "rule"),
+    [
+        ("<details>\n<summary>All</summary>\nEverything.\n</details>", TEAM),
+        ("  \n<!-- only a note -->\n", TEAM),
+        ("EN:\n\nDE:\nNur Deutsch.", REPO_RULE),
+        ("EN:\nOne.\n\nDE:", REPO_RULE),
+    ],
+)
+def test_a_text_without_a_visible_summary_is_refused(text: str, rule: Rule) -> None:
+    assert codes(text, rule) == ["summary_missing"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "EN: One sentence.",
+        "EN: One.\nTwo.",
+        "Intro.\nEN:\nOne.",
+        "DE:\nEin Satz.",
+        "EN:\nOne.\nEN:\nTwo.",
+        "EN:\nOne.\nDE:\nEins.\nDE:\nZwei.",
+        "EN:\nOne.\nDE: Eins.",
+    ],
+)
+def test_misplaced_labels_are_refused(text: str) -> None:
+    assert codes(text, REPO_RULE) == ["summary_labels"]
+
+
+def test_a_repository_rule_needs_labels_for_more_than_one_sentence() -> None:
+    assert codes("One. Two.", REPO_RULE) == ["summary_labels"]
+    assert codes("One.\nTwo.\nThree.\nFour.\nFive.", REPO_RULE) == ["summary_labels", "summary_too_long"]
+    # the team rule needs no label, only one sentence
+    assert codes("One. Two.") == ["summary_too_long"]
+
+
+@pytest.mark.parametrize(
+    ("text", "counted"),
+    [
+        ("EN:\nOne. Two. Three. Four. Five.", [("English", 5)]),
+        ("EN:\nOne.\n\nDE:\nEins. Zwei. Drei. Vier. Fünf.", [("German", 5)]),
+        ("EN:\n# Heading\n- one\n- two\n- three\n- four", [("English", 5)]),
+    ],
+)
+def test_too_many_visible_sentences_are_refused(text: str, counted: list[tuple[str, int]]) -> None:
+    broken = summary(text, REPO_RULE)
+    assert [item.code for item in broken] == ["summary_too_long"] * len(counted)
+    for item, (language, count) in zip(broken, counted, strict=True):
+        assert item.text.startswith(f"{count} {language} sentences or lines are visible")
+
+
+@pytest.mark.parametrize(
+    ("line", "count"),
+    [
+        ("One sentence.", 1),
+        ("One. Two! Three?", 3),
+        ("Version 1.2 of test.run is out.", 1),
+        ("Wait... what?!", 2),
+        ("No full stop", 1),
+    ],
+)
+def test_sentences_end_at_a_mark_before_a_space(line: str, count: int) -> None:
+    assert text_rules.sentences([line]) == count
+
+
+def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() -> None:
+    text = report(REPORT_PAYLOAD) + example(FIRST_RUN)
+    for flagged in (True, False):
+        broken = shape(text, a38_review=flagged)
+        assert [item.code for item in broken] == ["review_mixed"]
+        assert "local CI report and review record must be separate comments" in broken[0].text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "EN:\nFirst review with Model A\nReady after 2 review passes.\nThe check works.",
+        "EN:\nSecond review with Model B\nNo defects.",
+        "DE:\nZweiter Review mit Model B\nKeine Mängel.",
+        "Erster Review\nBereit nach 1 Review-Durchläufen.",
+        "Lane `logic-a`:\nResult: pass",
+        "**Lane `conformity-b`:**",
+    ],
+)
+def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(text: str) -> None:
+    broken = shape(text, a38_review=False)
+    assert [item.code for item in broken] == ["review_unmarked"]
+    assert "review markers missing or duplicated" in broken[0].text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Review 1 found no defects.",
+        "The second review with the new prompt is running.",
+        "First review of the draft is next.\n<details>\nReview notes.\n</details>",
+        "Ready after the review.",
+    ],
+)
+def test_a_progress_note_that_mentions_review_is_judged_as_text(text: str) -> None:
+    assert kind(text, a38_review=False) == text_rules.TEXT
+    assert shape(text, a38_review=False) == []
+    assert codes(text) == []
+
+
+def test_a_local_ci_report_keeps_its_own_format_check() -> None:
+    good = report(REPORT_PAYLOAD)
+    assert kind(good, a38_review=False) == text_rules.REPORT
+    assert shape(good, a38_review=False) == []
+    assert text_rules.exempt(good, a38_review=False)
+    broken = shape(report({**REPORT_PAYLOAD, "schema": "dfx-local-ci/v9"}), a38_review=False)
+    assert [item.code for item in broken] == ["local_ci_report_invalid"]
+    assert broken[0].text.startswith("The local CI report does not parse (schema must be dfx-local-ci/v1 or")
+    half = shape(f"Report follows.\n{END_MARK}", a38_review=False)
+    assert [item.code for item in half] == ["local_ci_report_invalid"]
+
+
+def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None:
+    broken = summary("EN:\nÉin. Zwei.\n\nDE:\nEins.", TEAM)
+    text = message([*broken, text_rules.UNCLOSED])
+    assert text.startswith("comment_rules=details_unclosed,summary_too_long: 2 English")
+    assert text.isascii()
+    assert text.isprintable()
+    long = message([text_rules.Broken("summary_missing", "x" * 2000)])
+    assert len(long) == text_rules.MESSAGE_LIMIT
+    assert long.endswith("...")
+    assert set(text_rules.CODES) == {
+        "details_unclosed",
+        "summary_missing",
+        "summary_too_long",
+        "summary_labels",
+        "review_mixed",
+        "review_unmarked",
+        "local_ci_report_invalid",
+    }
+
+
+def test_only_a_written_text_is_judged() -> None:
+    assert text_rules.body_of({"body": "Text."}) == "Text."
+    assert text_rules.body_of({"body": "  \n"}) is None
+    assert text_rules.body_of({"body": ""}) is None
+    assert text_rules.body_of({"title": "T"}) is None
+
+
+def test_the_review_markers_are_the_guards() -> None:
+    assert REVIEW_BEGIN in example(FIRST_RUN)
+    assert REVIEW_END in example(SECOND_RUN)

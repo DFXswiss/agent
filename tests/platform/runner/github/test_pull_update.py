@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import precheck, pull_update
+from agent_runner.github import pull_update, text_gate
 from agent_runner.github.client import graphql_url
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -121,7 +121,7 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
     op_type = "github.update_pull_request"
 
     async def body(env: Env) -> None:
-        assert PRECHECKS[op_type].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+        assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
         found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
         assert (found.dedupe, found.data) == ({}, await own(env))
         # a repository the identity cannot reach and an owner without a connection

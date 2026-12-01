@@ -45,6 +45,7 @@ HUB_LEGACY = frozenset(
 )
 # `agent_cli.store.StoreError` is the error `newest_magic_link` raises (login automation, as built before INF-06).
 # `agent_cli.a38_review` and its errors: the A38 guard's parser behind `github.comment` `a38_review` (FIX-02).
+# `agent_cli.local_ci`: the parser of the local CI report block behind the comment gate (ADR-113).
 RUNNER_LEGACY = frozenset(
     {
         "agent_cli.pg",
@@ -53,6 +54,7 @@ RUNNER_LEGACY = frozenset(
         "agent_cli.store",
         "agent_cli.a38_review",
         "agent_cli.a38_errors",
+        "agent_cli.local_ci",
     }
 )
 # Packages of the hub image (copied into it); everything the hub reaches must lie inside.

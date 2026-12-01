@@ -1,0 +1,248 @@
+"""The comment rules on the text a session posts to GitHub (ADR-113): pure functions, no GitHub.
+
+`text_gate` reads the binding rule of the target repository and calls these functions before the operation is
+registered. Every refusal names the broken rules as `CODES` and a sentence with the fix per rule.
+
+**Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`). Each non-blank
+visible line is counted as at least one sentence, and every `.`, `!` or `?` followed by a space or the line end
+ends one (`sentences`). A summary that is one sentence is accepted under every rule and needs no `<details>`.
+
+**Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) and a rule
+the repository's `CONTRIBUTING.md` states in the line `Visible summary: at most <n> sentences of English, then at most
+<m> sentences of German, labeled `EN:` / `DE:` on their own lines.` (`repo_rule`). A repository rule needs the labels
+`EN:` (first) and optionally `DE:`, each on its own line, once.
+
+**Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
+by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
+the existing parser of its machine block (`agent_cli.local_ci.parse_comment`); a text carrying both is refused with
+the guard's reason; a text shaped like an A38 review (its titles, status line or lane lines) without the machine
+block is refused with the guard's reason for a missing marker. Every other text follows the visible rule; the word
+"review" alone changes nothing.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from agent_cli.a38_review import looks_like_review, mixes_report_and_review
+from agent_cli.local_ci import BEGIN_MARK, END_MARK, LocalCiError, parse_comment
+
+CODES = (
+    "details_unclosed",
+    "summary_missing",
+    "summary_labels",
+    "summary_too_long",
+    "review_mixed",
+    "review_unmarked",
+    "local_ci_report_invalid",
+)
+"""Every reason of a refusal, in the order a refusal names them (ADR-113 section 3)."""
+
+MESSAGE_LIMIT = 1024
+REVIEW = "review"
+REPORT = "report"
+TEXT = "text"
+EN = "EN:"
+DE = "DE:"
+NUMBERS = {
+    word: value
+    for value, word in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)
+}
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_DETAILS = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
+_LABELED = re.compile(r"^(EN|DE):")
+_REPO_RULE = re.compile(
+    r"^Visible summary: at most (?P<en>\w+) sentences? of English(?:, then at most (?P<de>\w+) sentences? of German)?,"
+    r" labeled `EN:` / `DE:` on their own lines\.",
+    re.MULTILINE,
+)
+_REVIEW_SHAPE = re.compile(
+    r"^(?:(?:First|Second) review(?: with .+)?|(?:Erster|Zweiter) Review(?: mit .+)?"
+    r"|Ready after \d+ review passes\.|Bereit nach \d+ Review-Durchläufen\."
+    r"|[*_\s]*Lane `(?:conformity|logic)-[ab]`:.*)$"
+)
+GUARD_MIXED = "local CI report and review record must be separate comments"
+"""The guard's reason for one comment with both marker pairs (`a38_review.check_comment`)."""
+GUARD_NO_MARKER = "review markers missing or duplicated"
+"""The guard's reason for a review comment without its machine block (`a38_review.parse_review_block`)."""
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A visible-summary rule: at most `en` English and `de` German sentences; `labels`: `EN:` / `DE:` required for
+    more than one sentence; `source`: where it is written, for the refusal."""
+
+    en: int
+    de: int
+    labels: bool
+    source: str
+
+
+TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentence visible)")
+
+
+@dataclass(frozen=True)
+class Broken:
+    """One broken rule: its code (`CODES`) and the sentence that names the rule and the fix."""
+
+    code: str
+    text: str
+
+
+def _number(word: str | None) -> int | None:
+    if word is None:
+        return 0
+    value = int(word) if word.isdigit() else NUMBERS.get(word.lower())
+    return value if value is not None and 1 <= value <= 10 else None
+
+
+def repo_rule(contributing: str, source: str) -> Rule | None:
+    """The rule the `Visible summary:` line of a `CONTRIBUTING.md` states, None when it states none."""
+    match = _REPO_RULE.search(contributing)
+    if match is None:
+        return None
+    en, de = _number(match.group("en")), _number(match.group("de"))
+    if not en or de is None:
+        return None
+    return Rule(en=en, de=de, labels=True, source=source)
+
+
+def kind(body: str, *, a38_review: bool) -> str:
+    """`REVIEW`, `REPORT` or `TEXT` (module docstring)."""
+    if a38_review or looks_like_review(body):
+        return REVIEW
+    if BEGIN_MARK in body or END_MARK in body:
+        return REPORT
+    return TEXT
+
+
+def visible(body: str) -> str | None:
+    """The text outside `<details>` and HTML comments; None when a `<details>` tag has no partner."""
+    text = _COMMENT.sub("", body)
+    kept: list[str] = []
+    depth = 0
+    start = 0
+    for match in _DETAILS.finditer(text):
+        if depth == 0:
+            kept.append(text[start : match.start()])
+        depth += -1 if match.group(1) else 1
+        if depth < 0:
+            return None
+        start = match.end()
+    if depth:
+        return None
+    kept.append(text[start:])
+    return "".join(kept)
+
+
+def sentences(lines: list[str]) -> int:
+    """Sentences of the lines (module docstring)."""
+    return sum(max(1, len([part for part in _SENTENCE_END.split(line) if part.strip()])) for line in lines)
+
+
+def _too_long(count: int, limit: int, language: str, rule: Rule) -> Broken:
+    return Broken(
+        "summary_too_long",
+        f"{count} {language} sentences or lines are visible outside <details>, but {rule.source} allows {limit}; keep"
+        " the summary there and move everything else into <details><summary>Details</summary> ... </details>.",
+    )
+
+
+MISSING = Broken(
+    "summary_missing", "Nothing outside <details> summarises the text; start it with a one-sentence English summary."
+)
+LABELS = Broken(
+    "summary_labels",
+    "The labels are wrong: EN: comes first and DE: may follow, each once and alone on its own line, with nothing"
+    " visible before EN:.",
+)
+UNCLOSED = Broken(
+    "details_unclosed", "A <details> tag has no partner; close every <details> with </details> and open every one."
+)
+
+
+def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
+    """The labeled summary: `EN:` first, then English, then optionally `DE:` and German."""
+    stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
+    if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
+        return [LABELS]
+    split = lines.index(DE) if DE in lines else len(lines)
+    english, german = lines[1:split], lines[split + 1 :]
+    found: list[Broken] = []
+    if not english or (split < len(lines) and not german):
+        found.append(MISSING)
+    if sentences(english) > rule.en:
+        found.append(_too_long(sentences(english), rule.en, "English", rule))
+    if sentences(german) > rule.de:
+        found.append(_too_long(sentences(german), rule.de, "German", rule))
+    return found
+
+
+def summary(body: str, rule: Rule) -> list[Broken]:
+    """The broken visible rules of `body` under `rule`, empty when it keeps them."""
+    shown = visible(body)
+    if shown is None:
+        return [UNCLOSED]
+    lines = [line.strip() for line in shown.splitlines() if line.strip()]
+    if not lines:
+        return [MISSING]
+    if sentences(lines) == 1 and _LABELED.match(lines[0]) is None:
+        return []
+    if EN in lines or DE in lines:
+        return _labeled(lines, rule)
+    if any(_LABELED.match(line) for line in lines):
+        return [LABELS]
+    found = [LABELS] if rule.labels else []
+    if sentences(lines) > rule.en:
+        found.append(_too_long(sentences(lines), rule.en, "English", rule))
+    return found
+
+
+def shape(body: str, *, a38_review: bool) -> list[Broken]:
+    """The refusals that depend on the kind of the text alone (module docstring)."""
+    if mixes_report_and_review(body):
+        return [Broken("review_mixed", f"The guard says: {GUARD_MIXED}; post the report and the review apart.")]
+    found = kind(body, a38_review=a38_review)
+    if found == REPORT:
+        try:
+            parse_comment(body)
+        except LocalCiError as error:
+            return [
+                Broken(
+                    "local_ci_report_invalid",
+                    f"The local CI report does not parse ({error}); post the generated report.md unchanged.",
+                )
+            ]
+        return []
+    if found == TEXT and any(_REVIEW_SHAPE.match(line.strip()) for line in body.splitlines()):
+        return [
+            Broken(
+                "review_unmarked",
+                f"This text has the shape of an A38 review comment and the guard says: {GUARD_NO_MARKER}; post it as"
+                " docs/a38.md and examples/a38-review-comments.md define it, with a38_review: true.",
+            )
+        ]
+    return []
+
+
+def exempt(body: str, *, a38_review: bool) -> bool:
+    """True for the kinds that have their own format check (an A38 review comment, a local CI report)."""
+    return kind(body, a38_review=a38_review) != TEXT
+
+
+def message(broken: list[Broken]) -> str:
+    """The refusal: `comment_rules=<codes>`, then each sentence; printable ASCII, at most `MESSAGE_LIMIT`."""
+    codes = sorted({item.code for item in broken}, key=CODES.index)
+    text = f"comment_rules={','.join(codes)}: " + " ".join(item.text for item in broken)
+    text = "".join(char if " " <= char <= "~" else "?" for char in text)
+    return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 3] + "..."
+
+
+def body_of(params: Mapping[str, Any]) -> str | None:
+    """The text the operation writes, None when it writes none (an update without `body`, an empty body)."""
+    body = params.get("body")
+    return body if isinstance(body, str) and body.strip() else None

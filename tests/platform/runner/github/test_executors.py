@@ -16,7 +16,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, precheck, pulls, repos
+from agent_runner.github import branches, comments, pulls, repos, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -544,4 +544,4 @@ def test_the_modules_expose_their_executors() -> None:
         "github.create_pull_request": pulls.execute_create,
         "github.comment": comments.execute,
     }.items() <= EXECUTORS.items()
-    assert PRECHECKS["github.comment"].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+    assert PRECHECKS["github.comment"].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]

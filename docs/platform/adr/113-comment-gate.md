@@ -1,0 +1,115 @@
+# ADR-113: The platform refuses comments and pull request texts that break the comment rules
+
+Status: Accepted (2026-12-01)
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
+- Deviates from DESIGN.md: no
+- Summary: Before a `github.comment`, `github.create_pull_request` or `github.update_pull_request` is registered, the runner's comment gate judges its text: one short English summary visible (or the `EN:`/`DE:` summary the repository's `CONTRIBUTING.md` allows), everything else in `<details>`; an A38 review comment goes through the guard's own parser, a local CI report through the parser of its block; a refusal is `params_invalid` with the pointer `/params/body` and the message `comment_rules=<codes>: …`, recorded as a local rejection in the task's operations
+
+Builds on FIX-02 (the A38 check of `github.comment` `a38_review`, [decisions](../decisions/FIX-02.md)) and
+[E-19](../KONZEPT.md#e-19) (exclude the class, not the case): the rule is enforced where the text leaves the
+platform, not only in the session's prompt.
+
+## Context
+
+- Tasks post GitHub comments and pull request texts through platform operations, and the platform posted whatever
+  text it got. A progress comment of 21 unfolded lines, without `<details>`, with the results of both review runs of
+  several rounds in one comment, reached a pull request of this repository. It broke the visible-summary rule and was
+  useless as A38 review evidence, because a comment with both runs counts as neither (`docs/a38.md`, "Review
+  completion").
+- The rule was written for people and sessions, but nothing checked it. A sentence in the session's prompt does not
+  stop a text that breaks it.
+
+## Decision
+
+### 1. Where the gate runs: the runner's pre-check, not the hub
+
+The hub never sees the parameters of an operation: they travel in the end-to-end encrypted `operation.params` event
+(`agent_hub.operations.register`, 04-crypto.md). The hub cannot read the text, so it cannot judge it. The runner is
+the platform's component that executes every operation with plaintext parameters; a session cannot bypass it. The
+gate is the pre-check of the three types (`agent_runner.github.text_gate.checked`, after the repository check
+`precheck.repo_access`), so a refusal is a **local rejection** (05-runner.md section 12 step 2): the runner registers
+the operation `rejected` with its error code, the hub records it in the task's operations and its audit
+(`operation.rejected`), no dedupe slot is taken, and a corrected text can be sent at once. The full message with
+every reason goes back to the session in the operation's answer. An executor failure would come after the dedupe
+slot; for `github.create_pull_request` (slot: repository, head and base for 7 days) a corrected retry would then be
+answered as a duplicate of the failure. *Rejected:* a check in the hub (it would need the plaintext); a check in the
+guest (a session's sandbox, not the platform); rewriting the text (the session must see what was wrong).
+
+### 2. Which rule binds, in this order
+
+1. The repository's `CONTRIBUTING.md` at the base branch of the pull request (`params.base` of a new one,
+   `base.ref` of an existing one), or at the default branch for an issue: the first of `.github/CONTRIBUTING.md`,
+   `CONTRIBUTING.md`, `docs/CONTRIBUTING.md` (GitHub's own order) that exists. Its rule is the line
+   `Visible summary: at most <n> sentences of English, then at most <m> sentences of German, labeled `EN:` / `DE:` on
+   their own lines.` (one to ten, in words or digits; the German part may be left out). In this repository
+   (`CONTRIBUTING.md`, "Pull request text") that is four English and four German sentences.
+2. Otherwise the team rule: one English sentence visible, everything else inside `<details>`.
+
+A file without that line, an unreadable file or no file leaves the team rule. The base branch is the binding one, as
+for every rule of a pull request: a pull request that changes `CONTRIBUTING.md` does not change the rule its own
+texts are judged by. The gate tries the team rule first, without a request; only a text it refuses is judged again by
+the repository's rule. Every rule a repository can state lets through what the team rule lets through, so the order
+changes no verdict, only the number of requests: a one-sentence comment costs none.
+
+### 3. What is judged
+
+The **visible part** is the text outside `<details>…</details>` and outside HTML comments. Each non-blank visible line
+counts as at least one sentence; a `.`, `!` or `?` before a space or the line end ends one. A text that is one sentence
+passes every rule and needs no `<details>`. A repository rule needs the labels for more: `EN:` first, optionally
+`DE:`, each alone on its own line and once.
+
+The **kind** of a comment comes first:
+
+- An A38 review comment: the guard's marker `A38-REVIEW:v1` (`a38_review.looks_like_review`) or `a38_review: true`.
+  Its visible text is fixed by `docs/a38.md` ("Review completion"), so the visible rule does not apply; the
+  executor posts it only when the guard's own parser would count it (`a38_review.check_comment`, FIX-02). The marker
+  alone now starts that check as well, so a review comment without the flag is no longer posted unchecked. Both runs
+  in one comment fail with the guard's reason `review runs must be separate comments`.
+- A local CI report: the marker `DFX-LOCAL-CI:v1`. Its block must pass the existing parser
+  (`agent_cli.local_ci.parse_comment`); the guard judges the rest when it reads the comment, as before.
+- A text that is shaped like an A38 review comment (its titles `First review …` / `Second review …` and German
+  counterparts, its status line `Ready after N review passes.`, or its lane lines) without the machine block.
+- Everything else is a text and follows the visible rule. A progress note that mentions the word "review" is a text.
+
+A pull request text is always judged by the visible rule: a review comment or a report in a pull request body does not
+count for the guard.
+
+### 4. The refusal
+
+`params_invalid` with the pointer `/params/body` (the code the formal checks already use for a broken text, as for a
+trailer line in a commit message) and the message `comment_rules=<codes>: <one sentence per broken rule>`: each
+sentence names the rule, where it is written, and the fix. Printable ASCII, at most 1024 characters. The codes:
+
+| Code | Rule | Fix the message names |
+| --- | --- | --- |
+| `details_unclosed` | every `<details>` is closed and every `</details>` opened | close or open the tag |
+| `summary_missing` | something outside `<details>` summarises the text; a `DE:` label has text | a one-sentence English summary |
+| `summary_labels` | `EN:` first, `DE:` optional, each alone on its own line and once, nothing before `EN:` | place the labels |
+| `summary_too_long` | at most the rule's number of English (and German) sentences or lines visible | keep the summary, move the rest into `<details>` |
+| `review_mixed` | the guard: `local CI report and review record must be separate comments` | post them apart |
+| `review_unmarked` | the guard: `review markers missing or duplicated` | post it as docs/a38.md defines it, with `a38_review: true` |
+| `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`) | post the generated report unchanged |
+
+The A38 review check keeps its own refusal (`params_invalid`, `The A38 guard would not count this comment …` with the
+guard's reasons). A failure to read the rule at GitHub is `upstream_error`; the session may request the operation
+again. No new error code: an older guest and the web client know `params_invalid`, and the codes travel in the
+message.
+
+### 5. Edits
+
+The platform has no operation that edits a comment. The edits it has - a pull request's text with
+`github.update_pull_request` - pass the same gate. A future type that writes a comment or a pull request text must be
+listed in `text_gate.GATED`; a test compares that list with every `github.*` type whose parameters carry `body`
+(issue texts stay outside the rule).
+
+## Consequences
+
+- A text that breaks the rules never reaches GitHub, and the session learns which rule it broke and how to fix it.
+- A comment of one sentence, an A38 review comment and a local CI report cost no extra request; any other text the
+  team rule refuses costs one to four `GET` requests before it is refused or registered.
+- The rule of a repository is read from one line of its `CONTRIBUTING.md`. A repository that words its rule otherwise
+  is judged by the team rule, which is stricter; its refusal names the team rule as the source, so the session sees
+  why.
+- Remaining risk: a visible text that wraps one sentence over several lines counts as several sentences; the summary
+  is meant to be short, and the refusal says how many it counted.
