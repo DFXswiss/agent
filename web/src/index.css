@@ -241,6 +241,9 @@
 }
 
 .dw-start-composer .dw-box {
+  padding: var(--sp-6);
+  display: grid;
+  gap: var(--sp-4);
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);

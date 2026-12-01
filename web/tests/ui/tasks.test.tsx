@@ -3,6 +3,7 @@
 // real hub; these tests cover the states that are slow or impossible to produce there.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -308,7 +309,7 @@ describe('composer', () => {
               org={t.org}
               wg={t.wg}
               context={() => <div data-testid="home.context" />}
-              bar={
+              bar={createPortal(
                 <form
                   data-testid="inner.form"
                   onSubmit={(event) => {
@@ -319,8 +320,9 @@ describe('composer', () => {
                   <button type="submit" data-testid="inner.submit">
                     Go
                   </button>
-                </form>
-              }
+                </form>,
+                document.body,
+              )}
             />
           ),
         },
