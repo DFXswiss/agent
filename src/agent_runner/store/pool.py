@@ -54,9 +54,11 @@ READ_CONNECTIONS = 8
 WARM_CONNECTIONS = 8
 """Connections the daemon's writer pool keeps open while quiet (HOT-42): the pool grows one connection at a time,
 so a peak after a quiet hour or a restart no longer waits for the first dozen connections to be opened in a row."""
-WRITE_WAIT_S = 120.0
-"""How long a writer waits for a connection before `PoolTimeout` (HOT-42; the library's default is 30 s). A peak is
-worked off from the queue of the pool; only a store that stays unavailable for this long fails a step."""
+WRITE_WAIT_S = 30.0
+"""How long a writer waits for a connection before `PoolTimeout` (the library's default). It is no queue: the pool's
+size follows the host (`session_connections`), so a request that waits at all is a bug, and one that waits this long
+raises the alert `agent-runner-store-pool-timeouts` (HOT-42 had raised it to 120 s to absorb peaks of a pool of a fixed
+size; owner, 2026-12-01: "kein starres konzept mit fester anzahl")."""
 READ_WAIT_S = 20.0
 """The same for the read lane: within the time a session waits for the answer of a read."""
 LOCK_WAITS_WARN = 4

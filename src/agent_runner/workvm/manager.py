@@ -651,10 +651,14 @@ class WorkVms:
             raise
 
     async def _turn(self, waiter: Waiter) -> bool:
-        """FIFO: the waiter goes when every request before it is a stopped VM whose own slot another VM holds (it
-        cannot start now anyway); a request that got its slot keeps the ones behind it waiting until its VM runs."""
-        before = self.queue[: self.queue.index(waiter)]
-        if any(other.granted or other.slot is None for other in before):
+        """FIFO: the waiter goes when every request before it that has not got its VM yet is a stopped VM whose own
+        slot another VM holds (it cannot start now anyway). A request that got its VM (`granted`) no longer holds the
+        ones behind it while it boots: its row (`starting`) already holds its slot, RAM and disk, so the next start
+        is judged on what is really left (HOT-42: before, every work VM waited for the boot of the one before it -
+        5-6 minutes in the queue with 310 GiB free; owner, 2026-12-01: a wait for a place while the host has
+        reserves is a bug)."""
+        before = [other for other in self.queue[: self.queue.index(waiter)] if not other.granted]
+        if any(other.slot is None for other in before):
             return False
         held = await records.vm_slots(self.deps.db) if before else set()
         return all(other.slot in held for other in before)
