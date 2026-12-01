@@ -206,6 +206,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
+                        "subscription_duplicate_account",
                     ],
                 }
             ],
@@ -1348,6 +1349,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
+                        "subscription_duplicate_account",
                     ],
                 }
             ],

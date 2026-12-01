@@ -26,6 +26,11 @@ With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that f
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
 that is gone or primary drops it silently) and touches neither the owner's windows nor its limit.
 
+A windows report may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured token, kept for
+the further subscription or, without `subscription_id`, for the owner's primary record
+(`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
+the next measurement.
+
 Without it, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's
 subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A report without
 it that was fetched after the stored limit was observed releases it: its `until` becomes the fetch time unless it lies
@@ -42,6 +47,7 @@ from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
+from agent_hub.subscriptions import accounts
 from agent_hub.subscriptions.store import store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
@@ -130,6 +136,9 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if not polls_for(item.connection, item.device, body.owner_id, item.now, binding.online_window()):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
+    if body.account_ref is not None:
+        subscription = None if body.subscription_id is None else UUID(body.subscription_id)
+        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(

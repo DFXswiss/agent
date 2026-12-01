@@ -728,7 +728,7 @@ def test_diagnose_subscription(
     if body is not None:
         opened = Account.open(Home.from_env(tool.env))
         try:
-            claude.store(opened, body, replace=True)
+            claude.store(opened, body, tool.env, replace=True)
         finally:
             opened.close()
     found = [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
