@@ -13,12 +13,14 @@ import { register } from '../../src/core/account/register';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import { setLiveState } from '../../src/core/store/slices/connection';
+import { setActiveOrg } from '../../src/core/store/slices/session';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { KEYBOARD_MIN, keyboardInset, useAboveKeyboard, useKeyboardInset } from '../../src/ui/responsive/keyboard';
 import { LoadError } from '../../src/ui/screens/errors/pages';
 import { Unsupported } from '../../src/ui/screens/errors/Unsupported';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { Sidebar } from '../../src/ui/shell/Sidebar';
 import { missingFeatures, type SupportScope } from '../../src/ui/shell/support';
 import { ORIGIN } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
@@ -176,6 +178,23 @@ describe('bottom navigation', () => {
       </AppEnvProvider>,
     );
     expect(container.innerHTML).toBe('');
+  });
+
+  it('shows ? until the active org log is verified', () => {
+    const store = createStore();
+    const app = { store };
+    render(
+      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: ORIGIN }}>
+        <I18nProvider value={createI18n('en')}>
+          <MemoryRouter>
+            <Sidebar entries={[]} items={[]} />
+          </MemoryRouter>
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(screen.getByTestId('shell.sidebar.person')).toHaveTextContent('?');
+    act(() => setActiveOrg(store, '0190f000-0000-7000-8000-0000000000aa'));
+    expect(screen.getByTestId('shell.sidebar.person')).toHaveTextContent('?');
   });
 });
 

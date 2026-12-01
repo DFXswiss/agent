@@ -11,6 +11,8 @@
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
 // "Automatic" while the workgroup has a default is applied to the created task afterwards (`PUT
 // /v1/tasks/{task}/placement`, best effort), since a request without `placement` takes the default.
+// On Start, `context` renders the row above the field (it receives the device choice) and `bar` sits in the
+// bottom bar beside the shortcut and send. Without those slots the choice stays under the field (task list).
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
@@ -18,7 +20,7 @@
 // the task as `modes` (left out when none is chosen).
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
@@ -33,7 +35,6 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
-import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
 
@@ -41,9 +42,6 @@ import type { AttachmentRef } from '../../core/attachments/transfer';
 export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentRef[]): boolean {
   return a.map((ref) => ref.object).join() === b.map((ref) => ref.object).join();
 }
-
-const sameModes = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && a.every((name, index) => name === b[index]);
 
 /** Failures after which the same request (same IDs) is sent again: the hub may not have seen it or may succeed later. */
 export const RETRYABLE: ReadonlySet<string> = new Set(['unavailable', 'rate_limited', 'seq_conflict']);
@@ -56,6 +54,10 @@ export interface ComposerProps {
   readonly wg: string;
   /** Show the suggestion chips (home screen). */
   readonly suggestions?: boolean;
+  /** Start page: the row above the field. Receives the device choice, or null while there is none. */
+  readonly context?: (placement: ReactNode) => ReactNode;
+  /** Start page: extra controls in the bar beside the shortcut and the send button. */
+  readonly bar?: ReactNode;
 }
 
 type Status =
@@ -63,7 +65,7 @@ type Status =
   | { readonly kind: 'sending'; readonly startedAt: number; readonly assigning: boolean }
   | { readonly kind: 'error'; readonly code: string };
 
-export function Composer({ org, wg, suggestions = false }: ComposerProps) {
+export function Composer({ org, wg, suggestions = false, context, bar }: ComposerProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const navigate = useNavigate();
@@ -73,7 +75,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
-  const [modes, setModes] = useState<readonly string[]>([]);
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
@@ -112,8 +113,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         known.prompt === text &&
         sameObjects(known.attachments, refs) &&
         samePlacement(known.placement, choice) &&
-        (known.body.github_identity ?? AUTOMATIC) === identity &&
-        sameModes(known.body.modes ?? [], modes)
+        (known.body.github_identity ?? AUTOMATIC) === identity
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -121,7 +121,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               prompt: text,
               attachments: refs,
               placement: choice,
-              modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
             });
       prepared.current = task;
@@ -155,34 +154,125 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     field.current?.focus();
   };
 
+  const onStart = context !== undefined;
+  const placement =
+    devices !== null && devices.devices.length > 0 ? (
+      <PlacementSelect
+        org={org}
+        devices={devices}
+        value={choice}
+        onChange={setChoice}
+        testId="home"
+        disabled={sending}
+      />
+    ) : null;
+  const chips = suggestions ? (
+    <ul
+      className={onStart ? 'dw-sugg' : 'flex flex-wrap gap-2'}
+      aria-label={t('home.chips.label')}
+      data-testid="composer.chips"
+    >
+      {CHIPS.map((chip) => (
+        <li key={chip}>
+          <button
+            type="button"
+            className="min-h-11 rounded-full border border-gray-300 px-3 text-sm"
+            onClick={() => fill(chip)}
+            data-testid={`composer.chip.${chip}`}
+          >
+            {t(`home.chip.${chip}`)}
+          </button>
+        </li>
+      ))}
+    </ul>
+  ) : null;
+  const prompt = (
+    <>
+      <label htmlFor={label} className="sr-only">
+        {t('home.prompt.label')}
+      </label>
+      <textarea
+        id={label}
+        ref={field}
+        className="min-h-28 w-full rounded border border-gray-300 p-2"
+        placeholder={t('home.prompt.placeholder')}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+        onPaste={handlers.onPaste}
+        disabled={sending}
+        data-testid="composer.prompt"
+      />
+    </>
+  );
+  const account = (
+    <IdentityChoice
+      org={org}
+      orgName={directory.orgName}
+      value={identity}
+      onChange={setIdentity}
+      disabled={sending}
+      testId="composer.identity"
+    />
+  );
+  const sendButton = (
+    <button
+      type="submit"
+      className={
+        onStart ? 'dw-btn dw-btn-primary min-h-11' : 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50'
+      }
+      disabled={disabled}
+      data-testid="composer.send"
+    >
+      {online ? t('home.send') : t('home.offline')}
+    </button>
+  );
+
   return (
     <div className="flex flex-col gap-3">
       <form
         ref={form}
-        className="flex flex-col gap-3"
+        className={onStart ? 'flex flex-col' : 'flex flex-col gap-3'}
         onSubmit={(event) => {
           event.preventDefault();
+          // A control in the bar may contain its own form (the analysis dialog). That submit is not this task.
+          if (event.target !== form.current) return;
           void send();
         }}
         onDrop={handlers.onDrop}
         onDragOver={handlers.onDragOver}
         data-testid="composer"
       >
-        {suggestions && (
-          <ul className="flex flex-wrap gap-2" aria-label={t('home.chips.label')} data-testid="composer.chips">
-            {CHIPS.map((chip) => (
-              <li key={chip}>
-                <button
-                  type="button"
-                  className="min-h-11 rounded-full border border-gray-300 px-3 text-sm"
-                  onClick={() => fill(chip)}
-                  data-testid={`composer.chip.${chip}`}
-                >
-                  {t(`home.chip.${chip}`)}
-                </button>
-              </li>
-            ))}
-          </ul>
+        {context !== undefined ? (
+          <>
+            {context(placement)}
+            <div className="dw-box">
+              {prompt}
+              <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
+              <div className="dw-bar" data-testid="composer.bar">
+                <span className="dw-hint">{t('home.send.shortcut')}</span>
+                <span className="dw-spacer" aria-hidden="true" />
+                <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />
+                {bar}
+                {sendButton}
+              </div>
+            </div>
+            {chips}
+            {account}
+          </>
+        ) : (
+          <>
+            {chips}
+            {prompt}
+            <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
+            {placement}
+            {account}
+            <div className="flex items-center gap-3">
+              {sendButton}
+              <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />
+              <span className="hidden text-xs text-gray-600 md:inline">{t('home.send.shortcut')}</span>
+            </div>
+          </>
         )}
         <label htmlFor={label} className="sr-only">
           {t('home.prompt.label')}

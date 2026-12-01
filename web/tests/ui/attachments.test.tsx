@@ -53,10 +53,24 @@ function created(t: TaskWorld, body: unknown) {
   };
 }
 
-async function composer(t: TaskWorld) {
+async function composer(t: TaskWorld, slotted = false) {
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
   t.client.on(`GET /v1/workgroups/${t.wg}/device-candidates`, () => ({ candidates: [] }));
-  return mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+  const element = slotted ? (
+    <Composer
+      org={t.org}
+      wg={t.wg}
+      context={(placement) => <div data-testid="composer.context">{placement}</div>}
+      bar={
+        <button type="button" data-testid="composer.process">
+          Process
+        </button>
+      }
+    />
+  ) : (
+    <Composer org={t.org} wg={t.wg} />
+  );
+  return mount(t, [{ path: '/', element }], '/');
 }
 
 const choose = (testId: string, files: File[]) =>
@@ -65,6 +79,25 @@ const choose = (testId: string, files: File[]) =>
   });
 
 describe('composer', () => {
+  it('keeps attachments in the slotted Start composer and sends them through the shared flow', async () => {
+    const t = await taskWorld();
+    const objects = hub(t);
+    const router = await composer(t, true);
+    t.client.on('POST /v1/tasks', (body) => created(t, body));
+    expect(screen.getAllByTestId('composer.prompt')).toHaveLength(1);
+    expect(screen.getAllByTestId('composer.attach.button')).toHaveLength(1);
+    const bar = screen.getByTestId('composer.bar');
+    expect(within(bar).getByTestId('composer.attach.button')).toBeInTheDocument();
+    expect(within(bar).getByTestId('composer.process')).toBeInTheDocument();
+    expect(screen.getByTestId('composer.process').nextElementSibling).toBe(screen.getByTestId('composer.send'));
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Start this' } });
+    await choose('composer.attach.input', [file('start.txt', [1, 2, 3])]);
+    expect(await screen.findAllByTestId('composer.attachments.item')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(router.router.state.location.pathname).toMatch(/\/t\//));
+    expect(objects).toHaveLength(1);
+  });
+
   it('attaches chosen files, lists and removes them and checks the limits', async () => {
     const t = await taskWorld();
     await composer(t);
