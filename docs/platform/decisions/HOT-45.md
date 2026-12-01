@@ -50,7 +50,8 @@ ein bug" - every overload is a bug, and no limit may make work wait while the ho
 6. **Alarm after 2 minutes.** The daemon task `workvm_health` (its own task, every 30 s) asks every running work VM's
    job helper; test runs report their polls. Two minutes of silence raise the alarm once per silence: log line
    `runner.alert workvm_unresponsive`, audit `runner.alert` `{alert: "workvm_unresponsive", value: seconds}` with
-   target the work VM, gauge `agent_runner_workvm_unresponsive`. The teardown of a silent VM no longer asks it for its
+   target the work VM, gauge `agent_runner_workvm_unresponsive` and the Grafana rule
+   `agent-runner-workvm-unresponsive` (critical, no `for`: the runner counts the two minutes). The teardown of a silent VM no longer asks it for its
    open runs (recorded `lost`), so a release does not wait for calls that time out.
 7. **Open, outside this change.** The latency of the path hub → runner → `limactl shell` measured in point 1 (13 s and
    more per call while the VM itself answered in 41 ms, hub reads timing out) is not explained by the VMs; the runner

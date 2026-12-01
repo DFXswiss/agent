@@ -1,8 +1,8 @@
 """HOT-45: the work VM keeps its control channel ahead of the jobs. The job helper starts every job in
-`workvm-jobs.slice` with nice, low I/O priority and the slice capped at vCPU - 1; parallel test tools get vCPU - 1 workers
-by default; `wait` no longer starts `systemctl` while it waits; sshd over vsock and Lima's guest agent run in the
-control slice with priority; provisioning installs all of it. The helper is imported from its path (no systemd, no
-VM); `subprocess.run` is replaced."""
+`workvm-jobs.slice` with nice, low I/O priority and the slice capped at vCPU - 1; parallel test tools get vCPU - 1
+workers by default; `wait` no longer starts `systemctl` while it waits; sshd over vsock and Lima's guest agent run in
+the control slice with priority; provisioning installs all of it. The helper is imported from its path (no systemd,
+no VM); `subprocess.run` is replaced."""
 
 from __future__ import annotations
 
@@ -160,8 +160,9 @@ def test_make_platform_test_leaves_one_core_free(monkeypatch: pytest.MonkeyPatch
     monkeypatch.delenv("PLATFORM_TEST_WORKERS", raising=False)
     monkeypatch.delenv("MAKEFLAGS", raising=False)
     root = FILES.parents[2]
+    show = "--eval=show-workers: ; @echo $(CORES) $(PLATFORM_TEST_WORKERS)"
     shown = subprocess.run(
-        ["make", "-s", "-C", str(root), "--eval=show-workers: ; @echo $(CORES) $(PLATFORM_TEST_WORKERS)", "show-workers"],
+        ["make", "-s", "-C", str(root), show, "show-workers"],
         capture_output=True,
         text=True,
         check=True,
