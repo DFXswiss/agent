@@ -89,7 +89,7 @@ ones are deleted completely. An earlier draft of this part kept a window while t
 Where the recording stops being produced is the work of the task that removes it from the platform; the hub deletes
 **every** `session.terminal` event, of live and ended sessions alike, as soon as the audit job has summarised it.
 The job `storage.terminal_retention` (every 10 minutes) removes them through `hub.prune_terminal` (hub
-migration 0050), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
+migration 0051), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
 `session.terminal` rows the audit job has summarised (ADR-063 §4) and adds count, XOR of the `scope_seq` and bytes of
 what it removed to `hub.event_pruned`. The trigger `hub.refuse_change` lets exactly that delete through; every other
 change of an append-only row is refused as before. Every kept event keeps its signature. The org export carries
@@ -148,7 +148,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
   and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - The terminal recording of an ended session is not available after an hour; the session's conversation and tool
-  calls are. New hub migration 0050 (`hub.event_pruned`, `hub.prune_terminal`); new setting
+  calls are. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
   `AGENT_HUB_TEXTFILE_DIR`; new alert rule `agent-hub-database-per-task`.
 - A restore on another device depends on a checkout by the session for the committed files; on the device that took the
   checkpoint nothing changes for the session. The runner keeps encrypted copies of those files, bounded like its cache.

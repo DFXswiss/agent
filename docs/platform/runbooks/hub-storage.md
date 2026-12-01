@@ -17,7 +17,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 ## 2. Rollout
 
-1. Migrate the hub (`agent-hub migrate`: migration `0050_storage_bounds`, no lock on the event table) and start the
+1. Migrate the hub (`agent-hub migrate`: migration `0051_storage_bounds`, no lock on the event table) and start the
    release. The jobs start to bound what is new and work through the backlog in small steps.
 2. Update the runners (the caps of tool, file and run outputs; runner migration `0043_git_tree` came with part 1).
 3. Run the cleanup (section 3) and give the space back (section 4).

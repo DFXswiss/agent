@@ -14,7 +14,7 @@ the names in code; renaming requires an ADR.
 2. **Append-only** tables carry the trigger `hub.refuse_change()` (pattern of `agent_core/record/migrate.py`):
    `BEFORE UPDATE OR DELETE … FOR EACH ROW` and `BEFORE TRUNCATE … FOR EACH STATEMENT`, `ENABLE ALWAYS`.
    Marked **[AO]** below. **One exception** (HOT-37, [ADR-111](../adr/111-bounded-hub-storage.md) §2, hub migration
-   0050): a `hub.event` row of kind `session.terminal` may be deleted, only through the owner's function
+   0051): a `hub.event` row of kind `session.terminal` may be deleted, only through the owner's function
    `hub.prune_terminal` (`SECURITY DEFINER`, which alone sets the transaction-local switch the trigger lets through),
    only when the audit job has summarised it (`scope_seq` ≤ `event_audit_cover.covered_seq`), and the delete is
    accounted for in `event_pruned` in the same statement. Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
@@ -78,7 +78,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 |---|---|---|
 | `scope_head` | `scope_id` PK, `scope` text, `seq` bigint | `UPDATE … SET seq = seq + 1 RETURNING seq` inside the insert transaction ⇒ gapless per scope |
 | `event` [AO] | (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at` | indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`); the one exception to [AO]: `session.terminal` rows go through `hub.prune_terminal` (principle 2) |
-| `event_pruned` **(new, HOT-37, ADR-111 §2)** | `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at` | what the terminal retention removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`; writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0050) |
+| `event_pruned` **(new, HOT-37, ADR-111 §2)** | `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at` | what the terminal retention removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`; writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051) |
 | `device_stream` | `device_id` PK, `last_origin_seq` bigint | gapless device outbox (§5) |
 
 Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46),

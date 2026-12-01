@@ -1,4 +1,4 @@
--- 0050_storage_bounds: the terminal recording is kept only while it is watched (HOT-37, ADR-111 section 2;
+-- 0051_storage_bounds: the terminal recording is kept only while it is watched (HOT-37, ADR-111 section 2;
 -- 02-data-model.md sections 1.2 and 2.3). The number is provisional (HOT-37 part 2).
 --
 -- `session.terminal` events are a session's live screen. The job `storage.terminal_retention` keeps a window of the

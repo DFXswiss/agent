@@ -4,7 +4,7 @@ A session's `session.terminal` events were its live screen. Rule E-46: the platf
 the stored ones are deleted completely. What a session did is kept elsewhere - its conversation (`session.output`),
 every tool call with its result (`session.tool`) and its file changes (`session.file`).
 
-Every stored `session.terminal` event is removed with `hub.prune_terminal` (hub migration 0050), which accounts for it
+Every stored `session.terminal` event is removed with `hub.prune_terminal` (hub migration 0051), which accounts for it
 in `hub.event_pruned`, so every scope stays verifiable; every kept event is the signed original. Only events the audit
 job has summarised are removed (`scope_seq` at or below the scope's `event_audit_cover.covered_seq`, ADR-063 section
 4; the query here and the function itself both check it), so its `event.append_batch` rows count every event once;
