@@ -284,26 +284,31 @@ uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is 
 
 ### 4.0 Situation view (home of an organization, `/o/:org`, KOR-39, ADR-076)
 
-The home of an organization shows where people are needed, across all workgroups the user reads:
+The home of an organization shows ONE overview of all tasks, across every organization of the user and every
+workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei"). In this order: the
+overview with the list of its chosen tile, the composer, the subscriptions.
 
-- **Overview of the open tasks** first, at the very top (contracts/changes/HOME-COUNTS.md): three numbers over every
-  organization of the user and every workgroup they read – "In progress" (`open_working`: category `working`),
-  "Waiting for a question" (`open_waiting`: `needs_decision`) and "No agent" (`open_no_agent`: `blocked` and `done`
-  without `done/closed`); every task that is not closed counts in exactly one. The hub counts them from the attention
-  records (`…/attention/summary` of each org, summed). A number is a button: it shows exactly its tasks of the shown
-  organization right below (`?show=working|waiting|no_agent`, the lists `working`, `needs_decision` and
-  `…/attention?overview=no_agent`) instead of the groups, and names every other organization with tasks in it as a link
-  to the same list there; "Show everything" brings the groups back. The shown organization's numbers follow its live
-  channel, the others are loaded again after a reconnect and every 30 s.
-- **Counters** at the top: "Waiting for me" (`needs_decision` tasks the user owns), "Stuck", "Running", "Finished
-  today" (`GET /v1/orgs/{org}/attention/summary`, `since` = local midnight). Each counter links the task overview
-  filtered to the tasks it counts (§5.1a, `/o/:org/tasks?situation=mine|blocked|working|done`). The navigation entry
-  Home (sidebar, navigation row, phone bottom bar) carries the "waiting for me" count as a badge. Below them the
-  organization's
+- **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
+  contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
+  user (`…/attention/summary` of each org) – "Needs a decision" (`open_waiting`: `needs_decision`, a question, an
+  approval or a decision of a person), "No agent" (`open_no_agent`: `blocked` and `done` without `done/closed`, with
+  "of which n stuck" = `blocked`) and "Running" (`open_working`: `working`). Every task that is not closed counts in
+  exactly one of the three; their sum is shown as "n open". Beside them, apart and not part of the sum, "Finished
+  today" (`done_since`, `since` = local midnight; a finished task that is not closed also counts in "No agent"). There
+  is no second set of counters on the page. The head links the task dashboard (§5.1a).
+- **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
+  (`?show=waiting|no_agent|working|done`; "Needs a decision" while the address names none, so what needs a person
+  comes first): the lists `needs_decision`, `…/attention?overview=no_agent`, `working` and `done` with `since` = local
+  midnight (the latter with the link to the default workgroup's task list). Every other organization with tasks in
+  the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
+  its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
+  navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
+  (`needs_decision_mine`) as a badge.
+- **Subscriptions** below the composer: the organization's
   subscriptions ("Subscriptions: n available · m used up – next release 14:05", `GET /v1/orgs/{org}/quotas`, refreshed
   every minute, a link to the section of §8.2; hidden without any subscription to list or when the hub cannot answer;
   KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6).
-- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the counters a
+- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below them a
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
   `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
@@ -363,10 +368,9 @@ The home of an organization shows where people are needed, across all workgroups
   the usage through DFX access per person of the active organization (the `people` of `GET /v1/orgs/{org}/billing`,
   ADR-083 §2) and a link to the settings section "Credit and usage". Data: `GET /v1/me/subscriptions/usage`, refreshed
   every minute.
-- **Groups** in this order: "Needs your decision" (`needs_decision`, longest waiting first), "Stuck" (`blocked`),
-  "Running" (`working`), "Recently finished" (`done`, last 7 days, with the link to the default workgroup's task
-  list); the last three newest first. Each group is a windowed list paged by the hub (50 per page; at most 50 entries
-  in the DOM, moved by 25, the window of the chat bundling, §5.2); an empty group shows one short line.
+- **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
+  paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
+  an empty list shows one short line. It carries no number of its own: the tile does.
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
   title (opened in the browser), workgroup, responsible person (the signed owner), main agent with its state, the
   reason in plain words (ADR-076 §1 table), last activity and running time; "Running" also shows the phase and the
@@ -386,10 +390,11 @@ The home of an organization shows where people are needed, across all workgroups
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` names the time ("Waiting for model quota – continues at 14:05") and needs nobody
   (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
-- **New task**: the composer of §4.1 stays at the top in a compact form (context line with the workgroup selector and
-  the prompt field), so a new task is always one step away; its suggestion chips are shown while the organization has
-  no task yet, otherwise behind "Suggestions". Users without write access see a short note instead.
-- Live: stream frames `attention` update the entry and the counters (batched, counters refetched at most once per
+- **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
+  and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
+  organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
+  write access see a short note instead.
+- Live: stream frames `attention` update the entry and the tiles (batched, counters refetched at most once per
   second); works fully on a phone (single column, controls
   ≥ 44 px).
 
@@ -405,8 +410,9 @@ The home of an organization shows where people are needed, across all workgroups
   name"; sends a sealed `task.agent_name`, `{name: null}` for the automatic name); the agent tree (§4.0, task tab
   "Sessions" §5.3) shows handles, purposes, states, the GitHub identity of a child that acts with another one and
   "triggered by".
-- **By person.** The situation view has the switch "By situation | By person" (`?by=person`; one control, no new
-  navigation entry). By person: the counters stay; below them one row per person (`GET /v1/orgs/{org}/people/agents`,
+- **By person.** The one overview of §4.0 has the switch "By situation | By person" (`?by=person`; one control, no
+  new navigation entry; a tile returns to "By situation"). By person: the tiles stay; below them, instead of the list
+  of a tile, one row per person (`GET /v1/orgs/{org}/people/agents`,
   paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
   sorted by name. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
@@ -534,12 +540,13 @@ workgroup merged with per-workgroup cursors (a row is shown only when no unloade
 "only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
 `decisions/KOR-32.md`.
 
-**Situation filter.** The first filter, "Situation", offers the four counters of §4.0 ("Waiting for me", "Stuck",
-"Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`, the counters link it;
-an unknown value is ignored). Chosen, the list shows exactly the tasks its counter counts: the hub's attention list of
-that category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished today" with `since` = local
-midnight) with the entries, actions and paging of §4.0, and the other filters give way to it. "All tasks" returns to
-the full list.
+**Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
+"Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
+value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
+("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
+hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
+today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
+it. "All tasks" returns to the full list.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
