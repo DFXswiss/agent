@@ -617,40 +617,38 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 
 ### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac and is text only on this page
-([E-46](../KONZEPT.md#e-46)): the tab shows no screen and no `ClaudeInput`, only a line – for the starter
-`task.terminal.local-session.reopen` (text log and input in the chat, `agent-platform local open <session>` reopens it
-locally), for every other reader `task.terminal.local-session.read-only`. The chat (§5.2) is the session's text log
-(`session.output`, `session.tool`; the starter's messages as `session.input` items shown like prompts). While the
-session has not ended, the chat composer of its starter sends text messages instead of prompts (`chat.composer`
-with `data-local`, placeholder `task.chat.local-session.placeholder`, no files): one `session.input` event per message
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters), which the runner writes into the
-session with Enter; Stop and End session as for every session. Every other reader sees `chat.local-session` instead of
-the composer. After the session ended the tabs are as for every task (a prompt starts a platform session).
-
-The page is indistinguishable from Claude Code started locally (acceptance of E-43):
+The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
+"ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
+tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
+the look of Claude Code started locally.
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the terminal of the main session (§5.5, read-only, always Follow; no label, no mode
-  controls; history and replay stay in the session detail). It follows a new main session after a resume or failover.
-  Theme, terminal font and line height 1 as a local terminal (`core/terminal/screen.ts` `THEME`, `xterm.ts`
-  `FONT_FAMILY`); the font fits 160 × 48 into the window, on a phone (< 768 px) the rows into its height, at least 9 px,
-  the columns scrolling inside the terminal.
-- **One input:** the TUI's input box is found on the screen after every write (the guest's rule: last `❯` row below a
-  `─` rule, up to the next rule). The input (`terminal.input`, `data-placement="box"`, `data-box="<top>-<bottom>"`) lies
-  exactly over these rows – rules and marker in the colours copied from the screen, text in the cell grid, growing
-  upwards with the text – so the TUI's status line below it stays visible and the page never shows two inputs. While
-  the screen has no box the same input is docked below the screen (`data-placement="docked"`). The text area covers the
-  box and at least 44 px (touch target); on a phone its text stays in view while the columns scroll.
-- **Keys:** Enter sends the same signed `prompt` as the chat; Shift+Enter and Alt+Enter start a line; Enter while an IME
-  composes is the IME's; Esc anywhere interrupts the turn (`interrupt`). A refused send or control and "offline" are
-  lines above the box (`⎿ …`, failures as alert). What stays different from local: ADR-105.
-- **Start:** until the main session works, and after its start failed, the start as terminal lines above the screen
-  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps;
-  the catalog error and "Retry" for writers); before the main session exists the input is docked below.
-- Model access card and queue as in §5.2; readers see the TUI with its own box, no input, and a quiet "You have read
-  access".
+  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`): dark, terminal font,
+  Claude Code's colours and markers (`ui/task-tabs/terminal/theme.ts`), real selectable and searchable text, newest at
+  the bottom, earlier pages on demand. It follows a new main session after a resume or failover and grows live with the
+  events of the stream.
+- **Full view:** prompts, the assistant's messages, every tool call (folded; expanded: its input and result, long text
+  `CLIP_CHARS` at a time with "Show more" and "Download" of the whole text the event holds), file changes with their
+  patch, status and error lines, the start, and - unlike the chat, which shows only `deny` - every hook decision and the
+  summaries of the routine hook calls (`selectTimeline(..., full = true)`, `chat.hook` with `data-decision`).
+- **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
+  chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
+  turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
+- **Start:** until the main session works, and after its start failed, the start as lines above the protocol
+  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps; the
+  catalog error and "Retry" for writers).
+- Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
+
+**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
+main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
+the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
+sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
+(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
+sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
+starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
