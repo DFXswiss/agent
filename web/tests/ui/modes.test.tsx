@@ -64,7 +64,7 @@ function Page({ store, writer }: { readonly store: Store; readonly writer: boole
 }
 
 describe('the working modes of a new task', () => {
-  async function composer(catalogue: unknown) {
+  async function composer(catalogue: unknown, start = false) {
     const t = await taskWorld();
     if (catalogue !== null) t.client.on('GET /v1/modes', () => catalogue);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
@@ -73,7 +73,21 @@ describe('the working modes of a new task', () => {
       session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
       events: [],
     }));
-    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/', 'de');
+    const element = start ? (
+      <Composer
+        org={t.org}
+        wg={t.wg}
+        context={(placement) => <div data-testid="home.context">{placement}</div>}
+        bar={
+          <button type="button" data-testid="analysis.open">
+            Optimieren
+          </button>
+        }
+      />
+    ) : (
+      <Composer org={t.org} wg={t.wg} />
+    );
+    mount(t, [{ path: '/', element }], '/', 'de');
     return t;
   }
 
@@ -139,6 +153,25 @@ describe('the working modes of a new task', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('modes');
+  });
+
+  it('keeps one functional mode choice in the Start layout', async () => {
+    const t = await composer(CATALOGUE, true);
+    const modes = await screen.findByTestId('composer.modes');
+    expect(screen.getAllByTestId('composer.modes')).toHaveLength(1);
+    expect(screen.getAllByTestId('composer.prompt')).toHaveLength(1);
+    expect(screen.getAllByTestId('composer.send')).toHaveLength(1);
+    expect(
+      screen.getByTestId('composer.identity').compareDocumentPosition(modes) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    const bar = screen.getByTestId('composer.bar');
+    expect(bar).toContainElement(screen.getByTestId('analysis.open'));
+    expect(bar).toContainElement(screen.getByTestId('composer.send'));
+    fireEvent.click(screen.getAllByTestId('composer.mode.check')[0]!);
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue das Feature' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ modes: ['a38'] });
   });
 });
 
