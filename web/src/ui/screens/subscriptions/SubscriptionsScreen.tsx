@@ -92,7 +92,10 @@ export function SubscriptionsScreen() {
   }, [own, navigate]);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="subscriptions.page">
+    <main
+      className="dw-simple-page mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4"
+      data-testid="subscriptions.page"
+    >
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold">{t('subscriptions.title')}</h1>
         <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>

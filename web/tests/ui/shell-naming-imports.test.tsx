@@ -15,10 +15,15 @@ interface ImportControl {
 }
 
 interface NamingModules {
+  readonly ensureOwnName: ReturnType<
+    typeof vi.fn<(context: TasksContext, org: string, orgs: readonly string[]) => Promise<unknown>>
+  >;
   readonly labelDevices: ReturnType<typeof vi.fn<(context: TasksContext, org: string) => Promise<void>>>;
   readonly ensureNames: ReturnType<typeof vi.fn<(context: TasksContext, org: string) => Promise<void>>>;
+  readonly ownName: ImportControl;
   readonly devices: ImportControl;
   readonly orgNames: ImportControl;
+  readonly ownNameResult: Deferred<unknown>;
 }
 
 let activeView: { unmount(): void } | null = null;
@@ -38,12 +43,26 @@ function importControl(): ImportControl {
 }
 
 function mockNamingModules(): NamingModules {
+  const ownNameResult = deferred<unknown>();
   const modules = {
+    ensureOwnName: vi.fn((_context: TasksContext, _org: string, _orgs: readonly string[]) => ownNameResult.promise),
     labelDevices: vi.fn(async (_context: TasksContext, _org: string) => undefined),
     ensureNames: vi.fn(async (_context: TasksContext, _org: string) => undefined),
+    ownName: importControl(),
     devices: importControl(),
     orgNames: importControl(),
+    ownNameResult,
   };
+  vi.doMock('../../src/core/account/own-name', async (original) => {
+    modules.ownName.requested.resolve(undefined);
+    try {
+      await modules.ownName.release.promise;
+      const actual = await original<typeof import('../../src/core/account/own-name')>();
+      return { ...actual, ensureOwnNameOnce: modules.ensureOwnName };
+    } finally {
+      modules.ownName.finished.resolve(undefined);
+    }
+  });
   vi.doMock('../../src/core/org/device-names', async (original) => {
     modules.devices.requested.resolve(undefined);
     try {
@@ -109,12 +128,13 @@ afterEach(() => {
   activeView?.unmount();
   activeView = null;
   cleanup();
+  vi.doUnmock('../../src/core/account/own-name');
   vi.doUnmock('../../src/core/org/device-names');
   vi.doUnmock('../../src/core/org/orgname');
 });
 
 describe('layout deferred naming imports', () => {
-  it.each(['device', 'organization'] as const)(
+  it.each(['own name', 'device', 'organization'] as const)(
     'drops deferred naming success and failure callbacks after leaving the organization scope (%s rejects)',
     async (failed) => {
       const graph = await loadGraph();
@@ -122,24 +142,34 @@ describe('layout deferred naming imports', () => {
       const { harness, org } = await renderOnboarded(graph);
       await screen.findByTestId('settings.page');
       await act(async () => harness.router.navigate(`/o/${org}`));
-      await Promise.all([modules.devices.requested.promise, modules.orgNames.requested.promise]);
+      await Promise.all([
+        modules.ownName.requested.promise,
+        modules.devices.requested.promise,
+        modules.orgNames.requested.promise,
+      ]);
       await act(async () => harness.router.navigate('/settings'));
       await screen.findByTestId('settings.page');
-      const rejected = failed === 'device' ? modules.devices : modules.orgNames;
-      const successful = failed === 'device' ? modules.orgNames : modules.devices;
+      const controls = {
+        'own name': modules.ownName,
+        device: modules.devices,
+        organization: modules.orgNames,
+      };
       await act(async () => {
-        rejected.release.reject(new Error(`late ${failed} naming module failure`));
-        successful.release.resolve(undefined);
-        await Promise.all([rejected.finished.promise, successful.finished.promise]);
+        controls[failed].release.reject(new Error(`late ${failed} naming module failure`));
+        Object.entries(controls)
+          .filter(([name]) => name !== failed)
+          .forEach(([, control]) => control.release.resolve(undefined));
+        await Promise.all(Object.values(controls).map((control) => control.finished.promise));
         await vi.dynamicImportSettled();
       });
+      expect(modules.ensureOwnName).not.toHaveBeenCalled();
       expect(modules.labelDevices).not.toHaveBeenCalled();
       expect(modules.ensureNames).not.toHaveBeenCalled();
       expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
     },
   );
 
-  it.each(['device', 'organization'] as const)(
+  it.each(['own name', 'device', 'organization'] as const)(
     'keeps the independent naming job when the %s naming module rejects',
     async (failed) => {
       const graph = await loadGraph();
@@ -147,27 +177,129 @@ describe('layout deferred naming imports', () => {
       const { harness, org } = await renderOnboarded(graph);
       await screen.findByTestId('settings.page');
       await act(async () => harness.router.navigate(`/o/${org}`));
-      await Promise.all([modules.devices.requested.promise, modules.orgNames.requested.promise]);
-      const rejected = failed === 'device' ? modules.devices : modules.orgNames;
-      const successful = failed === 'device' ? modules.orgNames : modules.devices;
-      const successfulJob = failed === 'device' ? modules.ensureNames : modules.labelDevices;
-      const rejectedJob = failed === 'device' ? modules.labelDevices : modules.ensureNames;
+      await Promise.all([
+        modules.ownName.requested.promise,
+        modules.devices.requested.promise,
+        modules.orgNames.requested.promise,
+      ]);
+      const controls = {
+        'own name': modules.ownName,
+        device: modules.devices,
+        organization: modules.orgNames,
+      };
       await act(async () => {
-        rejected.release.reject(new Error(`${failed} naming module unavailable`));
-        successful.release.resolve(undefined);
-        await Promise.all([rejected.finished.promise, successful.finished.promise]);
+        controls[failed].release.reject(new Error(`${failed} naming module unavailable`));
+        Object.entries(controls)
+          .filter(([name]) => name !== failed)
+          .forEach(([, control]) => control.release.resolve(undefined));
+        modules.ownNameResult.resolve(undefined);
+        await Promise.all(Object.values(controls).map((control) => control.finished.promise));
         await vi.dynamicImportSettled();
       });
-      await waitFor(() => expect(successfulJob).toHaveBeenCalledTimes(1));
-      expect(rejectedJob).not.toHaveBeenCalled();
+      const jobs = {
+        'own name': modules.ensureOwnName,
+        device: modules.labelDevices,
+        organization: modules.ensureNames,
+      };
+      await waitFor(() => {
+        for (const [name, job] of Object.entries(jobs)) {
+          expect(job).toHaveBeenCalledTimes(name === failed ? 0 : 1);
+        }
+      });
       expect(screen.getByTestId('shell.naming.failed')).toHaveTextContent('Names could not be loaded.');
       expect(screen.getByTestId('shell.naming.reload')).toHaveTextContent('Reload');
-      const [context, calledOrg] = successfulJob.mock.calls[0]!;
-      expect(context.store).toBe(harness.app.store);
-      expect(calledOrg).toBe(org);
+      if (failed !== 'own name') {
+        const [context, calledOrg, organizations] = modules.ensureOwnName.mock.calls[0]!;
+        expect(context.store).toBe(harness.app.store);
+        expect(calledOrg).toBe(org);
+        expect(organizations).toEqual([org]);
+      }
+      for (const job of [modules.labelDevices, modules.ensureNames]) {
+        if (job.mock.calls.length === 0) continue;
+        const [context, calledOrg] = job.mock.calls[0]!;
+        expect(context.store).toBe(harness.app.store);
+        expect(calledOrg).toBe(org);
+      }
       await act(async () => harness.router.navigate('/settings'));
       await screen.findByTestId('settings.page');
       expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
     },
   );
+
+  it.each(['resolves', 'rejects'] as const)(
+    'starts organization naming only after own-name propagation %s',
+    async (outcome) => {
+      const graph = await loadGraph();
+      const modules = mockNamingModules();
+      const { harness, org } = await renderOnboarded(graph);
+      await screen.findByTestId('settings.page');
+      await act(async () => harness.router.navigate(`/o/${org}`));
+      await Promise.all([
+        modules.ownName.requested.promise,
+        modules.devices.requested.promise,
+        modules.orgNames.requested.promise,
+      ]);
+      await act(async () => {
+        modules.ownName.release.resolve(undefined);
+        modules.devices.release.resolve(undefined);
+        modules.orgNames.release.resolve(undefined);
+        await Promise.all([
+          modules.ownName.finished.promise,
+          modules.devices.finished.promise,
+          modules.orgNames.finished.promise,
+        ]);
+        await vi.dynamicImportSettled();
+      });
+      await waitFor(() => {
+        expect(modules.ensureOwnName).toHaveBeenCalledTimes(1);
+        expect(modules.labelDevices).toHaveBeenCalledTimes(1);
+      });
+      expect(modules.ensureNames).not.toHaveBeenCalled();
+      await act(async () => {
+        if (outcome === 'resolves') modules.ownNameResult.resolve(undefined);
+        else modules.ownNameResult.reject(new Error('own-name propagation failed'));
+        await modules.ownNameResult.promise.catch(() => undefined);
+      });
+      await waitFor(() => expect(modules.ensureNames).toHaveBeenCalledTimes(1));
+      const [context, calledOrg] = modules.ensureNames.mock.calls[0]!;
+      expect(context.store).toBe(harness.app.store);
+      expect(calledOrg).toBe(org);
+      if (outcome === 'rejects') expect(screen.getByTestId('shell.naming.failed')).toBeInTheDocument();
+      else expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
+    },
+  );
+
+  it('abandons organization naming while own-name propagation is still pending', async () => {
+    const graph = await loadGraph();
+    const modules = mockNamingModules();
+    const { harness, org } = await renderOnboarded(graph);
+    await screen.findByTestId('settings.page');
+    await act(async () => harness.router.navigate(`/o/${org}`));
+    await Promise.all([
+      modules.ownName.requested.promise,
+      modules.devices.requested.promise,
+      modules.orgNames.requested.promise,
+    ]);
+    await act(async () => {
+      modules.ownName.release.resolve(undefined);
+      modules.devices.release.resolve(undefined);
+      modules.orgNames.release.resolve(undefined);
+      await Promise.all([
+        modules.ownName.finished.promise,
+        modules.devices.finished.promise,
+        modules.orgNames.finished.promise,
+      ]);
+      await vi.dynamicImportSettled();
+    });
+    await waitFor(() => expect(modules.ensureOwnName).toHaveBeenCalledTimes(1));
+    expect(modules.ensureNames).not.toHaveBeenCalled();
+    await act(async () => harness.router.navigate('/settings'));
+    await screen.findByTestId('settings.page');
+    await act(async () => {
+      modules.ownNameResult.reject(new Error('late own-name propagation failure'));
+      await modules.ownNameResult.promise.catch(() => undefined);
+    });
+    expect(modules.ensureNames).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
+  });
 });

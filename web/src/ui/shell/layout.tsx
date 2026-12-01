@@ -14,7 +14,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
-import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';

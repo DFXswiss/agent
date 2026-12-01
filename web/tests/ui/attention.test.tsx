@@ -1,11 +1,10 @@
 // U-WEB-ui-attention (the start page, KOR-39): the home of an organization in jsdom against the core test world – the
-// one overview of all tasks at the top (one set of tiles over every org, every open task in exactly one, their sum,
-// "Finished today", the list of exactly a tile's tasks right below, the other orgs), the entries of a list (reason in
-// plain words, owner, agent state, time in the list, helpers), the actions without opening the task (answer, approve /
-// decline with the exact prompt, try again, continue, connect, model settings, assign a computer or who can), read-only
-// users without controls, entries of unknown or unreadable tasks, the agent tree, the window of a long list, live
-// frames, reconnects, errors, the suggestions, the Home badge and the notification text. The Playwright specs run the
-// same page against the hub.
+// DFX Work page head and welcome state with one overview of all tasks (one set of tiles over every org, every open task
+// in exactly one, their sum, "Finished today", the list of exactly a tile's tasks right below, the other orgs), the
+// entries of a list (reason in plain words, owner, agent state, time in the list, helpers), the actions without opening
+// the task, read-only users without controls, entries of unknown or unreadable tasks, the agent tree, the window of a
+// long list, live frames, reconnects, errors, the composer suggestions, Home badge and notification text. The
+// Playwright specs run the same page against the hub.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
@@ -70,6 +69,16 @@ const SUMMARY = {
   open_paused: 0,
   open_result: 2,
   open_todo: 0,
+};
+const EMPTY_SUMMARY = {
+  needs_decision: 0,
+  needs_decision_mine: 0,
+  blocked: 0,
+  working: 0,
+  done_since: 0,
+  open_working: 0,
+  open_waiting: 0,
+  open_no_agent: 0,
 };
 
 afterEach(() => {
@@ -267,25 +276,20 @@ describe('situation view', () => {
 
   it('opens the composer suggestions when the organization has no task and says when a list is empty', async () => {
     const t = await world();
-    const none = {
-      ...SUMMARY,
-      done_since: 0,
-      closed_since: 0,
-      open_working: 0,
-      open_waiting: 0,
-      open_no_agent: 0,
-      open_answer: 0,
-      open_merge: 0,
-      open_stuck: 0,
-      open_paused: 0,
-      open_result: 0,
-      open_todo: 0,
-    };
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => none);
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
     mount(t);
     await waitFor(() => expect(screen.getAllByTestId('attention.empty')).toHaveLength(1));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
     expect(screen.queryByTestId('home.suggestions')).toBeNull();
+    expect(screen.getByTestId('home.welcome')).toHaveTextContent('Your private organization is ready.');
+    expect(screen.getByTestId('home.welcome.task')).toHaveAttribute('href', '#composer-prompt');
+    expect(screen.getByTestId('home.welcome.subscription')).toHaveAttribute(
+      'href',
+      '/settings#settings-subscription-logins',
+    );
+    expect(screen.getByTestId('home.welcome.people')).toHaveAttribute('href', `/o/${t.org}/members`);
+    fireEvent.click(screen.getByTestId('home.welcome.task'));
+    expect(screen.getByTestId('composer.prompt')).toHaveFocus();
     const texts: (string | null)[] = [];
     for (const name of ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working', 'done']) {
       fireEvent.click(screen.getByTestId(`overview.count.${name}`));
@@ -306,6 +310,7 @@ describe('situation view', () => {
 
   it('uses a neutral welcome when the organization is not private, and keeps analysis in the bar', async () => {
     const t = await world(() => ({}), { private: false });
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
     mount(t);
     await waitFor(() => expect(screen.getByTestId('home.welcome')).toBeInTheDocument());
     const welcome = screen.getByTestId('home.welcome');
@@ -319,12 +324,33 @@ describe('situation view', () => {
 
   it('uses the neutral welcome for an admitted non-founder of a private organization', async () => {
     const t = await world(() => ({}), { member: true });
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
     expect(t.world.state.private).toBe(true);
     expect(t.world.state.member(t.me.id)?.sig).not.toBe(t.world.state.founder);
     mount(t);
     const welcome = await screen.findByTestId('home.welcome');
     expect(welcome).toHaveTextContent('Your organization is ready.');
     expect(welcome).not.toHaveTextContent('Your private organization is ready.');
+    expect(screen.getByTestId('home.welcome.task')).toHaveAttribute('href', '#composer-prompt');
+    expect(screen.queryByTestId('home.welcome.people')).toBeNull();
+  });
+
+  it('keeps the empty-organization welcome without unavailable controls after verified membership removal', async () => {
+    const t = await world(() => ({}), { member: true });
+    await t.world.batch(t.ada, [{ type: 'remove', subject: t.me.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    mount(t);
+    const welcome = await screen.findByTestId('home.welcome');
+    expect(welcome).toHaveTextContent('Your organization is ready.');
+    expect(screen.queryByTestId('home.welcome.task')).toBeNull();
+    expect(screen.queryByTestId('home.welcome.people')).toBeNull();
+    expect(screen.getByTestId('home.welcome.subscription')).toHaveAttribute(
+      'href',
+      '/settings#settings-subscription-logins',
+    );
+    expect(screen.queryByTestId('composer.prompt')).toBeNull();
+    expect(screen.getByTestId('home.read-only')).toBeInTheDocument();
   });
 
   it('answers a question from the view and reports a failed send', async () => {
@@ -836,7 +862,7 @@ describe('window', () => {
 describe('the one overview of all tasks', () => {
   const count = (name: string) => screen.getByTestId(`overview.count.${name}`);
 
-  it('comes first, counts every open task in exactly one tile and shows exactly the tasks of a tile', async () => {
+  it('comes before the composer, counts every open task in exactly one tile and shows a tile list', async () => {
     const t = await world((w) => ({
       needs_decision: [
         item(w, 'q', { reason: 'question' }),
@@ -855,9 +881,10 @@ describe('the one overview of all tasks', () => {
       ],
     }));
     const router = mount(t);
-    await waitFor(() => expect(count('stuck')).toHaveAttribute('data-count', '3'));
-    // the very first thing of the page, and the only set of counters on it
-    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('overview'));
+    await waitFor(() => expect(count('no_agent')).toHaveAttribute('data-count', '5'));
+    // The DFX Work title is first; within its content the overview comes first and is the only set of counters.
+    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('home.head'));
+    expect(screen.getByTestId('home.content').firstElementChild).toBe(screen.getByTestId('overview'));
     expect(screen.queryByTestId('attention.counters')).toBeNull();
     // one tile per situation instead of the collective "No agent" (HOT-53), then "Finished today"
     const tiles = screen.getAllByTestId(/^overview\.count\.(?!value$)[a-z_]+$/);

@@ -310,7 +310,7 @@ export function MembersScreen() {
   const run = (planner: Planner) => (progress: (step: SubmitProgress) => void) =>
     submitBatch(app.tasks, org, planner, progress);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="members.screen">
+    <main className="dw-simple-page mx-auto flex w-full max-w-3xl flex-col gap-4" data-testid="members.screen">
       <h1 className="text-xl font-semibold">{t('members.title')}</h1>
       {admin && <AdmitSection org={org} state={state} directory={directory} />}
       {admin && <InviteSection org={org} state={state} directory={directory} />}
