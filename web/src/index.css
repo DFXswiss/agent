@@ -168,68 +168,791 @@
   }
 }
 
-/* Section 12.3a: the DFX logo of the header (544 × 170), drawn here like the fonts so it stays out of the JavaScript. */
-.dfx-logo {
-  display: inline-block;
-  width: 70px;
-  height: 22px;
-  background: url('./assets/dfx-logo.svg') no-repeat center / contain;
-}
+@layer components {
+  .dw-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
 
-/* The same logo with white letters for the navy header of the landing page (section 2.4a). */
-.dfx-logo.dfx-logo-light {
-  background-image: url('./assets/dfx-logo-light.svg');
-}
+  .dw-page-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-6) var(--sp-8) var(--sp-4);
+  }
 
-/*
- * The task tab "Claude Code" (KONZEPT E-43, E-46): the rows of the chat timeline in Claude Code's look – a terminal
- * font and the light text of the dark page (`ui/task-tabs/terminal/theme.ts`); the light cards of the chat items
- * become dark ones. Two classes outrank the single utility class they replace.
- */
-.claude-protocol .font-sans,
-.claude-protocol pre,
-.claude-protocol code {
-  font-family: inherit;
-}
-.claude-protocol .text-gray-500,
-.claude-protocol .text-gray-600,
-.claude-protocol .text-gray-700 {
-  color: #949494;
-}
-.claude-protocol .text-gray-800,
-.claude-protocol .text-gray-900,
-.claude-protocol .text-black {
-  color: #cccccc;
-}
-.claude-protocol .text-blue-700,
-.claude-protocol .text-blue-800 {
-  color: #3b8eea;
-}
-.claude-protocol .text-red-700,
-.claude-protocol .text-red-800 {
-  color: #f14c4c;
-}
-.claude-protocol .text-green-700,
-.claude-protocol .text-green-800 {
-  color: #23d18b;
-}
-.claude-protocol .text-amber-800,
-.claude-protocol .text-yellow-800 {
-  color: #f5f543;
-}
-.claude-protocol .bg-white,
-.claude-protocol .bg-gray-50,
-.claude-protocol .bg-gray-100,
-.claude-protocol .bg-blue-50,
-.claude-protocol .bg-red-50,
-.claude-protocol .bg-amber-50,
-.claude-protocol .bg-yellow-50,
-.claude-protocol .bg-green-50 {
-  background-color: #262626;
-}
-.claude-protocol .border-gray-200,
-.claude-protocol .border-gray-300 {
-  border-color: #3a3a3a;
+  .dw-page-head h1 {
+    font-size: var(--fs-xl);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-simple-page {
+    padding: var(--sp-4);
+  }
+
+  .dw-tools {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .dw-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .dw-table th,
+  .dw-table td {
+    padding: var(--sp-2) var(--sp-4);
+    border-bottom: 1px solid var(--neutral-150);
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  .dw-table th {
+    background: var(--surface-raised);
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
+
+  .dw-table th:first-child {
+    border-top-left-radius: 12px;
+  }
+
+  .dw-table th:last-child {
+    border-top-right-radius: 12px;
+  }
+
+  .dw-table tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .dw-table tbody tr {
+    transition: background 150ms;
+  }
+
+  .dw-table tbody tr.dw-click {
+    cursor: pointer;
+  }
+
+  .dw-table tbody tr.dw-click:hover {
+    background: var(--neutral-50);
+  }
+
+  .dw-table tbody tr.dw-sel {
+    background: var(--primary-soft);
+  }
+
+  .dw-seg {
+    position: relative;
+    display: flex;
+    flex: 1;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--neutral-100);
+  }
+
+  .dw-seg .dw-knob {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    border-radius: 6px;
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(11, 20, 38, 0.08);
+    transition: transform 240ms cubic-bezier(0.3, 1.35, 0.5, 1);
+  }
+
+  .dw-seg button {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 4px var(--sp-2);
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
+
+  .dw-seg button.dw-on {
+    color: var(--text);
+  }
+
+  .dw-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--sp-4);
+    margin-bottom: 0;
+  }
+
+  .dw-kpi {
+    display: grid;
+    min-width: 44px;
+    min-height: 44px;
+    align-content: start;
+    justify-items: start;
+    padding: var(--sp-4);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 150ms,
+      box-shadow 150ms;
+  }
+
+  .dw-kpi:hover {
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  }
+
+  .dw-kpi.dw-on {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
+
+  .dw-kpi b {
+    display: block;
+    margin-bottom: var(--sp-2);
+    font-size: var(--fs-2xl);
+    font-weight: var(--fw-bold);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-kpi span {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-list-card {
+    display: grid;
+  }
+
+  .dw-lc-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-4);
+    padding: var(--sp-6) var(--sp-6) var(--sp-4);
+  }
+
+  .dw-lc-head h2 {
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-lc-rows {
+    max-height: 480px;
+    padding: 0 var(--sp-6);
+    list-style: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .dw-lc-rows.dw-scrolls {
+    border-top: 1px solid var(--neutral-150);
+    border-bottom: 1px solid var(--neutral-150);
+  }
+
+  .dw-lc-rows > li {
+    padding: var(--sp-4) 0;
+    border-top: 1px solid var(--neutral-150);
+  }
+
+  .dw-lc-rows > li:first-child {
+    border-top: 0;
+  }
+
+  .dw-lc-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-4);
+    padding: var(--sp-4) var(--sp-6) var(--sp-6);
+  }
+
+  .dw-composer {
+    padding: var(--sp-4) var(--sp-6);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+
+  .dw-composer .dw-box {
+    display: grid;
+    gap: var(--sp-4);
+    padding: var(--sp-6);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    transition:
+      border-color 150ms,
+      box-shadow 150ms;
+  }
+
+  .dw-composer .dw-box:focus-within {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent);
+  }
+
+  .dw-composer textarea {
+    display: block;
+    width: 100%;
+    min-height: 120px;
+    max-height: 320px;
+    padding: var(--sp-2) var(--sp-4);
+    border: 0;
+    outline: 0;
+    background: transparent;
+    line-height: var(--lh-normal);
+    resize: vertical;
+  }
+
+  .dw-composer textarea:focus {
+    outline: 0;
+  }
+
+  .dw-composer .dw-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+    border-top: 1px solid var(--neutral-150);
+  }
+
+  .dw-hint {
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-ctx,
+  .dw-sugg {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .dw-ctx {
+    margin-bottom: var(--sp-4);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-ctx b {
+    color: var(--text);
+    font-weight: var(--fw-semibold);
+  }
+
+  .dw-ctx select {
+    padding: 4px var(--sp-2);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-sugg {
+    margin-top: var(--sp-4);
+  }
+
+  .dw-avatar {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--navy-800);
+    color: var(--neutral-0);
+    font: 600 11px var(--font-sans);
+  }
+
+  .dw-avatar-sm {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    font-size: 10px;
+  }
+
+  .dw-avatar-bot {
+    background: var(--primary);
+  }
+
+  .dw-count {
+    min-width: 20px;
+    height: 18px;
+    margin-left: auto;
+    padding: 0 4px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: var(--r-pill);
+    background: var(--neutral-150);
+    color: var(--text-secondary);
+    font: 400 11px/18px var(--font-mono);
+  }
+
+  .dw-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font: inherit;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .dw-btn-primary {
+    background: var(--primary);
+    color: var(--primary-text);
+  }
+
+  .dw-btn-primary:hover {
+    background: var(--primary-hover);
+  }
+
+  .dw-btn-primary:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+
+  .dw-btn-ghost {
+    border-color: var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-weight: var(--fw-medium);
+  }
+
+  .dw-btn-ghost:hover {
+    border-color: var(--neutral-500);
+  }
+
+  .dw-btn-sm {
+    padding: 4px var(--sp-4);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-side {
+    position: sticky;
+    top: 0;
+    width: 240px;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    display: none;
+    flex: none;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .dw-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-6) var(--sp-6) var(--sp-4);
+  }
+
+  .dw-brand b {
+    color: var(--text);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-logo {
+    display: block;
+    flex: none;
+    width: 70.4px;
+    height: 22px;
+    aspect-ratio: 544 / 170;
+    background: url('./assets/dfx-logo.svg') center / contain no-repeat;
+  }
+
+  .dw-brand span {
+    color: var(--text);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-side > nav {
+    position: relative;
+    padding: var(--sp-2) var(--sp-4);
+  }
+
+  .dw-bell {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-left: auto;
+    padding: 0;
+    display: grid;
+    flex: none;
+    place-items: center;
+    border-radius: 8px;
+    color: var(--text-secondary);
+  }
+
+  .dw-bell:hover,
+  .dw-bell[aria-current='page'] {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .dw-bell svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dw-bell .dw-count {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0 4px;
+    color: var(--text);
+    font: 600 10px/16px var(--font-sans);
+  }
+
+  .dw-group {
+    padding: var(--sp-4) var(--sp-4) var(--sp-2);
+    /* #566174 on #ffffff is 6.3:1 (WCAG AA). --text-tertiary (#8d98aa) is below 4.5:1. */
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-regular);
+  }
+
+  .dw-nav-link {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: 0 var(--sp-4);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-weight: var(--fw-medium);
+    text-decoration: none;
+  }
+
+  .dw-nav-link:hover {
+    color: var(--text);
+  }
+
+  .dw-nav-link[aria-current='page'] {
+    background: var(--primary-soft);
+    /* #0b57cf on #e6f0ff is 5.6:1. --primary (#1e6ef7) on the same fill is below 4.5:1. */
+    color: var(--blue-600);
+  }
+
+  .dw-nav-link[aria-current='page']::before {
+    position: absolute;
+    left: 0;
+    width: 3px;
+    height: 44px;
+    border-radius: 0 3px 3px 0;
+    background: var(--primary);
+    content: '';
+  }
+
+  .dw-nav-link > span:first-child {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dw-nav-link [data-testid='shell.badge.attention'] {
+    min-width: 20px;
+    height: 18px;
+    margin-left: auto;
+    padding: 0 4px;
+    background: var(--neutral-150);
+    color: var(--text-tertiary);
+    font: 400 11px/18px var(--font-mono);
+  }
+
+  .dw-who {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-4) var(--sp-6);
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-who b {
+    color: var(--text);
+    font-weight: var(--fw-semibold);
+  }
+
+  .dw-who .dw-avatar {
+    background: var(--neutral-100);
+    color: var(--text);
+  }
+
+  .dw-sync {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+
+  .dw-sync i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--neutral-500);
+  }
+
+  .dw-sync[data-kind='live'] i {
+    background: var(--ok);
+  }
+
+  .dw-sync[data-kind='reconnecting'],
+  .dw-sync[data-kind='connecting'] {
+    color: #92400e;
+  }
+
+  .dw-sync[data-kind='reconnecting'] i,
+  .dw-sync[data-kind='connecting'] i {
+    background: var(--warn);
+  }
+
+  .dw-sync[data-kind='offline'] {
+    color: #991b1b;
+  }
+
+  .dw-sync[data-kind='offline'] i {
+    background: var(--red-500);
+  }
+
+  .dw-start {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .dw-start .dw-page-head {
+    flex-wrap: wrap;
+    width: min(1240px, 100%);
+    margin-inline: auto;
+    padding-right: var(--sp-4);
+    padding-left: var(--sp-4);
+  }
+
+  .dw-start .dw-page-head h1 {
+    min-width: 0;
+  }
+
+  .dw-start-wrap {
+    display: flex;
+    width: min(1240px, 100%);
+    flex-direction: column;
+    gap: var(--sp-4);
+    margin-inline: auto;
+    padding: 0 var(--sp-4) var(--sp-6);
+  }
+
+  .dw-start-seg {
+    width: 240px;
+    max-width: 100%;
+    flex: none;
+  }
+
+  .dw-start-seg .dw-seg {
+    width: 100%;
+    flex: none;
+  }
+
+  .dw-welcome {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--sp-6);
+    padding: var(--sp-6);
+  }
+
+  .dw-welcome h2 {
+    font-size: var(--fs-xl);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-welcome p {
+    margin-top: var(--sp-2);
+    color: var(--text-secondary);
+    line-height: var(--lh-normal);
+  }
+
+  .dw-first {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sp-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .dw-first a {
+    display: grid;
+    min-height: 44px;
+    gap: var(--sp-2);
+    padding: var(--sp-4);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    color: var(--text);
+    text-decoration: none;
+    transition: border-color 150ms;
+  }
+
+  .dw-first a:hover {
+    border-color: var(--primary);
+  }
+
+  .dw-first b {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-weight: var(--fw-semibold);
+  }
+
+  .dw-first b svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--primary);
+  }
+
+  .dw-first span {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-normal);
+  }
+
+  .dw-start-composer {
+    padding: var(--sp-4) var(--sp-6);
+  }
+
+  .dw-start .dw-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .dw-groups {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    padding: var(--sp-2) 0;
+  }
+
+  .dw-grp h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-4) var(--sp-6) var(--sp-2);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-grp-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding: var(--sp-4) var(--sp-6) var(--sp-2);
+  }
+
+  .dw-grp-head h2 {
+    padding: 0;
+  }
+
+  .dw-grp ul {
+    display: grid;
+    gap: var(--sp-2);
+    margin: 0;
+    padding: 0 var(--sp-4) var(--sp-4);
+    list-style: none;
+  }
+
+  .dw-grp > p,
+  .dw-grp > [role='alert'] {
+    padding: 0 var(--sp-6) var(--sp-4);
+  }
+
+  .dw-grp > button {
+    margin-inline: var(--sp-6);
+  }
+
+  .dw-subs [data-testid='subscriptions.providers'] {
+    max-height: 480px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  @media (max-width: 860px) {
+    .dw-start .dw-tools,
+    .dw-start-seg {
+      width: 100%;
+      margin-left: 0;
+    }
+
+    .dw-welcome {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dw-first {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 767px) {
+    .dw-kpis,
+    .dw-start .dw-kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .dw-simple-page {
+      padding-top: var(--sp-6);
+    }
+
+    .dw-start .dw-page-head {
+      align-items: flex-start;
+      padding-right: var(--sp-8);
+      padding-left: var(--sp-8);
+    }
+
+    .dw-start-wrap {
+      padding-right: var(--sp-8);
+      padding-left: var(--sp-8);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .dw-side {
+      display: flex;
+    }
+  }
 }
 
 /* Outside Tailwind's layers so this placement context wins over the menu's `bottom-full` utility. The switcher opens
@@ -315,4 +1038,55 @@
 
 .dw-start-composer [data-testid^='composer.chip.'] {
   min-height: 44px;
+}
+
+/*
+ * The task tab "Claude Code" (KONZEPT E-43, E-46): the rows of the chat timeline in Claude Code's look – a terminal
+ * font and the light text of the dark page (`ui/task-tabs/terminal/theme.ts`); the light cards of the chat items
+ * become dark ones. Two classes outrank the single utility class they replace.
+ */
+.claude-protocol .font-sans,
+.claude-protocol pre,
+.claude-protocol code {
+  font-family: inherit;
+}
+.claude-protocol .text-gray-500,
+.claude-protocol .text-gray-600,
+.claude-protocol .text-gray-700 {
+  color: #949494;
+}
+.claude-protocol .text-gray-800,
+.claude-protocol .text-gray-900,
+.claude-protocol .text-black {
+  color: #cccccc;
+}
+.claude-protocol .text-blue-700,
+.claude-protocol .text-blue-800 {
+  color: #3b8eea;
+}
+.claude-protocol .text-red-700,
+.claude-protocol .text-red-800 {
+  color: #f14c4c;
+}
+.claude-protocol .text-green-700,
+.claude-protocol .text-green-800 {
+  color: #23d18b;
+}
+.claude-protocol .text-amber-800,
+.claude-protocol .text-yellow-800 {
+  color: #f5f543;
+}
+.claude-protocol .bg-white,
+.claude-protocol .bg-gray-50,
+.claude-protocol .bg-gray-100,
+.claude-protocol .bg-blue-50,
+.claude-protocol .bg-red-50,
+.claude-protocol .bg-amber-50,
+.claude-protocol .bg-yellow-50,
+.claude-protocol .bg-green-50 {
+  background-color: #262626;
+}
+.claude-protocol .border-gray-200,
+.claude-protocol .border-gray-300 {
+  border-color: #3a3a3a;
 }

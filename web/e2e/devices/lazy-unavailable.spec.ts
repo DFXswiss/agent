@@ -1,6 +1,6 @@
 // ACC-FINAL decision 11: a lazily loaded part whose chunk cannot be fetched (the link to the hub is down at that moment)
-// degrades to its plain fallback instead of failing the screen – the chat shows the output as plain text, the session's
-// Browser tab says it is unavailable; the screen itself stays usable (no error page).
+// degrades to its plain fallback while authenticated content remains usable. Navigation stays in the shell,
+// chat output falls back to plain text, and the session's Browser tab says it is unavailable.
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { sessionEvents } from '../helpers/sessions.ts';
