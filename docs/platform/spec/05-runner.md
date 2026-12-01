@@ -75,7 +75,7 @@ CPU and disk.
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
-| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000), 4 of them a read lane for the sessions' reads; never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
+| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), 8 of them a read lane for the sessions' reads (HOT-42); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout` - a peak is a queue, not a failure; session starts and resumes wait for their turn, at most 4 at once (`sessions.gate`, metric `agent_runner_session_starts`; HOT-42); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -616,9 +616,14 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only.
-- **Reconciliation at start** (task `workvm`, before the first pass): every VM left over from before the restart is
-  deleted (`restart`, KONZEPT idea 44), every own `wvm-` instance without a row too, and the mirror rows of requests
-  of the old process are removed (`runner.workvm waits_cleared count=`).
+- **Reconciliation at start** (task `workvm`, before the first pass): the work VMs of the sessions left over from
+  before the restart go on (HOT-42, `runner.workvm adopted workvm_id= state=`): a running VM whose instance runs stays
+  `running` with its files and jobs, a stopped one stays `stopped` with its disk, one whose instance stopped with the
+  device becomes `stopped` (disk kept), one being stopped follows its instance; a VM of a slot Lima cannot list is
+  kept as it is for the slot pass. Deleted (`restart`) are only run, browser and login VMs (their owner went with the
+  old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
+  without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
+  count=`).
 - **Slot pass** (task `workvm`, every minute after the idle pass): per slot `limactl list` (a slot whose listing fails
   is skipped this time, `runner.workvm slot_check_failed slot= code=`), then for every row that is not `deleting` (the
   sweep's) and not being started, stopped or deleted right now:
@@ -2135,30 +2140,3 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it). The runner deletes the row once the session ended, together with a checkpoint still due
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
-
-## 18. Local sessions on the own Mac (LCL-01, ADR-308, KONZEPT E-47)
-
-A local session runs Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
-started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:
-
-- `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
-  account; a link, another owner or group/other access is refused and the runner adopts nothing), the tmux binary (the
-  first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
-  options `@dfx_task` and `@dfx_user`, the pane size. Every tmux call goes through `agent_guest.tmux.Tmux`.
-- Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
-  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (recording
-  starts; `requested` → `working`); one that does not appear within 60 s of its first sight fails
-  (`agent_start_failed`, with its `session.status`); `stopping` ends the tmux session and reports `stopped`; an adopted
-  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (recording
-  stops, the tmux session stays). One transition per state. The runner never creates a tmux session.
-- Recording: `agent_guest.recorder.TerminalRecorder` (FIFO below `tmp/local/`, cast file below `home/local/<id>/`,
-  bounds of §7) into a journal that stamps each body with the pane's current `cols`/`rows`; the daemon task
-  `local-sessions` turns the bodies every 100 ms into `session.terminal` events (`sessions.events.session_event`,
-  `sync.seal.split_terminal`); at shutdown the recordings stop and their last output is sent.
-- Inbox consumer `local-input` (`session.input`): typed with `tmux send-keys -l` only for an adopted session, an author
-  equal to its owner, a signed time at most 60 s from the device clock and an event ID not typed before (in memory, at
-  most 4096); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
-- Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
-  the tmux session (`stopped`); other sessions as before.
-- Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and
-  idle suspend never see them.

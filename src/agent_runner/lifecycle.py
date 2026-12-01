@@ -4,7 +4,7 @@
 per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
 migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
 the supervisor with the discovered tasks and shutdown hooks, then close the pool and
-stop the cluster.
+stop the cluster. Every line the daemon logs carries its time as first field (`ts=`, `logstamp.Stamped`, HOT-42).
 
 `uninstall_runner`: unload the service, call the registered cleaners (`<area>/uninstall.py:CLEANERS`, for example
 the VM deletion) while the store still exists, stop the cluster and delete the store and runner data; the
@@ -19,13 +19,14 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, cast
 
 from agent_runner import registry, service
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
+from agent_runner.logstamp import Stamped
 from agent_runner.store.cluster import start_store, stop_store, store_exists
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, store_size
@@ -119,16 +120,17 @@ async def _serve(
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
 ) -> int:
-    pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=host.stderr)
+    log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
+    pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=log)
     try:
-        context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=host.stderr)
+        context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
             specs,
             hooks=hooks,
             clock=host.clock,
             sleep=host.sleep,
             policy=SupervisorPolicy(stop_timeout=SUPERVISOR_STOP_S),
-            log=host.stderr,
+            log=log,
             install_signals=host.install_signals,
         )
         return await supervisor.run(context)

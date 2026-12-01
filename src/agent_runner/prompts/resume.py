@@ -20,6 +20,10 @@
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent.
 
+A resume waits for its turn in the daemon's queue of starts and resumes (`sessions.gate`, at most `STARTS_AT_ONCE` at
+once). A store that gives no connection in time (`PoolTimeout`, a peak) fails nothing: the resume answers `retry`
+(`resume_deferred ... reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
+
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the
 session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times; any other failure fails the session
@@ -48,6 +52,8 @@ import contextlib
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from typing import Any
+
+from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
@@ -123,8 +129,18 @@ class Resumer:
         self.attempts: dict[str, int] = {}
 
     async def resume(self, session: LocalSession, amend: Amend | None = None) -> str:
-        """`resumed`, `retry` (guest or VM not reachable now) or the failure reason the session ended with; `amend`
-        completes the request of a child session (module docstring)."""
+        """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
+        ended with; `amend` completes the request of a child session (module docstring). It runs in its turn of the
+        daemon's queue of starts and resumes (`sessions.gate`, HOT-42)."""
+        async with self.env.turn("resume", session.id):
+            try:
+                return await self._resume_once(session, amend)
+            except PoolTimeout:
+                # the store gave no connection in time (a peak): nothing failed, the resume is tried again
+                self.env.line(f"resume_deferred session_id={session.id} reason=store_busy")
+                return RETRY
+
+    async def _resume_once(self, session: LocalSession, amend: Amend | None) -> str:
         env = self.env
         sid = session.id
         async with env.transaction() as conn:
@@ -145,6 +161,8 @@ class Resumer:
                 return RETRY
             self.attempts.pop(sid, None)
             return await self._fail(sid, exc.reason)
+        except PoolTimeout:
+            raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
             env.line(f"resume_error session_id={sid} error={type(exc).__name__}")
             return await self._fail(sid, UNEXPECTED)
