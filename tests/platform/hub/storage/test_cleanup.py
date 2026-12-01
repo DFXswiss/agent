@@ -74,7 +74,7 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     assert (store.count("outbox_receipt"), store.count("metric_sample")) == (1, 1)
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
-    assert [line["phase"] for line in lines[1:-1]] == list(cleanup.PHASES)
+    assert [line["phase"] for line in lines[1:-1]] == list(cleanup.DEFAULT_PHASES)
     assert (lines[1]["removed"], lines[1]["bytes"]) == (4, 350)
     assert lines[1]["seconds"] >= 0
     before, after = lines[0]["before"], lines[-1]["after"]
@@ -88,7 +88,7 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     assert PAUSES == [0.05] * 6
     # a second run finds nothing
     again = io.StringIO()
-    assert cleanup.cleanup(run_of(store, again)) == dict.fromkeys(cleanup.PHASES, Pruned())
+    assert cleanup.cleanup(run_of(store, again)) == dict.fromkeys(cleanup.DEFAULT_PHASES, Pruned())
     assert "kinds" not in records(again)[0]["before"]
     # an operator who must free space sooner gives a shorter retention for the run
     shorter = run_of(store, io.StringIO(), closed_days=5, pause_ms=0)

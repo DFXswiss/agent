@@ -30,7 +30,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- what grows with time: removed by a rule (ADR-111) ---
         "event": (
             "retention",
-            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal;"
+            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
+            " (browser.action pictures: prepared, --phase browser);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),

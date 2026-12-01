@@ -960,8 +960,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     ).fetchall()
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
-    # migration 0051)
+    # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051)
     assert functions == [
+        ("prune_browser",),
         ("prune_terminal",),
         ("refuse_change",),
         ("session_agent_path",),
@@ -1255,7 +1256,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert database_acl is not None
     assert not re.search(r"[{,]=", database_acl[0])
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
-    for function in ("refuse_change", "task_number", "session_agent_path", "task_status", "prune_terminal"):
+    functions = ("refuse_change", "task_number", "session_agent_path", "task_status", "prune_terminal", "prune_browser")
+    for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
         assert function_acl is not None
         assert function_acl[0] is not None

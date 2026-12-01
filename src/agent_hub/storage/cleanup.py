@@ -13,6 +13,9 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
 4. `samples`: raw metric samples older than the raw retention (7 h; `agent_hub.monitoring.rollup`), whose rollups
    stay. Both `--batch` rows per transaction; the jobs do the same from then on.
+5. `browser` - only when named with `--phase browser`, never in a default run: every stored `browser.action` event,
+   the platform browser's record with a JPEG of the page per action (ADR-085), the same way as `terminal`. Prepared;
+   the owner has not decided on these pictures.
 
 It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
 bytes removed) - framed by a `before` and an `after` line with the size of the database and of
@@ -39,7 +42,9 @@ from agent_hub.storage import contexts, sizes, terminal
 from agent_hub.storage.counts import Pruned
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-PHASES = ("contexts", "terminal", "receipts", "samples")
+PHASES = ("contexts", "terminal", "receipts", "samples", "browser")
+DEFAULT_PHASES = ("contexts", "terminal", "receipts", "samples")
+"""The phases of a run without `--phase`: all but `browser`."""
 DEFAULT_BATCH = 2000
 DEFAULT_PAUSE_MS = 50
 
@@ -114,11 +119,16 @@ def _samples(run: Run) -> Pruned:
     return _rows(run, lambda connection, batch: rollup.prune_samples(connection, cutoff, batch))
 
 
+def _browser(run: Run) -> Pruned:
+    return terminal.prune_all(run.pool, run.now, run.settings.batch, terminal.BROWSER, pause=run.pause)
+
+
 STEPS: dict[str, Callable[[Run], Pruned]] = {
     "contexts": _contexts,
     "terminal": _terminal,
     "receipts": _receipts,
     "samples": _samples,
+    "browser": _browser,
 }
 
 
@@ -131,7 +141,7 @@ def _sizes(run: Run, label: str, kinds: bool) -> None:
     run.emit(record)
 
 
-def cleanup(run: Run, phases: tuple[str, ...] = PHASES, *, kinds: bool = False) -> dict[str, Pruned]:
+def cleanup(run: Run, phases: tuple[str, ...] = DEFAULT_PHASES, *, kinds: bool = False) -> dict[str, Pruned]:
     """Run the phases in their order (module docstring); what each removed."""
     _sizes(run, "before", kinds)
     done: dict[str, Pruned] = {}

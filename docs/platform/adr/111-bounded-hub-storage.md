@@ -102,6 +102,11 @@ pruned count make up its head and that the XORs match (`agent_hub.backup.restore
 missing unnoticed. The web treats a seq a pull does not return as an event it does not read
 (`web/src/core/net/sse.ts`), the runner's pull never asks for terminal output.
 
+Prepared, not decided: the pictures of the platform browser. A `browser.action` event carries the JPEG of the page
+after the action (ADR-085). `hub.prune_browser` (migration 0051) removes such events the same way and into the same
+account, and `agent-hub storage-cleanup --phase browser` runs it; no default run includes that phase, no job calls
+it, and the browser keeps recording. Whether these pictures go is the owner's decision.
+
 ### 3. No full copies of outputs; passing-through rows go (part 2)
 - **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's

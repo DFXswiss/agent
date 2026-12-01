@@ -32,7 +32,12 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 agent-hub storage-cleanup --kinds                  # every phase with the hub's settings
 agent-hub storage-cleanup --closed-days 1 --kinds  # free space sooner: checkpoints of tasks closed a day ago
 agent-hub storage-cleanup --phase terminal         # one phase (repeatable): contexts, terminal, receipts, samples
+agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's pictures
 ```
+
+- `--phase browser` removes every stored `browser.action` event - the platform browser's record, a JPEG of the page
+  per action (ADR-085) - through `hub.prune_browser`, accounted for in `event_pruned` like the terminal events. The
+  owner has not decided on these pictures: run it only on that decision. New actions keep arriving.
 
 - Runs beside the live hub as its writer role; every object, terminal batch and row batch is deleted in its own short
   transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000). Stop it at any

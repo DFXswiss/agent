@@ -37,7 +37,10 @@ Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Events = list[tuple[UUID, int]]
 KIND = "session.terminal"
-FUNCTIONS: Mapping[str, str] = MappingProxyType({KIND: "prune_terminal"})
+BROWSER = "browser.action"
+"""The platform browser's record, a JPEG of the page per action (ADR-085): prepared, removed only by the cleanup phase
+`browser`, which no default run includes (the owner has not decided on these pictures)."""
+FUNCTIONS: Mapping[str, str] = MappingProxyType({KIND: "prune_terminal", BROWSER: "prune_browser"})
 """The kinds that may leave `hub.event` and the function of the schema `hub` that removes each (migration 0051)."""
 BATCH = 2000
 """Events removed per transaction."""

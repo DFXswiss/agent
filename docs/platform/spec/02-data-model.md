@@ -16,7 +16,8 @@ the names in code; renaming requires an ADR.
    Marked **[AO]** below. **One exception** (HOT-37, [ADR-111](../adr/111-bounded-hub-storage.md) §2, hub migration
    0051): a `hub.event` row of kind `session.terminal` may be deleted, only through the owner's function
    `hub.prune_terminal` (`SECURITY DEFINER`, which alone sets the transaction-local switch the trigger lets through),
-   and the delete is accounted for in `event_pruned` in the same statement. Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
+   and the delete is accounted for in `event_pruned` in the same statement. Prepared the same way, run only by
+   `storage-cleanup --phase browser`: a row of kind `browser.action` through `hub.prune_browser`. Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
 3. **Projections** (derived from the membership log, platform log and events) are updated in the same
    transaction as the appended source row and can be rebuilt with `agent-hub rebuild-projections`
