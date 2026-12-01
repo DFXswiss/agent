@@ -8,14 +8,20 @@
 // (when usable again, or the next reset of the tightest window), device, checked, changed. Only the user reads it (the
 // data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
-// platform device, the user opens the link and pastes the code); name, note, use, log out and remove are in the
+// platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):
+// one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens
+// its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
+// `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
+// login is in the settings. Name, note, use, log out and remove are in the
 // settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
 // the user's subscriptions, and the user's own use of other people's.
-import { useMemo, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   accountFree,
   forFable,
+  LOGIN_PARAM,
+  loginPath,
   providerGroups,
   providerName,
   type SubscriptionRow,
@@ -30,7 +36,16 @@ import { AddSubscription } from '../../subscriptions/AddSubscription';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
-import { ProviderList, percent, TICK_MS, useTexts, useWhen, ViewOnlyMark } from '../../subscriptions/ProviderList';
+import {
+  NeedLine,
+  type OnLogin,
+  ProviderList,
+  percent,
+  TICK_MS,
+  useTexts,
+  useWhen,
+  ViewOnlyMark,
+} from '../../subscriptions/ProviderList';
 import { UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
@@ -65,15 +80,14 @@ function useText(row: SubscriptionRow): string {
 function Row({
   row,
   now,
-  onChanged,
+  onLogin,
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
-  readonly onChanged: () => void;
+  readonly onLogin: OnLogin;
 }) {
   const { t, age, rowName } = useTexts();
   const when = useWhen();
-  const [login, setLogin] = useState(false);
   // the one figure; the windows one by one are the third level of the provider list (rule of 2026-11-30)
   const figure = accountFree(row, now);
   const only = viewOnly(row);
@@ -84,30 +98,22 @@ function Row({
       <td className={cell}>{row.email ?? '—'}</td>
       <td className={cell}>{rowName(row)}</td>
       <td className={cell} data-testid="subscriptions.row.status">
-        {t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}
-        {/* a further subscription without a token or whose token the provider no longer reads logs in again */}
-        {(row.status === 'not_logged_in' || row.status === 'not_readable') &&
-          row.source === 'record' &&
-          !row.primary &&
-          !login && (
-            <button
-              type="button"
-              className="ml-2 underline"
-              onClick={() => setLogin(true)}
-              data-testid="subscriptions.row.login"
-            >
-              {t('subscriptions.login')}
-            </button>
-          )}
-        {login && (
-          <SubscriptionLogin
-            input={{ subscriptionId: row.key, mode: 'manual' }}
-            onDone={() => {
-              setLogin(false);
-              onChanged();
-            }}
-            onClose={() => setLogin(false)}
-          />
+        {/* never "not readable": what is to be done, with its button and since when (2026-12-01) */}
+        {row.need !== null ? (
+          <NeedLine row={row} now={now} onLogin={onLogin} />
+        ) : (
+          t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })
+        )}
+        {/* a further subscription without a token logs in again */}
+        {row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
+          <button
+            type="button"
+            className="ml-2 underline"
+            onClick={() => onLogin(row)}
+            data-testid="subscriptions.row.login"
+          >
+            {t('subscriptions.login')}
+          </button>
         )}
       </td>
       <td className={cell}>{row.note ?? '—'}</td>
@@ -151,11 +157,11 @@ function Row({
 function Table({
   rows,
   now,
-  onChanged,
+  onLogin,
 }: {
   readonly rows: readonly SubscriptionRow[];
   readonly now: number;
-  readonly onChanged: () => void;
+  readonly onLogin: OnLogin;
 }) {
   const { t } = useTexts();
   return (
@@ -179,7 +185,7 @@ function Table({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <Row key={row.key} row={row} now={now} onChanged={onChanged} />
+            <Row key={row.key} row={row} now={now} onLogin={onLogin} />
           ))}
         </tbody>
       </table>
@@ -189,7 +195,7 @@ function Table({
 
 export function SubscriptionsScreen() {
   const { app } = useAppEnv();
-  const { t } = useTexts();
+  const { t, rowName } = useTexts();
   const reason = useReason();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
@@ -202,6 +208,44 @@ export function SubscriptionsScreen() {
   // KOR-73: several at once only with a device that logs them in side by side
   const parallel = useParallel();
   const shown = useMemo(() => (rows === null ? null : forFable(rows, fable)), [rows, fable]);
+  const navigate = useNavigate();
+  const [search, setSearch] = useSearchParams();
+  // the subscription whose login runs on this page (one at a time), by its key
+  const [loginKey, setLoginKey] = useState<string | null>(null);
+  // every click starts a new login (a new `claude.login`, so a new check for humans when the provider's one ran out)
+  const [round, setRound] = useState(0);
+  const onLogin = useCallback<OnLogin>(
+    (row) => {
+      if (row.primary) {
+        void navigate(loginPath(row));
+      } else {
+        setLoginKey(row.key);
+        setRound((value) => value + 1);
+      }
+    },
+    [navigate],
+  );
+  // one click from "Needs your decision" or a notification: `?login=<id>` starts that login at once (state derived
+  // during render, the link taken once); a new login also starts a new check for humans when the provider's one ran
+  // out (2026-12-01)
+  const wanted = search.get(LOGIN_PARAM);
+  const [taken, setTaken] = useState<string | null>(null);
+  if (wanted !== taken) {
+    setTaken(wanted);
+    if (wanted !== null) setLoginKey(wanted);
+  }
+  useEffect(() => {
+    if (wanted === null) return;
+    const next = new URLSearchParams(search);
+    next.delete(LOGIN_PARAM);
+    setSearch(next, { replace: true });
+  }, [wanted, search, setSearch]);
+  const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary) ?? null;
+  // the own subscription logs in in the settings: a link to it (the hub's notification names its ID) goes there
+  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
+  useEffect(() => {
+    if (own !== null) void navigate(loginPath(own));
+  }, [own, navigate]);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="subscriptions.page">
@@ -247,8 +291,32 @@ export function SubscriptionsScreen() {
               {t('subscriptions.sort')}
             </label>
           </div>
-          <ProviderList groups={providerGroups(shown, now, sorted)} now={now} />
-          <Table rows={shown} now={now} onChanged={reload} />
+          {login !== null && (
+            <section
+              className="flex flex-col gap-1"
+              data-testid="subscriptions.login"
+              data-key={login.key}
+              data-mode={login.mailbox ? 'automatic' : 'manual'}
+            >
+              <h2 className="font-semibold">{rowName(login)}</h2>
+              <SubscriptionLogin
+                key={`${login.key}:${round}`}
+                // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
+                input={{
+                  subscriptionId: login.key,
+                  mode: login.mailbox ? 'automatic' : 'manual',
+                  ...(login.mailbox && { ownMailbox: true }),
+                }}
+                onDone={() => {
+                  setLoginKey(null);
+                  reload();
+                }}
+                onClose={() => setLoginKey(null)}
+              />
+            </section>
+          )}
+          <ProviderList groups={providerGroups(shown, now, sorted)} now={now} onLogin={onLogin} />
+          <Table rows={shown} now={now} onLogin={onLogin} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}

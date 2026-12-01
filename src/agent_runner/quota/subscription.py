@@ -29,6 +29,9 @@ owner that is due:
   is followed by one read of the profile endpoint with the same token per record version (`quota.account`); the
   windows item then carries `account_ref`, so the hub recognises an own subscription whose account is already an
   organization's subscription. A failed read is tried again at the next poll.
+- **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a primary record that
+  is not measurable, or whose token without refresh token ends within `need.EXPIRING_S`, carries `need {cause,
+  blocker: "manual"}` - its owner logs it in; `need.Watch` keeps since when it cannot be measured (monitoring).
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ from agent_runner.model import exhaustion, limits, policy
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account
+from agent_runner.quota import account, need
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
@@ -97,6 +100,8 @@ class SubscriptionPoller:
     desired: Mapping[str, Any] | None = None
     refs: dict[str, tuple[int, str]] = field(default_factory=dict)
     """Owner -> (record version, `account_ref` of its token), HOT-39."""
+    facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
+    """Owner -> (record version, record ID, what the judgement of its need reads)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -158,6 +163,8 @@ class SubscriptionPoller:
         for owner in [name for name in self.owners if name not in {o for o, _ in polled}]:
             del self.owners[owner]
             self.refs.pop(owner, None)
+            self.facts.pop(owner, None)
+        need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             if state.unavailable_version is not None:
@@ -216,7 +223,8 @@ class SubscriptionPoller:
             state.unavailable_until = now + UNAVAILABLE_S
             self.line(f"quota_unavailable owner={owner} status={status}")
             await limits.apply(self.context, limits.own_key(owner), Reading(readable=False, fetched_at=now))
-            await self.enqueue({"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)})
+            item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
+            await self.enqueue(await self.with_need(owner, version, item, now, refused=True))
             return
         if status == 429:
             state.next_at = now + backoff(response, now)
@@ -235,16 +243,60 @@ class SubscriptionPoller:
         if not windows:
             self.line(f"no_windows owner={owner}")
             return
-        await self.report(owner, windows, now, self.ref(owner, version))
+        await self.report(owner, windows, now, self.ref(owner, version), version)
 
     async def report(
-        self, owner: str, windows: list[dict[str, Any]], now: float, account_ref: str | None = None
+        self,
+        owner: str,
+        windows: list[dict[str, Any]],
+        now: float,
+        account_ref: str | None = None,
+        version: int | None = None,
     ) -> None:
         item: dict[str, Any] = {"owner_id": owner, "windows": windows, "fetched_at": time_text(now)}
         if account_ref is not None:
             item["account_ref"] = account_ref
+        if version is not None:
+            item = await self.with_need(owner, version, item, now, refused=False)
         if await self.enqueue(item):
             self.line(f"reported owner={owner} windows={len(windows)}")
+
+    async def facts_of(self, owner: str, version: int) -> tuple[str, need.Facts] | None:
+        """The primary record's ID and what the judgement of its need reads, once per version (None when it does not
+        open)."""
+        known = self.facts.get(owner)
+        if known is not None and known[0] == version:
+            return known[1], known[2]
+        async with store_session(self.context.pool) as conn:
+            current = await cache.cached(conn, owner, KIND)
+        header = None if current is None else current[1].get("header")
+        record_id = header.get("id") if isinstance(header, Mapping) else None
+        if not isinstance(record_id, str):
+            return None
+        try:
+            async with cache.opened(self.context, owner, KIND) as body:
+                found = need.facts(body)
+        except cache.CredentialUnavailable:
+            return None
+        self.facts[owner] = (version, record_id, found)
+        return record_id, found
+
+    async def with_need(
+        self, owner: str, version: int, item: dict[str, Any], now: float, *, refused: bool
+    ) -> dict[str, Any]:
+        """The item with the primary record's need towards a hub that takes it (`quota.need`, module docstring)."""
+        if not need.api(self.desired):
+            return item
+        known = await self.facts_of(owner, version)
+        if known is None:
+            return item
+        record_id, found = known
+        wanted = need.judge_primary(found, now, refused=refused)
+        need.watch_for(self.context, "primary").mark(record_id, wanted, now, measured=not refused)
+        if wanted is None:
+            return item
+        self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
+        return {**item, "need": wanted.body()}
 
     async def enqueue(self, item: dict[str, Any]) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled)."""

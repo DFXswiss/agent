@@ -25,6 +25,11 @@ deferred, ignored), `agent_runner_operator_subscription_sessions{file}` (the lab
 `.token`, chosen by the operator; never a token or an organization) and
 `agent_runner_operator_subscription_newest_change_age_seconds` (left out when no file was seen).
 
+The subscriptions this device measures that cannot be measured (2026-12-01, `quota.need.Watch`):
+`agent_runner_subscription_unmeasurable_seconds{subscription,cause,blocker}` - seconds since the record (its ID, no
+name) could last not be measured, with the cause and what stops the platform (`none` while it renews the login
+itself); a measurable record has no series. The alert `agent-runner-subscription-unmeasurable` fires after 30 minutes.
+
 The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot.workvm_slots`):
 `agent_runner_workvm_slots{state}` (`held`, `free`), `agent_runner_workvm_requests_waiting`,
 `agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
@@ -52,6 +57,7 @@ from agent_runner.metrics.counters import DEVICE_COUNTERS, SESSION_COUNTERS
 from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
 from agent_runner.model.operator import STATES as OPERATOR_STATES
 from agent_runner.model.operator import Summary
+from agent_runner.quota.need import Need
 
 FILE_NAME = "agent_runner.prom"
 TEMP_PREFIX = ".agent_runner.prom."
@@ -307,11 +313,27 @@ def _operator(summary: Summary) -> list[Metric]:
     return [files, sessions, age]
 
 
+def _unmeasurable(entries: Sequence[tuple[str, float, Need]], wall: float) -> list[Metric]:
+    """The subscriptions this device measures that cannot be measured (`quota.need.Watch`)."""
+    metric = _gauge(
+        "agent_runner_subscription_unmeasurable_seconds",
+        "Seconds since a subscription this device measures could last not be measured, by cause and blocker.",
+    )
+    for record, since, need in entries:
+        labels = (("subscription", record), ("cause", need.cause), ("blocker", need.blocker or "none"))
+        metric.add(labels, round(max(wall - since, 0.0), 3))
+    return [metric]
+
+
 def metrics_of(
-    snapshot: Snapshot, spend: Mapping[str, float] | None = None, operator: Summary | None = None
+    snapshot: Snapshot,
+    spend: Mapping[str, float] | None = None,
+    operator: Summary | None = None,
+    unmeasurable: Sequence[tuple[str, float, Need]] = (),
 ) -> list[Metric]:
     """Every metric of 08-monitoring.md section 3 for `snapshot` (device, store connections, work VM slots, VMs,
-    sessions in that order), then the operator's subscriptions when they are configured."""
+    sessions in that order), then the operator's subscriptions when they are configured and the subscriptions that
+    cannot be measured."""
     found = [
         *_device(snapshot, spend),
         *_store(snapshot),
@@ -319,4 +341,6 @@ def metrics_of(
         *_vms(snapshot),
         *_sessions(snapshot),
     ]
-    return found if operator is None else [*found, *_operator(operator)]
+    if operator is not None:
+        found += _operator(operator)
+    return [*found, *_unmeasurable(unmeasurable, snapshot.wall)]

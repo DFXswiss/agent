@@ -21,7 +21,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `store_login(context, owner, id, fields, request_id)`: the login of a further subscription (ADR-090 section 2): the
   current record is read (`fetch`; none: version 0), its `name`, `note` and `use` are kept unless `fields` names them,
   the new body is sealed under the newest `CK` epoch this device holds (author this device) and stored with `PUT
-  /v1/device/subscriptions/{id}` while answering `request_id`; a concurrent write (`version_conflict`) is retried up to
+  /v1/device/subscriptions/{id}` while answering `request_id` (none: the platform's own login on the device that
+  measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
   `cache.PUT_ATTEMPTS` times. The primary record is never written here (`refused primary`): it keeps the form of the
   endpoints from before.
 - `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is
@@ -295,12 +296,13 @@ async def store_login(
     owner: str,
     record_id: str,
     fields: Mapping[str, object],
-    request_id: str,
+    request_id: str | None,
     *,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
-    """Write the login of a further subscription (module docstring); the stored version."""
+    """Write the login of a further subscription (module docstring); the stored version. Without `request_id` the
+    platform's own login of the measuring device (`login.unattended`)."""
     for _attempt in range(cache.PUT_ATTEMPTS):
         current = await cache._transient(context, lambda: fetch(context, record_id), delays, sleep, "read")
         kept: dict[str, object] = {}
