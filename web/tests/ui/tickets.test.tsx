@@ -220,7 +220,8 @@ describe('ticket filters and rows', () => {
     expect(within(alpha!).getByTestId('tasks.row.urgency')).toHaveTextContent('Urgency: High');
     expect(within(alpha!).getByTestId('tasks.row.person')).toHaveTextContent('Person: Ada');
     expect(within(alpha!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Billing');
-    expect(within(beta!).getByTestId('tasks.row.status')).toHaveTextContent('In progress');
+    // the ticket status never reads like a working agent (06-web.md section 4.0)
+    expect(within(beta!).getByTestId('tasks.row.status')).toHaveTextContent(/^Begun$/);
     expect(within(beta!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Topic');
     expect(screen.getByTestId('tickets.capture.open')).toBeInTheDocument();
     for (const [name, value] of [

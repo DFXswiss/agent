@@ -1,0 +1,54 @@
+// The one state of a card of the start page (06-web.md section 4.0, `core/attention/agent-state.ts`): the state word
+// ("Agent is working", "Result ready – waiting for you", "Question for you", "Starting", "Failed", …) and, only where
+// it says more, the reason in plain words beside it ("Failed · The computer is not reachable"). The card shows no
+// other state: no ticket status, no task state, no state of the main agent.
+import { agentDetail, agentState } from '../../../core/attention/agent-state';
+import { reasonText } from '../../../core/attention/reason-text';
+import { localTimeZone } from '../../../core/i18n';
+import type { AttentionRow, Category } from '../../../core/store/slices/attention';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
+
+export interface AgentStateLineProps {
+  /** The task's attention record, null when none is known. */
+  readonly attention: Pick<AttentionRow, 'category' | 'reason' | 'wait_until'> | null;
+  readonly task: TaskRow;
+  readonly now: number;
+  /** The prefix of the test IDs (`<prefix>.state`, `<prefix>.reason`). */
+  readonly testId: string;
+}
+
+export function AgentStateLine({ attention, task, now, testId }: AgentStateLineProps) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const main = task.main_session_id;
+  const session = useStore(
+    (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
+    app.store,
+  );
+  const state = agentState({ attention, task, session });
+  const detail = agentDetail(attention, state)
+    ? reasonText(attention.category as Category, attention, { locale, timeZone: localTimeZone(), now })
+    : null;
+  return (
+    <span
+      className="font-medium"
+      data-testid={`${testId}.state`}
+      data-state={state}
+      data-category={attention?.category ?? ''}
+      data-reason={attention?.reason ?? ''}
+    >
+      {t(`attention.state.${state}`)}
+      {detail !== null && (
+        <>
+          {' · '}
+          <span className="font-normal" data-testid={`${testId}.reason`}>
+            {t(detail.key, detail.params)}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}

@@ -1,7 +1,8 @@
 // One entry of the situation view (06-web.md section 4.0): the row building block of the task lists (`TaskItem`:
-// title, workgroup, state, the signed owner, last activity) extended by the attention line – the reason in plain words,
-// the main agent's state (a wait for model quota names when it continues, ADR-081 section 5), how long the task is in
-// its group, for "Running" the phase and the active subagents – the
+// title, workgroup, the signed owner, last activity) extended by the attention line – the card's one state
+// (`AgentStateLine`: "Agent is working", "Result ready – waiting for you", "Question for you", …, with the reason in
+// plain words only where it says more; a wait for model quota names when it continues, ADR-081 section 5), how long
+// the task is in its group, for "Running" the active subagents – the
 // next step (`Actions.tsx`, for users who may write in the workgroup), the task's linked pull requests with "Fix
 // conflicts" (`PullLine.tsx`, KOR-48), "Open task", and the agent tree on demand.
 //
@@ -10,7 +11,6 @@
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ensureTask } from '../../../core/attention/load';
-import { reasonText } from '../../../core/attention/reason-text';
 import { actionOf } from '../../../core/attention/view';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
@@ -23,6 +23,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { durationLabel, TaskEntry } from '../tasks/TaskItem';
 import { Actions } from './Actions';
+import { AgentStateLine } from './AgentStateLine';
 import { PullLine } from './PullLine';
 import { SessionTree } from './SessionTree';
 
@@ -43,11 +44,6 @@ function Item({ org, id, category: list, state, userId, directory, now }: Attent
   const row = useStore((store) => store.attention.rows[id]!, app.store);
   const category: Category = list === 'no_agent' ? (row.category as Category) : list;
   const task = useStore((store) => store.tasks.tasks[id], app.store);
-  const main = task?.main_session_id ?? null;
-  const agent = useStore(
-    (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
-    app.store,
-  );
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (task === undefined) void ensureTask(app.tasks, id);
@@ -65,7 +61,6 @@ function Item({ org, id, category: list, state, userId, directory, now }: Attent
     );
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const since = parseTime(row.since);
-  const reason = reasonText(category, row, { locale, timeZone: localTimeZone(), now });
   const action = actionOf(row, taskPlacement(task) !== null);
   const writer = state.canWriteWg(userId, task.wg_id);
   const assign = state.isAdmin(userId) || (state.private && writer);
@@ -80,19 +75,7 @@ function Item({ org, id, category: list, state, userId, directory, now }: Attent
       testId="attention.item"
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <span
-          className="font-medium"
-          data-testid="attention.item.reason"
-          data-category={row.category}
-          data-reason={row.reason}
-        >
-          {t(reason.key, reason.params)}
-        </span>
-        {agent !== null && (
-          <span className="text-gray-700" data-testid="attention.item.agent" data-state={agent}>
-            {t('attention.agent', { state: t(`task.state.${agent}`) })}
-          </span>
-        )}
+        <AgentStateLine attention={row} task={task} now={now} testId="attention.item" />
         <span className="text-gray-700" data-testid="attention.item.since">
           {category === 'done'
             ? t('attention.since.done', { time: formatEventTime(since, { locale, timeZone: localTimeZone(), now }) })

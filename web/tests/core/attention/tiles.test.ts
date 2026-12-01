@@ -16,6 +16,7 @@ import {
   TILES,
   tileCounts,
   tileList,
+  tileSplit,
 } from '../../../src/core/attention/tiles';
 import { formatTime } from '../../../src/core/encoding/time';
 import {
@@ -106,6 +107,24 @@ describe('the one overview of all tasks', () => {
       open: per('needs_decision') + per('blocked') + 5 + per('working'),
       blocked: per('blocked'),
     });
+  });
+
+  it('splits a tile into the shown organization, whose tasks its list shows, and all of them', () => {
+    // the owner's case: 57 in the tile, 55 in the list, 2 in the private organization
+    const base = summaryOf([], at(0));
+    const summaries = {
+      dfx: { ...base, open_no_agent: 55, open_working: 3 },
+      private: { ...base, open_no_agent: 2 },
+    };
+    const orgs = ['dfx', 'private', 'unknown'];
+    expect(tileSplit('no_agent', 'dfx', orgs, summaries)).toEqual({ here: 55, total: 57 });
+    expect(tileCounts(orgs, summaries)!.no_agent).toBe(tileSplit('no_agent', 'dfx', orgs, summaries)!.total);
+    // the same number where the other organizations count none of the tile
+    expect(tileSplit('working', 'dfx', orgs, summaries)).toEqual({ here: 3, total: 3 });
+    // the shown organization is counted once, also when the list of all names it
+    expect(tileSplit('no_agent', 'private', ['private', 'dfx'], summaries)).toEqual({ here: 2, total: 57 });
+    // nothing to say while the shown organization's counters are unknown
+    expect(tileSplit('no_agent', 'unknown', orgs, summaries)).toBeNull();
   });
 
   it('knows no number while no organization has counters', () => {

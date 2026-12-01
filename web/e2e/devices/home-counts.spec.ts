@@ -105,3 +105,66 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await expect(titles(page, 'needs_decision')).toHaveText(['Ask about the release']);
 });
+
+/** The card of `title` in the list `list`. */
+const card = (page: Page, list: string, title: string) =>
+  page.getByTestId(`attention.group.${list}`).getByTestId('attention.item').filter({ hasText: title });
+
+/** The card shows exactly one state, `text`, and none of the other state labels of a task row. */
+async function oneState(page: Page, list: string, title: string, state: string, text: string): Promise<void> {
+  const entry = card(page, list, title);
+  await expect(entry.getByTestId('attention.item.state')).toHaveCount(1);
+  await expect(entry.getByTestId('attention.item.state')).toHaveAttribute('data-state', state, { timeout: 20_000 });
+  await expect(entry.getByTestId('attention.item.state')).toHaveText(text);
+  for (const other of ['tasks.row.status', 'tasks.row.state', 'attention.item.agent'])
+    await expect(entry.getByTestId(other)).toHaveCount(0);
+}
+
+test('every card of the start page shows exactly one state in plain words, "Agent is working" only while one works', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const user = await freshUser(page, baseURL!);
+  const asking = await working(await sendPrompt(page, 'Ask about the release'));
+  const api = await PageUser.open(page, user.recoveryCode);
+  const wg = (await api.log(user.org)).state.defaultWg;
+  const task = async (title: string) => (await api.createTasks(user.org, wg, [title]))[0]!;
+  await operation(asking, 'human.question', { question: 'Which release?' }, { state: 'succeeded', result: {} });
+  await walk(asking, ['idle']);
+  await walk(await working(await task('Crash on start')), ['failed'], { reason: 'agent_exited' });
+  // the owner's case (2026-12-01): a started task whose agent ended its turn – no agent works on it
+  await walk(await working(await task('Rest after the work')), ['idle']);
+  const running = await working(await task('Run the nightly build'));
+
+  await page.goto('/');
+  await page.getByTestId('login.submit').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
+  await counts(page, 1, 2, 1, 1);
+  // one organization: the tile and its list count the same, nothing to explain
+  await expect(page.getByTestId('attention.group.scope')).toHaveCount(0);
+  await oneState(page, 'needs_decision', 'Ask about the release', 'question', 'Question for you');
+
+  await tile(page, 'no_agent').click();
+  await oneState(page, 'no_agent', 'Rest after the work', 'result', 'Result ready – waiting for you');
+  await oneState(page, 'no_agent', 'Crash on start', 'failed', 'Failed · The agent stopped with an error');
+  // nothing under "No agent" reads as if an agent worked on it
+  const list = page.getByTestId('attention.group.no_agent');
+  for (const word of ['In progress', 'Begun', 'Agent is working', 'Idle', 'Main agent'])
+    await expect(list.getByText(word)).toHaveCount(0);
+
+  await tile(page, 'working').click();
+  await oneState(page, 'working', 'Run the nightly build', 'working', 'Agent is working');
+
+  // live: the agent ends its turn – its card leaves "Running" and reads "Result ready" under "No agent"
+  await walk(running, ['idle']);
+  await counts(page, 1, 3, 0, 2);
+  await tile(page, 'no_agent').click();
+  await oneState(page, 'no_agent', 'Run the nightly build', 'result', 'Result ready – waiting for you');
+
+  // a new task whose agent is still starting reads "Starting", not "Agent is working"
+  const starting = await mainSession(await task('Start the deployment'));
+  await walk(starting.session_id, START_STEPS);
+  await tile(page, 'working').click();
+  await oneState(page, 'working', 'Start the deployment', 'starting', 'Starting');
+});

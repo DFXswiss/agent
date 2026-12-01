@@ -38,6 +38,8 @@ export interface AttentionGroupProps {
   readonly title: string;
   /** What the empty list says. */
   readonly empty: string;
+  /** Right below the heading: how the list's tasks relate to the tile's number (the start page, 06-web.md §4.0). */
+  readonly scope?: string | undefined;
 }
 
 export function AttentionGroup({
@@ -51,6 +53,7 @@ export function AttentionGroup({
   filter: given,
   title,
   empty,
+  scope,
 }: AttentionGroupProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -113,6 +116,11 @@ export function AttentionGroup({
         </h2>
         {extra}
       </div>
+      {scope !== undefined && (
+        <p className="text-sm text-gray-700" data-testid="attention.group.scope">
+          {scope}
+        </p>
+      )}
       {group.code !== null && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="attention.error.load">
           <span>{error(group.code).title}</span>

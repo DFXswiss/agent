@@ -155,7 +155,7 @@ describe('the tab Details', () => {
     expect(within(field('changed')).getByText(/\d/)).toHaveAttribute('dateTime', '2026-11-21T10:30:00.000Z');
     // the agent's state comes with the task's read (`attention`)
     await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
-    expect(field('agent')).toHaveTextContent('In progress');
+    expect(field('agent')).toHaveTextContent('Running');
     // the charges total links the tab Costs
     const charges = await screen.findByTestId('task.details.charges.link');
     expect(charges).toHaveTextContent('$1.23');
@@ -284,7 +284,7 @@ describe('the tab Details', () => {
 
   it('names the state of the agent from the record, its frames and the task row', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
-    await waitFor(() => expect(field('agent')).toHaveTextContent('Waiting for a question'));
+    await waitFor(() => expect(field('agent')).toHaveTextContent('Needs a decision'));
     // a newer record (a live frame) moves it; an older one is ignored
     act(() =>
       putAttention(
@@ -458,7 +458,7 @@ describe('the tab Details', () => {
       'Letzte Änderung',
       'Kosten',
     ]);
-    await waitFor(() => expect(field('agent')).toHaveTextContent('Wartet auf eine Frage'));
+    await waitFor(() => expect(field('agent')).toHaveTextContent('Braucht eine Entscheidung'));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
     cleanup();
     await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });

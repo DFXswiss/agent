@@ -11,7 +11,8 @@
 // once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`). The
 // situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's title and owner and passes
 // `children` (the attention line, the actions, the agent tree); the row is then not one link but the same columns
-// followed by them.
+// followed by them, without the ticket status and the state badge (the card shows its one state in the attention line,
+// 06-web.md section 4.0).
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
@@ -112,8 +113,19 @@ export const ROW_AGENT: AgentNameIds = {
   handle: 'tasks.row.agent.handle',
 };
 
-/** The columns of a row (`agentIds`: the test IDs of the agent label). */
-function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; readonly agentIds?: AgentNameIds }) {
+/**
+ * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
+ * ticket status and the state badge: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
+ */
+function Columns({
+  item,
+  agentIds = ROW_AGENT,
+  card = false,
+}: {
+  readonly item: TaskItemData;
+  readonly agentIds?: AgentNameIds;
+  readonly card?: boolean;
+}) {
   const { t, locale } = useI18n();
   const { row, title, owner, workgroup, now, assignee = null, topic = null } = item;
   const activity = parseTime(row.last_activity_at);
@@ -129,7 +141,7 @@ function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; 
         </span>
         <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
-          <StatusBadge row={row} testId="tasks.row.status" />
+          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
           <UrgencyBadge row={row} testId="tasks.row.urgency" />
           {assignee !== null && (
             <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
@@ -149,13 +161,15 @@ function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; 
           {workgroup}
         </span>
       )}
-      <span
-        className={`self-start rounded px-2 text-xs ${BADGE[row.state] ?? 'bg-gray-100 text-gray-800'}`}
-        data-testid="tasks.row.state"
-        data-state={row.state}
-      >
-        {t(`tasks.state.${row.state}`)}
-      </span>
+      {!card && (
+        <span
+          className={`self-start rounded px-2 text-xs ${BADGE[row.state] ?? 'bg-gray-100 text-gray-800'}`}
+          data-testid="tasks.row.state"
+          data-state={row.state}
+        >
+          {t(`tasks.state.${row.state}`)}
+        </span>
+      )}
       <span className="text-sm text-gray-700" data-testid="tasks.row.owner">
         {owner ?? t('tasks.owner.unknown')}
       </span>
@@ -222,7 +236,7 @@ export function TaskEntry({
   return (
     <li className="border-b border-gray-100" data-testid={testId} data-task={row.task_id}>
       <div className={ROW}>
-        <Columns item={item} agentIds={agentIds} />
+        <Columns item={item} agentIds={agentIds} card />
       </div>
       {children}
     </li>
