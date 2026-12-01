@@ -383,6 +383,10 @@ agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
+agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
+agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
+agent-platform local list                        # the local sessions of this Mac
+agent-platform local open <session_id>           # attach a terminal to a local session again
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
