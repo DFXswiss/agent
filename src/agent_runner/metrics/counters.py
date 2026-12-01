@@ -7,6 +7,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 |---|---|
 | `agent_runner_device_verify_failures_total` | `orgs.audit.counters(context)["verify_failures"]` (RUN-03) |
 | `agent_runner_device_metrics_dropped_total` | samples older than 48 h dropped before the push (`metrics.outbox`) |
+| `agent_runner_device_outbox_rejected_total` | `sync.push.Pusher.rejected`: items the hub refused (HOT-44) |
 | `agent_runner_vm_start_failures_total` | `VmEnv.start_failures` of the shared VM manager (VM-02), else 0 |
 | `agent_runner_vm_placements_total{reason}` | `VmEnv.placements` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
@@ -32,6 +33,7 @@ from typing import Any
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
+from agent_runner.sync import runtime as sync_runtime
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.workvm.manager import START_PHASES
 
@@ -97,6 +99,12 @@ ROOM_RESULTS = ("room", "full", "unmeasured", "size")
 answer, no room), an older size (takes no new session)."""
 
 
+def _outbox_rejected(context: Any, _dropped: int) -> int:
+    """Outbox items the hub acknowledged as `rejected` (`sync.push.Pusher.rejected`, HOT-44), 0 without a runtime."""
+    built = vars(context).get(sync_runtime.ATTRIBUTE)
+    return int(built.pusher.rejected) if built is not None else 0
+
+
 def _operator_connects(context: Any, _dropped: int) -> int:
     return operator_github.state_for(context).connects
 
@@ -115,6 +123,11 @@ DEVICE_COUNTERS = (
         "agent_runner_device_metrics_dropped_total",
         "Metric samples dropped because they were older than 48 h before they could be pushed to the hub.",
         _dropped,
+    ),
+    DeviceCounter(
+        "agent_runner_device_outbox_rejected_total",
+        "Outbox items the hub refused (rejected); the runner log names kind, code and for sessions both states.",
+        _outbox_rejected,
     ),
     DeviceCounter(
         "agent_runner_vm_start_failures_total",

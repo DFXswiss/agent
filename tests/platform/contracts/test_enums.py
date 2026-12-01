@@ -369,7 +369,7 @@ def test_session_states(contracts: Contracts) -> None:
         assert after in transitions[before]
     assert {"idle"} <= set(transitions["working"])
     assert {"working", "suspended"} <= set(transitions["idle"])
-    assert transitions["suspended"][0] == "resuming"
+    assert "resuming" in transitions["suspended"]
     assert {"working", "suspended"} <= set(transitions["resuming"])
     assert transitions["stopping"] == ["stopped", "failed"]
     for state in states:

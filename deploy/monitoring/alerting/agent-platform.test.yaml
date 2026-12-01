@@ -181,6 +181,30 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
+  # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the
+  # increase has left the 15-minute window. A device whose counter stays never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_outbox_rejected_total{server="test-device"}'
+        values: '0x20 2x120'
+      - series: 'agent_runner_device_outbox_rejected_total{server="ok-device"}'
+        values: '0x140'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-outbox-rejected
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: agent-runner-outbox-rejected
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 19m
+        alertname: agent-runner-outbox-rejected
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 25m
+        alertname: agent-runner-outbox-rejected
+        exp_alerts: []
+
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
   # window.
   - interval: 15s
