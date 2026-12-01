@@ -181,8 +181,16 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
   if (invite.length > 0) problems['members invite dialog'] = invite;
   await page.keyboard.press('Escape');
   if (page.viewportSize()!.width < 768) {
+    await expect(page.getByTestId('shell.bottom').getByRole('link', { name: 'Orchestrator' })).toHaveAttribute(
+      'href',
+      '/orchestrator',
+    );
     await page.getByTestId('shell.bottom.more').click();
-    await expect(page.getByTestId('shell.more')).toBeVisible();
+    const sheet = page.getByTestId('shell.more');
+    await expect(sheet).toBeVisible();
+    const monitoring = sheet.getByRole('link', { name: 'Monitoring' });
+    await expect(monitoring).toBeVisible();
+    await expect(monitoring).toHaveAttribute('href', `/o/${user.org}/monitoring`);
     const more = await layoutProblems(page);
     if (more.length > 0) problems['more sheet'] = more;
   }

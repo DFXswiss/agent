@@ -4,5 +4,12 @@ import { signedOut } from '../../../core/store/slices/me';
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
-  { id: 'orchestrator', order: 16, to: '/orchestrator', labelKey: 'orchestratornav.nav', hidden: signedOut },
+  {
+    id: 'orchestrator',
+    order: 16,
+    group: 'work',
+    to: '/orchestrator',
+    labelKey: 'orchestratornav.nav',
+    hidden: orchestratorHidden,
+  },
 ];
