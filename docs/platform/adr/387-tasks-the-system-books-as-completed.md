@@ -1,4 +1,4 @@
-# ADR-NNN: Done tasks are booked as completed by the system and shown as such
+# ADR-387: Done tasks are booked as completed by the system and shown as such
 
 Status: Accepted (2026-12-01)
 
