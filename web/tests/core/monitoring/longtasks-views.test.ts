@@ -56,6 +56,8 @@ describe('viewOf', () => {
     ['/o/org-1/github', '', 'github'],
     ['/o/org-1/audit', '', 'audit'],
     ['/o/org-1/monitoring', '', 'monitoring'],
+    ['/o/org-1/monitoring/unassigned', '', 'monitoring.unassigned'],
+    ['/o/org-1/monitoring/elsewhere', '', 'other'],
     ['/o/org-1/t/task-1', '', 'task.terminal'],
     ['/o/org-1/t/task-1', '?tab=details', 'task.details'],
     ['/o/org-1/t/task-1', '?tab=chat', 'task.chat'],
