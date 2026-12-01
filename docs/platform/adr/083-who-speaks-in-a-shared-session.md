@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24)
 
-- KONZEPT: §6, §15 ideas 36, 37, 46, A15
+- [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 36](../KONZEPT.md#k-idee-36), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 46](../KONZEPT.md#k-idee-46), [A15](../KONZEPT.md#a-15)
 - Deviates from DESIGN.md: no
 - Summary: Who speaks in a shared session: the verified sender of every prompt reaches the session as a fail-closed hook line (never text), operations, sessions and consumption carry "triggered by", the queue is visible and a waiting prompt can be withdrawn by its author through the device that holds it
 

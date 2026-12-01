@@ -1,4 +1,4 @@
-"""Derived files are computed when needed and never committed (docs/platform/spec/07-testing.md section 4).
+"""The derived files of `DERIVED_FILES` are computed when needed and never committed (07-testing.md section 4).
 
 A committed derived file, such as the former `contracts/VERSION`, is rewritten by every pull request that changes its
 inputs; after each merge every other such pull request then conflicts in that file although the changes themselves
