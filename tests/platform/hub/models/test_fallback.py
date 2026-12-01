@@ -1,5 +1,5 @@
 """U-HUB-models (fallback): the wait of a session paused for model quota (`session_transition` with `wait_until` and
-`dfx_choice`), the attention reasons `working/quota_wait` and `needs_decision/quota_choice`, the task's consent
+`dfx_choice`), the attention reasons `blocked/quota_wait` and `needs_decision/quota_choice`, the task's consent
 (`POST /v1/tasks/{task}/model-consent`) and the audit action `session.model_switched` (ADR-081 sections 4 and 5,
 KOR-50)."""
 
@@ -58,8 +58,8 @@ def test_a_paused_session_keeps_its_wait_and_offers_the_choice(keys: Keys) -> No
     # the runner reports the same pause with a new release time: only the wait changes
     sooner = format_time(keys.hub.clock() + timedelta(minutes=30))
     _transition(keys, session, "suspended", QUOTA, wait_until=sooner, dfx_choice=False)
-    assert _attention(keys, task) == ("working", "quota_wait", None, None, parse_time(sooner))
-    assert [(row["reason"], row["wait_until"]) for row in _listed(keys, "working")] == [("quota_wait", sooner)]
+    assert _attention(keys, task) == ("blocked", "quota_wait", "session", session, parse_time(sooner))
+    assert [(row["reason"], row["wait_until"]) for row in _listed(keys, "blocked")] == [("quota_wait", sooner)]
     _transition(keys, session, "suspended", QUOTA, wait_until=sooner, dfx_choice=False)  # the same again
     # the session continues: the wait is cleared and the record has no wait time
     _transition(keys, session, "resuming")
@@ -101,18 +101,18 @@ def test_an_exhausted_org_offers_no_choice(keys: Keys) -> None:
         "INSERT INTO hub.credit_account (org_id, balance_micro_usd, booked_micro_usd) VALUES (%s, 0, 0)", keys.org
     )
     task, _session, _until = _paused(keys)
-    assert _attention(keys, task)[:2] == ("working", "quota_wait")
+    assert _attention(keys, task)[:2] == ("blocked", "quota_wait")
 
 
 def test_the_consent_turns_the_choice_into_a_wait(keys: Keys, published: MemoryPublisher) -> None:
     binding.bind(keys.hub.config)
-    task, _session, until = _paused(keys)
+    task, session, until = _paused(keys)
     writer = keys.bill.scene.writer
     published.clear()
     response = writer.browser.post(f"/v1/tasks/{task}/model-consent", json={})
     assert (response.status_code, response.json()) == (200, {"task_id": task, "model_consent": True})
     assert keys.rows("SELECT model_consent FROM hub.task WHERE id = %s", task) == [(True,)]
-    assert _attention(keys, task) == ("working", "quota_wait", None, None, parse_time(until))
+    assert _attention(keys, task) == ("blocked", "quota_wait", "session", session, parse_time(until))
     hinted = {str(entry.audience.id) for entry in published.items() if entry.frame == "reconcile"}
     assert hinted == {keys.device.id}
     assert keys.state(keys.device)["sessions"][0]["model_consent"] is True
@@ -242,7 +242,7 @@ def test_a_session_wait_holds_any_live_main_session(keys: Keys) -> None:
     assert _attention(keys, task)[:2] == ("working", "working")
     # the end of the session clears a wait
     assert _wait(keys, session, until, False, keys.bill.meter.time()) == ("ok", None)
-    assert _attention(keys, task)[:2] == ("working", "quota_wait")
+    assert _attention(keys, task)[:2] == ("blocked", "quota_wait")
     _transition(keys, session, "failed", "agent_exited")
     assert keys.rows("SELECT wait_until FROM hub.session WHERE id = %s", session) == [(None,)]
 

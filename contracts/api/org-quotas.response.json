@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-quotas.response.json",
   "title": "GET /v1/orgs/{org}/quotas response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/quotas (ADR-081 section 6, KOR-50): the caller's own subscription, the operator's subscriptions when the organization may use them (verified platform log, ADR-079), whether DFX access over OpenRouter is available and a summary.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/quotas (ADR-081 section 6, KOR-50): the caller's own subscription, the operator's subscriptions when the organization may use them (verified platform log, ADR-079), and whether DFX access over OpenRouter is available. No count: the one count of the subscriptions is the provider line of My subscriptions (ADR-091 section 3b); the summary of earlier releases is gone.",
   "type": "object",
   "properties": {
     "own": {
@@ -283,41 +283,12 @@
         "available"
       ],
       "additionalProperties": false
-    },
-    "summary": {
-      "type": "object",
-      "description": "counts over the listed subscriptions (own and operator)",
-      "properties": {
-        "usable": {
-          "$ref": "../common.json#/$defs/count"
-        },
-        "exhausted": {
-          "$ref": "../common.json#/$defs/count"
-        },
-        "next_release": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/time"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "usable",
-        "exhausted",
-        "next_release"
-      ],
-      "additionalProperties": false
     }
   },
   "required": [
     "own",
     "operator",
-    "platform",
-    "summary"
+    "platform"
   ],
   "additionalProperties": false
 }

@@ -116,7 +116,6 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | attention-assign-device | screens/home | `device assign` | done |
 | attention-model-settings | screens/home | `settings set --model-access --model` | done |
 | attention-open-task | screens/home | `task show --task` | done |
-| attention-quota-counter | screens/home (counter "Subscriptions: n available · m used up – next release", ADR-081) | `quotas --org` | done |
 | attention-model-consent | screens/home (card `quota_choice`: continue with DFX access, ADR-081) | `task model-consent --task` | done |
 | attention-model-always | screens/home (card `quota_choice`, for the task's owner: "Always") | `settings set --fallback` | done |
 | org-join | screens/invite (existing user) | `org join` | done |
@@ -309,7 +308,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
-| `GET /v1/orgs/{org}/quotas` | model-quotas, attention-quota-counter, subscriptions-list |
+| `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
 | `GET /v1/orgs/{org}` | key-rotation |
 | `GET /v1/orgs/{org}/catch-up` | key-catch-up |
 | `GET /v1/orgs/{org}/devices` | devices-list, task-runtime |

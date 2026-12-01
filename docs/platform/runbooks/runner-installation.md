@@ -116,7 +116,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |
 | `textfile` | textfile directory writable or sink off | `textfile_unwritable` |
-| `operator_subscriptions` | off, or every token file of the operator's subscriptions usable (value: the count) | warn `files_ignored`, `none_usable`, `dir_unusable` – [operator-subscriptions.md](operator-subscriptions.md) §3 |
+| `operator_subscriptions` | off, or every token file of the operator's subscriptions readable (value: the count; `doctor` runs apart from the daemon and does not see a file the daemon marked used up, blocked or deferred, nor the shared subscriptions `sub-…` – those are in the runner log, `operator_pool_empty … skipped=…`) | warn `files_ignored`, `none_usable`, `dir_unusable` – [operator-subscriptions.md](operator-subscriptions.md) §3 |
 | `test_mode` | `TEST_MODE=0` | warn `test_mode_on` – never in production |
 | `operator_github` | ok `off` (not set) or `usable`: the operator's GitHub token file passes the checks of every connect ([operator-github.md](operator-github.md)) | `missing`, `not_regular`, `owner`, `mode`, `unreadable`, `format` – fix the file as in the runbook |
 | `sync` | no operator marker | `device_revoked`, `sync_fatal`, `platform_stopped`, `org_stopped` (below) |

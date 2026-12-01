@@ -1263,7 +1263,14 @@ platform devices with `OPENROUTER_KEY_FILE`). **Operator subscription** (ADR-052
 with `OPERATOR_SUBSCRIPTION_DIR`, a session of an organization granted in the verified platform log
 (`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) takes a usable
 token file of the operator's pool (the file with the fewest bound sessions, then the one unused the longest); the
-explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. It is
+explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. The
+shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve exactly the
+organizations the token files serve (the same rule, log or list; before 2026-12-01 only the log, so an organization of
+the list was left with the token files). **No wait while something is usable** (owner, 2026-12-01): a session starts
+on a used-up entry and waits (`model_wait`) only while no entry it may use is usable for its model; then the runner
+logs every entry with the reason it is no choice (`operator_pool_empty problem=… skipped=<name>:<reason>,…`, reasons
+`not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`, `refuses_model`), and the task shows the wait as
+`blocked/quota_wait` with its time, never as running. It is
 reported as `claude_subscription` (`session_transition`, web); only the runner log and the textfile metrics show the
 pool. Token files: regular files of the runner account, mode 0600, one access token in the format of §11.2, opened
 with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never read).
@@ -1539,8 +1546,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
   granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
 - The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
-  it in the settings section "Model access and quotas" and as the counter of the situation view, the agent tool as
-  `agent-platform quotas --org`.
+  it in the settings section "Model access and quotas" and, for the holder of the role `operator`, as the token-file
+  rows of "My subscriptions"; the agent tool as `agent-platform quotas --org`. The snapshot, `doctor`
+  `operator_subscriptions` and the metric `agent_runner_operator_subscription_files` list the token files only, never
+  the shared subscriptions of the pool (`sub-<record ID>`); no count is made of them (ADR-091 §3b).
 
 ### 10.9 DFX key on organization devices (ADR-081 section 7, idea 46 case 3)
 

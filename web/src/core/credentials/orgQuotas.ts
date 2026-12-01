@@ -2,10 +2,12 @@
 // own subscription (its windows as `quotas.ts` reads them, since when it is not readable, the latest observed limit),
 // the operator's subscriptions when the organization may use them (per subscription its label, state, whether its
 // quota is readable, the used share of its binding window, the reset, the latest observed limit and its end), whether
-// DFX access over OpenRouter is available, and the summary (`usable`, `exhausted`, `next_release`). "Not readable" is
-// shown as such with the last observed limit time; nothing is estimated. Malformed rows are left out; an answer
-// without the own part, the two flags or the summary is `unavailable` (a hub of an older release has no such route and
-// answers `not_found`). The settings section "Model access and quotas" and the counter of the situation view read it.
+// DFX access over OpenRouter is available. No count: the one count of the subscriptions is the provider line of "My
+// subscriptions" (`subscriptions/subscriptions.ts`, ADR-091 section 3b); the `summary` of a hub of an older release is
+// ignored. "Not readable" is shown as such with the last observed limit time; nothing is estimated. Malformed rows are
+// left out; an answer without the own part or the two flags is `unavailable` (a hub of an older release has no such
+// route and answers `not_found`). The settings section "Model access and quotas" and "My subscriptions" (the token
+// files) read it.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -62,7 +64,6 @@ export interface OrgQuotas {
   };
   readonly operator: { readonly granted: boolean; readonly subscriptions: readonly OperatorSubscription[] };
   readonly platformAvailable: boolean;
-  readonly summary: { readonly usable: number; readonly exhausted: number; readonly nextRelease: number | null };
 }
 
 /** `[well-formed, Unix ms]` of an optional time: null is well-formed, a malformed time is not. */
@@ -71,8 +72,6 @@ function when(value: unknown): readonly [boolean, number | null] {
   const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? [true, parsed] : [false, null];
 }
-
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 function limited(value: unknown): Limited | null {
   if (!isRecord(value) || typeof value.readable !== 'boolean') return null;
@@ -106,18 +105,9 @@ export function operatorSubscription(value: unknown): OperatorSubscription | nul
 /** The answer of `GET /v1/orgs/{org}/quotas` (module comment). */
 export function parseOrgQuotas(body: unknown): OrgQuotas {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
-  const { own, operator, platform, summary } = body;
-  if (!isRecord(own) || !isRecord(operator) || !isRecord(platform) || !isRecord(summary)) {
-    throw new HubError('unavailable', 200);
-  }
-  const [releaseOk, nextRelease] = when(summary.next_release);
-  if (
-    typeof operator.granted !== 'boolean' ||
-    typeof platform.available !== 'boolean' ||
-    !isCount(summary.usable) ||
-    !isCount(summary.exhausted) ||
-    !releaseOk
-  ) {
+  const { own, operator, platform } = body;
+  if (!isRecord(own) || !isRecord(operator) || !isRecord(platform)) throw new HubError('unavailable', 200);
+  if (typeof operator.granted !== 'boolean' || typeof platform.available !== 'boolean') {
     throw new HubError('unavailable', 200);
   }
   const subscriptions = Array.isArray(operator.subscriptions) ? operator.subscriptions : [];
@@ -133,7 +123,6 @@ export function parseOrgQuotas(body: unknown): OrgQuotas {
       subscriptions: subscriptions.map(operatorSubscription).filter((row) => row !== null),
     },
     platformAvailable: platform.available,
-    summary: { usable: summary.usable, exhausted: summary.exhausted, nextRelease },
   };
 }
 

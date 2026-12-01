@@ -188,7 +188,6 @@ def test_the_quotas_of_an_org_without_anything(keys: Keys) -> None:
         "own": {"windows": [], "unreadable": None, "limited": None},
         "operator": {"granted": False, "subscriptions": []},
         "platform": {"available": False},
-        "summary": {"usable": 0, "exhausted": 0, "next_release": None},
     }
     assert keys.bill.scene.stranger.browser.get(f"/v1/orgs/{keys.org}/quotas").status_code == 404
     assert keys.bill.scene.writer.browser.get(f"/v1/orgs/{new_id()}/quotas").status_code == 404
@@ -285,7 +284,8 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     assert [entry["window"] for entry in found["own"]["windows"]] == ["five_hour", "seven_day", "weekly:opus"]
     assert found["operator"] == {"granted": False, "subscriptions": []}  # not granted by the platform log
     assert found["platform"] == {"available": False}  # the platform device is offline
-    assert found["summary"] == {"usable": 0, "exhausted": 1, "next_release": format_time(later)}
+    # no count of its own: the one count is the provider line of "My subscriptions" (ADR-091 section 3b)
+    assert set(found) == {"own", "operator", "platform"}
     _grant_operator_subscriptions(keys)
     keys.online(keys.issuer)
     found = _quotas(keys)
@@ -326,7 +326,10 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     assert both["release"] != format_time(soon)
     assert now <= parse_time(both["release"]) <= keys.hub.clock()
     assert fable["max-01"] == {"used_percent": None, "resets_at": None, "release": None}
-    assert found["summary"] == {"usable": 6, "exhausted": 3, "next_release": format_time(soon)}
+    # every token file brings its state and release for the one count of the browser (ADR-091 section 3b)
+    files = {entry["label"]: (entry["state"], entry["until"]) for entry in found["operator"]["subscriptions"]}
+    assert files["max-01"] == ("exhausted", format_time(soon))
+    assert set(found) == {"own", "operator", "platform"}
     # a platform device that left the org is not counted
     keys.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
@@ -337,7 +340,7 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     assert (found["operator"]["subscriptions"], found["platform"]) == ([], {"available": False})
 
 
-def test_an_own_limit_counts_until_it_is_released(keys: Keys) -> None:
+def test_the_own_limit_and_the_unreadable_mark_are_shown(keys: Keys) -> None:
     now = keys.hub.clock()
     writer = keys.bill.scene.writer
     keys.execute(
@@ -350,9 +353,8 @@ def test_an_own_limit_counts_until_it_is_released(keys: Keys) -> None:
     )
     found = _quotas(keys)
     assert found["own"]["limited"] == {"at": format_time(now), "until": None, "readable": False}
-    assert found["summary"] == {"usable": 0, "exhausted": 1, "next_release": None}
     keys.execute("UPDATE hub.quota_limit SET until = %s", now - timedelta(seconds=1))
-    assert _quotas(keys)["summary"] == {"usable": 1, "exhausted": 0, "next_release": None}
+    assert _quotas(keys)["own"]["limited"]["until"] == format_time(now - timedelta(seconds=1))
     keys.execute("DELETE FROM hub.quota_limit")
     keys.execute(
         "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) VALUES (%s, %s, %s)",
@@ -362,7 +364,7 @@ def test_an_own_limit_counts_until_it_is_released(keys: Keys) -> None:
     )
     found = _quotas(keys)
     assert found["own"]["unreadable"] == {"since": format_time(now)}
-    assert found["summary"]["usable"] == 1
+    assert found["own"]["limited"] is None
 
 
 def test_a_held_key_makes_dfx_access_available(keys: Keys) -> None:
