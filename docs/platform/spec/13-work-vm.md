@@ -287,7 +287,8 @@ machine-id at first boot (cloud-init new instance-id).
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
-  `restart` (the runner started and found it: no resume, KONZEPT idea 44), `run_ended` (the VM of one test run, §12),
+  `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
+  without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `WORKVM_IDLE_SECONDS` or gave its
   slot to a waiting request; no longer written). Runs still `running` at teardown are recorded with

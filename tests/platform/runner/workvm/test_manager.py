@@ -671,7 +671,9 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
     assert lost[0]["command"] == "sleep 100"
 
 
-def test_reconcile_deletes_every_left_over_vm(world: World) -> None:
+def test_reconcile_takes_up_the_vms_of_the_sessions_and_deletes_only_orphans(world: World) -> None:
+    """HOT-42: a restart of the runner keeps the work VMs of the sessions with their files and jobs."""
+
     async def body(vms: WorkVms) -> None:
         await request(vms)
         await request(vms, {}, session(CHILD, task_id=TASK_B))
@@ -681,13 +683,12 @@ def test_reconcile_deletes_every_left_over_vm(world: World) -> None:
         await fresh.reconcile()
 
     world.run(body)
-    assert [row["state"] for row in rows(world)] == ["deleted", "deleted"]
-    assert set(world.instances) == {"wp-t-other"}
+    assert [row["state"] for row in rows(world)] == ["running", "running"]
+    assert "wp-t-wvm-orphan" not in world.instances
+    assert len(world.instances) == 3  # both VMs and the foreign instance
     assert any("orphan_deleted" in line for line in world.logs)
-    reasons = [
-        body["reason"] for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "deleted"
-    ]
-    assert reasons == ["restart", "restart"]
+    assert sum("runner.workvm adopted workvm_id=" in line and "state=running" in line for line in world.logs) == 2
+    assert not [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "deleted"]
 
 
 async def _call(vms: WorkVms, *, tool: str, arguments: dict[str, Any]) -> Any:
@@ -747,17 +748,63 @@ def test_the_lease_is_held_by_default(world: World) -> None:
     assert world.run(lambda vms: asyncio.sleep(0, vms.deps.hub_lease())) is True
 
 
-def test_reconcile_deletes_only_the_vms_left_over_from_before(world: World) -> None:
+def ended(world: World) -> list[tuple[str, str | None]]:
+    """`(state, delete_reason)` of every row by slot (the order in which the VMs of a test were made)."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        found = conn.execute("SELECT state, delete_reason FROM runner.workvm ORDER BY slot, id").fetchall()
+    return [(str(state), reason) for state, reason in found]
+
+
+def test_reconcile_judges_only_the_vms_left_over_from_before(world: World) -> None:
     async def body(vms: WorkVms) -> None:
-        await request(vms)
+        first = await request(vms)
         fresh = WorkVms(vms.deps)
         left = await fresh.left_over()
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # obtained while the test runs were reconciled
+        gone = await records.get(vms.deps.db, first["workvm_id"])
+        assert gone is not None
+        del world.instances[gone.lima_name]  # its instance did not survive the restart: it goes
         await fresh.reconcile(left)
 
     world.run(body)
-    assert [row["state"] for row in rows(world)] == ["deleted", "running"]
+    assert ended(world) == [("deleted", "restart"), ("running", None)]
     assert len(world.instances) == 1
+
+
+def test_reconcile_after_a_restart_keeps_stopped_vms_and_settles_the_rest(world: World) -> None:
+    """HOT-42: a stopped VM keeps its disk, a VM whose instance stopped with the device is taken up as stopped, one
+    being stopped is settled by its instance, a start the restart cut off goes."""
+
+    async def body(vms: WorkVms) -> None:
+        ids = [
+            (await request(vms, {}, session(f"0193000a-0000-7000-8000-0000000000d{n}", task_id=task)))["workvm_id"]
+            for n, task in enumerate(("0193000a-0000-7000-8000-0000000000e1", "0193000a-0000-7000-8000-0000000000e2",
+                                      "0193000a-0000-7000-8000-0000000000e3", "0193000a-0000-7000-8000-0000000000e4"))
+        ]  # fmt: skip
+        vm = [await records.get(vms.deps.db, workvm_id) for workvm_id in ids]
+        assert all(row is not None for row in vm)
+        await vms.stop(vm[0], reason="session_paused")  # type: ignore[arg-type]
+        world.instances[vm[1].lima_name] = "Stopped"  # type: ignore[union-attr]
+        await records.update(vms.deps.db, ids[2], state="stopping")
+        await records.update(vms.deps.db, ids[3], state="starting")
+        await WorkVms(vms.deps).reconcile()
+
+    world.settings = replace(world.settings, slots=4)
+    world.run(body)
+    assert ended(world) == [("stopped", None), ("stopped", None), ("running", None), ("deleted", "restart")]
+    stopped = [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "stopped"]
+    assert [body["reason"] for body in stopped] == ["session_paused", "failed"]
+
+
+def test_reconcile_keeps_the_vms_of_a_slot_lima_cannot_list(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        await request(vms)
+        world.fail_list = {0}
+        await WorkVms(vms.deps).reconcile()
+
+    world.run(body)
+    assert [row["state"] for row in rows(world)] == ["running"]
+    assert any(line.endswith("state=running instance=unknown") for line in world.logs)
 
 
 def test_status_while_starting_and_with_unreadable_jobs(world: World) -> None:

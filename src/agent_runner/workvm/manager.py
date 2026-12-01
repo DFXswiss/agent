@@ -1531,16 +1531,23 @@ class WorkVms:
         return await records.live(self.deps.db)
 
     async def reconcile(self, left: Sequence[WorkVm] | None = None) -> None:
-        """After a restart nothing is resumed (KONZEPT idea 44): every VM `left` over from before the restart (default:
-        every live VM) and every own `wvm-` instance without a live row is deleted. A VM a session obtained while the
-        test-run reconciliation kept the logs of the runs is not in `left` and stays. Requests that waited for a slot
-        before the restart are gone with their operations' turns: their mirror rows are removed."""
+        """After a restart of the runner the work VMs of the sessions go on (HOT-42): every VM `left` over from before
+        the restart (default: every live VM) is taken up again as Lima finds its instance (`_adopt`): a running one
+        stays running with its jobs and files, a stopped one stays stopped with its disk. Deleted (`restart`) are only
+        the VMs whose owner went with the old daemon (run, browser and login VMs), a start or deletion the restart cut
+        off, and a VM whose instance is gone. A VM a session obtained while the test-run reconciliation kept the logs
+        of the runs is not in `left` and stays; own `wvm-` instances without a live row are deleted. Requests that
+        waited for a slot before the restart are gone with their operations' turns: their mirror rows are removed."""
         if cleared := await records.wait_clear(self.deps.db, keep=[waiter.ticket for waiter in self.queue]):
             self.deps.log(f"runner.workvm waits_cleared count={cleared}")
         for entry in await records.pool(self.deps.db):
             await self._drop(entry)
+        listed: dict[int, dict[str, str] | None] = {}
         for vm in await records.live(self.deps.db) if left is None else left:
-            await self.delete(vm, reason="restart")
+            if vm.slot not in listed:
+                listed[vm.slot] = await self._statuses(vm.slot)
+            if not await self._adopt(vm, listed[vm.slot]):
+                await self.delete(vm, reason="restart")
         known: dict[int, set[str]] = {}
         for vm in await records.live(self.deps.db):
             known.setdefault(vm.slot, set()).add(vm.lima_name)
@@ -1555,6 +1562,38 @@ class WorkVms:
                         self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
                         continue
                     self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+
+    async def _statuses(self, slot: int) -> dict[str, str] | None:
+        """Lima's status of every instance of the slot; None when Lima cannot list them now."""
+        try:
+            instances = await asyncio.to_thread(self.deps.lima_for(slot).list)
+        except LimaError as error:
+            self.deps.log(f"runner.workvm list_failed slot={slot} {failure(error)}")
+            return None
+        return {instance.name: instance.status for instance in instances}
+
+    async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
+        """Whether a VM left over from before a restart is taken up again (`reconcile`); a running VM whose instance
+        no longer runs is taken up as stopped (disk kept, `workvm.state` `stopped`). With an unreadable slot (`None`)
+        a running or stopped VM is kept as it is; the slot pass settles it once Lima answers."""
+        if vm.scope in OWNED_SCOPES or vm.state not in ("running", "stopped", "stopping"):
+            return False
+        if statuses is None:
+            self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={vm.state} instance=unknown")
+            return True
+        status = statuses.get(vm.lima_name)
+        if status is None:
+            return False
+        state = "running" if status == "Running" and vm.state != "stopped" else "stopped"
+        fields: dict[str, Any] = {"state": state, "last_used_at": self.deps.now()}  # no idle stop right away
+        if state == "stopped" and vm.state != "stopped":
+            fields["stopped_at"] = self.deps.now()
+        changed = await records.update(self.deps.db, vm.id, **fields)
+        assert changed is not None  # the reconciliation runs before any other work of the work VMs
+        if state == "stopped" and vm.state == "running":
+            await self._emit_state(changed, "stopped", reason="failed")
+        self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={state}")
+        return True
 
     async def _instances(self, slot: int, lima: Lima) -> list[Instance]:
         """The slot's instances; none (logged) when Lima cannot list them, so one broken slot never stops the

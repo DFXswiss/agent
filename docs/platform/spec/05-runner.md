@@ -616,9 +616,14 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only.
-- **Reconciliation at start** (task `workvm`, before the first pass): every VM left over from before the restart is
-  deleted (`restart`, KONZEPT idea 44), every own `wvm-` instance without a row too, and the mirror rows of requests
-  of the old process are removed (`runner.workvm waits_cleared count=`).
+- **Reconciliation at start** (task `workvm`, before the first pass): the work VMs of the sessions left over from
+  before the restart go on (HOT-42, `runner.workvm adopted workvm_id= state=`): a running VM whose instance runs stays
+  `running` with its files and jobs, a stopped one stays `stopped` with its disk, one whose instance stopped with the
+  device becomes `stopped` (disk kept), one being stopped follows its instance; a VM of a slot Lima cannot list is
+  kept as it is for the slot pass. Deleted (`restart`) are only run, browser and login VMs (their owner went with the
+  old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
+  without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
+  count=`).
 - **Slot pass** (task `workvm`, every minute after the idle pass): per slot `limactl list` (a slot whose listing fails
   is skipped this time, `runner.workvm slot_check_failed slot= code=`), then for every row that is not `deleting` (the
   sweep's) and not being started, stopped or deleted right now:
