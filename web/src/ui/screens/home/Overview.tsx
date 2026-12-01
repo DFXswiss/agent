@@ -1,6 +1,7 @@
 // The start page's one overview of all tasks (06-web.md section 4.0, `core/attention/tiles.ts`): the three open-task
 // buckets, whose sum is every open task, and "Finished today" beside them. A tile selects the one list immediately
-// below; the same tiles remain visible in the person view and return to the situation view when selected.
+// below; the same tiles remain visible in the person view and return to the situation view when selected. The user's
+// subscriptions that need their owner count in "Needs a decision", but not in the open-task sum.
 //
 // The shown org follows its live channel. Other orgs are refreshed when shown, after reconnects and every
 // `OTHER_ORGS_MS` because the live channel runs for one org at a time (03-api.md section 5).
@@ -76,9 +77,11 @@ export interface OverviewProps {
   readonly show: Tile;
   readonly onShow: (show: Tile) => void;
   readonly by: GroupBy;
+  /** The user's subscriptions that need their owner: counted in "Needs a decision", not in the sum of the open tasks. */
+  readonly requests?: number;
 }
 
-export function Overview({ org, show, onShow, by }: OverviewProps) {
+export function Overview({ org, show, onShow, by, requests = 0 }: OverviewProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const orgs = useOrgs(org);
@@ -134,7 +137,7 @@ export function Overview({ org, show, onShow, by }: OverviewProps) {
             <TileButton
               key={name}
               name={name}
-              count={counts?.[name] ?? null}
+              count={counts === null ? null : counts[name] + (name === 'waiting' ? requests : 0)}
               pressed={pressed(name)}
               onShow={onShow}
               note={name === 'no_agent' ? stuck : undefined}
