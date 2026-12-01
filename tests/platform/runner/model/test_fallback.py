@@ -392,8 +392,8 @@ def test_after_a_restart_the_open_waits_hold_their_prompts(store_dsn: str) -> No
 def test_the_sentences() -> None:
     at = datetime.fromtimestamp(AT + HOUR, UTC)
     assert fallback.sentence("platform", "platform", at) == fallback.AVAILABLE
-    unknown = fallback.sentence("operator", "platform", None)
-    assert unknown.endswith("used up until further notice. Continue the interrupted work.")
+    removed = fallback.sentence("operator", "platform", None)  # ADR-081 section 4 point 9
+    assert removed.endswith("because the operator's Claude subscription was removed. Continue the interrupted work.")
     assert UNTIL in fallback.sentence("api_key", "platform", at)
     assert fallback.prompt_id("s", at) == fallback.prompt_id("s", at) != fallback.prompt_id("t", at)
 

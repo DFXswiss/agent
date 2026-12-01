@@ -18,7 +18,12 @@ coalesced:
 3. `archive.inspect` checks it with the untrusted-archive rules - in a worker thread, like every CPU or disk bound
    step here (review no. 8) - and its `context.json` must name this session and task; an archive whose transcript
    and workspace are unchanged (`Context.content_sha256`, review no. 11) ends here (`identical`);
-4. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
+4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
+   runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
+   rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
+   kept encrypted on the device (`env.blobs`) for a restore here. The log line `checkpoint_taken` carries the
+   measurement (`workspace_bytes`, `stored_bytes`, ...);
+5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
 
@@ -67,7 +72,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.contexts import archive, store
+from agent_runner.contexts import archive, gitpart, gittree, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
 from agent_runner.crypto import context as crypto
@@ -236,9 +241,14 @@ class Checkpointer:
                 return None
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
+                bases = await gittree.bases(conn, sid)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            stored = await asyncio.to_thread(self._seal, session, key, tar)
+            sealed_tar, reduction = tar, None
+            if bases:  # only what git does not hold (HOT-37)
+                sealed_tar = scratch / "reduced.tar"
+                reduction = await asyncio.to_thread(gitpart.reduce, tar, sealed_tar, bases, env.blobs, limits)
+            stored = await asyncio.to_thread(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
                     conn,
@@ -259,9 +269,10 @@ class Checkpointer:
                 )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        measured = f" {reduction.line()}" if reduction is not None else f" workspace_bytes={found.workspace_bytes}"
         env.line(
             f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
-            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}"
+            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}{measured}"
         )
         return stored
 
@@ -525,6 +536,7 @@ class Checkpointer:
             total -= row.bytes
         if total > env.cache_bytes:
             env.line(f"cache_full bytes={total} limit={env.cache_bytes}")
+        await asyncio.to_thread(env.blobs.evict)
         for object_id in removed:
             async with env.sessions.transaction() as conn:
                 await store.delete_object(conn, object_id)
