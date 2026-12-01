@@ -78,11 +78,16 @@ subscription.
 ### 3. Order: the next available access of the same cost class
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
 pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:
-- operator pool: the usable files that are not exhausted, chosen by **estimated load** (lowest first; files with an
-  unknown quota after those with a known one), then as before (fewest bound sessions, unused longest, name). The
-  estimated load of a file is the `used_percent` of its fullest window of the last reading plus
-  `START_SHARE` = 10 points for each session bound to it since that reading and `LIVE_SHARE` = 2 points for each
-  other session bound to it (a binding the daemon read from its store counts as older than every reading):
+- operator pool: the usable files that are not exhausted, chosen by **estimated load** (lowest first), then as before
+  (fewest bound sessions, unused longest, name). The estimated load of a file is the `used_percent` of its fullest
+  window of the last reading plus `START_SHARE` = 10 points for each session bound to it since that reading and
+  `LIVE_SHARE` = 2 points for each other session bound to it (a binding the daemon read from its store counts as
+  older than every reading):
+  - *a file without a reading* (its usage endpoint refused the token, or the reading had no window of the whole
+    subscription) is on the same scale, not in a tier of its own: it starts from the mean `used_percent` of the
+    usable files with a reading (0 when none has one), and every session bound to it in this daemon counts
+    `START_SHARE` (no figure will ever contain it). So it takes its share of a burst like every other file instead
+    of being kept as a last resort while the estimates of the measured files climb past 100;
   - *why*: a file's quota is read only from time to time (the poll of §6, a check after a `429`; observed: about
     hourly), while starts come in bursts. Ordering by the reading alone gave every start until the next reading the
     same file: on 30.11. eleven starts within minutes all went to the file with 98 % free, its five-hour window was
