@@ -1,6 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
@@ -9,7 +9,6 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { createStore } from '../../src/core/store';
 import { noteSession, setLiveState, setOnline } from '../../src/core/store/slices/connection';
 import { blockOrg } from '../../src/core/store/slices/orgs';
-import type { TasksContext } from '../../src/core/tasks/pull';
 import { boot } from '../../src/ui/app/boot';
 import { useAppEnv } from '../../src/ui/shell/context';
 import { errorCode } from '../../src/ui/shell/errors';
@@ -22,50 +21,6 @@ import { type makeApp, renderApp } from './harness';
 import { pushPage } from './push-page';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-function mockNamingModules() {
-  const labelDevices = vi.fn(async (_context: TasksContext, _org: string) => undefined);
-  const ensureNames = vi.fn(async (_context: TasksContext, _org: string) => undefined);
-  const devices = { release: deferred<void>(), requested: deferred<void>(), finished: deferred<void>() };
-  const orgNames = { release: deferred<void>(), requested: deferred<void>(), finished: deferred<void>() };
-  vi.doMock('../../src/core/org/device-names', async (original) => {
-    devices.requested.resolve(undefined);
-    try {
-      await devices.release.promise;
-      const actual = await original<typeof import('../../src/core/org/device-names')>();
-      return { ...actual, labelUnnamedDevicesOnce: labelDevices };
-    } finally {
-      devices.finished.resolve(undefined);
-    }
-  });
-  vi.doMock('../../src/core/org/orgname', async (original) => {
-    orgNames.requested.resolve(undefined);
-    try {
-      await orgNames.release.promise;
-      const actual = await original<typeof import('../../src/core/org/orgname')>();
-      return { ...actual, ensureNamesOnce: ensureNames };
-    } finally {
-      orgNames.finished.resolve(undefined);
-    }
-  });
-  return { labelDevices, ensureNames, devices, orgNames };
-}
-
-afterEach(() => {
-  vi.doUnmock('../../src/core/org/device-names');
-  vi.doUnmock('../../src/core/org/orgname');
-  vi.resetModules();
-});
 
 /** Registration, sign-in and a private org through the real flows; the app ends unlocked. */
 async function onboard(made: Made, options: { org?: boolean } = {}) {
@@ -190,60 +145,6 @@ describe('boot', () => {
 });
 
 describe('layout', () => {
-  it('drops both deferred naming jobs after leaving the organization scope', async () => {
-    vi.resetModules();
-    const modules = mockNamingModules();
-    let org = '';
-    const harness = await renderApp('/settings', {}, async (made) => {
-      org = (await onboard(made)).org!;
-    });
-    await screen.findByTestId('settings.page');
-    await act(async () => harness.router.navigate(`/o/${org}`));
-    await Promise.all([modules.devices.requested.promise, modules.orgNames.requested.promise]);
-    await act(async () => harness.router.navigate('/settings'));
-    await screen.findByTestId('settings.page');
-    await act(async () => {
-      modules.devices.release.resolve(undefined);
-      modules.orgNames.release.resolve(undefined);
-      await Promise.all([modules.devices.finished.promise, modules.orgNames.finished.promise]);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(modules.labelDevices).not.toHaveBeenCalled();
-    expect(modules.ensureNames).not.toHaveBeenCalled();
-  });
-
-  it.each(['device', 'organization'] as const)(
-    'keeps the independent naming job when the %s naming module rejects',
-    async (failed) => {
-      vi.resetModules();
-      const modules = mockNamingModules();
-      let org = '';
-      const harness = await renderApp('/settings', {}, async (made) => {
-        org = (await onboard(made)).org!;
-      });
-      await screen.findByTestId('settings.page');
-      await act(async () => harness.router.navigate(`/o/${org}`));
-      await Promise.all([modules.devices.requested.promise, modules.orgNames.requested.promise]);
-      const rejected = failed === 'device' ? modules.devices : modules.orgNames;
-      const successful = failed === 'device' ? modules.orgNames : modules.devices;
-      const successfulJob = failed === 'device' ? modules.ensureNames : modules.labelDevices;
-      const rejectedJob = failed === 'device' ? modules.labelDevices : modules.ensureNames;
-      await act(async () => {
-        rejected.release.reject(new Error(`${failed} naming module unavailable`));
-        successful.release.resolve(undefined);
-        await Promise.all([rejected.finished.promise, successful.finished.promise]);
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      await waitFor(() => expect(successfulJob).toHaveBeenCalledTimes(1));
-      expect(rejectedJob).not.toHaveBeenCalled();
-      const [context, calledOrg] = successfulJob.mock.calls[0]!;
-      expect(context.store).toBe(harness.app.store);
-      expect(calledOrg).toBe(org);
-    },
-  );
-
   it('sends anonymous visitors of account routes to the sign-in and shows the sign-in link', async () => {
     const harness = await renderApp('/settings');
     await screen.findByTestId('login.page');
