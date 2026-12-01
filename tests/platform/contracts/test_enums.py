@@ -46,7 +46,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
     # ADR-308 (contracts/changes/E-47.md)
-    " input_forbidden",
+    " input_forbidden"
+    # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
+    " mode_needs_instruction",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"
@@ -59,7 +61,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
     # ADR-308 (contracts/changes/E-47.md)
-    " session_ended session_local",
+    " session_ended session_local"
+    # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
+    " mode_needs",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -88,6 +92,7 @@ SPEC_OPERATION_ERRORS = (
     " workspace_dirty"  # ADR-084 (contracts/changes/KOR-48.md)
     " device_failed"  # ADR-087 section 4 (contracts/changes/KOR-58.md)
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
+    " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -196,6 +201,7 @@ KOR56_AUDIT = "support.people support.write support.name"
 KOR77_AUDIT = "task.fields"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
+KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 HOT28_AUDIT = "session.continued"

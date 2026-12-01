@@ -53,6 +53,7 @@ OPERATION_TYPES = frozenset(
         "mac.request",
         "mac.release",
         "dfx.debug",
+        "task.mode",
         "github.rebase",
     }
 )
