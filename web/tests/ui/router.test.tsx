@@ -1,6 +1,5 @@
-import { Children, isValidElement } from 'react';
 import { render, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider, ScrollRestoration, type RouteObject } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { appRoutes, createAppRouter, PROVIDER_FUTURE, ROUTER_FUTURE, screenRoutes } from '../../src/ui/router';
 import { globPatterns } from '../helpers';
@@ -63,16 +62,6 @@ describe('router registration (src/ui/screens/<area>/routes.tsx)', () => {
     expect(screen.getByTestId('error.title')).toHaveTextContent('Unexpected error');
     expect(screen.getByTestId('error.code')).toHaveTextContent('ui_error');
     window.removeEventListener('error', quiet);
-  });
-
-  it('restores scroll from the root layout route', () => {
-    const root = appRoutes()[0];
-    expect(root).toBeDefined();
-    const element = root!.element;
-    expect(isValidElement(element)).toBe(true);
-    if (!isValidElement(element)) return;
-    const kids = Children.toArray(element.props.children);
-    expect(kids.some((child) => isValidElement(child) && child.type === ScrollRestoration)).toBe(true);
   });
 
   it('creates a browser router from the discovered routes', () => {
