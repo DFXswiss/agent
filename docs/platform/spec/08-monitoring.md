@@ -64,13 +64,14 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_device_capacity_low` | gauge (1 when free slots < 10 %) | – |
 | `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`) | gauge | `pool` (`agent-runner`, `agent-runner-read`: the read lane), `state` |
 | `agent_runner_store_connection_timeouts_total` (requests that got no store connection in time, `PoolTimeout`; alert `agent-runner-store-pool-timeouts`, HOT-42) | counter | `pool` |
-| `agent_runner_session_starts` (session starts and resumes `running` or `waiting` for their turn in the daemon's queue, at most 4 run at once; HOT-42, 05-runner.md §6.1) / `agent_runner_session_start_wait_seconds_max` (longest wait for a turn since the daemon started) | gauge | `state` / – |
+| `agent_runner_device_session_starts` (session starts and resumes `running` or `waiting` for their turn in the daemon's queue, at most 4 run at once; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (longest wait for a turn since the daemon started) | gauge | `state` / – |
 | `agent_runner_device_vms_broken` | gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3) | – |
 | `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped or a pool entry, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7) | gauge | `state` |
 | `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (stopped work VMs: disk kept, no slot held) | gauge | – |
 | `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host CPU load per core; new VMs only while about 1–2 cores stay free, or up to `CPU_LOAD_MAX_PERCENT`) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`) | gauge | – |
 | `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs) | gauge | `kind` |
 | `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total` | counter | – |
+| `agent_runner_device_start_timeouts_total` (session starts that timed out, `agent_start_timeout`: no progress of the agent or too long; the runner sets a main session's start up again on another VM; HOT-42) | counter | – |
 | `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `refused`) | counter | `reason` |
 | `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session) | counter | `result` |
 | `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053) | counter | – |
@@ -126,6 +127,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-hub-disconnected` | `agent_runner_device_hub_connected == 0` | 10m |
 | `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
 | `agent-runner-store-pool-timeouts` (HOT-42) | `sum by (server)(increase(agent_runner_store_connection_timeouts_total[10m])) > 0` | 0m |
+| `agent-runner-agent-start-timeout` (HOT-42) | `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session) | 0m |
 | `agent-runner-vm-start-failed` (HOT-42) | `sum by (server)(increase(agent_runner_vm_start_failures_total[15m])) + sum by (server)(increase(agent_runner_workvm_start_failures_total[15m])) > 0` (the runner log names the reason) | 0m |
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its

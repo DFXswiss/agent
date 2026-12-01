@@ -24,7 +24,7 @@ import agent_guest
 from agent_guest import config as config_module
 from agent_guest import registry
 from agent_guest import server as server_module
-from agent_guest.apisock import ApiClient
+from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import DEFAULTS, ConfigError, GuestConfig, load_config
 from agent_guest.routing import (
     BodyReader,
@@ -196,6 +196,90 @@ def test_handler_slots_are_bounded(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def stalled_control(path: str) -> tuple[socket.socket, threading.Event, list[threading.Thread]]:
+    """A control process that takes every request and answers none (a runner that does not answer its reads); its
+    threads are returned for the test to join."""
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(128)
+    listener.settimeout(0.1)
+    done = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def hold(connection: socket.socket) -> None:
+        with connection:
+            done.wait(30)
+
+    def accept() -> None:
+        while not done.is_set():
+            try:
+                connection, _ = listener.accept()
+            except TimeoutError:
+                continue
+            holder = threading.Thread(target=hold, args=(connection,), daemon=True)
+            threads.append(holder)
+            holder.start()
+
+    acceptor = threading.Thread(target=accept, daemon=True)
+    threads.append(acceptor)
+    acceptor.start()
+    return listener, done, threads
+
+
+def waits_for_the_runner(context: Any, request: Request) -> Response:
+    """A tool call that waits for the runner's answer (`mcp.forward_query`)."""
+    try:
+        context.control.pending_wait("p", "0193000a-0000-7000-8000-000000000001", 20.0)
+    except ApiSockError as error:
+        return json_response({"error": error.code}, 503)
+    return json_response({})
+
+
+def test_calls_waiting_for_a_slow_runner_leave_handlers_for_the_handshake(
+    guest_config: GuestConfig, short_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-42, vm-39b49870 on 1 December: the runner answered the reads slowly, every handler of the VM's API process
+    waited for it, and the starting agent's `initialize`/`tools/list` got `503` - `tools_ready` minutes late at a load
+    of 40 %. The calls that wait for the runner now leave `HANDLER_RESERVE` handlers free (a further one is refused at
+    once with `busy`), so a request that never waits is answered."""
+    monkeypatch.setattr(server_module, "MAX_HANDLERS", 20)
+    monkeypatch.setattr(server_module, "HANDLER_RESERVE", 8, raising=False)
+    control_path = str(short_tmp / "stall.sock")
+    listener, done, control_threads = stalled_control(control_path)
+    server = create_server(replace(guest_config, api_port=0, api_socket=control_path))
+    server.router = Router([Route("GET", "/wait", waits_for_the_runner, body="none", timeout=30), *TEST_ROUTES])
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    answers: list[int] = []
+    callers = [
+        threading.Thread(target=lambda: answers.append(get(port, "GET", "/wait")[0]), daemon=True) for _ in range(20)
+    ]
+    try:
+        for caller in callers:
+            caller.start()
+        deadline = time.monotonic() + 3  # long before a waiting call gives up (20 s)
+        while len(answers) < 8 and time.monotonic() < deadline:  # the calls beyond the bound are refused at once
+            time.sleep(0.05)
+        status, _, body = get(port, "GET", "/chunked")  # what an MCP handshake is: no wait for the runner
+        assert status == 200, body
+        assert answers.count(503) >= 8
+    finally:
+        done.set()
+        for caller in callers:
+            caller.join(15)
+        for control_thread in list(control_threads):
+            control_thread.join(15)
+        listener.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(15)
+        server.context.control.close()
+        deadline = time.monotonic() + 10  # the handler threads end with their (now answered) calls
+        while any(t.name == "agent-guest-handler" for t in threading.enumerate()) and time.monotonic() < deadline:
+            time.sleep(0.05)
 
 
 def test_connections_are_bounded(

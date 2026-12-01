@@ -75,7 +75,7 @@ CPU and disk.
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
-| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), 8 of them a read lane for the sessions' reads (HOT-42); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout` - a peak is a queue, not a failure; session starts and resumes wait for their turn, at most 4 at once (`sessions.gate`, metric `agent_runner_session_starts`; HOT-42); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
+| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), 8 of them a read lane for the sessions' reads (HOT-42); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout` - a peak is a queue, not a failure; session starts and resumes wait for their turn, at most 4 at once (`sessions.gate`, metric `agent_runner_device_session_starts`; HOT-42); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -419,6 +419,19 @@ placement log (`reason=preferred fits=no`) and `agent_runner_vm_placements_total
 stay without refusal, also when full: the task's work - its workspace, its parent - lives there, and a different VM
 would start the task without it or refuse it. They are measured all the same, so the log shows when such a VM runs
 full. New tasks avoid that VM by the rule above.
+
+**Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
+its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
+progress, or after 1800 s, the start timed out (`agent_start_timeout`, metric
+`agent_runner_device_start_timeouts_total`, alert `agent-runner-agent-start-timeout`) and the runner tries it again
+itself: a main session is set up again once on another VM of the workgroup or a new one (`Starter.restart`, `ensure_vm`
+with `avoid`; it stays `agent_starting`, its old guest session is stopped, `start_restarted`), and when that is not
+possible or times out as well it ends `failed` with `capacity_exhausted`, so the hub creates the next attempt at once
+and the task never shows `failed`; a subagent ends `agent_start_failed`. What the starts of 1 December waited for: all
+sessions of a VM share one guest API process with at most 64 handlers, a tool call that waits for the runner holds
+one for up to 33 s, and while the runner answered slowly the VM's reads held every handler - the starting agent's
+`initialize`/`tools/list` got `503` and `tools_ready` came minutes late at a load of 40 %. The guest keeps 16 handlers
+for what never waits for the runner (`agent_guest.server.HANDLER_RESERVE`).
 
 A VM whose guest does not answer within 2 s is **not measured** and counts as having no room for a new task: a
 guest that cannot answer its own metrics in 2 s is the overloaded VM of the finding, not a VM with room ("first look
@@ -951,7 +964,7 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 | 2 | `vm_ready` | guest health assigned to this wg | – |
 | 3 | – | choose model access (§10.1), decrypt credential | 0.05 s |
 | 4 | `sandbox_ready` | `POST /v1/sessions` (user, dirs, harness file, token) + `PUT …/credential` | 0.3 s |
-| 5 | `agent_starting` | register initial prompt hash; start tmux window + unit (no prompt on the command line, §4.1) | ≤ 120 s, else `failed` `agent_start_failed` (reconcile step 56, counted from the first reconcile that saw the state; KOR-02) |
+| 5 | `agent_starting` | register initial prompt hash; start tmux window + unit (no prompt on the command line, §4.1) | 120 s without progress of the agent (its CPU time), at most 1800 s; then a main session is set up again once on another VM, after that `failed` `capacity_exhausted` (the hub's next attempt); a subagent `failed` `agent_start_failed` (reconcile step 56, counted from the first reconcile that saw the state; KOR-02, HOT-42) |
 | 6 | `prompt_delivering` | the agent listed the platform tools (`tools/list` on `/mcp`, journal `session.tools_ready`, runner start step `tools_ready` ≤ 2 s from step 5) **and** the Claude TUI is up (input box visible); then the initial prompt is typed or pasted (§6.2). Tools not listed within `AGENT_GUEST_TOOLS_SECONDS` (25 s): `guest.error tools_unavailable` and the agent is started again (new run, new token), at most twice; then `failed` `agent_start_failed` (HOT-09) | ≤ 2 s after the tools |
 | 7 | `working` | UserPromptSubmit accepted (`prompt_accepted`) | ≤ 0.5 s |
 

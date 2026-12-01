@@ -29,6 +29,9 @@ UIDS = [
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
     "agent-runner-vm-broken",
+    "agent-runner-store-pool-timeouts",
+    "agent-runner-vm-start-failed",
+    "agent-runner-agent-start-timeout",
 ]
 
 

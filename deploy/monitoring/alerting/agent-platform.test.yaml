@@ -236,6 +236,25 @@ tests:
         alertname: agent-runner-vm-start-failed
         exp_alerts: []
 
+  # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_start_timeouts_total{server="test-device"}'
+        values: '0x8 1x100'
+      - series: 'agent_runner_device_start_timeouts_total{server="ok-device"}'
+        values: '2x108'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 25m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts: []
+
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
   # window.
   - interval: 15s

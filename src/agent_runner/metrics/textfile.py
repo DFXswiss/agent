@@ -36,7 +36,8 @@ The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runn
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
 queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
-`agent_runner_session_starts{state}` (`running`, `waiting`) and `agent_runner_session_start_wait_seconds_max`.
+`agent_runner_device_session_starts{state}` (`running`, `waiting`) and
+`agent_runner_device_session_start_wait_seconds_max`.
 """
 
 from __future__ import annotations
@@ -224,9 +225,11 @@ def _store(snapshot: Snapshot) -> list[Metric]:
 def _starts(snapshot: Snapshot) -> list[Metric]:
     """The queue of session starts and resumes (HOT-42); without samples before the session service exists."""
     queue = snapshot.starts
-    starts = _gauge("agent_runner_session_starts", "Session starts and resumes running or waiting for their turn.")
+    starts = _gauge(
+        "agent_runner_device_session_starts", "Session starts and resumes running or waiting for their turn."
+    )
     longest = _gauge(
-        "agent_runner_session_start_wait_seconds_max", "Longest wait of a session start or resume for its turn."
+        "agent_runner_device_session_start_wait_seconds_max", "Longest wait of a session start or resume for its turn."
     )
     if queue is not None:
         starts.add((("state", "running"),), queue.running)

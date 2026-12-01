@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import apisock
+from agent_guest import apisock, mcp
 from agent_guest.apisock import MAX_LINE, ApiClient, ApiSockError, ApiSockServer, token_sha256
 from agent_guest.state import StateError
 
@@ -252,6 +252,39 @@ def test_a_new_connection_that_breaks_is_not_tried_again(sock_path: str, monkeyp
             client.call("echo")
     assert error.value.code == "unavailable"
     assert client._idle == []
+
+
+def test_waits_for_the_runner_are_bounded(sock_path: str) -> None:
+    """HOT-42: with `waiting` the client lets at most that many calls wait for the runner; one more is refused at once
+    (`busy`) and holds no handler of the API process."""
+    client = ApiClient(sock_path, timeout=5, waiting=1)
+    try:
+        assert client._waiting is not None
+        assert client._waiting.acquire(blocking=False)  # one call waits
+        with pytest.raises(ApiSockError) as busy:
+            client.pending_wait("p", "s", 1.0)
+        assert busy.value.code == apisock.BUSY
+        client._waiting.release()
+        with pytest.raises(ApiSockError) as answered:  # the test server knows no `pending.wait`: the call went out
+            client.pending_wait("p", "s", 1.0)
+        assert answered.value.code == "not_found"
+        assert client._waiting.acquire(blocking=False)  # its place was given back
+    finally:
+        client.close()
+
+
+def test_a_busy_wait_is_a_tool_error_that_says_so() -> None:
+    class Busy:
+        def pending_create(self, *_: Any) -> str:
+            return "p"
+
+        def pending_wait(self, *_: Any) -> None:
+            raise ApiSockError(apisock.BUSY)
+
+    call = mcp.ToolCall("get_context", "s", {}, Busy(), None)  # type: ignore[arg-type]
+    with pytest.raises(mcp.ToolError) as caught:
+        mcp.forward_query(call)
+    assert (caught.value.code, caught.value.message) == ("unavailable", mcp.BUSY_MESSAGE)
 
 
 def test_token_sha256() -> None:

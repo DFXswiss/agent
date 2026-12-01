@@ -174,10 +174,10 @@ def test_the_textfile_names_the_store_connections() -> None:
 def test_the_textfile_shows_the_queue_of_session_starts() -> None:
     queue = QueueState(running=4, waiting=7, longest_wait_s=12.5)
     text = textfile.render(textfile.metrics_of(snapshot(starts=queue)))
-    assert 'agent_runner_session_starts{state="running"} 4' in text
-    assert 'agent_runner_session_starts{state="waiting"} 7' in text
-    assert "agent_runner_session_start_wait_seconds_max 12.5" in text
-    assert "agent_runner_session_starts" not in textfile.render(textfile.metrics_of(snapshot()))
+    assert 'agent_runner_device_session_starts{state="running"} 4' in text
+    assert 'agent_runner_device_session_starts{state="waiting"} 7' in text
+    assert "agent_runner_device_session_start_wait_seconds_max 12.5" in text
+    assert "agent_runner_device_session_starts" not in textfile.render(textfile.metrics_of(snapshot()))
 
 
 def facts(**overrides: Any) -> checks.StoreFacts:

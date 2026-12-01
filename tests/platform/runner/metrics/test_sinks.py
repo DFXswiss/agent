@@ -25,6 +25,7 @@ from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
+from agent_runner.startguard import counts as start_counts
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import SyncRuntime
@@ -74,6 +75,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_vm_start_failures_total": 1, "agent_runner_operator_github_connects_total": 0,
                   "agent_runner_operator_github_connect_failures_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
+                  "agent_runner_device_start_timeouts_total": 0,
                   "agent_runner_workvm_start_failures_total": 0,
                   "agent_runner_workvm_start_queue_seconds_total": 0.5,
                   "agent_runner_workvm_start_clone_seconds_total": 12.25,
@@ -146,7 +148,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
         "agent_runner_workvm_starts_total", "agent_runner_workvm_cold_starts_total",
-        "agent_runner_workvm_start_failures_total",
+        "agent_runner_workvm_start_failures_total", "agent_runner_device_start_timeouts_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
@@ -369,6 +371,7 @@ NO_STARTS = {
     "agent_runner_workvm_cold_starts_total": 0,
     "agent_runner_workvm_start_failures_total": 0,
     "agent_runner_workvm_start_queue_seconds_total": 0.0,
+    "agent_runner_device_start_timeouts_total": 0,
     "agent_runner_workvm_start_clone_seconds_total": 0.0,
     "agent_runner_workvm_start_boot_seconds_total": 0.0,
     "agent_runner_workvm_start_ready_seconds_total": 0.0,
@@ -410,6 +413,8 @@ def test_device_counters_read_their_sources() -> None:
         starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}, failures=2
     )
     workvm_service.install(context, workvms)
+    for _ in range(3):
+        start_counts.count(context)
     assert counters.device_values(context, 0) == {
         "agent_runner_device_verify_failures_total": 3,
         "agent_runner_device_metrics_dropped_total": 0,
@@ -420,6 +425,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_workvm_starts_total": 3,
         "agent_runner_workvm_cold_starts_total": 1,
         "agent_runner_workvm_start_failures_total": 2,
+        "agent_runner_device_start_timeouts_total": 3,
         "agent_runner_workvm_start_queue_seconds_total": 0.25,
         "agent_runner_workvm_start_clone_seconds_total": 12.346,
         "agent_runner_workvm_start_boot_seconds_total": 30.0,

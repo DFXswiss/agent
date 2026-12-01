@@ -162,6 +162,25 @@ def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harne
     assert placements(harness)[2]["passed_over"] == f"{vm.id}:full"
 
 
+def test_a_start_set_up_again_avoids_the_vm_it_failed_on(harness: Harness) -> None:
+    """HOT-42: the start of a session that made no progress on its VM is set up again on another VM; `avoid` leaves
+    that VM out even when it is preferred and has room, and it does not count as lost."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, second = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        return vm, await manager.ensure_vm(ORG, WG_A, session_id=second, prefer=[vm.id], avoid=[vm.id])
+
+    vm, placed = harness.run(body)
+    assert placed.id != vm.id
+    assert sessions(harness)[second] == (placed.id, "vm_assigning")
+    assert placements(harness)[-1]["reason"] == "new_vm"
+    assert ("vm.preference_skipped", {"vm_id": vm.id, "wg_id": WG_A}) in harness.logs
+
+
 def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> None:
     """`records.session_tasks`: the task of every session on the VM that has not ended (main session and subagents
     of one task count together in `vm.room`)."""

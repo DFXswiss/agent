@@ -159,6 +159,9 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-store-pool-timeouts": "0m",  # HOT-42
+    "agent-runner-vm-start-failed": "0m",  # HOT-42
+    "agent-runner-agent-start-timeout": "0m",  # HOT-42
 }
 
 
@@ -357,7 +360,14 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
             if any((at + 1, True) in evaluations for at, firing in evaluations if not firing):
                 pairs.add(uid)
     # the rules without `for` fire at their first evaluation (no silent minute before)
-    without_for = {"agent-runner-session-oom", "agent-runner-sync-fatal", "agent-runner-vm-broken"}
+    without_for = {
+        "agent-runner-session-oom",
+        "agent-runner-sync-fatal",
+        "agent-runner-vm-broken",
+        "agent-runner-store-pool-timeouts",
+        "agent-runner-vm-start-failed",
+        "agent-runner-agent-start-timeout",
+    }
     assert pairs == set(assets.RULE_UIDS) - without_for
 
 

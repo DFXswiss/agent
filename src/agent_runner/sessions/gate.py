@@ -11,8 +11,9 @@ The queue is visible:
 
 - `runner.session start_queued kind=start|resume session_id=<id> position=<n> running=<n>` when one has to wait, and
   `runner.session start_admitted kind=... session_id=<id> waited_ms=<ms>` when its turn came;
-- `waiting` and `running` (the gauges `agent_runner_session_starts{state="waiting"|"running"}`, `metrics.textfile`)
-  and `longest_wait_s` (the longest wait so far, `agent_runner_session_start_wait_seconds_max`).
+- `waiting` and `running` (the gauges `agent_runner_device_session_starts{state="waiting"|"running"}`,
+  `metrics.textfile`) and `longest_wait_s` (the longest wait so far,
+  `agent_runner_device_session_start_wait_seconds_max`).
 
 A waiter that is cancelled (its session was stopped meanwhile, the daemon stops) leaves the queue; a turn that was
 already handed to it is passed on to the next one.

@@ -6,7 +6,8 @@ Started by ``agent-guest-api.service`` as ``python3 -m agent_guest.server``. Ser
 ``HANDLER_TIMEOUT`` (10 s, below the 15 s hook timeout of Claude Code) unless the route sets its own ``timeout``
 (MCP waits of 03-api.md section 12: 20 s / 30 s) and answers ``503 unavailable`` after it. At most
 ``MAX_CONNECTIONS`` connections and ``MAX_HANDLERS`` running handlers (including abandoned ones) exist at a time, so
-one session cannot exhaust the process shared by all sessions of the VM.
+one session cannot exhaust the process shared by all sessions of the VM; of the handlers, ``HANDLER_RESERVE`` never
+wait for the runner (the MCP handshake and the hooks still get a handler while the runner answers slowly, HOT-42).
 
 The process has no write path: it never opens the journal or any file for writing. Records, pending calls and
 session lookups go to the control process over ``api.sock`` (``ApiContext.control``, an ``apisock.ApiClient``).
@@ -33,6 +34,12 @@ from agent_guest.schema import SchemaSet
 HANDLER_TIMEOUT = 10.0
 MAX_CONNECTIONS = 256
 MAX_HANDLERS = 64
+HANDLER_RESERVE = 16
+"""Handlers that never wait for the runner (HOT-42): a tool call that waits for the runner's answer holds its handler
+up to 33 s, so with a slow runner the reads of a VM's sessions took every handler and the starting agent's
+`initialize`/`tools/list` on `/mcp` - and the hooks - were answered `503` for minutes (`tools_ready` after 130-1229
+s on 1 December). At most `MAX_HANDLERS - HANDLER_RESERVE` calls wait for the runner at a time (`ApiClient`
+`waiting`); one more is refused at once (`busy`) and gives its handler back."""
 
 
 @dataclass
@@ -78,7 +85,8 @@ class ApiHttpServer(ThreadingHTTPServer):
 
 def create_server(config: GuestConfig) -> ApiHttpServer:
     schemas = SchemaSet(config.contracts)
-    context = ApiContext(config=config, schemas=schemas, control=ApiClient(config.api_socket))
+    control = ApiClient(config.api_socket, waiting=MAX_HANDLERS - HANDLER_RESERVE)
+    context = ApiContext(config=config, schemas=schemas, control=control)
     return ApiHttpServer(config, Router(registry.api_routes()), context)
 
 
