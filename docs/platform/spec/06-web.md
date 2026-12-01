@@ -313,18 +313,24 @@ The home of an organization shows where people are needed, across all workgroups
      the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
      total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
-     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)");
+     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
+     subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
+     in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now";
   2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
-     (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable;
+     (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
+     subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
+     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red;
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
      binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
      and age of its reading.
   The clicks replace the former switch "detailed"; there are no totals per window. Whether an account is usable and
   the release of an exhausted one ("usable again 14:05 (in 1 h 30 min)") are the hub's, by
   the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
-  now" and the next release count them as that summary does (ADR-091 §3). Amber at 30 % left or less, red at 10 % or
+  now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
+  Amber at 30 % left or less, red at 10 % or
   less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
   browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
   token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
@@ -338,8 +344,10 @@ The home of an organization shows where people are needed, across all workgroups
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
   with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note,
-  use, listed (record or token file), plan, free (the one figure: share left, usable or not) and reset (its time),
+  provider, account, name, status (logged in, not logged in with "Log in now", not readable with "Log in now" – both
+  for a further subscription –, cannot be opened), note, use, listed (record or token file), plan, free (the one
+  figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
+  reset (its time),
   measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
@@ -1087,7 +1095,7 @@ tab, paste the code); "Name and note", "Use" (only measure, for sessions of the 
 pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
 not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
-further subscription that is not logged in. A login is started once per attempt; closing the dialog while it starts
+further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).** Settings section "Mailboxes"
