@@ -205,7 +205,7 @@ def mac(tmp_path: Path) -> Mac:
         keys=lambda: [keys.public],
         user=lambda: USER,
         temp=temp,
-        hostname=lambda: "office-mac.local",
+        hostname=lambda: "office-mac.example.org",
     )
     return Mac(machine, run, fetch, keys, slept, folders)
 
@@ -584,7 +584,7 @@ def test_name_device_names_the_new_device_after_this_mac(
     mac.machine.hostname = lambda: "localhost"
     assert ownmac.name_device(opened, mac.machine, org, other) is None
     # the host name as the fallback; a device the log does not know is refused and nothing is written
-    mac.machine.hostname = lambda: "office-mac.local"
+    mac.machine.hostname = lambda: "office-mac.example.org"
     assert ownmac.name_device(opened, mac.machine, org, UNKNOWN_DEVICE) is None
     assert ownmac.name_device(opened, mac.machine, org, other) == "office-mac"
     assert devices.labels(opened, org) == {device: "Mac Studio M5 Ultra", other: "office-mac"}
