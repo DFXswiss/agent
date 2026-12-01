@@ -26,6 +26,12 @@ Answer handling:
 
 - `acked_through` advances `pushed_origin_seq` (the only way it moves forward); `rejected` items are logged and
   skipped (the hub acknowledged them); `reseal` marks the item to be sealed again with a newer epoch.
+- A `rejected` item (HOT-44) is logged `runner.sync item_rejected origin_seq=… item_kind=… error=<code>`, a
+  `session_transition` also with `from=<the hub's state> to=<the reported state>` (states of the closed list and codes
+  only, never content), raises `runner.alert outbox_item_rejected …` or `runner.alert session_transition_rejected …`
+  and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
+  `session_transition` the session's full current state follows as a new item (`sync.resync`), so a refusal never
+  leaves the hub's state wrong for good.
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's
   `GET /v1/device/state` confirms the position, the stored items from there on are renumbered to follow it and the
@@ -71,10 +77,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
+import psycopg
+
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.sync import outbox
+from agent_runner.sync import outbox, resync
 from agent_runner.sync.backoff import Backoff
-from agent_runner.sync.codes import HUB_ERROR_CODES
+from agent_runner.sync.codes import HUB_ERROR_CODES, SESSION_STATES
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError, encode_body
 from agent_runner.sync.seal import Sealer
 
@@ -139,6 +147,11 @@ def _int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _state(value: object) -> str:
+    """A session state for a log line: only a value of the closed list, else `unknown` (no content in the log)."""
+    return value if isinstance(value, str) and value in SESSION_STATES else "unknown"
+
+
 class Pusher:
     def __init__(
         self,
@@ -157,6 +170,7 @@ class Pusher:
         hedge_min: float | None = HEDGE_MIN_S,
         hedge_timer: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self.pool = pool
         self.client = client
@@ -173,6 +187,9 @@ class Pusher:
         self.hedge_min = hedge_min
         self.hedge_timer = hedge_timer
         self.monotonic = monotonic
+        self.wall = wall
+        # items the hub acknowledged as `rejected` since the daemon started (metric and alert, HOT-44)
+        self.rejected = 0
         self._answer_times: deque[float] = deque(maxlen=HEDGE_WINDOW)
         self._last_hedge: float | None = None
         # origin_seq -> refused epoch of items the hub answered with `reseal` (lost on restart: the hub asks again).
@@ -505,6 +522,7 @@ class Pusher:
         # a power cut (HOT-25); only the batch counts as acknowledged
         acked = min(acked, last)
         resealed = False
+        refused: dict[str, dict[str, Any]] = {}
         for result in results:
             seq = _int(result.get("origin_seq")) if isinstance(result, dict) else None
             if seq is None or not first <= seq <= last:
@@ -513,10 +531,7 @@ class Pusher:
             if status not in STATUSES or (status == "reseal" and seq != acked + 1):
                 raise HubTransportError("response_invalid")
             if status == "rejected":
-                kind = batch.wire[seq - first]["item_kind"]
-                error = result.get("error")
-                code = error if isinstance(error, str) and error in HUB_ERROR_CODES else "invalid"
-                self.line(f"item_rejected origin_seq={seq} item_kind={kind} error={code}")
+                self._rejected(seq, batch.wire[seq - first], result, refused)
             elif status == "reseal" and seq in batch.epochs:
                 self.reseal[seq] = batch.epochs[seq]
                 resealed = True
@@ -526,8 +541,55 @@ class Pusher:
             self.conflict_repairable = self.probe = False
         async with self.pool.connection() as conn:
             await outbox.acknowledge(conn, acked)
-        more = resealed or (acked > pushed and batch.waiting is None)
+        reported = await self._resync(refused) if refused else False
+        more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
+
+    def _rejected(
+        self, seq: int, entry: dict[str, Any], result: dict[str, Any], refused: dict[str, dict[str, Any]]
+    ) -> None:
+        """Log a rejected item with its kind and code - a session transition also with the hub's state (`from`) and
+        the reported one (`to`), states and codes only - raise the alert and keep a refused transition for its
+        session's full state (HOT-44)."""
+        self.rejected += 1
+        kind = entry["item_kind"]
+        error = result.get("error")
+        code = error if isinstance(error, str) and error in HUB_ERROR_CODES else "invalid"
+        if kind != resync.SESSION_TRANSITION:
+            self.line(f"item_rejected origin_seq={seq} item_kind={kind} error={code}")
+            self._alert(f"outbox_item_rejected origin_seq={seq} item_kind={kind} error={code}")
+            return
+        body = entry["body"]
+        hub_state, state = _state(result.get("state")), _state(body.get("state"))
+        self.line(f"item_rejected origin_seq={seq} item_kind={kind} error={code} from={hub_state} to={state}")
+        self._alert(f"session_transition_rejected origin_seq={seq} from={hub_state} to={state} error={code}")
+        # one report per session (`sync.resync.body` checks the ID)
+        refused[str(body.get("session_id"))] = body
+
+    def _alert(self, text: str) -> None:
+        self.log.write(f"runner.alert {text}\n")
+        self.log.flush()
+
+    async def _resync(self, refused: dict[str, dict[str, Any]]) -> bool:
+        """Report the full current state of every session with a refused transition (`sync.resync`), each in its own
+        transaction after the acknowledgement was committed; True when an item was written. A store failure is
+        logged and leaves the push as it is (the next refusal of the session tries again)."""
+        written = False
+        for session_id, body in refused.items():
+            try:
+                async with self.pool.connection() as conn, conn.transaction():
+                    found = await resync.body(conn, body, self.wall())
+                    if found is not None:
+                        await outbox.enqueue(conn, self.storage_key, resync.SESSION_TRANSITION, found)
+            except (psycopg.Error, ValueError) as error:
+                self.line(f"resync_failed session_id={session_id} error={type(error).__name__}")
+                continue
+            if found is None:
+                self.line(f"resync_skipped session_id={session_id}")
+                continue
+            written = True
+            self.line(f"resync session_id={session_id} state={_state(found['state'])}")
+        return written
 
     # --- loop ----------------------------------------------------------------------------------------------------
 

@@ -256,6 +256,8 @@ def test_codes_equal_the_contracts() -> None:
     assert {c["code"] for c in errors if c["origin"] == "hub"} == codes.HUB_ERROR_CODES
     kinds = json.loads((CONTRACTS / "enums/outbox-item-kinds.json").read_text())["kinds"]
     assert list(codes.ITEM_KINDS) == kinds
+    states = json.loads((CONTRACTS / "enums/session-states.json").read_text())["states"]
+    assert list(codes.SESSION_STATES) == states
 
 
 def test_backoff() -> None:
