@@ -37,6 +37,13 @@ The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runn
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
 queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
 `agent_runner_session_starts{state}` (`running`, `waiting`) and `agent_runner_session_start_wait_seconds_max`.
+
+GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
+`agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper` or `other`;
+`endpoint`: method and path with names, numbers and SHAs replaced; `outcome`: `counted`, `not_modified`, `cached`),
+`agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
+ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
+and `agent_runner_github_rate_reset_timestamp_seconds`.
 """
 
 from __future__ import annotations
@@ -235,6 +242,34 @@ def _starts(snapshot: Snapshot) -> list[Metric]:
     return [starts, longest]
 
 
+def _github(snapshot: Snapshot) -> list[Metric]:
+    """GitHub's quota (HOT-52, `github.quota`): requests by type of work, endpoint and outcome, counted requests per
+    session, and per account and resource the limit, the rest and the reset GitHub named last."""
+    requests = Metric(
+        "agent_runner_github_requests_total",
+        "counter",
+        "GitHub requests by type of work, endpoint and outcome (counted, not_modified, cached).",
+    )
+    sessions = Metric(
+        "agent_runner_github_session_requests_total", "counter", "GitHub requests counted against a quota per session."
+    )
+    limit = _gauge("agent_runner_github_rate_limit", "Requests per window of a GitHub account's quota.")
+    remaining = _gauge("agent_runner_github_rate_remaining", "Requests left in the window of a GitHub account's quota.")
+    reset = _gauge("agent_runner_github_rate_reset_timestamp_seconds", "Unix time the quota's window ends.")
+    found = snapshot.github
+    if found is not None:
+        for kind, endpoint, outcome, value in found.calls:
+            requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
+        for session, value in found.sessions:
+            sessions.add((("session", session),), value)
+        for account, resource, most, left, until in found.budgets:
+            labels: Labels = (("account", account), ("resource", resource))
+            limit.add(labels, most)
+            remaining.add(labels, left)
+            reset.add(labels, None if until is None else int(until))
+    return [requests, sessions, limit, remaining, reset]
+
+
 def _vms(snapshot: Snapshot) -> list[Metric]:
     gauges = {
         "probe_ok": _gauge("agent_runner_vm_probe_ok", "1 when the guest of a VM that should run answered."),
@@ -315,6 +350,7 @@ def metrics_of(
     found = [
         *_device(snapshot, spend),
         *_store(snapshot),
+        *_github(snapshot),
         *_workvm_slots(snapshot),
         *_vms(snapshot),
         *_sessions(snapshot),
