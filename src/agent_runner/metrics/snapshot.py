@@ -4,7 +4,7 @@ sinks (`textfile`, `outbox`)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from agent_runner.metrics.device import DeviceValues
@@ -66,6 +66,25 @@ class VmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     sessions: Mapping[str, int]
+    memory: VmMemory | None = None
+    """The memory inside the VM as its guest sees it (ADR-364 addendum 1); None: the guest did not answer."""
+
+
+@dataclass(frozen=True)
+class VmMemory:
+    """The guest's view of its memory (`vm.room.memory_state` judges it with the placement's thresholds)."""
+
+    available_bytes: int
+    """`MemAvailable` of the guest."""
+    reserve_bytes: int
+    """What a placement leaves available at least (`vm.room.reserve_bytes`)."""
+    state: str
+    """`ok`, `low` (below the reserve or under pressure: no new session) or `critical`."""
+    pressure: Mapping[str, float] = field(default_factory=dict)
+    """PSI `mem_pressure_{some,full}_avg{10,60}` in percent; empty from a guest without them."""
+    oom_kills: int | None = None
+    swap_total_bytes: int | None = None
+    swap_used_bytes: int | None = None
 
 
 @dataclass(frozen=True)

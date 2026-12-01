@@ -30,6 +30,8 @@ UIDS = [
     "agent-runner-hub-disconnected",
     "agent-hub-database-per-task",
     "agent-runner-vm-broken",
+    "agent-runner-vm-memory-short",
+    "agent-runner-vm-oom-kill",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
 ]

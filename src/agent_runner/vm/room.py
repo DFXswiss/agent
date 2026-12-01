@@ -8,8 +8,13 @@ together, measured - still fits; that keeps the room the tasks already there nee
 in the VM of their task and are never refused for room, `subagents.limits`):
 
 - RAM: `MemAvailable` of the VM (`mem_total_bytes - mem_used_bytes`) less what the largest task uses now (the sum of
-  `memory.current` of its sessions that have not ended; sessions grouped by their task, `tasks`) still leaves
-  `VM_FREE_FRACTION` of the VM's RAM for the guest itself. A VM without a measured session needs only that share.
+  `memory.current` of its sessions that have not ended; sessions grouped by their task, `tasks`) still leaves the
+  **reserve** (ADR-364 addendum 1): the larger of `RESERVE_FRACTION` (25 %) of the VM's RAM and `RESERVE_MIB`
+  (2 GiB). A VM without a measured session needs only the reserve. The owner (2026-12-01): "vm dürfen nicht am
+  anschlag laufen sondern müssen immer reserve frei haben".
+- Pressure: a VM whose kernel reports memory pressure (`/proc/pressure/memory`, `some avg60` above
+  `PRESSURE_SOME_THRESHOLD` or any `full avg60`) has no room, whatever its numbers say: its tasks already wait for
+  memory. A guest that sends no pressure values (an older one) is judged by the memory alone.
 - CPU: the VM's 1-minute load plus the share of the largest task (the load per open session times its sessions - the
   guest reports no CPU rate per session, so the load is shared evenly), per vCPU of the VM's **own** vCPUs
   (`runner.vm.cpus`), at most `VM_LOAD_MAX_PERCENT` (default 85 %). The finding of 2026-11-27 - 11 sessions, load 4.3
@@ -20,15 +25,22 @@ in the VM of their task and are never refused for room, `subagents.limits`):
   the load above, so a burst of new tasks of one workgroup does not land in one VM before any of them is measured
   (`pending=` in the log).
 
-So the number of tasks a VM takes follows its fixed small size and what its tasks really use. A VM does not grow
-(ADR-075 addendum 3); when no running VM has room, the order of `lifecycle` goes on - a stopped VM of the workgroup,
-then a further VM on a free slot of the device (05-runner.md section 3.8), else `capacity_exhausted` and the hub
-places the next attempt (ADR-013, ADR-049).
+So the number of tasks a VM takes follows its size and what its tasks really use. A running VM does not grow (its
+memory is fixed when it boots, the balloon is not exposed: ADR-075 addendum 3); when no running VM has room, the order
+of `lifecycle` goes on - a stopped VM of the workgroup, then a new VM within the device's admission (05-runner.md
+section 3.8, ADR-364), else `capacity_exhausted` and the hub places the next attempt (ADR-013, ADR-049). The same rule
+holds for a new subagent: it gets its parent's VM only while that VM keeps its reserve, else another VM of the
+workgroup (`lifecycle`).
+
+`memory_state` names the state of a VM's memory for monitoring and alerts with the same thresholds (`ok`: the
+reserve is free and no pressure; `low`: below the reserve or under pressure - the VM takes no new session; `critical`:
+below `CRITICAL_FRACTION` or stalled completely (`full`) - sessions there may be ended by the kernel).
 
 A VM whose guest does not answer within `GUEST_TIMEOUT_S` is **not measured** (`Room.measured` False): for a new task
 that is no room (HOT-32: "first look whether there is room") - a guest that cannot answer its own metrics in 2 s is
 the overloaded VM of the finding. The judgement is logged:
-`runner.vm.session_room vm_id= fits=yes|no|unknown available_mib= need_mib= load_pct= after_pct= [pending=]`.
+`runner.vm.session_room vm_id= fits=yes|no|unknown available_mib= need_mib= reserve_mib= load_pct= after_pct=
+[pressure_pct=] [pending=]`.
 """
 
 from __future__ import annotations
@@ -45,8 +57,19 @@ from agent_runner.metrics.parsers import GuestMetrics, ProbeError
 from agent_runner.vm.records import VmRow
 
 MIB = 1024 * 1024
-VM_FREE_FRACTION = 0.1
-"""RAM of the VM that stays free for the guest itself and short peaks."""
+RESERVE_FRACTION = 0.25
+"""Share of the VM's RAM that stays available after a placement (ADR-364 addendum 1)."""
+RESERVE_MIB = 2048
+"""Available memory that stays at least after a placement. Measured 2026-12-01: the VM that ran into pressure took
+its last sessions at 1839-2983 MiB available with a largest task of about 1 GiB, leaving 0.9-2.0 GiB; it showed
+pressure (`some avg60` 0.13 %) at 1.0 GiB available (12 % of 7.7 GiB), while two VMs at 63-65 % showed none. 2 GiB
+holds two more tasks of that size growing (subagents, a build) before the VM gets there."""
+PRESSURE_SOME_THRESHOLD = 0.1
+"""`some avg60` of `/proc/pressure/memory` (percent) above which a VM takes no new session: a VM with room shows 0.00;
+the VM at the limit of 2026-12-01 showed 0.13."""
+CRITICAL_FRACTION = 0.1
+"""Available memory below this share of the RAM is `critical` (`memory_state`): the kernel reclaims hard and may end
+processes (the alert threshold of 08-monitoring.md)."""
 PENDING_MIB = 512
 """RAM reserved at least for a session placed on the VM that its guest does not report yet (a session of the DFX
 workgroup VM used 350-510 MB, 2026-11-26)."""
@@ -62,7 +85,8 @@ TasksOf = Callable[[VmRow], Awaitable[Mapping[str, str]]]
 @dataclass(frozen=True)
 class Room:
     """The measured room of one running VM; `available_mib` None: not measured (its guest did not answer).
-    `need_mib` is what the largest task uses, `load` the load per vCPU now, `after` with one more such task."""
+    `need_mib` is what the largest task uses, `load` the load per vCPU now, `after` with one more such task,
+    `reserve_mib` what stays available after it, `pressure` the VM's `some avg60` (None: not reported)."""
 
     fits: bool
     available_mib: int | None = None
@@ -70,6 +94,8 @@ class Room:
     load: float | None = None
     after: float | None = None
     pending: int = 0
+    reserve_mib: int | None = None
+    pressure: float | None = None
 
     @property
     def measured(self) -> bool:
@@ -85,14 +111,44 @@ class Room:
             "need_mib": self.need_mib,
             "load_pct": round(self.load * 100),
         }
+        if self.reserve_mib is not None:
+            found["reserve_mib"] = self.reserve_mib
         if self.after is not None:
             found["after_pct"] = round(self.after * 100)
+        if self.pressure is not None:
+            found["pressure_pct"] = f"{self.pressure:.2f}"
         if self.pending:
             found["pending"] = self.pending
         return found
 
 
 UNMEASURED = Room(False)
+
+
+def reserve_bytes(total: int) -> int:
+    """The memory that stays available in a VM of `total` bytes of RAM after a placement (module docstring)."""
+    return max(int(total * RESERVE_FRACTION), RESERVE_MIB * MIB)
+
+
+def pressured(metrics: GuestMetrics) -> bool:
+    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`); False without values."""
+    pressure = metrics.pressure
+    if not pressure:
+        return False
+    return pressure["mem_pressure_some_avg60"] > PRESSURE_SOME_THRESHOLD or pressure["mem_pressure_full_avg60"] > 0
+
+
+def memory_state(metrics: GuestMetrics) -> str:
+    """`ok`, `low` or `critical` (module docstring): the one state of a VM's memory for placement, monitoring and
+    alerts."""
+    total, used = metrics.vm["mem_total_bytes"], metrics.vm["mem_used_bytes"]
+    available = max(total - used, 0)
+    full = metrics.pressure.get("mem_pressure_full_avg60", 0.0)
+    if available < total * CRITICAL_FRACTION or full > 0:
+        return "critical"
+    if available < reserve_bytes(total) or pressured(metrics):
+        return "low"
+    return "ok"
 
 
 def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str, str] | None = None) -> Room:
@@ -120,8 +176,10 @@ def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str,
     available = max(total - used - held, 0)
     vcpus = max(cpus, 1)
     load, after = (metrics.load1 + held_load) / vcpus, (metrics.load1 + held_load + share) / vcpus
-    fits = available - need >= total * VM_FREE_FRACTION and after <= load_max
-    return Room(fits, available // MIB, need // MIB, load, after, pending)
+    reserve = reserve_bytes(total)
+    fits = available - need >= reserve and after <= load_max and not pressured(metrics)
+    pressure = metrics.pressure.get("mem_pressure_some_avg60")
+    return Room(fits, available // MIB, need // MIB, load, after, pending, reserve // MIB, pressure)
 
 
 async def measure(client_for: Callable[[VmRow], Awaitable[Any]], row: VmRow) -> GuestMetrics | None:

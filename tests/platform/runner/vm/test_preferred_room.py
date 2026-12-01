@@ -1,8 +1,9 @@
 """U-RUN-vm HOT-48 (05-runner.md section 3.3.1 "Preferred VMs"): a preferred VM gets the room check of new tasks. A
 session leaves a preferred VM without room for a running VM with room, a stopped VM or a new VM when nothing live ties
 it there - a main session, no other session of its task working there, and a resume that leaves its own VM has a
-complete checkpoint (judged by the real `contexts.store` rows). A subagent, a task still working there, an incomplete
-checkpoint or a move that finds no VM keep the VM; the placement says why and writes an alert line.
+complete checkpoint (judged by the real `contexts.store` rows); a new subagent leaves it as well (ADR-364 addendum 1).
+A resumed subagent, a task still working there, an incomplete checkpoint or a move that finds no VM keep the VM; the
+placement says why and writes an alert line.
 
 Lima is the fake of `guests.py`, the store a real PostgreSQL database; the room of a VM is set per test (`vm.room`
 itself is covered in `test_room.py`).
@@ -189,29 +190,41 @@ def test_an_incomplete_checkpoint_keeps_the_vm_and_the_alert_says_why(harness: H
     ]
 
 
-def test_a_subagent_and_a_working_task_keep_the_full_vm(harness: Harness) -> None:
-    """A subagent lives in its parent's VM; a new session of a task whose other session works on the full VM stays
-    with it. A suspended session of the task holds nothing."""
+def test_a_new_subagent_leaves_a_full_vm_a_resumed_one_and_a_working_task_keep_it(harness: Harness) -> None:
+    """ADR-364 addendum 1: a VM below its reserve is filled no further, also not by subagents (the finding of
+    2026-12-01: `fits=no ... stay=subagent`). A new subagent has its own empty workspace and nothing on its parent's
+    VM: it goes to the VM with room. A resumed subagent has its conversation only on its VM and no checkpoint
+    (`subagent_resume`); a new session of a task whose other session works on the full VM stays with it. A suspended
+    session of the task holds nothing."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
-        full, _other = await two_vms(harness, rooms)(manager)
+        full, other = await two_vms(harness, rooms)(manager)
         parent = paused(harness, full)
         task = task_of(harness, parent)
         harness.sql("UPDATE runner.session SET state = 'working' WHERE id = %s", (parent,))
         child = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1))
+        resumed = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1, full))
         sibling = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task))
         harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (parent,))
         later = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task))
-        return full, child.id, sibling.id, later.id
+        return full, other, child.id, resumed.id, sibling.id, later.id
 
-    full, child, sibling, later = harness.run(body)
-    assert child == sibling == full
+    full, other, child, resumed, sibling, later = harness.run(body)
+    assert child == other != full
+    assert resumed == sibling == full
     assert later != full
-    assert [line.get("stay") for line in placements(harness)[-3:]] == ["subagent", "task_active", None]
-    assert [alert["stay"] for alert in alerts(harness)] == ["subagent", "task_active"]
+    lines = placements(harness)[-4:]
+    assert [(line["reason"], line.get("stay")) for line in lines] == [
+        ("moved", None),
+        ("preferred", "subagent_resume"),
+        ("preferred", "task_active"),
+        ("moved", None),
+    ]
+    assert (lines[0]["from"], lines[0]["via"]) == (full, "room")
+    assert [alert["stay"] for alert in alerts(harness)] == ["subagent_resume", "task_active"]
 
 
 def test_a_session_whose_move_finds_no_vm_stays_and_is_never_refused(harness: Harness) -> None:

@@ -166,6 +166,56 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 - **F7 - the overcommit bound as a setting** (`MEMORY_OVERCOMMIT_PERCENT`, A5) once the guests' growth is measured on
   the platform host (memory per VM over a day, 08-monitoring.md samples).
 
+> **Addendum 1 (2026-12-01): every VM keeps a reserve.** The owner, on the VM list showing "8,0 GB belegt von 8 GB"
+> for three VMs, verbatim:
+>
+> > wie kann ich wissen ob es innerhalb der vm speicherdruck gibt oder nicht? das wäre wichtig zu wissen! vm dürfen
+> > nicht am anschlag laufen sondern müssen immer reserve frei haben denke ich.
+>
+> Measured the same day at 21:22 local, on the runner device (512 GiB, 97 % free): two of the three VMs had 63 % and
+> 65 % of their memory available and no pressure. The third, `vm-54eeaeb1` (12 vCPUs, 8 GiB), carried 22 sessions, 13
+> of them working: 1.0 of 7.7 GiB available (12 %), 0.1 GiB free, no swap, memory pressure `some avg60=0.13`. Its
+> placement log shows how: session after session with `reason=preferred fits=yes` at `available_mib` 2983, 2782, 2383,
+> 2093, 1899, 1839 (largest task about 1 GiB, so 0.9-2.0 GiB were left each time - the room check kept only 10 %,
+> 0.8 GiB), then `fits=no available_mib=1464 need_mib=986 … stay=subagent` and `fits=unknown … stay=subagent`:
+> subagents were placed into the full VM. Only then it counted as full. The host value the web shows says nothing
+> about this: the VZ process holds the whole VM after a while.
+>
+> 1. **Reserve rule.** After a placement the VM keeps the larger of 25 % of its RAM and 2 GiB available
+>    (`vm.room.RESERVE_FRACTION`, `RESERVE_MIB`; 2 GiB for the 8 GiB VMs of today, 8 GiB for a VM of 32 GiB). A VM whose
+>    kernel reports memory pressure (PSI `some avg60` above 0.1 % or any `full avg60`) takes no new session whatever its
+>    numbers say. Why 2 GiB: with it the VM of 2026-12-01 would have taken none of its last six sessions (each left
+>    less than 2 GiB), it showed pressure at 1.0 GiB, and 2 GiB is the room of two more tasks of the measured largest
+>    size growing (subagents, a build) before the VM gets there. Why 25 % on larger VMs: their tasks are larger, and a
+>    fixed 2 GiB would be 6 % of 32 GiB. Not enough room: the session gets another running VM with room, a stopped VM
+>    or a new VM (05-runner.md §3.3).
+> 2. **Subagents.** A new subagent has its own empty workspace and reaches its parent only through the runner, so a
+>    parent's VM below the reserve is left like any VM (`reason=moved`; formerly `stay=subagent`). A resumed subagent
+>    has its conversation only on its VM and no checkpoint: it stays (`stay=subagent_resume`), logged and alerted.
+> 3. **Running VMs.** The rule is measured at every placement, so a VM that falls below its reserve or shows pressure
+>    while it runs takes no new session from that moment, and a resumed main session with a complete checkpoint wakes on
+>    another VM (`reason=moved`, HOT-48). A running VM cannot get more memory: Lima's `vz` fixes the RAM at the start and
+>    does not expose the balloon (ADR-075 addendum 3), so growing means stopping it - which the move above already does
+>    better, without stopping anyone. New VMs keep the device's default size (`VM_MEMORY_MIB`) until step F3 sizes the
+>    workgroup VM by the task; the reserve then scales with the VM through the 25 %.
+> 4. **Swap as a safety net.** Every session VM gets compressed swap in RAM (zram, a quarter of the RAM, at most
+>    4 GiB, zstd; `images/files/etc/systemd/zram-generator.conf`). Under a sudden peak the kernel then pages out
+>    instead of ending a session's process; zstd packs such memory about 3:1, so 2 GiB of swap in an 8 GiB VM cost about
+>    0.7 GiB of RAM when full. No swap file on the VM disk: that is the host's disk, and paging there slows every VM of
+>    the device. Swap is a net, not capacity: a VM that uses it shows pressure and takes no new session. Work VMs are
+>    whole machines of their task with 8-32 GiB and are left as they are.
+> 5. **Measurements, monitoring and alert.** The guest reports its memory pressure (PSI `some`/`full` `avg10`/`avg60`),
+>    `oom_kills` (`/proc/vmstat`) and swap in `GET /v1/metrics` (contracts/changes/HOT-50-reserve.md, guest 0.16.0).
+>    The runner exports per VM `agent_runner_vm_memory_available_bytes`, `agent_runner_vm_memory_reserve_bytes`,
+>    `agent_runner_vm_memory_state{state}`, `agent_runner_vm_memory_pressure_ratio{kind,window}`,
+>    `agent_runner_vm_oom_kills_total` and `agent_runner_vm_swap_bytes{state}` (08-monitoring.md §3), with the alerts
+>    `agent-runner-vm-memory-short` (warning, 5 min) and `agent-runner-vm-oom-kill` (critical). The one state the
+>    displays use (`vm.room.memory_state`, the traffic light of the admin dashboard and the monitoring): **`ok`** - the
+>    reserve is available and no pressure; **`low`** ("knapp") - below the reserve or under pressure, no new session;
+>    **`critical`** ("am Anschlag") - below 10 % available or `full` pressure, the kernel may end processes there. The
+>    hub series of these values are the task "measure and record in-VM memory health of every VM"; it uses the same
+>    names and thresholds.
+
 ## Consequences
 
 - The production state of 2026-12-01 admits: 54 of 59 "slots" at 26 % real use leaves about 374 GiB really free.

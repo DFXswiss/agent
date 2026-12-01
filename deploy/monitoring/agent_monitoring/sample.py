@@ -21,7 +21,7 @@ from pathlib import Path
 from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
-from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry, VmMemory
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
@@ -37,8 +37,16 @@ SPEND = {"day": 1.25}
 
 def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot:
     """The sample at Unix time `wall`; counters grow with `step`."""
+    # the room decides `capacity_low` since ADR-364: the RAM above the reserve that is really free (none when low)
+    room = 0 if capacity_low else 49152
     capacity = Capacity(
-        budget_mib=65536, used_mib=16384, slots_total=8, slots_free=0 if capacity_low else 6, pool_ready=1
+        budget_mib=65536,
+        used_mib=16384,
+        slots_total=8,
+        slots_free=0 if capacity_low else 6,
+        pool_ready=1,
+        room_mib=room,
+        room_now_mib=room,
     )
     device = DeviceEntry(
         values=DeviceValues(1.5, 10 * GIB, 32 * GIB, 100 * GIB, 1000 * GIB, 5, 6, 3600, True),
@@ -86,8 +94,26 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_rx_bytes=1000 + 4096 * step,
         net_tx_bytes=2000 + 2048 * step,
         sessions={"working": 1, "stopped": 1},
+        # the memory inside the VM (ADR-364 addendum 1): 3 GiB available of 8, no pressure, no OOM kill, no swap
+        memory=VmMemory(
+            available_bytes=3 * GIB,
+            reserve_bytes=2 * GIB,
+            state="ok",
+            pressure=dict.fromkeys(
+                (
+                    "mem_pressure_some_avg10",
+                    "mem_pressure_some_avg60",
+                    "mem_pressure_full_avg10",
+                    "mem_pressure_full_avg60",
+                ),
+                0.0,
+            ),
+            oom_kills=0,
+            swap_total_bytes=0,
+            swap_used_bytes=0,
+        ),
     )
-    pool = replace(running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={})
+    pool = replace(running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={}, memory=None)
     stopped = replace(
         running,
         vm_id=STOPPED_VM,
@@ -100,6 +126,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_rx_bytes=None,
         net_tx_bytes=None,
         sessions={},
+        memory=None,
     )
     values: dict[str, int | None] = {
         "cpu_usage_usec": 2_500_000,

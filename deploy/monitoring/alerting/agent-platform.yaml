@@ -63,6 +63,14 @@
 # operator deletes its instance (runner log line runner.alert vm_broken names
 # it).
 #
+# agent-runner-vm-memory-short (warning, 5m). Less memory is available inside a
+# VM than the reserve a placement keeps (the larger of 25 % and 2 GiB), or its
+# kernel reports memory pressure: agent_runner_vm_memory_state is low or
+# critical (ADR-364 addendum 1). The VM takes no new session meanwhile.
+#
+# agent-runner-vm-oom-kill (critical, 0m). The kernel of a VM ended a process
+# for lack of memory: agent_runner_vm_oom_kills_total rose within 10 minutes.
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -572,6 +580,117 @@ groups:
               reducer: last
           - refId: C
             relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-memory-short
+        title: Agent runner VM without its memory reserve
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A VM of a runner device runs below its memory reserve or under memory pressure
+          description: >-
+            agent_runner_vm_memory_state is low or critical for 5 minutes: less
+            memory is available inside the VM than the reserve a placement keeps
+            (the larger of 25 % and 2 GiB, agent_runner_vm_memory_reserve_bytes),
+            or its kernel reports memory pressure (PSI). The VM takes no new
+            session; resumed sessions with a complete checkpoint move to another
+            VM. Critical means below 10 % or every task stalled at times: the
+            kernel may end processes there. The runner log line
+            runner.vm.session_room names the VM, available_mib and pressure_pct.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, vm) (agent_runner_vm_memory_state{state!="ok"})
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-oom-kill
+        title: Agent runner VM ended a process for lack of memory
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The kernel of a VM of a runner device ended a process for lack of memory
+          description: >-
+            agent_runner_vm_oom_kills_total of a VM rose within 10 minutes: its
+            kernel ended a process because the VM ran out of memory, so a session
+            or a command of a session may have been cut off. Check the VM's
+            sessions; agent_runner_vm_memory_state shows whether it is still
+            short.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, vm) (increase(agent_runner_vm_oom_kills_total[10m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
             datasourceUid: __expr__
             model:
               refId: C

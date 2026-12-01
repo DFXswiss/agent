@@ -295,7 +295,8 @@ class Subagents:
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""
         spec = self.specs.get(session.id)
-        if spec is None or spec.parent_id != session.parent_id or spec.vm_id != session.vm_id:
+        # a new child may start on another VM of the workgroup when its parent's VM has no room (ADR-364 addendum 1)
+        if spec is None or spec.parent_id != session.parent_id or spec.task_id != session.task_id:
             raise RunnerError("subagent_not_requested")
         text = initial_prompt(spec.purpose, spec.prompt)
         async with store_session(self.env.db) as conn:

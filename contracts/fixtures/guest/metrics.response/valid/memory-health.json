@@ -1,0 +1,21 @@
+{
+  "vm": {
+    "cpu_usage_usec": 10,
+    "mem_used_bytes": 7193329664,
+    "mem_total_bytes": 8267706368,
+    "disk_used_bytes": 3,
+    "disk_total_bytes": 4,
+    "net_rx_bytes": 5,
+    "net_tx_bytes": 6,
+    "uptime_seconds": 7,
+    "load1": 0.25,
+    "mem_pressure_some_avg10": 0.4,
+    "mem_pressure_some_avg60": 0.13,
+    "mem_pressure_full_avg10": 0,
+    "mem_pressure_full_avg60": 0,
+    "oom_kills": 1,
+    "swap_total_bytes": 2147483648,
+    "swap_used_bytes": 0
+  },
+  "sessions": []
+}

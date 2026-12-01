@@ -240,9 +240,12 @@ def test_the_amender_refuses_a_child_the_platform_did_not_request(rig: Rig) -> N
         found.controller.specs[child.id] = dataclasses.replace(spec, parent_id=uuid7())
         with pytest.raises(RunnerError):
             await session_request.amend(env.context, child, request)
-        found.controller.specs[child.id] = dataclasses.replace(spec, vm_id="vm-other")
+        found.controller.specs[child.id] = dataclasses.replace(spec, task_id=uuid7())
         with pytest.raises(RunnerError):
             await session_request.amend(env.context, child, request)
+        # a new child whose parent's VM kept no reserve starts on another VM of the workgroup (ADR-364 addendum 1)
+        found.controller.specs[child.id] = dataclasses.replace(spec, vm_id="vm-other")
+        await session_request.amend(env.context, child, request)
         found.controller.specs[child.id] = spec
         await session_request.amend(env.context, child, request)
         assert request["limits"]["runtime_max_sec"] == 8 * 3600  # no runtime setting: a main session's

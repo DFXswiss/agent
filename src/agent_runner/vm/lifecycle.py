@@ -9,12 +9,13 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
    the room check of new tasks (`vm.room`, step 2) and taken when it has room. Without room (HOT-48) the session
    leaves it for the next preference or the steps below - a running VM with room, a stopped VM, a new VM - when
-   nothing live ties it there (`Bond`, `_stays`): it is a main session, no other session of its task works there,
-   and a resume that leaves its own VM has a complete checkpoint (`Retire.checkpoints`, the rule of the golden
-   switch; it continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). Otherwise it stays with the
-   reason (`subagent`, `task_active`, the checkpoint's hold such as `checkpoint_due`, `unbound` for a caller that
-   names no bond), and so does a session whose move found no VM (the code, e.g. `capacity_exhausted`): a running
-   session is never refused;
+   nothing live ties it there (`Bond`, `_stays`): it is a new subagent (its own empty workspace; ADR-364 addendum 1:
+   a VM below its reserve is filled no further, also not by subagents), or a main session of which no other session
+   of its task works there, and a resume that leaves its own VM has a complete checkpoint (`Retire.checkpoints`, the
+   rule of the golden switch; it continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). Otherwise
+   it stays with the reason (`subagent_resume` for a resumed subagent, whose conversation exists only there,
+   `task_active`, the checkpoint's hold such as `checkpoint_due`, `unbound` for a caller that names no bond), and so
+   does a session whose move found no VM (the code, e.g. `capacity_exhausted`): a running session is never refused;
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
@@ -183,9 +184,9 @@ def _aside_reason(vm_id: str, aside: set[str]) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Bond:
-    """What ties the session being placed to the VMs of its preference (HOT-48): its task, its depth (a subagent lives
-    in its parent's VM) and, for a resume, its own VM `vm_id`, whose workspace goes along only in a complete
-    checkpoint."""
+    """What ties the session being placed to the VMs of its preference (HOT-48): its task, its depth (a subagent
+    prefers its parent's VM; a resumed one is tied to its own) and, for a resume, its own VM `vm_id`, whose workspace
+    goes along only in a complete checkpoint."""
 
     session_id: str
     task_id: str
@@ -492,13 +493,15 @@ class VmManager:
         return None, lost
 
     async def _stays(self, row: VmRow, bond: Bond | None) -> str | None:
-        """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a subagent
-        lives in its parent's VM; another session of its task that works there keeps the task together; a resume
-        leaves its own VM only with a complete checkpoint to continue from (the golden switch's rule, ADR-093)."""
+        """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a new
+        subagent has its own empty workspace and nothing on its parent's VM, so it leaves a VM without its reserve
+        like a main session (ADR-364 addendum 1); a resumed one has its conversation only there and no checkpoint
+        (`subagent_resume`); another session of its task that works there keeps the task together; a resume leaves
+        its own VM only with a complete checkpoint to continue from (the golden switch's rule, ADR-093)."""
         if bond is None:
             return "unbound"
         if bond.depth > 0:
-            return "subagent"
+            return None if bond.vm_id is None else "subagent_resume"
         if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
             return "task_active"
         if row.id != bond.vm_id:

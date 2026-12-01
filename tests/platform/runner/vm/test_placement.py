@@ -136,10 +136,10 @@ def test_a_vm_with_room_the_new_session_lands_in_the_same_vm(harness: Harness) -
     assert (counted, checks) == ({"new_vm": 1, "room": 1}, {"room": 1})
 
 
-def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harness: Harness) -> None:
-    """The parent's VM of a subagent is taken even when full - the subagent lives in its parent's VM and refusing
-    would refuse running work (HOT-48: `stay=subagent`); it is measured, so the log shows the full VM. A new task goes
-    elsewhere."""
+def test_a_new_subagent_leaves_its_parents_full_vm_for_a_new_one(harness: Harness) -> None:
+    """ADR-364 addendum 1: the parent's VM of a new subagent is measured like any VM; without its reserve the subagent
+    gets another VM - here a new one (`moved`, `via=new_vm`), not the full VM (formerly `stay=subagent`, HOT-48). A
+    new task then takes the new VM that has room."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, other = new_session(harness), new_session(harness), new_session(harness)
@@ -155,13 +155,15 @@ def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harne
         return vm, subagent, new_task
 
     vm, subagent, new_task = harness.run(body)
-    assert subagent.id == vm.id
-    assert new_task.id != vm.id
-    preferred = placements(harness)[1]
-    assert (preferred["reason"], preferred["vm_id"], preferred["fits"], preferred["load_pct"], preferred["stay"]) == (
-        "preferred", vm.id, "no", 108, "subagent",
+    assert subagent.id != vm.id
+    assert new_task.id == subagent.id
+    moved = placements(harness)[1]
+    assert (moved["reason"], moved["vm_id"], moved["from"], moved["via"], moved["passed_over"]) == (
+        "moved", subagent.id, vm.id, "new_vm", f"{vm.id}:full",
     )  # fmt: skip
-    assert placements(harness)[2]["passed_over"] == f"{vm.id}:full"
+    assert "stay" not in moved
+    assert placements(harness)[2]["reason"] == "room"
+    assert not [name for name, _ in harness.logs if name == "alert vm_placed_full"]
 
 
 def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> None:
@@ -184,7 +186,7 @@ def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> Non
 
 
 class Guest:
-    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, and the
+    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 2.75 GiB available, load 0.4, and the
     sessions it has started (`reported`)."""
 
     def __init__(self, reported: list[str]) -> None:
@@ -192,7 +194,7 @@ class Guest:
 
     async def metrics(self) -> dict[str, Any]:
         vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
-        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "disk_total_bytes": 2, "load1": 0.4}
+        vm |= {"mem_used_bytes": 5376 * MIB, "mem_total_bytes": 8192 * MIB, "disk_total_bytes": 2, "load1": 0.4}
         vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
         names = ("cpu_usage_usec", "tasks_current", "io_read_bytes", "io_write_bytes", "workspace_bytes")
         counts = dict.fromkeys(names, 1)
@@ -227,9 +229,10 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
         manager.env.session_room = room.checker(
             SimpleNamespace(client=client, log=manager.env.log), load_max=0.85, tasks_of=tasks_of
         )
-        # 1.5 GiB available, the largest task 512 MiB, 0.8 GiB stay free for the guest: room for one more task
+        # 2.75 GiB available, the largest task 512 MiB, the reserve of 2 GiB stays: room for one more task
         one = await manager.ensure_vm(ORG, WG_A, session_id=first)
         # the first one is booked but not started (the guest reports only `running`): it holds 512 MiB, no more room
+        # (2.25 - 0.5 GiB would be below the reserve)
         two = await manager.ensure_vm(ORG, WG_A, session_id=second)
         return vm, one, two
 
@@ -238,8 +241,8 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
     assert two.id != vm.id
     judged = [fields for name, fields in harness.logs if name == "vm.session_room"]
     assert [(fields["fits"], fields.get("pending", 0), fields["available_mib"]) for fields in judged] == [
-        ("yes", 0, 1536),
-        ("no", 1, 1024),
+        ("yes", 0, 2816),
+        ("no", 1, 2304),
     ]
     assert placements(harness)[-1]["passed_over"] == f"{vm.id}:full"
 

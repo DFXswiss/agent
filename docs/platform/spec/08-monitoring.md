@@ -86,6 +86,11 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds` | gauge | `vm`, `wg` |
 | `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total` | counter | `vm`, `wg` |
 | `agent_runner_vm_sessions` | gauge | `vm`, `wg`, `state` |
+| `agent_runner_vm_memory_available_bytes` (`MemAvailable` inside the VM, from the guest), `agent_runner_vm_memory_reserve_bytes` (what a placement leaves available at least: the larger of 25 % and 2 GiB; ADR-364 addendum 1) | gauge | `vm`, `wg` |
+| `agent_runner_vm_memory_state` (1 for the state of the memory inside the VM: `ok`, `low` - below the reserve or PSI `some avg60` above 0.1 % or any `full`, the VM takes no new session -, `critical` - below 10 % available or `full avg60` above 0; `vm.room.memory_state`) | gauge | `vm`, `wg`, `state` |
+| `agent_runner_vm_memory_pressure_ratio` (PSI of `/proc/pressure/memory` in the VM; left out from a guest without PSI) | gauge | `vm`, `wg`, `kind` (`some`, `full`), `window` (`10s`, `60s`) |
+| `agent_runner_vm_oom_kills_total` (`oom_kill` of `/proc/vmstat` in the VM, since its boot) | counter | `vm`, `wg` |
+| `agent_runner_vm_swap_bytes` (swap of the VM) | gauge | `vm`, `wg`, `state` (`total`, `used`) |
 | `agent_runner_session_cpu_ratio`, `agent_runner_session_memory_bytes`, `agent_runner_session_memory_limit_bytes`, `agent_runner_session_workspace_bytes`, `agent_runner_session_runtime_seconds` | gauge | `vm`, `session` |
 | `agent_runner_session_io_read_bytes_total` / `_write_bytes_total`, `agent_runner_session_oom_kills_total`, `agent_runner_session_hook_denies_total`, `agent_runner_session_hook_errors_total`, `agent_runner_session_sandbox_denials_total`, `agent_runner_session_egress_denied_total`, `agent_runner_session_model_tokens_total` (`direction`) | counter | `vm`, `session` |
 
@@ -127,6 +132,8 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-sync-fatal` | `agent_runner_device_sync_fatal == 1` | 0m |
 | `agent-runner-hub-disconnected` | `agent_runner_device_hub_connected == 0` | 10m |
 | `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
+| `agent-runner-vm-memory-short` (ADR-364 addendum 1) | `max by (server, vm)(agent_runner_vm_memory_state{state!="ok"}) > 0` (below the reserve or under memory pressure; the VM takes no new session) | 5m |
+| `agent-runner-vm-oom-kill` (critical, ADR-364 addendum 1) | `sum by (server, vm)(increase(agent_runner_vm_oom_kills_total[10m])) > 0` | 0m |
 | `agent-hub-database-per-task` (HOT-37, ADR-111 §4) | `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`) | 30m |
 | `agent-runner-reads-slow` (critical, HOT-46) | `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage) | 0m |
 | `agent-runner-store-pool-timeouts` (HOT-42) | `sum by (server)(increase(agent_runner_store_connection_timeouts_total[10m])) > 0` | 0m |

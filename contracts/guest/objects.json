@@ -104,7 +104,7 @@
     },
     "vm_metrics": {
       "type": "object",
-      "description": "VM-wide counters (cgroup root, /proc)",
+      "description": "VM-wide counters (cgroup root, /proc); the optional memory health values (ADR-364 addendum 1) are left out when their source is missing: mem_pressure_* the avg10/avg60 of the some and full lines of /proc/pressure/memory (percent), oom_kills the oom_kill of /proc/vmstat since boot, swap_* from SwapTotal/SwapFree of /proc/meminfo",
       "properties": {
         "cpu_usage_usec": {
           "$ref": "../common.json#/$defs/count"
@@ -133,6 +133,35 @@
         "load1": {
           "type": "number",
           "minimum": 0
+        },
+        "mem_pressure_some_avg10": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mem_pressure_some_avg60": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mem_pressure_full_avg10": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mem_pressure_full_avg60": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "oom_kills": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "swap_total_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "swap_used_bytes": {
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
