@@ -1,5 +1,5 @@
-"""U-RUN-github HOT-43: `github.merge_base` reads only what it lacks, has a time limit and phase lines, and the
-whole-repository parts of the GitHub operations share slots.
+"""U-RUN-github HOT-43: `github.merge_base` reads only what it lacks, has a time limit before the import and phase
+lines, and keeps tracked build artefacts (review of HOT-43; the slots of HOT-43 are gone: no walk waits for a place).
 
 Before HOT-43 every merge base downloaded and rewrote the head's and the base's tarballs - the whole repository twice
 (11 268 files for DFXswiss/agent) - although the pre-check had just exported the same head from the workspace; under
@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import heavy, merge_base
+from agent_runner.github import checkout, merge_base, merge_prep
 
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -111,29 +111,69 @@ def test_a_merge_over_the_time_limit_fails_with_timeout(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_heavy_slots_let_parallel_walks_wait_in_turn(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(heavy, "PARALLEL", 1)
-    monkeypatch.setattr(heavy, "WAIT_LOG_S", 0.0)
+def test_the_time_limit_never_ends_a_started_import(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of HOT-43: the limit used to wrap the import too; a limit that ran out during it left the workspace
+    changed without the preparation and the digest, so the next call found it dirty."""
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    monkeypatch.setattr(merge_base, "LIMIT_S", 0.05)
+    real = checkout.import_tar
 
-    class Context:
-        pass
+    async def slow_import(*args: Any) -> Any:
+        await asyncio.sleep(0.2)  # longer than the limit
+        return await real(*args)
 
-    context = Context()
-    lines: list[str] = []
-    order: list[str] = []
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+        monkeypatch.setattr(checkout, "import_tar", slow_import)
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        assert (root_of(r, sid) / "docs" / "new.md").read_text() == "new\n"
+        monkeypatch.setattr(checkout, "import_tar", real)
+        again = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert again.state == "succeeded", again.answer  # the workspace is known: not dirty
 
-    async def walk(name: str) -> None:
-        async with heavy.slot(context, name, lines.append):
-            order.append(f"{name}+")
-            await asyncio.sleep(0.01)
-            order.append(f"{name}-")
+    run10(store_dsn, github, tmp_path, body)
 
-    async def main() -> None:
-        await asyncio.gather(walk("a"), walk("b"))
-        async with heavy.slot(context, "quiet"):  # no log callable: nothing to write
-            pass
 
-    asyncio.run(main())
-    assert order == ["a+", "a-", "b+", "b-"]
-    assert any("heavy_wait what=b" in line for line in lines)
-    assert getattr(context, heavy.ATTRIBUTE)._value == 1  # every slot is back
+def test_a_change_of_a_tracked_artefact_is_dirty(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """Review of HOT-43: the digest left out every artefact, also tracked ones, so a change under `node_modules/`
+    that the repository tracks was silently overwritten by a merge."""
+    github = start_github(world=world(**{"node_modules/kept.js": "kept\n"}))
+    advance(github, "main", {"docs/new.md": "new\n"})
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+        root = root_of(r, sid)
+        (root / "src" / "__pycache__").mkdir()
+        (root / "src" / "__pycache__" / "app.cpython-312.pyc").write_bytes(b"\0")  # untracked: never dirty
+        (root / "node_modules" / "kept.js").write_text("changed\n")  # tracked: a change
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.answer is not None
+        assert op.answer["error"]["code"] == "workspace_dirty"
+        assert "node_modules/kept.js" in op.answer["error"]["message"]
+        assert "__pycache__" not in op.answer["error"]["message"]
+        (root / "node_modules" / "kept.js").write_text("kept\n")
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        async with r.ok.env.pool.connection() as conn:
+            known = await merge_prep.remembered(conn, sid, "repos/octo-org/hello")
+        assert known is not None
+        assert known.artefacts == ("node_modules/kept.js",)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_digests_keep_tracked_artefacts() -> None:
+    files = {"a.py": "1" * 40, "node_modules/x.js": "2" * 40, "b/__pycache__/a.pyc": "3" * 40}
+    assert merge_prep.digest(files.items()) == merge_prep.digest({"a.py": "1" * 40}.items())
+    assert merge_prep.digest(files.items(), files) != merge_prep.digest(files.items())
+    known = merge_prep.known_of({"a.py": "1" * 40, "node_modules/x.js": "2" * 40})
+    assert known.artefacts == ("node_modules/x.js",)
+    assert merge_prep.matches(files, known)  # the untracked `.pyc` makes no difference
+    assert not merge_prep.matches({"a.py": "1" * 40}, known)  # the tracked artefact is gone: a deletion
+    assert merge_prep.tracked_artefacts(["CLAUDE.md", "x.pyc"], {"CLAUDE.md", "x.pyc"}) == ("x.pyc",)

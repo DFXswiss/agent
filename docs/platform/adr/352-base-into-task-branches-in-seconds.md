@@ -120,3 +120,25 @@ changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cann
 - A session that changes guest contracts runs `scripts/guest_version.py --bump` instead of editing a table.
 - Not covered: a conflict in content both sides changed still needs the session; the keeper does not act on a pull
   request of a fork, on a task without a live main session or while a turn runs.
+
+## Amendment (2026-12-01, review of HOT-43)
+
+The owner's rule: Warten auf Platz ist immer ein Fehler. Instructions to sessions arrived late or not at all on the
+evening of 2026-12-01. Changed against the decision above:
+
+- **No slots** (§2 "Slots" is withdrawn): `github.heavy` is gone. No whole-repository walk waits for a place; the walks
+  run in the `bulkio` pool, which grows with the load instead of holding eight threads.
+- **Time limit** (§2): the 10 minutes end before the workspace import; a started import is never cut off, so the
+  preparation and the digest always follow it.
+- **The keeper gives way to instructions** (§3): GitHub reads, the export and the merge run without the session's lock;
+  the lock is taken only for the switch (ref update, import, notice), never while a delivery waits for it, and the
+  keeper stops at every safe point when a prompt arrived. Candidates run side by side. The resume of a suspended
+  session for a notice runs without the lock.
+- **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
+  (runner migration `0055_keeper_merging`); the next round finishes it as `stale` (the notice asks for a checkout) or
+  drops it when the branch never moved. A notice that could not be handed over is handed over by a later round.
+- **Signed** (§3, "The keeper's merge commit is not signed" is withdrawn): the merge commit carries the resolved
+  identity as author and committer and its SSH signature over exactly the commit object GitHub stores; an identity
+  without a signing key gets `behind` and the keeper does not merge.
+- **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
+  remembered state keeps the tracked ones (`workspace_state.artefacts`).

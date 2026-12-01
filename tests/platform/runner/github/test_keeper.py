@@ -10,8 +10,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,8 +17,9 @@ from typing import Any
 
 import pytest
 
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_prep, tasks
+from agent_runner.github import keeper, merge_prep, signing, tasks
 from agent_runner.prompts.resume import RESUMED
 
 from ..operations.kit import TASK, WG
@@ -42,15 +41,18 @@ class PromptGuest(FilesGuest):
 
 @dataclass
 class Deliverer:
+    """The deliverer's parts the keeper uses: a real lock per session and the sessions whose prompt waits for it."""
+
     env: Any
     resumed: list[str] = field(default_factory=list)
     locked: list[str] = field(default_factory=list)
     answer: str = RESUMED
+    locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    wanted: set[str] = field(default_factory=set)
 
-    @asynccontextmanager
-    async def lock(self, session_id: str) -> AsyncIterator[None]:
+    def lock(self, session_id: str) -> asyncio.Lock:
         self.locked.append(session_id)
-        yield
+        return self.locks.setdefault(session_id, asyncio.Lock())
 
     @property
     def resumer(self) -> Deliverer:
@@ -92,6 +94,24 @@ async def ready(r: R10) -> tuple[str, Deliverer]:
     return sid, Deliverer(r.ok.kit.session_env)
 
 
+SEED = bytes(range(32))
+SIGNED = {
+    "signing_key": {
+        "alg": "ssh-ed25519",
+        "seed": b64u_encode(SEED),
+        "public": signing.public_line(SEED, "agent"),
+    }
+}
+"""The acting user's signing key: the keeper signs its merge commit with it (review of HOT-43)."""
+
+
+def keyed_world(**extra_files: Any) -> dict[str, Any]:
+    """`world()` with the signing key registered at the account, so GitHub verifies the keeper's commit."""
+    data = world(**extra_files)
+    data["users"][0]["ssh_signing_keys"] = [signing.public_line(SEED, "agent")]
+    return data
+
+
 def guest(tmp_path: Path) -> PromptGuest:
     return PromptGuest(root=tmp_path / "guest")
 
@@ -103,7 +123,7 @@ def item(sid: str) -> keeper.Candidate:
 def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    github = start_github(world=world())
+    github = start_github(world=keyed_world())
     head = repo(github).refs["refs/heads/feature"]
     tip = advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -114,7 +134,13 @@ def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
             assert await keeper.candidates(conn) == [item(sid)]
         assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
         merged = repo(github).refs["refs/heads/feature"]
-        assert repo(github).objects.commit(merged).parents == (head, tip)
+        made = repo(github).objects.commit(merged)
+        assert made.parents == (head, tip)
+        # signed with the identity's key over exactly the commit GitHub stores (review of HOT-43)
+        assert (made.author.name, made.committer.email) == ("octo-user", "101+octo-user@users.noreply.github.com")
+        verification = repo(github).verification(merged)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        assert not deliverer.locks[sid].locked()  # the switch gave the session's lock back
         assert files_of(github, merged)["docs/new.md"][1] == b"new\n"
         assert files_of(github, merged)[APP][1] == b"x = 2\n"  # the branch's own change stays
         assert repo(github).item(1).state == "open"  # never merged into the base
@@ -136,7 +162,7 @@ def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
         assert op.result is not None
         assert op.result["up_to_date"] is True
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_conflicts_are_reported_at_once(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -156,7 +182,7 @@ def test_conflicts_are_reported_at_once(store_dsn: str, start_github: Any, tmp_p
             cur = await conn.execute("SELECT outcome, conflicts FROM runner.branch_keeper")
             assert await cur.fetchall() == [("conflict", ["src/app.py"])]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_work_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -173,7 +199,7 @@ def test_work_not_on_the_branch_is_never_merged_over(store_dsn: str, start_githu
         assert (root_of(r, sid) / "mine.txt").read_text() == "not pushed\n"
         assert "did not merge" in files.prompts[0][2]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -197,7 +223,7 @@ def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_git
             cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper")
             assert await cur.fetchall() == [(True,)]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -215,7 +241,7 @@ def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_
         assert await keeper.keep(deliverer, keeper.Candidate("01930005-0000-7000-8000-000000000077", REPO, 1)) is None
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -233,10 +259,10 @@ def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp
             await keeper.keep(deliverer, item(sid))
         await keeper.run_once(deliverer)  # logged, the round goes on
         assert any("keeper skipped" in line and "reason=no_actor" in line for line in r.ok.lines)
-        assert deliverer.locked == [sid]
+        assert deliverer.locked == []  # a skipped round never takes the session's lock
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_repository_outside_the_list_and_protected_branches_are_left_alone(
@@ -255,7 +281,7 @@ def test_a_repository_outside_the_list_and_protected_branches_are_left_alone(
             await keeper.keep(deliverer, item(sid))
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_the_notice_texts_and_ids() -> None:

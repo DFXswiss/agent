@@ -10,7 +10,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
    (`snapshot.take`);
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
-   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. Executable bits of
+   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. A build or test
+   artefact the parent does not track (`artefacts.untracked`: `__pycache__/`, `*.pyc`, `node_modules/`, `.venv/`, …;
+   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. Executable bits of
    existing files are kept (`100755`), new files are `100644`. Symbolic links and submodules of the parent stay as they
    are (the checkout never creates them, so their absence in the workspace is no deletion), and so does every parent
    entry at or below a path the export skipped (a link, a special or unreadable file is no deletion either); a new
@@ -81,7 +83,6 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
-    heavy,
     identity,
     merge3,
     merge_base,
@@ -258,7 +259,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest, heavy.slot(request.context, "commit_export"):
+        async with guest:
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -483,6 +484,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         except BaseException:
             snapshot.remove(context, op_id)
             raise
+    tracked = {**theirs, **base}
     data: dict[str, Any] = {
         "parent_sha": parent,
         "parent_tree": parent_tree,
@@ -490,7 +492,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        "workspace_digest": merge_prep.digest((path, found.blob) for path, found in snap.files.items()),
+        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`)
+        "workspace_digest": merge_prep.digest(((path, item.blob) for path, item in snap.files.items()), tracked),
+        "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
     if routed is not None:
         data["fork"] = routed
@@ -540,7 +544,8 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         digest = data.get("workspace_digest")
         directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
-            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
+            tracked = tuple(str(path) for path in data.get("workspace_artefacts", []))
+            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
         # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
         await gittree.record_commit(

@@ -1,0 +1,588 @@
+"""U-RUN-github: the defects of the review of HOT-43 in the branch keeper, against the GitHub double and the real guest
+file code. Each test is red on the state of the review (`782e742ed`):
+
+- an instruction of a person never waits for the keeper: the keeper takes the session's lock only for its short
+  switch, never while somebody waits for it, and gives way at every safe point (defect 2);
+- a daemon that stops between moving the branch and the import leaves a `merging` row the next round finishes
+  (defect 3);
+- the keeper's merge commit is signed with the identity's key, and without a key the keeper never merges (defect 4);
+- every branch of the keeper is covered (defect 7).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_runner.github import keeper, merge_prep, ops
+from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.operations.extensions import CheckFailed
+from agent_runner.prompts.deliver import Deliverer as RealDeliverer
+
+from ..credentials.kit import ALICE
+from .conftest import REPO
+from .run10_kit import R10, PublicHost, run10
+from .test_keeper import SIGNED, Deliverer, guest, item, keyed_world, ready, state
+from .test_merge_base import advance, repo, root_of, world
+
+
+class Intercept(httpx.AsyncBaseTransport):
+    """The double, except for requests `answer` takes (it returns a response or None)."""
+
+    def __init__(self, url: str, answer: Callable[[httpx.Request], httpx.Response | None]) -> None:
+        self.inner = PublicHost(url)
+        self.answer = answer
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        found = self.answer(request)
+        return found if found is not None else await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+def intercept(r: R10, github: Any, answer: Callable[[httpx.Request], httpx.Response | None]) -> None:
+    """Answers of `answer` for every later GitHub request of the daemon (the settings are made at the first one)."""
+    r.ok.env.context.github_settings.transport = Intercept(github.url, answer)
+    r.ok.env.context.github_settings.cache.clear()
+
+
+def pull_json(github: Any, **changes: Any) -> dict[str, Any]:
+    head = repo(github).refs["refs/heads/feature"]
+    found: dict[str, Any] = {
+        "number": 1,
+        "state": "open",
+        "merged": False,
+        "head": {"ref": "feature", "sha": head, "repo": {"full_name": REPO}},
+        "base": {"ref": "main", "sha": head, "repo": {"full_name": REPO}},
+    }
+    for key, value in changes.items():
+        if isinstance(value, dict):
+            found[key] = {**found[key], **value}
+        else:
+            found[key] = value
+    return found
+
+
+def answering(path_end: str, status: int, body: Any, method: str = "GET") -> Callable[[httpx.Request], Any]:
+    def answer(request: httpx.Request) -> httpx.Response | None:
+        if request.method == method and request.url.path.endswith(path_end):
+            return httpx.Response(status, json=body)
+        return None
+
+    return answer
+
+
+def clean_line_merge(github: Any) -> None:
+    """Both sides change README.md in other lines: the clean line merge is a blob neither side has (uploaded)."""
+    advance(github, "main", {"README.md": "base\nhello\nworld\n"})
+
+
+def two_sided_world() -> dict[str, Any]:
+    return keyed_world(**{"README.md": "hello\nworld\nfeature\n"})
+
+
+async def rows(r: R10) -> list[tuple[str, bool]]:
+    async with r.ok.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT outcome, notified_at IS NOT NULL FROM runner.branch_keeper ORDER BY created_at")
+        return [(str(a), bool(b)) for a, b in await cur.fetchall()]
+
+
+# -- defect 2: an instruction never waits ----------------------------------------------------------------------------
+
+
+def test_a_waiting_prompt_stops_the_keeper_before_it_moves_the_branch(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        deliverer.wanted.add(sid)  # the deliverer waits for the session's lock with a person's prompt
+        with pytest.raises(keeper.Skip, match="prompt_waiting"):
+            await keeper.keep(deliverer, item(sid))
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing moved, nothing imported
+        assert await rows(r) == []
+        assert not (root_of(r, sid) / "docs" / "new.md").exists()
+        deliverer.wanted.clear()
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED  # the next round goes on
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_keeper_never_waits_for_a_held_lock(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        lock = deliverer.lock(sid)
+        await lock.acquire()  # a delivery holds it
+        try:
+            async with asyncio.timeout(30):  # gives way at once, never waits for the delivery
+                with pytest.raises(keeper.Skip, match="prompt_waiting"):
+                    await keeper.keep(deliverer, item(sid))
+        finally:
+            lock.release()
+        assert await rows(r) == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_prompt_that_arrives_while_the_keeper_takes_the_lock_comes_first(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+    answers = iter([False, True])
+    real = keeper._interrupted
+
+    async def second_time(deliverer: Any, session_id: str, marker: int | None) -> bool:
+        await real(deliverer, session_id, marker)
+        return next(answers)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        monkeypatch.setattr(keeper, "_interrupted", second_time)
+        with pytest.raises(keeper.Skip, match="prompt_waiting"):
+            await keeper.keep(deliverer, item(sid))
+        assert not deliverer.locks[sid].locked()
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_interruptions_the_keeper_gives_way_to(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        marker = await keeper._marker(deliverer.env, sid)
+        assert not await keeper._interrupted(deliverer, sid, marker)
+        assert not await keeper._interrupted(deliverer, sid, None)
+        assert await keeper._interrupted(deliverer, sid, marker + 1)  # a prompt came since the export
+        assert await keeper._interrupted(deliverer, "01930005-0000-7000-8000-000000000077", None)  # gone
+        await state(r, sid, "working")
+        assert await keeper._interrupted(deliverer, sid, None)  # a turn runs
+        await state(r, sid, "idle")
+
+        async def open_rows(_conn: Any, _sid: str) -> list[object]:
+            return [object()]
+
+        monkeypatch.setattr(keeper.queue, "open_rows", open_rows)
+        assert await keeper._interrupted(deliverer, sid, None)  # a delivery is open
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_the_deliverer_names_the_sessions_whose_prompt_waits(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        real = RealDeliverer(r.ok.kit.session_env, idle_seconds=60)
+        lock = real.lock(sid)
+        await lock.acquire()
+        task = asyncio.ensure_future(real.advance(sid))
+        await asyncio.sleep(0.01)
+        assert sid in real.wanted  # the keeper sees it at its next safe point
+        lock.release()
+        await task
+        assert real.wanted == set()
+        assert not lock.locked()
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_candidates_run_side_by_side(store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    github = start_github(world=world())
+    files = guest(tmp_path)
+    running: list[int] = []
+    most = [0]
+
+    async def slow(_deliverer: Any, _item: Any) -> None:
+        running.append(1)
+        most[0] = max(most[0], len(running))
+        await asyncio.sleep(0.05)
+        running.pop()
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        from .test_keeper import opened  # noqa: PLC0415
+
+        await opened(r, sid, 2)
+        monkeypatch.setattr(keeper, "keep", slow)
+        await keeper.run_once(deliverer)
+        assert most[0] == 2  # a slow candidate delays no other
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+# -- defect 3: a stopped daemon between the ref update and the import ------------------------------------------------
+
+
+def test_a_merging_row_whose_branch_moved_is_finished_as_stale(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=keyed_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        base = repo(github).refs["refs/heads/main"]
+        # the daemon stopped after the ref update: the branch is at the merge commit, the row says `merging`
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, merge_sha)"
+                " VALUES (%s, %s, 1, %s, %s, 'merging', %s)",
+                (sid, REPO.lower(), base, head, head),
+            )
+        assert await keeper.keep(deliverer, item(sid)) == keeper.STALE
+        assert await rows(r) == [("stale", True)]
+        [(_to, _id, text, _line)] = files.prompts
+        assert "could not be updated" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_merging_row_whose_branch_never_moved_goes(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        base = repo(github).refs["refs/heads/main"]
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, merge_sha)"
+                " VALUES (%s, %s, 1, %s, %s, 'merging', %s)",
+                (sid, REPO.lower(), base, base, "f" * 40),
+            )
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED  # the stopped attempt left nothing behind
+        assert await rows(r) == [("merged", True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_refused_ref_update_leaves_no_row(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        intercept(r, github, answering("/git/refs/heads/feature", 422, {"message": "Update is not a fast forward"}, "PATCH"))
+        with pytest.raises(keeper.GitHubError):
+            await keeper.keep(deliverer, item(sid))
+        assert await rows(r) == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_failed_import_is_stale(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        files.fail["import_files"] = GuestUnreachable("files_import")
+        assert await keeper.keep(deliverer, item(sid)) == keeper.STALE
+        del files.fail["import_files"]
+        assert await rows(r) == [("stale", True)]
+        assert "check out the branch again" in files.prompts[0][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+# -- defect 4: signed, or not merged ---------------------------------------------------------------------------------
+
+
+def test_without_a_signing_key_the_keeper_never_merges(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert repo(github).refs["refs/heads/feature"] == head
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_signing_key_that_does_not_open_is_no_key(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        stand = keeper.Stand(ALICE)
+        other = {"github_identity": "x", "identity_owner": ALICE, "identity_primary": True}
+        assert await keeper.signer_of(deliverer.env, stand, other) is None  # a record that does not open
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra={"signing_key": {"seed": "not base64url!"}})
+
+
+def test_a_clean_line_merge_uploads_its_blob_and_signs(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=two_sided_world())
+    clean_line_merge(github)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        assert (root_of(r, sid) / "README.md").read_text() == "base\nhello\nworld\nfeature\n"
+        merged = repo(github).refs["refs/heads/feature"]
+        assert repo(github).verification(merged).verified is True
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize(
+    ("path_end", "method", "reason"),
+    [("/git/blobs", "POST", "blob_mismatch"), ("/git/trees", "POST", "tree_mismatch")],
+)
+def test_github_storing_something_else_is_never_merged(
+    store_dsn: str, start_github: Any, tmp_path: Path, path_end: str, method: str, reason: str
+) -> None:
+    github = start_github(world=two_sided_world())
+    clean_line_merge(github)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        intercept(r, github, answering(path_end, 201, {"sha": "e" * 40}, method))
+        with pytest.raises(keeper.Skip, match=reason):
+            await keeper.keep(deliverer, item(sid))
+        assert repo(github).refs["refs/heads/feature"] == head
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+# -- defect 7: the remaining branches --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"state": "closed"},
+        {"merged": True},
+        {"head": {"repo": {"full_name": "someone/hello"}}},
+        {"head": {"repo": None}},
+    ],
+)
+def test_pull_requests_the_keeper_leaves_alone(
+    store_dsn: str, start_github: Any, tmp_path: Path, changes: dict[str, Any]
+) -> None:
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        keeper.seen(r.ok.env.context)[item(sid).key()] = ("main", "a" * 40)
+        intercept(r, github, answering("/pulls/1", 200, pull_json(github, **changes)))
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert item(sid).key() not in keeper.seen(r.ok.env.context)
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_base_ref_github_should_never_name_is_refused(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        intercept(r, github, answering("/pulls/1", 200, pull_json(github, base={"ref": "bad..ref"})))
+        with pytest.raises(keeper.GitHubError):
+            await keeper.keep(deliverer, item(sid))
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_no_common_history_and_a_missing_base_are_left_alone(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        intercept(
+            r,
+            github,
+            lambda request: (
+                httpx.Response(404, json={"message": "Not Found"}) if "/compare/" in request.url.path else None
+            ),
+        )
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_seen_base_that_cannot_be_read_any_more_is_read_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        keeper.seen(r.ok.env.context)[item(sid).key()] = ("gone-branch", "a" * 40)
+        assert await keeper.keep(deliverer, item(sid)) is None  # the pull request read anew: up to date
+        assert keeper.seen(r.ok.env.context)[item(sid).key()][0] == "main"
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_the_workspace_is_not_the_head(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        env = deliverer.env
+        async with env.transaction() as conn:
+            session = await keeper.records.get(conn, sid)
+        assert session is not None
+        head = repo(github).refs["refs/heads/feature"]
+        data = await identity_data(env, session)
+        async with keeper.ops.identity_client(env.context, keeper.Stand(ALICE), data) as client:
+            tree = await keeper.merge_base.tree_files(client, REPO, head)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        assert await keeper.workspace_is_head(env, session, REPO, tree, scratch)
+        files.fail["export_files"] = GuestUnreachable("files_export")
+        assert not await keeper.workspace_is_head(env, session, REPO, tree, scratch)
+        del files.fail["export_files"]
+        (root_of(r, sid) / "link").symlink_to("README.md")  # the export skips it
+        assert not await keeper.workspace_is_head(env, session, REPO, tree, scratch)
+        (root_of(r, sid) / "link").unlink()
+        prep = merge_prep.Prep(
+            "01930005-0000-7000-8000-0000000000aa", sid, REPO, 1, "feature", head, head, head, {}, {}, {}, {},
+            merge_prep.PENDING, None,
+        )
+        async with env.transaction() as conn:
+            await merge_prep.save(conn, prep)
+        assert not await keeper.workspace_is_head(env, session, REPO, tree, scratch)  # a merge is prepared
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+async def identity_data(env: Any, session: Any) -> dict[str, Any]:
+    _operation, data, _settings = await keeper._client_data(env, session, ALICE)
+    return data
+
+
+def test_notices_that_must_wait(store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    github = start_github(world=world())
+    advance(github, "main", {"src/app.py": "x = 3\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        # a person's prompt comes first: the conflict is recorded, its notice waits
+        deliverer.wanted.add(sid)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT
+        assert await rows(r) == [("conflict", False)]
+        deliverer.wanted.clear()
+        # a guest that does not take it: logged, later again
+        files.fail["register_prompt"] = GuestUnreachable("prompt")
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert any("notice_failed" in line for line in r.ok.lines)
+        del files.fail["register_prompt"]
+        # a credit pause, then a session without a running VM: later again
+        monkeypatch.setattr(keeper.credit, "deferred", lambda *_: True)
+        assert await keeper.keep(deliverer, item(sid)) is None
+        monkeypatch.setattr(keeper.credit, "deferred", lambda *_: False)
+
+        async def no_vm(*_args: Any) -> None:
+            return None
+
+        monkeypatch.setattr(keeper, "vm_running", no_vm)
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await rows(r) == [("conflict", False)]
+        monkeypatch.undo()
+        assert await keeper.keep(deliverer, item(sid)) is None  # handed over now
+        assert await rows(r) == [("conflict", True)]
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_identity_and_connection_refusals_skip_the_round(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+
+        async def refused(*_args: Any) -> Any:
+            raise CheckFailed("github_not_connected")
+
+        async def nothing(*_args: Any) -> Any:
+            return None
+
+        for resolve in (refused, nothing):
+            monkeypatch.setattr(keeper.identity, "resolve", resolve)
+            with pytest.raises(keeper.Skip, match="identity"):
+                await keeper.keep(deliverer, item(sid))
+        monkeypatch.undo()
+
+        @contextlib.asynccontextmanager
+        async def not_connected(*_args: Any) -> AsyncIterator[Any]:
+            raise ops.NotConnected
+            yield  # pragma: no cover - never reached
+
+        monkeypatch.setattr(keeper.ops, "identity_client", not_connected)
+        with pytest.raises(keeper.Skip, match="not_connected"):
+            await keeper.keep(deliverer, item(sid))
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_the_marker_counts_every_prompt(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        env = r.ok.kit.session_env
+        before = await keeper._marker(env, sid)
+        async with env.transaction() as conn:
+            await keeper.acting.continuation(
+                conn,
+                session_id=sid,
+                prompt_id="01930005-0000-7000-8000-0000000000bb",
+                actor_id=ALICE,
+                cause=keeper.CAUSE,
+            )
+        assert await keeper._marker(env, sid) == before + 1
+
+    run10(store_dsn, github, tmp_path, body)

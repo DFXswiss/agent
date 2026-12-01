@@ -166,6 +166,8 @@ class Deliverer:
         self.resumer = Resumer(env)
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
+        self.wanted: set[str] = set()
+        """Sessions whose `advance` waits for the lock: the branch keeper gives way to them (review of HOT-43)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -400,7 +402,13 @@ class Deliverer:
         """Hand the session's next prompt to the guest when its state allows it (see the module docstring)."""
         if self.env.clock() < self.not_before.get(session_id, 0.0):
             return
-        async with self.lock(session_id):
+        lock = self.lock(session_id)
+        self.wanted.add(session_id)  # a holder of the lock (the branch keeper) stops at its next safe point
+        try:
+            await lock.acquire()
+        finally:
+            self.wanted.discard(session_id)
+        try:
             while True:
                 async with self.env.transaction() as conn:
                     session = await records.get(conn, session_id)
@@ -409,6 +417,8 @@ class Deliverer:
                     return
                 if not await self._head(session, rows[0]):
                     return
+        finally:
+            lock.release()
 
     async def _head(self, session: LocalSession, head: queue.Delivery) -> bool:
         """Act on the head row; True when the next row may be looked at at once (this one was refused)."""

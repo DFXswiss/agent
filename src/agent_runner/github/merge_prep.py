@@ -8,7 +8,7 @@ repository in the session removes it (`end`): the workspace was replaced. A norm
 session's row of the repository is `pending` or `committed` (`github.commit`).
 
 **Workspace digest** (`runner.workspace_state`): SHA-256 over the sorted `path\\0blob\\n` lines of the regular files
-(without protected names) the runner last imported into a repository directory of the session (`github.checkout`,
+(without protected names and without build artefacts the tree does not track, `digest`) the runner last imported into a repository directory of the session (`github.checkout`,
 `github.merge_base`) or committed from it (the snapshot of a **succeeded** `github.commit`, with its commit SHA: a
 committed but unpushed state is only clean while the branch head contains that commit). The workspace protection of
 `github.merge_base` compares a fresh export with it.
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,13 +59,33 @@ COLUMNS = (
 )
 
 
-def digest(files: Iterable[tuple[str, str]]) -> str:
-    """The workspace digest of `(path, blob)` pairs (protected names and build artefacts are left out: test runs in the
-    work VM leave `__pycache__` and the like in the workspace, which make no state dirty, HOT-43)."""
+def digest(files: Iterable[tuple[str, str]], tracked: Container[str] = ()) -> str:
+    """The workspace digest of `(path, blob)` pairs. Protected names are left out, and so is every build artefact that
+    `tracked` (the paths of the tree the state is compared with) does not hold: test runs in the work VM leave
+    `__pycache__` and the like in the workspace, which make no state dirty (HOT-43), while an artefact the tree tracks
+    stays a normal file - its change or deletion is a change (`artefacts`, ADR-352 §1; review of HOT-43)."""
     lines = sorted(
-        f"{path}\0{blob}\n" for path, blob in files if not tarsafe.protected(path) and not artefacts.artefact(path)
+        f"{path}\0{blob}\n"
+        for path, blob in files
+        if not tarsafe.protected(path) and (path in tracked or not artefacts.artefact(path))
     )
     return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+
+def tracked_artefacts(paths: Iterable[str], tracked: Container[str]) -> tuple[str, ...]:
+    """The artefacts of `paths` that `tracked` holds (what a remembered state keeps of them, `Known.artefacts`)."""
+    return tuple(sorted(p for p in paths if p in tracked and artefacts.artefact(p) and not tarsafe.protected(p)))
+
+
+def known_of(files: Mapping[str, str], commit: str | None = None, branch: str | None = None) -> Known:
+    """The remembered state of a directory that holds exactly the files of a tree (`path -> blob`: a checkout, a
+    merge, a keeper merge): every artefact among them is tracked by that tree."""
+    return Known(digest(files.items(), files), commit, branch, tracked_artefacts(files, files))
+
+
+def matches(files: Mapping[str, str], known: Known) -> bool:
+    """The exported files are the remembered state (its tracked artefacts count, other artefacts do not)."""
+    return digest(files.items(), set(known.artefacts)) == known.digest
 
 
 async def save(conn: AsyncConnection[Any], prep: Prep) -> None:
@@ -132,29 +152,32 @@ async def end(conn: AsyncConnection[Any], session_id: str, repo: str) -> None:
 
 @dataclass(frozen=True)
 class Known:
-    """A remembered state of a repository directory: an import (`commit` None) or a committed snapshot."""
+    """A remembered state of a repository directory: an import (`commit` None) or a committed snapshot; `artefacts`
+    are the build artefacts its tree tracks (runner migration `0055_keeper_merging`; a row of before has none)."""
 
     digest: str
     commit: str | None = None
     branch: str | None = None
+    artefacts: tuple[str, ...] = ()
 
 
 async def remember(conn: AsyncConnection[Any], session_id: str, directory: str, known: Known) -> None:
     await conn.execute(
-        "INSERT INTO runner.workspace_state (session_id, dir, digest, commit_sha, branch) VALUES (%s, %s, %s, %s, %s)"
-        " ON CONFLICT (session_id, dir) DO UPDATE SET digest = EXCLUDED.digest, commit_sha = EXCLUDED.commit_sha,"
-        " branch = EXCLUDED.branch, updated_at = now()",
-        (session_id, directory, known.digest, known.commit, known.branch),
+        "INSERT INTO runner.workspace_state (session_id, dir, digest, commit_sha, branch, artefacts)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir) DO UPDATE SET digest = EXCLUDED.digest,"
+        " commit_sha = EXCLUDED.commit_sha, branch = EXCLUDED.branch, artefacts = EXCLUDED.artefacts,"
+        " updated_at = now()",
+        (session_id, directory, known.digest, known.commit, known.branch, json.dumps(list(known.artefacts))),
     )
 
 
 async def remembered(conn: AsyncConnection[Any], session_id: str, directory: str) -> Known | None:
     cur = await conn.execute(
-        "SELECT digest, commit_sha, branch FROM runner.workspace_state WHERE session_id = %s AND dir = %s",
+        "SELECT digest, commit_sha, branch, artefacts FROM runner.workspace_state WHERE session_id = %s AND dir = %s",
         (session_id, directory),
     )
     row = await cur.fetchone()
-    return None if row is None else Known(*row)
+    return None if row is None else Known(row[0], row[1], row[2], tuple(row[3]))
 
 
 async def prune(conn: AsyncConnection[Any]) -> int:

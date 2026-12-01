@@ -33,7 +33,7 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, archives, gitobj, heavy, merge_prep, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, gitobj, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import (
@@ -131,8 +131,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
-        async with heavy.slot(ctx.context, "checkout", ctx.env.log):
-            imported, files, found = await _fetch_and_import(ctx, github, repo, sha, scratch)
+        imported, files, found = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
@@ -145,7 +144,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.end(conn, ctx.session.id, repo)
-        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.Known(merge_prep.digest(files.items())))
+        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.known_of(files))
         # what git holds of the directory now: checkpoints leave it out (HOT-37)
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(
@@ -162,7 +161,7 @@ async def _fetch_and_import(
     stats."""
     found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
     imported = await import_tar(ctx, directory(repo), found.path)
-    files = await asyncio.to_thread(listed, found.path)
+    files = await bulkio.run(listed, found.path)  # a whole-repository walk: in the growing pool (review of HOT-43)
     return imported, files, found
 
 

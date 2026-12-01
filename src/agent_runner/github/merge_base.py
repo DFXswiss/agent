@@ -93,10 +93,7 @@ BLOB_READS_CHEAP = 20
 BLOB_PARALLEL = 8
 LIMIT_S = 600.0
 """The time limit of the executor (HOT-43): a merge that takes longer fails with `timeout` instead of hanging."""
-TIMED_OUT = (
-    "The merge took longer than 10 minutes and was stopped; the workspace is unchanged unless the import had begun."
-    " Call github.merge_base again."
-)
+TIMED_OUT = "The merge took longer than 10 minutes and was stopped; the workspace is unchanged. Call github.merge_base again."
 NOT_OPEN = "The pull request is not open."
 FORK = "The head branch of the pull request is in another repository (a fork); fixing its conflicts is not supported."
 NO_HISTORY = "The head and the base of the pull request have no common history."
@@ -256,17 +253,17 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
         view = workspace_view(await tree_files(github, repo, pull["head_sha"]))
     except OperationFailed as failed:
         raise CheckFailed(failed.code, message=failed.message) from None
-    current = merge_prep.digest(files.items())
-    if current == merge_prep.digest(view.items()):
+    # only artefacts the head does not track are left out: a tracked one is a normal file (review of HOT-43)
+    if merge_prep.digest(files.items(), view) == merge_prep.digest(view.items(), view):
         return
     async with store_session(request.context.pool) as conn:
         known = await merge_prep.remembered(conn, request.session.id, checkout.directory(repo))
-    if known is not None and current == known.digest:
+    if known is not None and merge_prep.matches(files, known):
         if known.commit is None or await _pushed(github, repo, pull["head_sha"], known):
             return
         raise CheckFailed("workspace_dirty", message=UNPUSHED)
-    differ = (path for path in set(files) | set(view) if files.get(path) != view.get(path))
-    raise _dirty(sorted(path for path in differ if not artefacts.artefact(path)))
+    differ = {path for path in set(files) | set(view) if files.get(path) != view.get(path)}
+    raise _dirty(sorted(differ - artefacts.untracked(differ, view)))
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
@@ -551,8 +548,20 @@ class Merged:
     imported: dict[str, int]
 
 
-async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Merged:
-    """Trees, contents, line merges and the import (module docstring), with phase lines."""
+@dataclass
+class Computed:
+    """The merge before its import: the head's and the base's trees, the outcome, the workspace files and the plain
+    tar to import."""
+
+    a: Files
+    b: Files
+    outcome: Outcome
+    files: dict[str, str]
+    packed: Path
+
+
+async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Computed:
+    """Trees, contents, line merges and the tar to import (module docstring), with phase lines; within the time limit."""
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
     o = await tree_files(github, repo, data["merge_base_sha"])
@@ -564,20 +573,33 @@ async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
     # the pre-check's export, when there was one
     await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
+    store = await bulkio.run(Store, scratch / "blobs")
+    wanted = _needed(plan, o, a, b)
+    local = len(wanted & store.known)
+    source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
+    progress.phase("contents", wanted=len(wanted), local=local, source=source)
+    labels = merge3.Labels(data["head_ref"], data["base_ref"])
+    outcome = await asyncio.to_thread(lambda: resolve(plan, o, a, b, store=store, labels=labels))
+    files = workspace_view(outcome.result)
+    packed = scratch / "import.tar"
+    await asyncio.to_thread(write_import, packed, files, store)  # the guest's import limits apply
+    await _upload_hidden(github, repo, outcome.result, (a, b), store)
+    progress.phase("merged", conflicts=len(outcome.conflicts))
+    return Computed(a, b, outcome, files, packed)
+
+
+async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Merged:
+    """`_compute` within `LIMIT_S`, then the import outside it: a time limit never ends a started import, which would
+    leave the workspace changed without the preparation and the digest that make it clean (review of HOT-43)."""
+    repo = str(ctx.params["repo"])
     try:
-        store = await bulkio.run(Store, scratch / "blobs")
-        wanted = _needed(plan, o, a, b)
-        local = len(wanted & store.known)
-        source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
-        progress.phase("contents", wanted=len(wanted), local=local, source=source)
-        labels = merge3.Labels(data["head_ref"], data["base_ref"])
-        outcome = await asyncio.to_thread(lambda: resolve(plan, o, a, b, store=store, labels=labels))
-        files = workspace_view(outcome.result)
-        packed = scratch / "import.tar"
-        await asyncio.to_thread(write_import, packed, files, store)  # the guest's import limits apply
-        await _upload_hidden(github, repo, outcome.result, (a, b), store)
-        progress.phase("merged", conflicts=len(outcome.conflicts))
-        imported = await checkout.import_tar(ctx, checkout.directory(repo), packed)
+        try:
+            async with asyncio.timeout(LIMIT_S):
+                found = await _compute(ctx, github, progress)
+        except TimeoutError:
+            progress.phase("timed_out")
+            raise OperationFailed("timeout", message=TIMED_OUT) from None
+        imported = await checkout.import_tar(ctx, checkout.directory(repo), found.packed)
         progress.phase("imported", files=imported["files"])
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code
@@ -586,7 +608,7 @@ async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress
         raise OperationFailed("size_exceeded", message=checkout.TOO_LARGE) from None
     finally:
         await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
-    return Merged(a, b, outcome, files, imported)
+    return Merged(found.a, found.b, found.outcome, found.files, imported)
 
 
 async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
@@ -596,15 +618,8 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
         await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
         return _result(params, data, {}, {"files": 0, "bytes": 0})
     progress = Progress(ctx)
-    try:
-        async with heavy.slot(ctx.context, "merge_base", ctx.env.log):
-            progress.phase("started")
-            async with asyncio.timeout(LIMIT_S):
-                merged = await _merge(ctx, github, progress)
-    except TimeoutError:
-        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
-        progress.phase("timed_out")
-        raise OperationFailed("timeout", message=TIMED_OUT) from None
+    progress.phase("started")
+    merged = await _merge(ctx, github, progress)
     a, outcome, files, imported = merged.a, merged.outcome, merged.files, merged.imported
     changed = {
         path: _entry(outcome.result.get(path))
@@ -629,9 +644,7 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     )
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.save(conn, prep)
-        await merge_prep.remember(
-            conn, ctx.session.id, checkout.directory(repo), merge_prep.Known(merge_prep.digest(files.items()))
-        )
+        await merge_prep.remember(conn, ctx.session.id, checkout.directory(repo), merge_prep.known_of(files))
     ctx.env.log(
         f"runner.github merge_base operation_id={ctx.operation.id} conflicts={len(outcome.conflicts)}"
         f" changed={len(changed)} elapsed_ms={progress.elapsed_ms()} phases={','.join(progress.phases)}"
