@@ -12,6 +12,7 @@ import { useAppEnv } from '../shell/context';
 import { Digits, Ring, StepRow, stepId, useSeconds } from './parts';
 import { useNow } from './useNow';
 import { ReasonText, WaitingAction } from './Waiting';
+import '../../core/i18n/lazy/countdown';
 
 export interface CountdownPanelProps {
   readonly task: TaskRow;
