@@ -3,6 +3,7 @@
 // access are saved for the account and the organization's model access and quotas are read from the hub (ADR-081).
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
+import { contrastRatio } from './helpers/contrast.ts';
 import { onboard } from './helpers/onboard.ts';
 
 test('the language is saved for the account', async ({ page, baseURL }) => {
@@ -60,6 +61,29 @@ test('settings opened directly show the quotas of an organization without a furt
   await expect(page.getByTestId('model-quotas.org.select')).not.toHaveValue('');
   await expect(page.getByTestId('billing.loading')).toHaveCount(0);
   await expect(page.getByTestId('quotas.intro')).toBeVisible();
+});
+
+test('the exhausted credit presentation has readable contrast', async ({ page, baseURL }) => {
+  await addAuthenticator(page);
+  await onboard(page, { origin: baseURL! });
+  await expect(page.getByTestId('shell.sidebar')).toBeVisible();
+  const utilities = page.getByTestId('shell.sidebar.utilities');
+  await expect(utilities).toBeAttached();
+  // SignedClient rejects an unsigned successful route stub. The unit test binds these classes to the exhausted
+  // CreditBadge; Chromium verifies their actual presentation in the badge's real sidebar container here.
+  await utilities.evaluate((container) => {
+    const link = document.createElement('a');
+    link.className = 'dw-btn dw-btn-ghost min-h-11 font-semibold text-red-700';
+    link.dataset.testid = 'credit.badge.contrast';
+    link.href = '/settings#billing';
+    link.textContent = 'Credit used up';
+    container.append(link);
+  });
+  const exhausted = page.getByTestId('credit.badge.contrast');
+  await expect(exhausted).toHaveText('Credit used up');
+  await expect(exhausted).toHaveCSS('color', 'rgb(185, 28, 28)');
+  await expect(exhausted).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  expect(await contrastRatio(exhausted)).toBeGreaterThanOrEqual(4.5);
 });
 
 test('a refused save is reported', async ({ page, baseURL }) => {

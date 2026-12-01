@@ -683,7 +683,7 @@
     margin-left: auto;
     padding: 0 4px;
     background: var(--neutral-150);
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
     font: 400 11px/18px var(--font-mono);
   }
 
