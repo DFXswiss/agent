@@ -595,9 +595,11 @@ interrupted turn the continuation keeps (null: that turn had none). An older hub
 one item. HOT-41 renamed the key `prompt_id` of HOT-28 to `continuation_id`: the audit chain refuses every detail key
 that names plaintext such as a prompt; a hub that still receives the old key refuses only that item.
 
-A content refusal of one item never fails the push: besides a `HubError` below 500, a body outside its model, a value
-the database refuses as data and any other check of the item that fails (e.g. an audit row the audit chain refuses)
-reject that item with `request_invalid` and its `outbox.rejected` row; the sequence continues (HOT-41).
+A content refusal of one item never fails the push: besides a `HubError` below 500, a body outside its model, a model
+refusal of one of its values, a value the database refuses as data and an audit row of the item that the audit chain
+refuses reject that item with `request_invalid` and its `outbox.rejected` row; the sequence continues (HOT-41). A
+failure of the hub's own state (for example a stored price list or log entry that does not parse) is no content
+refusal: it fails the push, which the runner retries, and the item is not rejected.
 
 Processing is strictly in `origin_seq` order. Rule set (pattern of the legacy `/sync/push`): `origin_seq` must
 be `last+1` (`409 origin_seq_gap` with `detail.expected`; a runner that no longer holds `detail.expected` – it
