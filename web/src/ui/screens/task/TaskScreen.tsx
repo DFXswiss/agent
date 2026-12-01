@@ -1,8 +1,9 @@
 // The task page (06-web.md sections 2.4 and 5, route `/o/:org/t/:task`, right `task:read`): title and state, the task
 // menu with "Close task" for writers, "Renamed by session" after a `task.set_title` (WEB-09), and the tab frame. Tabs are discovered at `ui/task-tabs/<area>/index.tsx`
 // (ADR-027 section 4): Claude Code (default, KONZEPT E-43, ADR-105), Chat and Sessions here; Operations, Whiteboard and
-// Audit join from their packages. While "Claude Code" is open the page is the terminal over the whole window with one
-// slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on every other tab.
+// Audit join from their packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
+// the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
+// every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
 // interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), and the newest switch
 // of the model access (ModelSwitchLine, ADR-081 section 5).
@@ -15,7 +16,6 @@
 // agent" (`TaskFields.tsx`, E-41, ADR-107 section 7).
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { THEME } from '../../../core/terminal/screen';
 import { closeTask, loadChat } from '../../../core/chat/actions';
 import { formatDuration } from '../../../core/monitoring/units';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
@@ -29,6 +29,7 @@ import { useI18n } from '../../i18n';
 import { taskTabs } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
+import { THEME } from '../../task-tabs/terminal/theme';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { ContextNotice } from './ContextNotice';
@@ -159,8 +160,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     </>
   );
   if (active.id === 'terminal') {
-    // "Claude Code" (KONZEPT E-43): the terminal over the whole window, above it one slim bar – back to the tasks, the
-    // title and the tabs; the details of the task are on the other tabs
+    // "Claude Code" (KONZEPT E-43, E-46): the text protocol over the whole window, above it one slim bar – back to the
+    // tasks, the title and the tabs; the details of the task are on the other tabs
     return (
       <main
         className="fixed inset-0 z-50 flex flex-col"

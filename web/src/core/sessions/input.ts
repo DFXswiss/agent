@@ -1,6 +1,6 @@
-// Keys typed into a local session (KONZEPT E-47, ADR-308 sections 6 and 8): the terminal of a local session takes the
-// keyboard of its starter. What xterm.js reports as typed (`onData`: text, control characters, escape sequences of
-// special keys, pasted text) is collected for at most `INPUT_DELAY_MS` and sent as one `session.input` event – a
+// Text typed into a local session (KONZEPT E-46 and E-47, ADR-308 sections 6 and 8): the starter of a local session
+// types text into the tab "Claude Code" (`ui/task-tabs/terminal/localInput.ts`, a line plus a carriage return). What
+// was typed is collected for at most `INPUT_DELAY_MS` and sent as one `session.input` event – a
 // `wg` event of the user naming the task and the session, sealed like a prompt (`sealWg`) – with
 // `POST /v1/sessions/{session}/input {event}`. The runner of the starter's Mac types it into the tmux session.
 //

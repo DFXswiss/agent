@@ -1,7 +1,8 @@
-// The session detail (06-web.md section 5.5): tabs **Terminal** (default, the read-only terminal, loaded lazily),
-// **Chat** (the outputs of this session only, with its work VM jobs; the header adds the work VM runtime),
-// **Children** (its subagent sessions, `children/ChildrenTab.tsx`) and **Browser** (the session's platform browser:
-// live picture and action record, `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
+// The session detail (06-web.md section 5.5): tabs **Chat** (default: the text protocol of this session only, with its
+// work VM jobs; the header adds the work VM runtime; KONZEPT E-46 – there is no terminal recording, and an old link to
+// the former tab `terminal` opens the chat, the first tab), **Children** (its subagent sessions,
+// `children/ChildrenTab.tsx`) and **Browser** (the session's platform browser: live picture and action record,
+// `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
 // session my main orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
 // session are read newest page first, older pages on "Load more" (`useChatPaging`).
@@ -27,12 +28,10 @@ import { WorkvmRuntime } from './WorkvmRuntime';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
 import { activeTab, Tabs } from '../task/Tabs';
-import '../../../core/i18n/lazy/terminal';
 
-const TerminalView = lazy(() => import('../../terminal/TerminalView'));
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
 
-const TAB_IDS = ['terminal', 'chat', 'children', 'browser'] as const;
+const TAB_IDS = ['chat', 'children', 'browser'] as const;
 
 function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   const { app } = useAppEnv();
@@ -79,19 +78,6 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
       </header>
       <WorkvmPanel wg={wg} task={task} session={session} />
       <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />
-      {active === 'terminal' && (
-        <ChunkBoundary
-          fallback={
-            <p className="text-sm text-red-800" role="alert" data-testid="terminal.chunk-unavailable">
-              {t('terminal.chunk-unavailable')}
-            </p>
-          }
-        >
-          <Suspense fallback={<p data-testid="terminal.loading">{t('terminal.loading')}</p>}>
-            <TerminalView org={org} wg={wg} session={session} />
-          </Suspense>
-        </ChunkBoundary>
-      )}
       {active === 'chat' && <SessionChat entry={entry} />}
       {active === 'children' && <ChildrenTab entry={entry} />}
       {active === 'browser' && (
