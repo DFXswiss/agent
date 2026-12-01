@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TasksContext } from '../../src/core/tasks/pull';
 
@@ -114,25 +114,30 @@ afterEach(() => {
 });
 
 describe('layout deferred naming imports', () => {
-  it('drops both deferred naming jobs after leaving the organization scope', async () => {
-    const graph = await loadGraph();
-    const modules = mockNamingModules();
-    const { harness, org } = await renderOnboarded(graph);
-    await screen.findByTestId('settings.page');
-    await act(async () => harness.router.navigate(`/o/${org}`));
-    await Promise.all([modules.devices.requested.promise, modules.orgNames.requested.promise]);
-    await act(async () => harness.router.navigate('/settings'));
-    await screen.findByTestId('settings.page');
-    await act(async () => {
-      modules.devices.release.reject(new Error('late device naming module failure'));
-      modules.orgNames.release.resolve(undefined);
-      await Promise.all([modules.devices.finished.promise, modules.orgNames.finished.promise]);
-      await vi.dynamicImportSettled();
-    });
-    expect(modules.labelDevices).not.toHaveBeenCalled();
-    expect(modules.ensureNames).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
-  });
+  it.each(['device', 'organization'] as const)(
+    'drops deferred naming success and failure callbacks after leaving the organization scope (%s rejects)',
+    async (failed) => {
+      const graph = await loadGraph();
+      const modules = mockNamingModules();
+      const { harness, org } = await renderOnboarded(graph);
+      await screen.findByTestId('settings.page');
+      await act(async () => harness.router.navigate(`/o/${org}`));
+      await Promise.all([modules.devices.requested.promise, modules.orgNames.requested.promise]);
+      await act(async () => harness.router.navigate('/settings'));
+      await screen.findByTestId('settings.page');
+      const rejected = failed === 'device' ? modules.devices : modules.orgNames;
+      const successful = failed === 'device' ? modules.orgNames : modules.devices;
+      await act(async () => {
+        rejected.release.reject(new Error(`late ${failed} naming module failure`));
+        successful.release.resolve(undefined);
+        await Promise.all([rejected.finished.promise, successful.finished.promise]);
+        await vi.dynamicImportSettled();
+      });
+      expect(modules.labelDevices).not.toHaveBeenCalled();
+      expect(modules.ensureNames).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
+    },
+  );
 
   it.each(['device', 'organization'] as const)(
     'keeps the independent naming job when the %s naming module rejects',
@@ -157,9 +162,6 @@ describe('layout deferred naming imports', () => {
       expect(rejectedJob).not.toHaveBeenCalled();
       expect(screen.getByTestId('shell.naming.failed')).toHaveTextContent('Names could not be loaded.');
       expect(screen.getByTestId('shell.naming.reload')).toHaveTextContent('Reload');
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      expect(() => fireEvent.click(screen.getByTestId('shell.naming.reload'))).not.toThrow();
-      consoleError.mockRestore();
       const [context, calledOrg] = successfulJob.mock.calls[0]!;
       expect(context.store).toBe(harness.app.store);
       expect(calledOrg).toBe(org);

@@ -48,6 +48,28 @@ export function ScreenUnavailable({ onReload = () => window.location.reload() }:
   );
 }
 
+/** A naming module failed to load; the page stays usable and offers a full reload. */
+export function NamingUnavailable({ onReload = () => window.location.reload() }: { readonly onReload?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 text-sm"
+      role="status"
+      data-testid="shell.naming.failed"
+    >
+      <span>{t('shell.naming.failed')}</span>
+      <button
+        type="button"
+        className="min-h-11 min-w-11 underline"
+        onClick={onReload}
+        data-testid="shell.naming.reload"
+      >
+        {t('app.error.reload')}
+      </button>
+    </div>
+  );
+}
+
 /** The export `name` of the module `load` imports, as a component that loads it on first render. */
 export function lazyScreen<N extends string>(
   load: () => Promise<Readonly<Record<N, ComponentType>>>,

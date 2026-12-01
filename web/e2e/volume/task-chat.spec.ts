@@ -63,6 +63,24 @@ const chatView = (task: string, id: string, also: readonly string[] = []) => ({
   also,
 });
 
+/** Opens a rendered file group and proves that its windowed list contains real rows. */
+async function showFiles(page: import('@playwright/test').Page): Promise<boolean> {
+  const group = page.getByTestId('chat.files.toggle').first();
+  const grouped = await group.waitFor({ timeout: 15_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!grouped) return false;
+  if ((await group.getAttribute('aria-expanded').catch(() => null)) !== 'true') {
+    await group.click({ timeout: 10_000 }).catch(() => undefined);
+  }
+  await expect
+    .poll(() => isShown(page, 'list:chat.files'), { timeout: 15_000 })
+    .toBe(true)
+    .catch(() => undefined);
+  return isShown(page, 'list:chat.files');
+}
+
 // the scaling check compares the two measurements above it: the file runs in one worker, in order
 test.describe.configure({ mode: 'serial' });
 
@@ -115,17 +133,7 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
     }
     // a file group lists its files when opened; on slow devices the group may render a moment after the first
     // window and the list may expand a moment after the click, so wait for both instead of checking once
-    const group = page.getByTestId('chat.files.toggle').first();
-    const grouped = await group.waitFor({ timeout: 15_000 }).then(
-      () => true,
-      () => false,
-    );
-    if (grouped) await group.click({ timeout: 10_000 }).catch(() => undefined);
-    await expect
-      .poll(() => isShown(page, 'list:chat.files'), { timeout: 15_000 })
-      .toBe(true)
-      .catch(() => undefined);
-    if (await isShown(page, 'list:chat.files')) shown.push('list:chat.files');
+    if (await showFiles(page)) shown.push('list:chat.files');
     if ((await page.getByTestId('chat.item.subagent').count()) > 0) shown.push('chat:subagent');
     ownTime = Date.now() - waited;
   }
@@ -137,6 +145,9 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
     }
+    // `measureHere` has already captured usable latency and scaling. This coverage-only expansion runs afterwards
+    // because moving to the earlier window can reveal the real file group that was absent from the initial window.
+    if (!shown.includes('list:chat.files') && (await showFiles(page))) shown.push('list:chat.files');
   }
   record(big, shown);
   const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent', 'list:chat.files'].filter(

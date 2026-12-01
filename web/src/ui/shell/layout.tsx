@@ -20,7 +20,7 @@ import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
-import { useI18n } from '../i18n';
+import { NamingUnavailable } from '../lazy/screen';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
@@ -61,7 +61,6 @@ function useShellViewport(): { readonly medium: boolean; readonly desktop: boole
 
 export function Layout() {
   const { app } = useAppEnv();
-  const { t } = useI18n();
   const location = useLocation();
   const keyboard = useKeyboardInset();
   const viewport = useShellViewport();
@@ -140,21 +139,7 @@ export function Layout() {
           {unlocked && <RemoteAgentBanner />}
           <RenewalNotice />
           {namingFailure === namingAttempt && org !== null && unlocked && member && (
-            <div
-              className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 text-sm"
-              role="status"
-              data-testid="shell.naming.failed"
-            >
-              <span>{t('shell.naming.failed')}</span>
-              <button
-                type="button"
-                className="min-h-11 underline"
-                onClick={() => window.location.reload()}
-                data-testid="shell.naming.reload"
-              >
-                {t('app.error.reload')}
-              </button>
-            </div>
+            <NamingUnavailable />
           )}
           {unlocked && viewport.medium && !viewport.desktop && <Nav />}
           <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
