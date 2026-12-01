@@ -520,7 +520,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("updated_at", TS),
     ],
-    # the working modes of tasks (KOR-75, migration 0044, ADR-098)
+    # the working modes of tasks (KOR-75, migration 0050, ADR-098)
     "task_mode": [
         ("task_id", U),
         ("mode", T),
