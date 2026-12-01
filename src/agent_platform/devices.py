@@ -63,6 +63,23 @@ def labels(account: Account, org: str) -> dict[str, str]:
     return found
 
 
+def labelled(account: Account, org: str) -> frozenset[str] | None:
+    """The devices that have any `device.profile` event, whatever its status (verified, unverifiable, not yet
+    readable): taken from the unchecked header (`ref`) of every stored event of the kind, all pages. None when an event
+    of the answer names no device in its header (it could be any device's label: then no device counts as unnamed)."""
+    found = set()
+    for item in scope_events(account, org, {"kinds": DEVICE_PROFILE}):
+        event = item.get("event") if isinstance(item, dict) else None
+        header = event.get("header") if isinstance(event, dict) else None
+        if not isinstance(header, dict) or header.get("kind") != DEVICE_PROFILE:
+            return None
+        ref = header.get("ref")
+        if not isinstance(ref, str) or not ref:
+            return None
+        found.add(ref)
+    return frozenset(found)
+
+
 def name_hint(value: object) -> str | None:
     """A proposal of the hub's list (`name_hint`) that is a valid label, else None."""
     if not isinstance(value, str):
@@ -118,13 +135,17 @@ def device_rows(account: Account, org: str) -> list[dict[str, Any]]:
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
     """An admin names every device without a label once by the hardware name its runner proposed (`name_hint`): a
     `device.profile` sealed and signed like `device rename`, without a question. A label a person set is never
-    touched; a write that fails (no current org key, a refusal) is left for the next list. The devices named."""
+    touched: a device with any `device.profile` event counts as labelled, also one that cannot be verified
+    (`labelled`). A write that fails (no current org key, a refusal) is left for the next list. The devices named."""
     if not account.org_log(org).state.is_admin(account.user_id):
+        return []
+    known = labelled(account, org)
+    if known is None:
         return []
     named = []
     for row in rows:
         hint = (row["hub"] or {}).get("name_hint")
-        if row["label"] is not None or hint is None:
+        if row["label"] is not None or hint is None or row["device_id"] in known:
             continue
         try:
             device_rename(account, row["device_id"], hint, org)
