@@ -104,7 +104,7 @@
     },
     "vm_metrics": {
       "type": "object",
-      "description": "VM-wide counters (cgroup root, /proc)",
+      "description": "VM-wide counters (cgroup root, /proc); the optional memory health (MEMORY-HEALTH): mem_available_bytes is MemAvailable of /proc/meminfo, mem_psi_some_avg10 / mem_psi_full_avg10 the avg10 of the some / full line of /proc/pressure/memory as a ratio (percent / 100), mem_psi_some_total_usec / mem_psi_full_total_usec their cumulative stall time in microseconds, oom_kills_total oom_kill of /proc/vmstat (since boot); a PSI line or the oom_kill line the kernel does not offer is left out, and an older guest sends none of them",
       "properties": {
         "cpu_usage_usec": {
           "$ref": "../common.json#/$defs/count"
@@ -113,6 +113,28 @@
           "$ref": "../common.json#/$defs/count"
         },
         "mem_total_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "mem_available_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "mem_psi_some_avg10": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mem_psi_full_avg10": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mem_psi_some_total_usec": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "mem_psi_full_total_usec": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "oom_kills_total": {
           "$ref": "../common.json#/$defs/count"
         },
         "disk_used_bytes": {

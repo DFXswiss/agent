@@ -111,8 +111,10 @@ SPEC_GUEST_NESTED = {
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
-    ("guest/objects.json", "/$defs/vm_metrics"): "cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes"
-    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1",
+    # The optional memory health after `mem_total_bytes`: MEMORY-HEALTH (contracts/changes/MEMORY-HEALTH.md).
+    ("guest/objects.json", "/$defs/vm_metrics"): "cpu_usage_usec mem_used_bytes mem_total_bytes mem_available_bytes"
+    " mem_psi_some_avg10 mem_psi_full_avg10 mem_psi_some_total_usec mem_psi_full_total_usec oom_kills_total"
+    " disk_used_bytes disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1",
     # The optional counters after `state` were added by RUN-15 (contracts/changes/RUN-15.md), `sandbox_denials` by
     # KOR-60 (contracts/changes/KOR-60.md).
     ("guest/objects.json", "/$defs/session_metrics"): "session_id cpu_usage_usec mem_current_bytes mem_max_bytes"

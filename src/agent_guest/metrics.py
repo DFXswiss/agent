@@ -8,6 +8,11 @@ The control process (root) reads everything itself; nothing here runs inside a s
   ``statvfs("/")``, the byte counters of every interface except ``lo`` from ``/proc/net/dev``, ``/proc/uptime`` and the
   1-minute load of ``/proc/loadavg``. A missing or malformed source fails the call (``503 unavailable``): the runner
   then reports the VM's probe as failed instead of a made-up value.
+* VM memory health (MEMORY-HEALTH, optional fields): ``MemAvailable`` of ``/proc/meminfo`` (``mem_available_bytes``),
+  the memory pressure of ``/proc/pressure/memory`` (PSI: per line ``some``/``full`` the ``avg10`` share as a ratio and
+  the cumulative stall time ``total`` in microseconds) and ``oom_kill`` of ``/proc/vmstat`` (``oom_kills_total``, the
+  kernel's OOM kills since boot). A kernel without PSI or without the line leaves those fields out; it never fails the
+  call and never reports 0 in place of a value it could not read.
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -142,8 +147,8 @@ def parse_proc_stat(text: str, clock_ticks: int) -> int:
     raise MetricsUnavailable("stat")
 
 
-def parse_meminfo(text: str) -> tuple[int, int]:
-    """``(used, total)`` bytes: ``MemTotal - MemAvailable`` and ``MemTotal``."""
+def parse_meminfo(text: str) -> tuple[int, int, int]:
+    """``(used, total, available)`` bytes: ``MemTotal - MemAvailable``, ``MemTotal`` and ``MemAvailable``."""
     values: dict[str, int] = {}
     for line in text.splitlines():
         name, _, rest = line.partition(":")
@@ -152,8 +157,53 @@ def parse_meminfo(text: str) -> tuple[int, int]:
             values[name] = int(parts[0]) * 1024
     if len(values) != 2:
         raise MetricsUnavailable("meminfo")
-    total = values["MemTotal"]
-    return _count(max(total - values["MemAvailable"], 0)), _count(total)
+    total, available = values["MemTotal"], values["MemAvailable"]
+    return _count(max(total - available, 0)), _count(total), _count(available)
+
+
+PSI_LINES = ("some", "full")
+"""The lines of ``/proc/pressure/memory``: ``some`` - at least one task stalled on memory -, ``full`` - every non-idle
+task stalled at once."""
+
+
+def parse_psi(text: str) -> dict[str, Any]:
+    """The memory pressure (PSI) of ``/proc/pressure/memory``: per line ``some``/``full`` its ``avg10`` as a ratio (the
+    kernel's percent / 100) and its cumulative stall time ``total`` in microseconds, as ``mem_psi_<line>_avg10`` and
+    ``mem_psi_<line>_total_usec``. A line that does not parse is left out."""
+    found: dict[str, Any] = {}
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind not in PSI_LINES:
+            continue
+        fields = {key: value for key, _, value in (item.partition("=") for item in rest.split())}
+        try:
+            ratio = float(fields.get("avg10", "")) / 100
+        except ValueError:
+            continue
+        total = fields.get("total", "")
+        if not 0 <= ratio <= 1 or not total.isdigit():  # NaN and infinity fail the range
+            continue
+        found[f"mem_psi_{kind}_avg10"] = round(ratio, 6)
+        found[f"mem_psi_{kind}_total_usec"] = _count(int(total))
+    return found
+
+
+def parse_vmstat_oom(text: str) -> int | None:
+    """``oom_kill`` of ``/proc/vmstat`` (the kernel's OOM kills since boot); None without that line."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "oom_kill" and parts[1].isdigit():
+            return _count(int(parts[1]))
+    return None
+
+
+def memory_health(proc: str) -> dict[str, Any]:
+    """The optional PSI and OOM fields of the VM (module docstring); a source the kernel does not offer is left out."""
+    found = parse_psi(read_text(f"{proc}/pressure/memory") or "")
+    kills = parse_vmstat_oom(read_text(f"{proc}/vmstat") or "")
+    if kills is not None:
+        found["oom_kills_total"] = kills
+    return found
 
 
 def parse_net_dev(text: str) -> tuple[int, int]:
@@ -207,16 +257,18 @@ class Sources:
 
 def vm_values(sources: Sources) -> dict[str, Any]:
     proc = sources.proc_root
-    used, total = parse_meminfo(_required(f"{proc}/meminfo"))
+    used, total, available = parse_meminfo(_required(f"{proc}/meminfo"))
     received, transmitted = parse_net_dev(_required(f"{proc}/net/dev"))
     try:
         fs = sources.statvfs(sources.root_fs)
     except OSError:
         raise MetricsUnavailable("statvfs") from None
     return {
+        **memory_health(proc),
         "cpu_usage_usec": parse_proc_stat(_required(f"{proc}/stat"), sources.clock_ticks),
         "mem_used_bytes": used,
         "mem_total_bytes": total,
+        "mem_available_bytes": available,
         "disk_used_bytes": _count((fs.f_blocks - fs.f_bfree) * fs.f_frsize),
         "disk_total_bytes": _count(fs.f_blocks * fs.f_frsize),
         "net_rx_bytes": received,

@@ -1,0 +1,5 @@
+nr_free_pages 1866243
+nr_zone_inactive_anon 12
+pgmajfault 341
+oom_kill 2
+numa_hit 4482934

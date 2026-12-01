@@ -104,6 +104,11 @@ def test_vm_values_from_the_real_kernel() -> None:
     values = metrics.vm_values(metrics.Sources())
     assert values["cpu_usage_usec"] > 0
     assert 0 < values["mem_used_bytes"] < values["mem_total_bytes"]
+    assert values["mem_used_bytes"] + values["mem_available_bytes"] == values["mem_total_bytes"]
+    if os.path.exists("/proc/pressure/memory"):
+        assert 0 <= values["mem_psi_some_avg10"] <= 1
+        assert values["mem_psi_full_total_usec"] <= values["mem_psi_some_total_usec"]
+    assert values["oom_kills_total"] >= 0
     assert 0 < values["disk_used_bytes"] < values["disk_total_bytes"]
     assert values["net_rx_bytes"] > 0
     assert values["uptime_seconds"] > 0
