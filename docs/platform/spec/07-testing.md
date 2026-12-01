@@ -191,7 +191,7 @@ read of foreign data, no egress, attempt journaled.
 | CON-01 | Every message type of `03-api.md` has a schema; fixtures valid/invalid per schema; hub, runner and guest validate inbound messages in tests against the schemas |
 | CON-02 | Crypto vectors (`contracts/vectors/`) reproduced byte for byte by Python and TypeScript; `test_vectors_file_is_current` in both repos |
 | CON-03 | Event kinds × author kinds × scopes matrix (`04-crypto.md` §4.3) identical in hub, runner and web |
-| CON-04 | `contracts/VERSION` hash equal in both checkouts (pre-check of every E2E run) |
+| CON-04 | Contracts version computed by `scripts/contracts_version.py` equal in both checkouts (pre-check of every E2E run) |
 | MIG-01..MIG-nn | One per migration file (hub and runner): applies on the previous schema with fixtures; checksum mismatch refused; `unchanged` on re-run |
 
 ## 3. Coverage gates
@@ -291,6 +291,11 @@ therefore of `make platform-web`/`make platform-ci` of every package.
 **Amendment (INF-06, ADR-061):** one repository, one `contracts/`; the copy in `agent/contracts/`, its
 synchronisation script and its hash comparison are gone. `VERSION` is still derived and checked; CON-04 of the E2E
 orchestrator compares the hub's and the runner's checkout, which are the same commit.
+
+**Amendment (2026-12-01):** `VERSION` is no longer a file. `scripts/contracts_version.py` computes the value from
+`contracts/` with the same definition, CON-04 compares the values computed in the hub's and in the runner's
+checkout, and `tests/platform/test_derived_files.py` fails while a derived file such as `contracts/VERSION` exists.
+A committed value was rewritten by every change of `contracts/` and conflicted with every other such pull request.
 
 - `agent-core/contracts/` is the single source: `api/`, `ws/`, `guest/`, `mcp/`, `ops/`, `events/`,
   `credentials/`, `audit-actions.json`, `vectors/`, `VERSION` (sha256 over all files in sorted path order,
