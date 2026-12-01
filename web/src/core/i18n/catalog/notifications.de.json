@@ -44,6 +44,8 @@
   "text.operator.unknown": "Organisation {org} braucht dich",
   "text.device.needed": "Workgroup „{wg}“ in „{org}“ braucht einen Rechner – weise einen zu",
   "text.model.switched": "Task „{task}“: Modell gewechselt",
+  "text.subscription.login": "Ein Abo braucht eine Anmeldung – jetzt anmelden",
+  "text.subscription.check": "Ein Abo braucht eine Prüfung für Menschen – jetzt prüfen",
   "text.model.switched.to": "Task „{task}“: Modell gewechselt: {from} → {to}",
   "text.model.switched.until": "Task „{task}“: Modell gewechselt: {from} → {to}, weil {from} bis {time} erschöpft ist",
   "access.subscription": "Claude-Abo",

@@ -44,6 +44,11 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   (`agent_hub.tasks.service`), or pending on a device that went offline (`device.presence`, the subscriber of
   `agent_hub.notifications.signals`); `ref` = the prompt event. Once per prompt and author (a later wait of the same
   prompt notifies nobody again), and only while the author still reads the task's workgroup.
+- `subscription.attention` (`agent_hub.subscriptions.need`, 2026-12-01): to the owner of a subscription that cannot be
+  measured, or soon will not be, when the device that measures it reports a new blocker - only a person can go on (a
+  check for humans, a login in the subscription's own way, a mailbox). An account-level row (no org), `ref` =
+  `<blocker>:<record ID>:<cause>`, not again while the same one is unread; written inside the outbox push, sent after
+  its commit.
 - `task.reply` (`notify_reply`, `closed_rule`, ADR-351): on a task assigned to another person than its owner, the
   answer and the follow-up question travel between the two: a new task-level whiteboard entry (inside the storing
   transaction; `ref` = the entry, nothing for an entry sent with `notify:true`, which notifies every reader already)
@@ -158,6 +163,11 @@ def _write(
     values.update({"ref": ref, "at": at})
     rows = connection.execute(_INSERT + (_ONCE if once else "") + f" RETURNING {COLUMNS}", values).fetchall()
     return [row(found) for found in rows]
+
+
+def write_account(connection: Connection, recipient: UUID, kind: str, at: datetime, *, ref: str) -> list[Notification]:
+    """One account-level row (no org): `subscription.attention` (`agent_hub.subscriptions.need`)."""
+    return _write(connection, recipient, kind, at, org_id=None, ref=ref)
 
 
 def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:
