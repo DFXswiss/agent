@@ -300,8 +300,8 @@ def test_defaults_and_task_identity(tool: Tool, hub: HubFake, account: User) -> 
     assert tool.run("github", "accounts")[1]["enablement"] == []
     refused_enable = tool.run("github", "enable", "--identity", own, "--wg", wg)[1]
     assert (refused_enable["hub_error"], refused_enable["status"]) == ("identity_forbidden", 403)
-    for argv in (("--identity", shared), ("--identity", shared, "--wg", "x"), ("--identity", "x", "--none")):
-        assert tool.run("github", "enable", *argv)[1]["error"] == "invalid_argument", argv
+    for enable_args in (("--identity", shared), ("--identity", shared, "--wg", "x"), ("--identity", "x", "--none")):
+        assert tool.run("github", "enable", *enable_args)[1]["error"] == "invalid_argument", enable_args
     assert tool.run("github", "default", "set", "--wg", wg, "--none")[1]["identity_id"] is None
     refused_own = tool.run("github", "default", "set", "--org", org, "--identity", own)[1]
     assert (refused_own["hub_error"], refused_own["status"]) == ("identity_forbidden", 403)
