@@ -748,7 +748,8 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}`);
+    // "Finished today" links the default workgroup's tasks
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));

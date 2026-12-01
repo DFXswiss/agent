@@ -1,5 +1,5 @@
-// The counters of the situation view as filters of the task overview (06-web.md sections 4.0 and 5.1a): each counter
-// names the list behind its number, narrowed as the hub's summary counts it (`agent_hub.attention.read.summary`):
+// The situation filter of the task overview (06-web.md section 5.1a): each value names a list of the attention
+// records, narrowed as the hub's summary counts it (`agent_hub.attention.read.summary`):
 // "Waiting for me" the decisions of the user's own tasks, "Stuck" and "Running" their whole categories, "Finished
 // today" the records finished since local midnight. The overview keeps the chosen one in its address
 // (`?situation=…`); it carries no search text, so nothing private reaches the hub on a reload.

@@ -1,0 +1,74 @@
+// The one overview of the tasks on the start page (06-web.md section 4.0): one set of tiles with one way of counting,
+// the hub's overview of the open tasks (`agent_hub.attention.derive.OVERVIEW`, contracts/changes/HOME-COUNTS.md).
+//
+// - The open tiles: "Needs a decision" (`open_waiting`: a person must answer, approve or decide), "No agent"
+//   (`open_no_agent`: stuck, or finished and not closed) and "Running" (`open_working`). Every task that is not closed
+//   counts in exactly one of them, so their sum is every open task.
+// - "Finished today" (`done_since`, since local midnight) stands beside them and is not part of the sum: a finished task
+//   that is not closed also counts in "No agent".
+// - "Stuck" (`blocked`) is only a part of "No agent" (every `blocked` record is open), shown as "of which …".
+// - The numbers are summed over every organization of the user whose counters are known.
+// - A tile names the list that shows exactly its tasks of one organization (`tileList`).
+import { formatTime } from '../encoding/time';
+import { type AttentionSummary, type GroupFilter, type ListKind, NO_FILTER } from '../store/slices/attention';
+import { localMidnight } from './load';
+
+/** The tiles of the open tasks in their order: what needs a person first. */
+export const OPEN_TILES = ['waiting', 'no_agent', 'working'] as const;
+/** Every tile (also the values of `?show=`). */
+export const TILES = [...OPEN_TILES, 'done'] as const;
+export type Tile = (typeof TILES)[number];
+
+/** The tile shown while the address names none. */
+export const FIRST_TILE: Tile = 'waiting';
+
+export const isTile = (value: unknown): value is Tile => TILES.includes(value as Tile);
+
+/** The field of the hub's counters each tile shows. */
+export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
+  waiting: 'open_waiting',
+  no_agent: 'open_no_agent',
+  working: 'open_working',
+  done: 'done_since',
+};
+
+/** The numbers of the overview (module comment). */
+export interface TileCounts {
+  readonly waiting: number;
+  readonly no_agent: number;
+  readonly working: number;
+  readonly done: number;
+  /** Every open task: the sum of the open tiles. */
+  readonly open: number;
+  /** The stuck tasks, a part of "No agent". */
+  readonly blocked: number;
+}
+
+/** The numbers summed over the orgs whose counters are known; null while none is. */
+export function tileCounts(
+  orgs: readonly string[],
+  summaries: Readonly<Record<string, AttentionSummary>>,
+): TileCounts | null {
+  const known = orgs.map((org) => summaries[org]).filter((found) => found !== undefined);
+  if (known.length === 0) return null;
+  const sum = (field: keyof AttentionSummary) => known.reduce((total, summary) => total + summary[field], 0);
+  const counts = {
+    waiting: sum('open_waiting'),
+    no_agent: sum('open_no_agent'),
+    working: sum('open_working'),
+    done: sum('done_since'),
+    blocked: sum('blocked'),
+  };
+  return { ...counts, open: counts.waiting + counts.no_agent + counts.working };
+}
+
+/** The open tasks of one org's counters (the sum of its open tiles). */
+export const openCount = (summary: AttentionSummary): number =>
+  summary.open_waiting + summary.open_no_agent + summary.open_working;
+
+/** The list of one org that shows exactly the tasks of `tile` at `now`. */
+export function tileList(tile: Tile, now: number): { readonly category: ListKind; readonly filter: GroupFilter } {
+  if (tile === 'waiting') return { category: 'needs_decision', filter: NO_FILTER };
+  if (tile === 'done') return { category: 'done', filter: { owner: null, after: formatTime(localMidnight(now)) } };
+  return { category: tile, filter: NO_FILTER };
+}

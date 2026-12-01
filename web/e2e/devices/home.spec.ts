@@ -15,8 +15,9 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('home.screen')).toBeVisible();
   await expect(page.getByTestId('home.org')).toHaveText('Private');
   await expect(page.getByTestId('home.wg')).toHaveValue(/.+/);
-  // a new organization: every group of the situation view is empty and the suggestions are open
-  await expect(page.getByTestId('attention.empty')).toHaveCount(4);
+  // a new organization: the overview counts no task, its first list is empty and the suggestions are open
+  await expect(page.getByTestId('overview.total')).toHaveAttribute('data-count', '0');
+  await expect(page.getByTestId('attention.empty')).toHaveCount(1);
   await expect(page.getByTestId('composer.chips')).toBeVisible();
   const task = await sendPrompt(page, 'What is 2+2?', 'terminal');
   expect(posts).toEqual(expect.arrayContaining([`/v1/orgs/${user.org}/log`, '/v1/wraps', '/v1/tasks']));
