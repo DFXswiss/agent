@@ -210,6 +210,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # resource choice (KOR-41, ADR-075, migration 0020)
     "org_device": [("org_id", U), ("device_id", U), ("assigned_seq", INT), ("unassigned_seq", INT)],
     "wg_placement": [("wg_id", U), ("device_id", U), ("vm_id", T), ("set_by", U), ("set_at", TS)],
+    # 0048 (HOT-38, ADR-112): a test workgroup runs every task in a VM of its own
+    "wg_vm_policy": [("wg_id", U), ("vm_per_task", BOOL), ("set_by", U), ("set_at", TS)],
     "platform_role": [("user_id", U), ("role", T), ("granted_seq", INT), ("revoked_seq", INT)],
     "platform_policy": [("name", T), ("on", BOOL), ("seq", INT)],  # 0023 (ADR-079)
     # support (KOR-56, ADR-096, migration 0038)
@@ -587,6 +589,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("unreadable", BOOL),
         ("fetched_at", TS),
         ("device_id", U),
+    ],
+    # the Claude account behind each subscription record (HOT-39, migration 0047, ADR-081 section 8)
+    "subscription_account": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("account_ref", T),
+        ("seen_at", TS),
+        ("source", T),
     ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
@@ -1021,6 +1031,8 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
         ("subscription_quota", "(owner_id)"),
+        ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
+        ("subscription_account", "(owner_id)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040

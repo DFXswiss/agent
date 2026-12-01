@@ -25,6 +25,10 @@ owner that is due:
   it, by the rule of a readable quota (`model.limits.apply`, also without any `429`); towards a hub whose device
   state carries `model_fallback.api` each item carries the latest observed limit of this device (`limited: {at,
   until, readable}`, `runner.access_limit`).
+- **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` a `200` of the usage endpoint
+  is followed by one read of the profile endpoint with the same token per record version (`quota.account`); the
+  windows item then carries `account_ref`, so the hub recognises an own subscription whose account is already an
+  organization's subscription. A failed read is tried again at the next poll.
 """
 
 from __future__ import annotations
@@ -32,7 +36,6 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -42,10 +45,27 @@ from agent_runner.model import exhaustion, limits, policy
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.quota import account
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
-from agent_runner.quota.reader import ClientFactory, Reading, default_client
+from agent_runner.quota.reader import (
+    MAX_RETRY_AFTER_S,
+    RATE_LIMIT_MIN_S,
+    ClientFactory,
+    Reading,
+    backoff,
+    default_client,
+    retry_after,
+)
 
-__all__ = ["POLL_S", "ClientFactory", "SubscriptionPoller", "default_client", "retry_after"]
+__all__ = [
+    "MAX_RETRY_AFTER_S",
+    "POLL_S",
+    "RATE_LIMIT_MIN_S",
+    "ClientFactory",
+    "SubscriptionPoller",
+    "default_client",
+    "retry_after",
+]
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
@@ -54,26 +74,9 @@ from agent_runner.sync.runtime import runtime
 
 KIND = "claude_subscription"
 POLL_S = 900.0
-RATE_LIMIT_MIN_S = 300.0
 UNAVAILABLE_S = 24 * 3600.0
 OAUTH_BETA = "oauth-2025-04-20"
-MAX_RETRY_AFTER_S = 24 * 3600.0
-_DELTA_RE = re.compile(r"^[0-9]{1,9}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-
-
-def retry_after(value: str | None, now: float) -> float:
-    """Seconds of a `Retry-After` header (delta seconds or HTTP date), 0 when absent or unreadable."""
-    if value is None:
-        return 0.0
-    text = value.strip()
-    if _DELTA_RE.fullmatch(text):
-        return min(float(text), MAX_RETRY_AFTER_S)
-    try:
-        when = parsedate_to_datetime(text)
-    except (TypeError, ValueError):
-        return 0.0
-    return min(max(when.timestamp() - now, 0.0), MAX_RETRY_AFTER_S)
 
 
 @dataclass
@@ -92,6 +95,8 @@ class SubscriptionPoller:
     # last fetch attempt of a named owner's record that was not cached (the `now` of `tick`, wall seconds)
     fetched: dict[str, float] = field(default_factory=dict)
     desired: Mapping[str, Any] | None = None
+    refs: dict[str, tuple[int, str]] = field(default_factory=dict)
+    """Owner -> (record version, `account_ref` of its token), HOT-39."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -152,6 +157,7 @@ class SubscriptionPoller:
         polled = await self.eligible(desired, now)
         for owner in [name for name in self.owners if name not in {o for o, _ in polled}]:
             del self.owners[owner]
+            self.refs.pop(owner, None)
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             if state.unavailable_version is not None:
@@ -183,7 +189,24 @@ class SubscriptionPoller:
         except httpx.HTTPError as exc:
             self.line(f"poll_failed owner={owner} error={type(exc).__name__}")
             return
+        if response.status_code == 200 and account.api(self.desired):
+            await self.learn(owner, version, token)
         await self.answer(owner, state, response, now, version)
+
+    async def learn(self, owner: str, version: int, token: str) -> None:
+        """The account behind the owner's token, once per record version (module docstring)."""
+        known = self.refs.get(owner)
+        if known is not None and known[0] == version:
+            return
+        found = await account.read_ref(self.client, self.url, token)
+        if found is None:
+            self.line(f"account_unreadable owner={owner}")
+            return
+        self.refs[owner] = (version, found)
+
+    def ref(self, owner: str, version: int) -> str | None:
+        known = self.refs.get(owner)
+        return known[1] if known is not None and known[0] == version and account.api(self.desired) else None
 
     async def answer(self, owner: str, state: OwnerState, response: httpx.Response, now: float, version: int) -> None:
         """Act on the endpoint's answer (module docstring); `version` is the record version whose token was sent."""
@@ -196,7 +219,7 @@ class SubscriptionPoller:
             await self.enqueue({"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)})
             return
         if status == 429:
-            state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
+            state.next_at = now + backoff(response, now)
             self.line(f"rate_limited owner={owner}")
             return
         if status != 200:
@@ -212,10 +235,15 @@ class SubscriptionPoller:
         if not windows:
             self.line(f"no_windows owner={owner}")
             return
-        await self.report(owner, windows, now)
+        await self.report(owner, windows, now, self.ref(owner, version))
 
-    async def report(self, owner: str, windows: list[dict[str, Any]], now: float) -> None:
-        if await self.enqueue({"owner_id": owner, "windows": windows, "fetched_at": time_text(now)}):
+    async def report(
+        self, owner: str, windows: list[dict[str, Any]], now: float, account_ref: str | None = None
+    ) -> None:
+        item: dict[str, Any] = {"owner_id": owner, "windows": windows, "fetched_at": time_text(now)}
+        if account_ref is not None:
+            item["account_ref"] = account_ref
+        if await self.enqueue(item):
             self.line(f"reported owner={owner} windows={len(windows)}")
 
     async def enqueue(self, item: dict[str, Any]) -> bool:

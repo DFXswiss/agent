@@ -4,8 +4,8 @@
 independent random value), the golden it was cloned from, the workgroup once assigned, the state, the SHA-256 of the
 control token and the size. A workgroup may have several live VMs on the device (ADR-075 section 4, migration 0018);
 a VM belongs to one workgroup for its life, and the VM of a session is the `vm_id` of its `runner.session` row
-(`assign_session`, written by `VmManager.ensure_vm` under the workgroup lock; `occupancy` counts the occupying
-sessions per VM).
+(`assign_session`, written by `VmManager.ensure_vm` under the workgroup lock; how many sessions a VM takes is measured
+on the VM, `vm.room`).
 
 `runner.golden_switch` records a VM replaced by one of a newer golden while sessions on it were paused (`record_switch`,
 `switched_to`; ADR-093), `sessions_on` lists the sessions on a VM that are not stopped or failed. The switch keeps its
@@ -38,7 +38,7 @@ from agent_runner.vm.capacity import Candidate
 
 COLUMNS = (
     "id, lima_name, golden_version, wg_id::text AS wg_id, org_id::text AS org_id, state, control_token_hash, cpus,"
-    " memory_mib, created_at, assigned_at, last_session_at"
+    " memory_mib, created_at, assigned_at, last_session_at, dedicated_task_id::text AS dedicated_task_id"
 )
 # Session states that keep a VM busy (03-api.md session states without suspended and the terminal ones).
 ACTIVE_SESSION_STATES = (
@@ -70,6 +70,8 @@ class VmRow:
     created_at: datetime
     assigned_at: datetime | None
     last_session_at: datetime | None
+    dedicated_task_id: str | None = None
+    """The task this VM was made for (a test workgroup, ADR-112); None: a shared workgroup VM."""
 
 
 @dataclass(frozen=True)
@@ -107,15 +109,16 @@ async def of_workgroup(db: Any, wg_id: str) -> list[VmRow]:
     return [VmRow(**row) for row in rows]
 
 
-async def occupancy(db: Any, wg_id: str) -> dict[str, int]:
-    """Occupying sessions (`ACTIVE_SESSION_STATES`) per live VM of the workgroup that has any."""
+async def session_tasks(db: Any, vm_id: str) -> dict[str, str]:
+    """The task of every session on the VM that has not ended (`vm.room` groups a task's main session and its
+    subagents, HOT-32)."""
     rows = await _rows(
         db,
-        "SELECT v.id, COUNT(*) AS sessions FROM runner.vm v JOIN runner.session s ON s.vm_id = v.id"
-        " WHERE v.wg_id = %s AND v.state <> 'deleted' AND s.state = ANY(%s) GROUP BY v.id",
-        (wg_id, list(ACTIVE_SESSION_STATES)),
+        "SELECT id::text AS id, task_id::text AS task_id FROM runner.session"
+        " WHERE vm_id = %s AND state NOT IN ('stopped', 'failed')",
+        (vm_id,),
     )
-    return {row["id"]: int(row["sessions"]) for row in rows}
+    return {row["id"]: row["task_id"] for row in rows}
 
 
 async def assign_session(db: Any, session_id: str, vm_id: str) -> None:
@@ -199,14 +202,19 @@ async def transition(db: Any, vm_id: str, expect: Sequence[str], **fields: Any) 
     return VmRow(**rows[0]) if rows else None
 
 
-async def take_pool(db: Any, golden_version: str, org_id: str, wg_id: str, at: datetime) -> VmRow | None:
-    """Atomically move the oldest pool VM of the golden to `assigning` for the workgroup (None: pool empty)."""
+async def take_pool(
+    db: Any, golden_version: str, org_id: str, wg_id: str, at: datetime, *, size: tuple[int, int]
+) -> VmRow | None:
+    """Atomically move the oldest pool VM of the golden and of `size` (`(cpus, memory_mib)`, the size of a new VM) to
+    `assigning` for the workgroup (None: no such pool VM)."""
+    cpus, memory_mib = size
     rows = await _rows(
         db,
         "UPDATE runner.vm SET state = 'assigning', org_id = %s, wg_id = %s, assigned_at = %s"
         " WHERE id = (SELECT id FROM runner.vm WHERE state = 'pool' AND golden_version = %s"
+        " AND cpus = %s AND memory_mib = %s"
         " ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING " + COLUMNS,
-        (org_id, wg_id, at, golden_version),
+        (org_id, wg_id, at, golden_version, cpus, memory_mib),
     )
     return VmRow(**rows[0]) if rows else None
 
@@ -274,6 +282,21 @@ async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
         (vm_id,),
     )
     return [SessionOnVm(**row) for row in rows]
+
+
+async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
+    """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
+    `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once
+    the guest took it -, oldest first."""
+    rows = await _rows(
+        db,
+        f"SELECT {COLUMNS} FROM runner.vm v WHERE v.state <> 'deleted' AND v.dedicated_task_id IS NOT NULL"
+        " AND GREATEST(v.created_at, v.assigned_at, v.last_session_at) < %s"
+        " AND NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.vm_id = v.id AND s.state NOT IN ('stopped', 'failed'))"
+        " ORDER BY created_at, id",
+        (before,),
+    )
+    return [VmRow(**row) for row in rows]
 
 
 async def golden_built_at(db: Any, version: str) -> datetime | None:
@@ -415,6 +438,16 @@ async def mark_reported(db: Any, vm_id: str, keys: Sequence[tuple[str, str]], at
             " AND (reason, session_key) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
             (at, vm_id, [key[0] for key in keys], [key[1] for key in keys]),
         )
+
+
+async def replace_requests(db: Any) -> list[str]:
+    """The VMs an operator asked to replace (`agent-runner vm replace`, HOT-38), oldest request first."""
+    rows = await _rows(db, "SELECT vm_id FROM runner.vm_replace_request ORDER BY requested_at, vm_id")
+    return [str(row["vm_id"]) for row in rows]
+
+
+async def forget_replace(db: Any, vm_id: str) -> None:
+    await _execute(db, "DELETE FROM runner.vm_replace_request WHERE vm_id = %s", (vm_id,))
 
 
 async def switched_to(db: Any, old_vm_id: str) -> str | None:

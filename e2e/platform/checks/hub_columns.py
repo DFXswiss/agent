@@ -183,6 +183,7 @@ quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_a
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
   device_id:uuid
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
+subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
@@ -250,6 +251,7 @@ wg: logs | id:uuid@ids org_id:uuid is_default:flag created_seq:number archived_s
 wg_access: logs | wg_id:uuid user_id:uuid access:code granted_seq:number revoked_seq:number inherited:flag
 wg_device: logs | wg_id:uuid device_id:uuid assigned_seq:number unassigned_seq:number
 wg_placement: tasks | wg_id:uuid device_id:uuid vm_id:code set_by:uuid set_at:time
+wg_vm_policy: tasks | wg_id:uuid vm_per_task:flag set_by:uuid set_at:time
 whiteboard_entry: events | id:uuid@ids org_id:uuid level:code wg_id:uuid task_id:uuid author_id:uuid
   created_event_id:uuid latest_event_id:uuid created_at:time updated_at:time deleted:flag notify:flag@notifications
 """

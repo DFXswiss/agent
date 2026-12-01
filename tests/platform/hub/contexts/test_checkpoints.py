@@ -267,6 +267,14 @@ def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Chec
 # --- pruning and order ------------------------------------------------------------------------------------------------
 
 
+def second_session(checkpoints: Checkpoints, task: str) -> str:
+    """A further main session of `task`, created now on the hub clock (a later run of the task)."""
+    desk = checkpoints.outbox.desk
+    _other_task, session = checkpoints.outbox.session()
+    desk.execute("UPDATE hub.session SET task_id = %s, created_at = %s WHERE id = %s", task, desk.hub.clock(), session)
+    return session
+
+
 def test_older_checkpoints_of_the_task_are_pruned(checkpoints: Checkpoints, limits: Limits) -> None:
     limits(context_keep=2)
     task, session = checkpoints.outbox.session()
@@ -284,6 +292,28 @@ def test_older_checkpoints_of_the_task_are_pruned(checkpoints: Checkpoints, limi
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(7,)]
     assert [row[3]["pruned"] for row in audit_rows(checkpoints.outbox.desk, "session.context_saved")] == [0, 0, 0, 1, 1]
     assert download(checkpoints, ids[0]) == (404, 404)
+
+
+def test_a_pinned_checkpoint_stays_until_its_successor_has_its_own(checkpoints: Checkpoints, limits: Limits) -> None:
+    """ADR-087 section 3: the checkpoint the hub pinned for a successor after a device failure is what the successor
+    restores; no commit removes it before the successor completed a checkpoint of its own."""
+    limits(context_keep=1)
+    desk = checkpoints.outbox.desk
+    task, lost = checkpoints.outbox.session()
+    pinned = checkpoints.saved(task, lost).object_id
+    checkpoints.outbox.hub.clock.advance(60)
+    successor = second_session(checkpoints, task)
+    desk.execute("UPDATE hub.session SET restore_object = %s WHERE id = %s", pinned, successor)
+    # the lost device comes back and commits later checkpoints of the lost session: the pinned one stays
+    late = checkpoints.saved(task, lost).object_id
+    checkpoints.outbox.hub.clock.advance(1)
+    later = checkpoints.saved(task, lost).object_id
+    assert set(listed(checkpoints, task)) == {pinned, later}
+    assert late not in stored(checkpoints)
+    # the successor's own checkpoint releases it
+    checkpoints.outbox.hub.clock.advance(1)
+    own = checkpoints.saved(task, successor).object_id
+    assert listed(checkpoints, task) == [own]
 
 
 def test_a_late_checkpoint_of_an_earlier_session_never_supersedes_its_successor(

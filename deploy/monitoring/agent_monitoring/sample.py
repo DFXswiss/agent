@@ -2,11 +2,11 @@
 
     python -m agent_monitoring.sample --dir DIR [--capacity-low] [--interval S --count N]
 
-The snapshot has one device, a running VM with a working and an ended session, a pool VM whose probe failed and a
-stopped VM, so every metric of the table of 08-monitoring.md section 3 (with the ADR-042 name of the slot total and
-a daily model spend) has at least one series. `--capacity-low` leaves no VM slot free (`agent_runner_device_capacity_low
-1`). The file is written like the runner writes it (`write_atomic`: temp file, mode 0644, `rename`), once, or
-`--count` times every `--interval` seconds with a fresh timestamp and growing counters.
+The snapshot has one device, a running VM with a working and an ended session, a pool VM whose probe failed, a
+stopped VM and four work VM slots, so every metric of the table of 08-monitoring.md section 3 (with the ADR-042 name
+of the slot total and a daily model spend) has at least one series. `--capacity-low` leaves no VM slot free
+(`agent_runner_device_capacity_low 1`). The file is written like the runner writes it (`write_atomic`: temp file, mode
+0644, `rename`), once, or `--count` times every `--interval` seconds with a fresh timestamp and growing counters.
 """
 
 from __future__ import annotations
@@ -18,11 +18,12 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agent_runner.metrics import textfile
+from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.vm.capacity import Capacity
+from agent_runner.workvm.manager import SlotState
 
 WG = "01930002-0000-7000-8000-00000000000a"
 WORKING = "01a1ee56-5e00-7003-8f1b-340691d99f03"
@@ -55,6 +56,15 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_workvm_start_clone_seconds_total": 12.25 + 12.0 * step,
             "agent_runner_workvm_start_boot_seconds_total": 30.0 + 25.0 * step,
             "agent_runner_workvm_start_ready_seconds_total": 4.125 + 4.0 * step,
+            # every placement reason and room check result (HOT-32): sessions in a VM with room, one full VM
+            **{
+                f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7 + step, "new_vm": 2}.get(reason, 0)
+                for reason in counters.PLACEMENT_REASONS
+            },
+            **{
+                f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7 + step, "full": 1}.get(result, 0)
+                for result in counters.ROOM_RESULTS
+            },
         },
     )
     running = VmEntry(
@@ -106,7 +116,20 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         SessionEntry(ENDED, RUNNING_VM, "stopped", 60, None, values, False, True),
     )
     at = datetime.fromtimestamp(wall, UTC)
-    return Snapshot(wall=wall, at=at, device=device, vms=(running, pool, stopped), sessions=sessions)
+    slots = SlotState(
+        total=4,
+        held=4 if capacity_low else 2,
+        free=0 if capacity_low else 2,
+        stopped=1,
+        waiting=0,
+        memory_free_mib=0 if capacity_low else 16384,
+        cpu_load=0.25,
+        disk_used_gib=150,
+        kinds={"session": (1, 0), "work": (2, 0), "ci": (0, 0)},
+    )
+    return Snapshot(
+        wall=wall, at=at, device=device, vms=(running, pool, stopped), sessions=sessions, workvm_slots=slots
+    )
 
 
 def write(directory: Path, wall: float, step: int = 0, capacity_low: bool = False) -> Path:
