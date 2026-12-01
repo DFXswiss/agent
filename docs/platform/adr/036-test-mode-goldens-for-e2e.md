@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-22)
 
-- KONZEPT: 07 §5.2, §9
+- [KONZEPT](../KONZEPT.md): 07 §5.2, §9
 - Deviates from DESIGN.md: no
 
 ## Context

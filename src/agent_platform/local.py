@@ -7,8 +7,9 @@
 - `local start [--wg WG] [--attach]`: a new task with a local main session on this Mac (`POST /v1/tasks` with the
   sealed `task.meta`, `placement {device_id}` and `local: true`), then one tmux call on the private server
   (`agent_runner.localsessions.host`) creates the detached session `s-<session>` running Claude Code (the `claude` on
-  `PATH`, else the host Claude Code of the device installation) in the current directory, with the options
-  `@dfx_task` and `@dfx_user`; the runner adopts it and the session is visible on agent.dfx.swiss. `--attach` then
+  `PATH`, else the host Claude Code of the device installation) with `--session-id <session>` in the current
+  directory, with the options `@dfx_task` and `@dfx_user`; the runner adopts it, and agent.dfx.swiss shows the
+  session's text log (Claude Code's transcript, never a terminal recording: E-46). `--attach` then
   becomes `tmux attach-session` to it: closing the Terminal window ends only that client, Claude Code keeps running.
   Every call starts a new session; it never offers an existing one (V1).
 - `local list`: the local sessions on this Mac's tmux server (session, task, attached terminals).
@@ -140,7 +141,9 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     if not is_uuid7(session_id):
         raise PlatformError("hub_refused", reason="response_invalid")
     name = tmux.session_name(session_id)
+    # the session ID names Claude Code's transcript, the text log the runner reads (E-46: never a terminal recording)
     argv = [binary, "-S", str(socket), "new-session", "-d", "-s", name, "-c", local.cwd(), "--", _claude(local)]
+    argv += ["--session-id", session_id]
     argv += [";", "set-option", "-t", name, host.TASK_OPTION, task]
     argv += [";", "set-option", "-t", name, host.USER_OPTION, account.user_id]
     done = local.run(argv, capture_output=True, text=True, check=False, env=dict(local.environ))

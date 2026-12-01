@@ -9,7 +9,8 @@ assigned to in acting orgs and their org scopes), one cursor per scope (`runner.
 Every event is checked before anything acts on it, in this order:
 
 1. the item belongs to a pulled scope and is new (`scope_seq` above the cursor; gaps are normal because the hub
-   never sends `session.terminal` to devices); the header names the same scope and org and is well-formed (E1/E2);
+   never sends a watched kind to devices and deletes events it no longer keeps); the header names the same scope and
+   org and is well-formed (E1/E2);
    an event ID handled before by this daemon under another `scope_seq` is a replay (`event_conflict`);
 2. L10: an `lh` beyond the verified head refreshes the platform log and that org's log; if the hub's own head reaches
    `lh` but its entries did not verify, the event is refused (`log_chain`); if the hub withholds them it is a

@@ -24,6 +24,7 @@ import {
   type WorkvmRow,
 } from './tree';
 import { useUnits } from './units';
+import '../../../core/i18n/lazy/names';
 
 export interface TreeActions {
   readonly org: string;

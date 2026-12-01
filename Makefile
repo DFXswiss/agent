@@ -22,7 +22,8 @@ RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_l
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
-	platform-test-hub platform-test-runner contracts-version runner-crypto-copy runner-crypto-copy-check
+	platform-test-hub platform-test-runner platform-test-affected contracts-version runner-crypto-copy \
+	runner-crypto-copy-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -77,6 +78,13 @@ platform-test-hub:
 
 platform-test-runner:
 	$(call platform_tests,$(RUNNER_TESTS) $(TOP_TESTS),--omit='*/agent_hub/*')
+
+# The tests a merge of the base into a branch touches (HOT-43, scripts/affected_tests.py): the merge lane runs these
+# after the merge and the full platform-ci only before the merge into the base. SINCE: the branch before the merge.
+SINCE ?= HEAD^1
+platform-test-affected:
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -n $(PLATFORM_TEST_WORKERS) -m "not linux and not live" \
+		$$($(PYTHON) scripts/affected_tests.py $(SINCE))
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py

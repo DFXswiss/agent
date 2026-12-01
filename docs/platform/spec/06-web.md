@@ -618,14 +618,16 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 ### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
-ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
-front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters per event); a refusal shows as a
-red `⎿` line (`task.terminal.local-session.failed`). There is no `ClaudeInput` and no chat composer (the chat shows
-`chat.local-session`), Esc is a key of the terminal. A line below the screen names `agent-platform local open <session>`;
-every other reader sees the screen read-only with the line `task.terminal.local-session.read-only`. After the session ended the
-tab is as for every task (a prompt starts a platform session).
+main session row says `local_session: true`, the session runs on its starter's own Mac and is text only on this page
+([E-46](../KONZEPT.md#e-46)): the tab shows no screen and no `ClaudeInput`, only a line – for the starter
+`task.terminal.local-session.reopen` (text log and input in the chat, `agent-platform local open <session>` reopens it
+locally), for every other reader `task.terminal.local-session.read-only`. The chat (§5.2) is the session's text log
+(`session.output`, `session.tool`; the starter's messages as `session.input` items shown like prompts). While the
+session has not ended, the chat composer of its starter sends text messages instead of prompts (`chat.composer`
+with `data-local`, placeholder `task.chat.local-session.placeholder`, no files): one `session.input` event per message
+(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters), which the runner writes into the
+session with Enter; Stop and End session as for every session. Every other reader sees `chat.local-session` instead of
+the composer. After the session ended the tabs are as for every task (a prompt starts a platform session).
 
 The page is indistinguishable from Claude Code started locally (acceptance of E-43):
 
@@ -1278,7 +1280,10 @@ operating system, the checkout directory and the time: the rules that assign mod
 relative to `web/`, never at absolute module ids (HOT-18), and `make platform-ci-linux` builds on the runner device and in the Linux VM below another
 directory and fails unless the build hashes are equal. The
 `build-manifest.json` lists `{version, commit, files:[{path, sha256, size}], root_key_fingerprint}`; its sha256 is the
-**build hash**, published with each release.
+**build hash**, published with each release. A release build (`npm run build -- --release`) refuses the test key
+and a dirty tree and then runs `npm run build:check` itself, so the check of a pull request (`make platform-web`) runs
+exactly the checks of a release: reproducibility, the CSP/SRI rules with every lazily loaded chunk, the budget of
+section 12.2 and the manifest (HOT-47).
 
 ### 10.4 Compiled configuration
 
@@ -1372,7 +1377,10 @@ Code view) and `operations` (operations tab and operation cards) are lazily adde
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
-`connect` are lazily added as well, which brings it to 223.5 KiB.
+`connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
+default workgroup (#334) and the start page overview (#335) then took it to 227.1 KiB; the areas `countdown`,
+`guest-error`, `resume`, `testrun`, `names` and `agents`, which only lazily loaded parts use, are lazily added as
+well, which brings it to 222.2 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

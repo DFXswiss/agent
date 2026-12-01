@@ -64,7 +64,7 @@ class FilesGuest(OpGuest):
     root: Path = Path("/nonexistent")
     imports: list[tuple[str, str, bool]] = field(default_factory=list)
     exports: list[tuple[str, str, list[str] | None]] = field(default_factory=list)
-    export_override: Callable[[Callable[[bytes], object]], str] | None = None
+    export_override: Callable[[Callable[[bytes], Awaitable[object]]], str] | None = None
     import_answer: dict[str, Any] | None = None
     # Sizes of the pieces of every streamed import (a list per import; bytes bodies are not streamed).
     import_chunks: list[list[int]] = field(default_factory=list)
@@ -108,7 +108,12 @@ class FilesGuest(OpGuest):
             raise GuestRefused("files_import", STATUS[error.code], error.code) from None
 
     async def export_files(
-        self, sid: str, directory: str, write: Callable[[bytes], object], *, paths: Sequence[str] | None = None
+        self,
+        sid: str,
+        directory: str,
+        write: Callable[[bytes], Awaitable[object]],
+        *,
+        paths: Sequence[str] | None = None,
     ) -> str:
         self._call("export_files", (sid, directory, paths))
         self.exports.append((sid, directory, None if paths is None else list(paths)))
@@ -119,7 +124,7 @@ class FilesGuest(OpGuest):
         except files.FilesError as error:
             raise GuestRefused("files_export", STATUS[error.code], error.code) from None
         for chunk in exported.stream:
-            write(chunk)
+            await write(chunk)
         return exported.digest
 
 

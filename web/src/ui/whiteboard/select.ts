@@ -1,5 +1,5 @@
 // The one store selector of a board (ADR-086 section 1): only the whiteboard events of the board's scope. A workgroup
-// scope also carries the chat, terminal and operations of its tasks; selecting the whole scope would re-project and
+// scope also carries the chat and operations of its tasks; selecting the whole scope would re-project and
 // re-render the board on every chat event. The selector keeps its last result while the scope object is unchanged,
 // and while the whiteboard events in it are the same objects, so the board renders only when one of them changes.
 import type { Selector } from '../../core/store';

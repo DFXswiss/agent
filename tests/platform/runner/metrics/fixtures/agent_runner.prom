@@ -46,6 +46,9 @@ agent_runner_device_verify_failures_total 2
 # HELP agent_runner_device_metrics_dropped_total Metric samples dropped because they were older than 48 h before they could be pushed to the hub.
 # TYPE agent_runner_device_metrics_dropped_total counter
 agent_runner_device_metrics_dropped_total 0
+# HELP agent_runner_device_outbox_rejected_total Outbox items the hub refused (rejected); the runner log names kind, code and for sessions both states.
+# TYPE agent_runner_device_outbox_rejected_total counter
+agent_runner_device_outbox_rejected_total 0
 # HELP agent_runner_vm_start_failures_total Failed attempts to clone or start a Lima VM.
 # TYPE agent_runner_vm_start_failures_total counter
 agent_runner_vm_start_failures_total 1
@@ -69,12 +72,18 @@ agent_runner_operator_github_connects_total 0
 # HELP agent_runner_operator_github_connect_failures_total GitHub connections with the operator's GitHub token that failed.
 # TYPE agent_runner_operator_github_connect_failures_total counter
 agent_runner_operator_github_connect_failures_total 0
+# HELP agent_runner_device_reads_slow_total Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.
+# TYPE agent_runner_device_reads_slow_total counter
+agent_runner_device_reads_slow_total 0
 # HELP agent_runner_workvm_starts_total Work VMs started (from the warm pool or cloned on demand).
 # TYPE agent_runner_workvm_starts_total counter
 agent_runner_workvm_starts_total 3
 # HELP agent_runner_workvm_cold_starts_total Work VMs cloned and booted on demand (not from the warm pool).
 # TYPE agent_runner_workvm_cold_starts_total counter
 agent_runner_workvm_cold_starts_total 1
+# HELP agent_runner_workvm_start_failures_total Work VM starts that failed in Lima or in the ready check (new, stopped and pool VMs).
+# TYPE agent_runner_workvm_start_failures_total counter
+agent_runner_workvm_start_failures_total 0
 # HELP agent_runner_workvm_start_queue_seconds_total Seconds work VM starts spent waiting in the capacity queue for a free slot, RAM and disk.
 # TYPE agent_runner_workvm_start_queue_seconds_total counter
 agent_runner_workvm_start_queue_seconds_total 0.5

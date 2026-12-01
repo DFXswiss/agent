@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §6, §14.6
+- [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
 - Summary: An outbox push whose answer is late is sent once more on another connection; the first answer counts
 

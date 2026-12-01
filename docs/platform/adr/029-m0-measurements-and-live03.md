@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §3, §4
+- [KONZEPT](../KONZEPT.md): §3, §4
 - Deviates from DESIGN.md: no
 - Summary: M0 measurements of the session start and LIVE-03 (addendum to 009 and 010)
 

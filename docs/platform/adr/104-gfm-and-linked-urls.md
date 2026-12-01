@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-28)
 
-- KONZEPT: – (06 §2.1, §5.2, §12)
+- [KONZEPT](../KONZEPT.md): – (06 §2.1, §5.2, §12)
 - Deviates from DESIGN.md: no
 - Summary: GitHub Flavored Markdown (`remark-gfm`) for outputs and whiteboards: bare URLs are links and tables are tables in a scroll box of their own; bare URLs in plain texts (prompts, fallbacks, operation cards) are links under the same `safeUrl` rule
 

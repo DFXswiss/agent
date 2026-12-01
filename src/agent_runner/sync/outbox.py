@@ -574,6 +574,64 @@ async def first_origin_seq(conn: AsyncConnection[Any]) -> int | None:
     return None if row is None or row[0] is None else int(row[0])
 
 
+# -- recordings (E-46) ----------------------------------------------------------------------------------------------
+
+RECORDING_KINDS = frozenset({"session.terminal"})
+"""Event kinds of a screen or terminal recording that an older runner wrote into the outbox (E-46: text only)."""
+
+
+def _recording(item_kind: str, body: Mapping[str, Any], kinds: frozenset[str]) -> bool:
+    header = body.get("header") if item_kind == EVENT else None
+    return isinstance(header, Mapping) and header.get("kind") in kinds
+
+
+async def purge_recordings(
+    conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, kinds: frozenset[str] = RECORDING_KINDS
+) -> int:
+    """Delete the event items of `kinds` that the hub has not received (E-46); returns the number deleted.
+
+    `hub_last` is the hub's `last_origin_seq` (`GET /v1/device/state`, read before the push of this process starts).
+    Only items above both it and `pushed_origin_seq` are touched: the hub may hold an item it never acknowledged, and a
+    changed item under a number the hub holds is an `origin_seq_conflict`. The remaining items above that floor are
+    renumbered without gaps from `floor + 1` (ascending, each to a free number at or below its own; bodies re-sealed
+    for the new context, sealed events kept: the seal does not bind `origin_seq`), so the numbering stays gapless.
+    Queued items of a scope queue (`runner.outbox_held`) of `kinds` go as well. Items the hub already holds are pruned
+    with the acknowledged items (`prune`) and deleted at the hub by its own purge. Nothing while the hub's position is
+    unknown here. Caller's transaction, under the outbox lock."""
+    await _lock(conn)
+    pushed = await pushed_origin_seq(conn)
+    if pushed is None:
+        return 0
+    removed = 0
+    cur = await conn.execute(
+        "SELECT id, item_kind, body_ct FROM runner.outbox_held WHERE item_kind = %s ORDER BY id", (EVENT,)
+    )
+    for held_id, kind, blob in await cur.fetchall():
+        body = json.loads(open_local(storage_key, "outbox", held_context(int(held_id), kind), bytes(blob)))
+        if _recording(kind, body, kinds):
+            await conn.execute("DELETE FROM runner.outbox_held WHERE id = %s", (held_id,))
+            removed += 1
+    floor = max(pushed, hub_last)
+    cur = await conn.execute(
+        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s ORDER BY origin_seq", (floor,)
+    )
+    kept: list[tuple[int, str, bytes]] = []
+    for seq, kind, blob in await cur.fetchall():
+        body = open_item(storage_key, int(seq), kind, bytes(blob))
+        if _recording(kind, body, kinds):
+            await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = %s", (seq,))
+            removed += 1
+        else:
+            kept.append((int(seq), kind, _json(body)))
+    for new_seq, (seq, kind, raw) in enumerate(kept, start=floor + 1):
+        if new_seq != seq:
+            await conn.execute(
+                "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
+                (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
+            )
+    return removed
+
+
 # -- retention (KOR-03, AUD-01 B-19; ADR-038) --------------------------------------------------------------------
 
 RETAIN_S = 3600

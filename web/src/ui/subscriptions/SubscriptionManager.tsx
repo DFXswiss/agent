@@ -34,10 +34,15 @@ export function SubscriptionManager() {
   );
   useEffect(() => {
     if (state.kind !== 'loading') return;
+    // a list that arrives after the manager is gone (or after a newer reload) sets nothing
+    let current = true;
     loadSubscriptions(app.tasks).then(
-      (items) => setState({ kind: 'ready', items }),
-      (error: unknown) => setState({ kind: 'error', code: requestErrorCode(error) }),
+      (items) => current && setState({ kind: 'ready', items }),
+      (error: unknown) => current && setState({ kind: 'error', code: requestErrorCode(error) }),
     );
+    return () => {
+      current = false;
+    };
   }, [app, state]);
   const added = useCallback(() => {
     setAdding('none');

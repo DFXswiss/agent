@@ -26,7 +26,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.github import tarsafe
+from agent_runner.github import artefacts, tarsafe
 
 KEEP_DAYS = 7
 PRUNE_BATCH = 500
@@ -60,8 +60,11 @@ COLUMNS = (
 
 
 def digest(files: Iterable[tuple[str, str]]) -> str:
-    """The workspace digest of `(path, blob)` pairs (protected names are left out)."""
-    lines = sorted(f"{path}\0{blob}\n" for path, blob in files if not tarsafe.protected(path))
+    """The workspace digest of `(path, blob)` pairs (protected names and build artefacts are left out: test runs in the
+    work VM leave `__pycache__` and the like in the workspace, which make no state dirty, HOT-43)."""
+    lines = sorted(
+        f"{path}\0{blob}\n" for path, blob in files if not tarsafe.protected(path) and not artefacts.artefact(path)
+    )
     return hashlib.sha256("".join(lines).encode()).hexdigest()
 
 

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import threading
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -16,7 +17,7 @@ from agent_hub.clock import system_clock
 from agent_hub.storage import cleanup, cli, reclaim
 from agent_hub.storage.counts import Pruned
 from tests.platform.hub.conftest import HubDatabase, hub_environ
-from tests.platform.hub.storage.support import Store
+from tests.platform.hub.storage.support import DEVICE, Store
 
 
 def backlog(store: Store) -> dict[str, Any]:
@@ -28,7 +29,19 @@ def backlog(store: Store) -> dict[str, Any]:
     closed = store.checkpoint(store.session(store.task(closed_days=40)), size=50)
     recent = store.checkpoint(store.session(store.task(closed_days=10)), size=20)
     store.event(session, "session.output", size=30)
-    return {"old": old, "newest": newest, "closed": closed, "recent": recent, "session": session}
+    ended = store.session()
+    for _ in range(3):
+        store.event(ended)
+    store.execute(
+        "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", store.now() - timedelta(days=1), ended
+    )
+    # receipts below the device's position (3) and older than an hour go; raw samples older than 7 h go
+    store.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 3)", DEVICE)
+    for seq in (1, 2, 3):
+        store.receipt(seq, timedelta(hours=2))
+    for age in (timedelta(hours=8), timedelta(hours=9), timedelta(hours=1)):
+        store.sample(age)
+    return {"old": old, "newest": newest, "closed": closed, "recent": recent, "session": session, "ended": ended}
 
 
 PAUSES: list[float] = []
@@ -49,26 +62,37 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     found = backlog(store)
     out = io.StringIO()
     done = cleanup.cleanup(run_of(store, out), kinds=True)
-    assert done == {"contexts": Pruned(4, 350)}
+    assert done == {
+        "contexts": Pruned(4, 350),
+        "terminal": Pruned(3, 300),
+        "receipts": Pruned(2, 0),
+        "samples": Pruned(2, 0),
+    }
     assert store.objects() == {found["newest"], found["recent"]}
     assert store.count("context_chunk") == 2
+    assert store.seqs(found["ended"]) == []
+    assert (store.count("outbox_receipt"), store.count("metric_sample")) == (1, 1)
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
-    assert [line["phase"] for line in lines[1:-1]] == ["contexts"]
+    assert [line["phase"] for line in lines[1:-1]] == list(cleanup.DEFAULT_PHASES)
     assert (lines[1]["removed"], lines[1]["bytes"]) == (4, 350)
     assert lines[1]["seconds"] >= 0
     before, after = lines[0]["before"], lines[-1]["after"]
     assert before["kinds"]["session.output"] == [1, 30]
+    assert before["kinds"]["session.terminal"] == [3, 300]
+    assert "session.terminal" not in after["kinds"]
     assert set(before["tables"]) == set(after["tables"]) >= {"event", "context_chunk"}
     assert before["database"] > 0
-    # gently: a pause after every batch - superseded 2 + 1, closed 1
-    assert PAUSES == [0.05] * 3
+    # gently: a pause after every batch - superseded 2 + 1, closed 1, and one after each full batch of terminal events
+    # (3 at batch 2), receipts and samples
+    assert PAUSES == [0.05] * 6
     # a second run finds nothing
     again = io.StringIO()
-    assert cleanup.cleanup(run_of(store, again)) == {"contexts": Pruned()}
+    assert cleanup.cleanup(run_of(store, again)) == dict.fromkeys(cleanup.DEFAULT_PHASES, Pruned())
     assert "kinds" not in records(again)[0]["before"]
     # an operator who must free space sooner gives a shorter retention for the run
-    assert cleanup.cleanup(run_of(store, io.StringIO(), closed_days=5, pause_ms=0)) == {"contexts": Pruned(1, 20)}
+    shorter = run_of(store, io.StringIO(), closed_days=5, pause_ms=0)
+    assert cleanup.cleanup(shorter, ("contexts",)) == {"contexts": Pruned(1, 20)}
     assert PAUSES == []
     assert cleanup.cleanup(run_of(store, io.StringIO()), ()) == {}
 
@@ -134,9 +158,10 @@ def test_reclaim_gives_the_space_back(store: Store, migrated_db: HubDatabase) ->
         assert reclaim.reclaim(connection, out) == 0
         assert reclaim.reclaim(connection, out, tables=("context_object",), full=False) == 0
     lines = [json.loads(line) for line in out.getvalue().splitlines()]
-    assert [line["table"] for line in lines] == ["context_object", "context_chunk", "context_object"]
-    assert lines[1]["after"] <= lines[1]["before"]
-    assert lines[2]["seconds"] >= 0
+    assert [line["table"] for line in lines] == [*reclaim.TABLES, "context_object"]
+    chunks = lines[reclaim.TABLES.index("context_chunk")]
+    assert chunks["after"] <= chunks["before"]
+    assert lines[-1]["seconds"] >= 0
     assert store.objects() == {kept}  # the live rows stay
 
 

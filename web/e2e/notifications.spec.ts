@@ -16,7 +16,9 @@ async function write(page: Page, org: string, text: string, notify: boolean): Pr
   await expect(page.getByTestId('whiteboard.item').filter({ hasText: text })).toBeVisible();
 }
 
-const ORG_TEXT = 'New whiteboard entry in organization “Private”';
+// the private organization of Ada Admin (`team`) is named after her (#334)
+const ORG = 'Privat Ada Admin';
+const ORG_TEXT = `New whiteboard entry in organization “${ORG}”`;
 
 test('a notified entry reaches the member live: badge, toast, center, read @R-12.8', async ({
   page,
@@ -49,7 +51,7 @@ test('a notified entry reaches the member live: badge, toast, center, read @R-12
   await page.getByTestId('bell.link').click();
   await expect(page.getByTestId('notifications.item')).toHaveCount(1);
   await expect(page.getByTestId('notifications.item')).toHaveAttribute('data-kind', 'invite.accepted');
-  await expect(page.getByTestId('notifications.text')).toHaveText('Bob Member accepted the invitation to “Private”');
+  await expect(page.getByTestId('notifications.text')).toHaveText(`Bob Member accepted the invitation to “${ORG}”`);
   await page.getByTestId('notifications.item').click();
   await expect(page).toHaveURL(new RegExp(`/o/${org}/members$`));
   // a click marks it read and opens the board
@@ -128,7 +130,7 @@ test.describe('on a phone', () => {
     // a page's last actions (the chat composer's Send) are; it is the header's last row while it is shown
     const toast = bob.page.getByTestId('bell.toast');
     // measured once the text is final (the names come in after the neutral fallback, the toast may change its height)
-    await expect(bob.page.getByTestId('bell.toast.open')).toHaveText('New whiteboard entry in organization “Private”');
+    await expect(bob.page.getByTestId('bell.toast.open')).toHaveText(ORG_TEXT);
     const box = (await toast.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(640 / 2);
     // in the flow, however many rows the header wraps into: the toast is a row of its own below every header item

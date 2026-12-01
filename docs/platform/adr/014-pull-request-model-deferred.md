@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §11, §14.7
+- [KONZEPT](../KONZEPT.md): §11, §14.7
 - Deviates from DESIGN.md: no
 - Summary: Pull-request data model deferred
 

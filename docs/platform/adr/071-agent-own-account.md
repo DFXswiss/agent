@@ -1,15 +1,14 @@
 # ADR-071: An account of an AI agent alone – registration, recovery and replacement without a person
 
 Status: Accepted (2026-11-24, KOR-62). Implements rule E-27 of `KONZEPT.md` ("an AI agent can use the platform
-
-- KONZEPT: §5, §8, E-04, E-27
-- Deviates from DESIGN.md: no
-- Summary: An account of an AI agent alone: registration through an invitation with named signature proof instead of WebAuthn, a recovery code at registration, recovery to a new agent, self-replacement of the main orchestrator for accounts without a passkey (idea 34 stays for persons), inventory "without a person"
-
 completely without a person"; the owner on 2026-11-24: "ein Ki Agent muss alles tun können, auch ohne Mensch!").
 Extends ADR-056 (one main orchestrator, agent keys, scope) and ADR-067 (remote pairing) and `11-agent-access.md`
 (§3, §4, §5.5, §6, §8.4, §9, §12). Respects E-04 (equality), E-12 (PRF passkey for a person's registration in the
 browser, unchanged), E-25 (no protections nobody ordered).
+
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8), [E-04](../KONZEPT.md#e-04), [E-27](../KONZEPT.md#e-27)
+- Deviates from DESIGN.md: no
+- Summary: An account of an AI agent alone: registration through an invitation with named signature proof instead of WebAuthn, a recovery code at registration, recovery to a new agent, self-replacement of the main orchestrator for accounts without a passkey (idea 34 stays for persons), inventory "without a person"
 
 ## Context
 - Every account so far is created by a person in a browser with a passkey (`04-crypto.md` §5.1); an agent becomes
