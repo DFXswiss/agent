@@ -203,6 +203,22 @@ def test_a_late_call_the_lane_did_not_take_raises_the_alarm_in_the_loop(rig: Rig
     run_queries(rig, body)
 
 
+def test_a_read_whose_answer_fails_is_logged_and_not_measured(rig: Rig) -> None:
+    async def body(kit: RKit) -> None:
+        sid = await kit.session(1)
+
+        async def broken(*_args: Any) -> None:
+            raise RuntimeError("guest")
+
+        kit.skit.controller._answer = broken  # type: ignore[method-assign,assignment]
+        await kit.journal_read(sid, "list_operations")
+        await kit.skit.settle_queries()
+        assert "runner.subagents query_unanswered tool=list_operations error=RuntimeError" in kit.skit.lines
+        assert readwatch.watch_for(kit.skit.ops.kit.session_env).slow == 0
+
+    run_queries(rig, body)
+
+
 # -- the lane alone --------------------------------------------------------------------------------------------------
 
 
