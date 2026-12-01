@@ -200,6 +200,30 @@ def _replayed_create(
     }
 
 
+def _choose_modes(
+    context: HubContext,
+    connection: Connection,
+    *,
+    principal: Principal | None,
+    user: UUID,
+    task: TaskRow,
+    modes: Sequence[str],
+    effects: Effects,
+) -> None:
+    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
+    a captured task keeps them for its first start (ADR-107)."""
+    if modes:
+        choose(
+            context,
+            connection,
+            principal=cast(Principal, principal),
+            user=user,
+            task=task,
+            names=modes,
+            effects=effects,
+        )
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -304,18 +328,9 @@ def create_task(
             detail["captured"] = True
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
-        if modes:
-            # only what the person names: nothing is chosen by default (ADR-098 section 2); a captured task keeps them
-            # for its first start (ADR-107)
-            choose(
-                context,
-                connection,
-                principal=cast(Principal, principal),
-                user=user,
-                task=task,
-                names=modes,
-                effects=outcome.effects,
-            )
+        _choose_modes(
+            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
+        )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)
