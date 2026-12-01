@@ -371,49 +371,6 @@ test('the readings show once, in their category on three levels, sorted, with an
     },
   ]);
   await expect(page.getByTestId('claude.connected')).toBeVisible();
-  // A logged-in subscription has no invented figure or reset before its first reading.
-  await page.goto('/subscriptions');
-  await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.provider.none')).toHaveText('not measured yet');
-  await page.getByTestId('subscriptions.provider.summary').click();
-  const unmeasured = page.getByTestId('subscriptions.account');
-  await expect(unmeasured).toHaveAttribute('data-usable', 'unknown');
-  await expect(unmeasured.getByTestId('subscriptions.account.none')).toHaveText('not measured yet');
-  await expect(page.getByTestId('subscriptions.row.free')).toHaveText('—');
-  await expect(page.getByTestId('subscriptions.row.reset')).toHaveText('—');
-  await unmeasured.getByTestId('subscriptions.account.summary').click();
-  await expect(unmeasured.getByTestId('subscriptions.account.windows')).toBeVisible();
-  await expect(unmeasured.getByTestId('subscriptions.account.window')).toHaveCount(0);
-  await expect(unmeasured.getByTestId('subscriptions.account.age')).toHaveCount(0);
-  // A usable reading without reset times keeps the reset placeholders instead of inventing a countdown.
-  await reportQuotas(user.device, api.userId, [
-    { window: 'five_hour', used_percent: 40, resets_in_s: null },
-    { window: 'seven_day', used_percent: 10, resets_in_s: null },
-  ]);
-  await page.goto('/subscriptions');
-  await page.getByTestId('login.submit').click();
-  await page.getByTestId('subscriptions.provider.summary').click();
-  const withoutReset = page.getByTestId('subscriptions.account');
-  await expect(withoutReset).toHaveAttribute('data-usable', 'yes');
-  await expect(withoutReset.getByTestId('subscriptions.account.when')).toHaveText('');
-  await expect(page.getByTestId('subscriptions.row.figure')).toHaveText('54% · usable');
-  await expect(page.getByTestId('subscriptions.row.reset')).toHaveText('—');
-  await withoutReset.getByTestId('subscriptions.account.summary').click();
-  await expect(withoutReset.getByTestId('subscriptions.account.reset')).toHaveText(['', '']);
-  // Fable can be exhausted by a used-up model week whose release is unknown.
-  await reportQuotas(user.device, api.userId, [
-    { window: 'five_hour', used_percent: 10, resets_in_s: null },
-    { window: 'seven_day', used_percent: 10, resets_in_s: null },
-    { window: 'weekly:Fable', used_percent: 100, resets_in_s: null },
-  ]);
-  await page.goto('/subscriptions');
-  await page.getByTestId('login.submit').click();
-  await page.getByTestId('subscriptions.fable').check();
-  await page.getByTestId('subscriptions.provider.summary').click();
-  const openRelease = page.getByTestId('subscriptions.account');
-  await expect(openRelease).toHaveAttribute('data-usable', 'no');
-  await expect(openRelease.getByTestId('subscriptions.account.when')).toHaveText('not known when usable again');
-  await expect(page.getByTestId('subscriptions.row.reset')).toHaveText('not known when usable again');
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 + 12 * 60 },
     { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },

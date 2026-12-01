@@ -1783,10 +1783,11 @@ default workgroup (#334), the start page overview (#335) and the tab "Details" (
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
 and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
-HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
-`npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
-(its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
-and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
+
+The `invite` texts are likewise registered only at the lazy invitation, recovery and settings boundaries. The shell
+loads `core/account/own-name`, `core/org/device-names` and `core/org/orgname` only after an unlocked verified
+membership is active.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
