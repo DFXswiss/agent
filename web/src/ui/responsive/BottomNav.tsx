@@ -4,7 +4,7 @@
 // an entry's badge shows there and as a dot on More. Shown only with an active org (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { type NavEntry, navEntries, useNavState } from '../nav';
@@ -59,7 +59,7 @@ function More({
       </ul>
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-3">
         {items
-          .filter((item) => item.slot === 'footer' && item.id !== 'credentials')
+          .filter((item) => item.slot === 'footer' && item.id !== 'credentials' && item.id !== 'joined')
           .map(({ id, Component }) => (
             <div key={id} data-testid={`shell.more.header.${id}`}>
               <Component />
@@ -79,6 +79,17 @@ export function BottomNav({
 }: {
   readonly entries?: readonly NavEntry[];
   readonly header?: readonly HeaderItem[];
+}) {
+  const location = useLocation();
+  return <BottomNavContent key={location.key} entries={entries} header={header} />;
+}
+
+function BottomNavContent({
+  entries,
+  header,
+}: {
+  readonly entries: readonly NavEntry[];
+  readonly header: readonly HeaderItem[];
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();

@@ -1,7 +1,6 @@
 // The responsive app header: brand and bell below `md`, all discovered controls from `md` to `lg`, and the sign-in
 // link while locked. From `lg` the unlocked shell uses the sidebar instead.
 import { Link } from 'react-router-dom';
-import logo from '../../assets/dfx-logo.svg';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -27,12 +26,12 @@ export function Header({
       data-testid="shell.header"
     >
       <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
-        <img src={logo} alt={t('shell.logo.alt')} className="h-[22px] w-auto" />
+        <span className="dw-logo" role="img" aria-label={t('shell.logo.alt')} />
         <span className="text-sm font-bold tracking-tight text-[var(--navy-900)]">{t('shell.brand')}</span>
       </Link>
       {unlocked &&
         footerItems
-          .filter((item) => footer || activeOrg === null || item.id === 'credentials')
+          .filter((item) => footer || activeOrg === null || item.id === 'credentials' || item.id === 'joined')
           .map(({ id, Component }) => (
             <div key={id} className="contents">
               <Component />

@@ -154,7 +154,7 @@ device can therefore neither cause nor avoid a charge.
 - `GET /v1/orgs/{org_id}/billing` (org members, read log): balance, exhausted, currency, price version in force with
   its prices, credit history, consumption and quantities per day (30 days) and per workgroup; `GET
   /v1/workgroups/{wg_id}/charges` (workgroup readers): sums and quantities per task (30 days); `GET
-  /v1/tasks/{task_id}/charges` (workgroup readers): sums and quantities per session and kind. The web shows the balance in the header (warning when exhausted), the section "Credit and usage"
+  /v1/tasks/{task_id}/charges` (workgroup readers): sums and quantities per session and kind. The web shows the balance in the responsive shell (More on phones, header from `md` to `lg`, sidebar from `lg`; warning when exhausted), the section "Credit and usage"
   in the organization settings and the charges in the task view. Nothing in the interface tops up credit.
 
 ### 8. The former "budget"

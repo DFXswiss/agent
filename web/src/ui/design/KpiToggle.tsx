@@ -18,7 +18,13 @@ export interface KpiToggleProps<K extends string> {
   readonly label: string;
   /** Defaults to `design.kpi-toggle` so existing callers keep that id. */
   readonly testId?: string;
+  /** The task dashboard keeps its compact inline presentation. */
+  readonly variant?: 'kpi' | 'counter';
 }
+
+const COUNTER_BUTTON =
+  'flex min-h-11 min-w-11 items-center gap-2 rounded border px-3 text-sm aria-pressed:border-blue-700 ' +
+  'aria-pressed:bg-blue-50 aria-pressed:font-semibold border-gray-300';
 
 /** A row of filter counters; clicking the selected counter clears the filter. */
 export function KpiToggle<K extends string>({
@@ -27,24 +33,44 @@ export function KpiToggle<K extends string>({
   onChange,
   label,
   testId = 'design.kpi-toggle',
+  variant = 'kpi',
 }: KpiToggleProps<K>) {
   return (
-    <div role="group" aria-label={label} className="dw-kpis" data-testid={testId}>
+    <div
+      role="group"
+      aria-label={label}
+      className={variant === 'counter' ? 'flex flex-wrap gap-2' : 'dw-kpis'}
+      data-testid={testId}
+    >
       {items.map((item) => {
         const on = item.key === active;
         return (
           <button
             key={item.key}
             type="button"
-            className={`dw-card dw-kpi${on ? ' dw-on' : ''}`}
+            className={variant === 'counter' ? COUNTER_BUTTON : `dw-card dw-kpi${on ? ' dw-on' : ''}`}
             aria-pressed={on}
             onClick={() => onChange(on ? null : item.key)}
             data-testid={item.testId}
             {...(item.dataCount === undefined ? {} : { 'data-count': item.dataCount })}
           >
-            <b {...(item.valueTestId === undefined ? {} : { 'data-testid': item.valueTestId })}>{item.count}</b>
-            <span>{item.label}</span>
-            {item.hint !== undefined && <span>{item.hint}</span>}
+            {variant === 'counter' ? (
+              <>
+                <span>{item.label}</span>
+                <span
+                  className="font-semibold tabular-nums"
+                  {...(item.valueTestId === undefined ? {} : { 'data-testid': item.valueTestId })}
+                >
+                  {item.count}
+                </span>
+              </>
+            ) : (
+              <>
+                <b {...(item.valueTestId === undefined ? {} : { 'data-testid': item.valueTestId })}>{item.count}</b>
+                <span>{item.label}</span>
+                {item.hint !== undefined && <span>{item.hint}</span>}
+              </>
+            )}
           </button>
         );
       })}

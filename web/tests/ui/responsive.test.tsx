@@ -4,7 +4,7 @@
 // (not available, session expired with a new sign-in, other load errors with "Try again").
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
-import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
@@ -148,13 +148,16 @@ describe('bottom navigation', () => {
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.tasks')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.header.org-switcher')).toBeInTheDocument();
+    expect(within(sheet).queryByTestId('shell.more.header.joined')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
     fireEvent.click(within(sheet).getByTestId('shell.more.settings'));
     expect(harness.router.state.location.pathname).toBe('/settings');
     expect(screen.queryByTestId('shell.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    const more = screen.getByTestId('shell.bottom.more');
+    fireEvent.click(more);
     fireEvent.click(screen.getByTestId('shell.more.close'));
     expect(screen.queryByTestId('shell.more')).toBeNull();
+    expect(more).toHaveFocus();
     // the sidebar lists the readable workgroups of the active org and marks the one in view
     await act(async () => harness.router.navigate(`/o/${ids.org}/w/${ids.wg}`));
     const sidebar = await screen.findByTestId('shell.sidebar');
@@ -178,6 +181,51 @@ describe('bottom navigation', () => {
       </AppEnvProvider>,
     );
     expect(container.innerHTML).toBe('');
+  });
+
+  it('closes More after a child control navigates and does not reopen it on history navigation', async () => {
+    const store = createStore();
+    act(() => setActiveOrg(store, 'org'));
+    const ChildNavigation = () => {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/settings')} data-testid="more.child.navigate">
+          Child navigation
+        </button>
+      );
+    };
+    const router = createMemoryRouter(
+      [
+        {
+          path: '*',
+          element: (
+            <BottomNav
+              entries={[]}
+              header={[
+                { id: 'child', order: 1, slot: 'footer', Component: ChildNavigation },
+                { id: 'joined', order: 2, slot: 'footer', Component: () => <span>Joined</span> },
+              ]}
+            />
+          ),
+        },
+      ],
+      { initialEntries: ['/o/org'] },
+    );
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: ORIGIN }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.queryByTestId('shell.more.header.joined')).toBeNull();
+    fireEvent.click(screen.getByTestId('more.child.navigate'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
+    expect(screen.queryByTestId('shell.more')).toBeNull();
+    await act(async () => router.navigate(-1));
+    expect(router.state.location.pathname).toBe('/o/org');
+    expect(screen.queryByTestId('shell.more')).toBeNull();
   });
 
   it('shows ? until the active org log is verified', () => {

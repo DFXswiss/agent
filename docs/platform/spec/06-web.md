@@ -189,7 +189,8 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   `navigator.languages` entry, else `en`. Switch in `/settings` (`PUT /v1/me/settings`).
 - All UI strings come from `core/i18n/<locale>.json`; a unit test asserts both catalogs have the same keys.
   An area whose texts only lazily loaded screens use may live in `core/i18n/lazy/<area>.<locale>.json` and is added
-  to the catalogs by `core/i18n/lazy/<area>.ts` when the first of those screens loads (the area `model`, KOR-50), so
+  to the catalogs by `core/i18n/lazy/<area>.ts` when the first of those screens loads (for example `model` and
+  `invite`), so
   it stays out of the first load (§12.2); the same parity test covers it.
 - **Error catalog:** every error code of `03-api.md` §11 and `04-crypto.md` §8 has an entry
   `{title, body, action}` in both languages; unknown codes render a generic message showing the code. A unit
@@ -226,7 +227,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
 | `unlock_passkey` | gesture 2 explained ("Confirm once more to sign in") | login ceremony §3.4; `PUT /v1/me/bundles/{slot}` with the PRF output |
 | `prf_required` | §3.3 – the new passkey gave no PRF output: the registration is withdrawn, "Try again with another passkey" returns to `intro` (KOR-22); with PRF the flow goes from `unlock_passkey` straight to `accept` | `DELETE /v1/me/registration` |
 | `accept` | progress "Joining …"; a failure (hub unavailable, new release) says "You have not joined yet – try again" with "Try again" in the same tab (the code stays in the screen's memory); a retry after an accept whose answer was lost finds the membership (`GET /v1/me`) and continues with `done` | `POST /v1/orgs/{org}/log` (`accept`) or `POST /v1/orgs` (genesis for platform invites, §3.1.1) |
-| `done` | navigate to `/o/:org` with the first-task composer (§4); after an org invitation the header shows "You are now a member of <org>" until closed (KOR-36) | – |
+| `done` | navigate to `/o/:org` with the first-task composer (§4); after an org invitation the responsive shell shows "You are now a member of <org>" until closed (KOR-36) | – |
 | `missing` | no code in this tab (reloaded after the code left the address): "The invitation link is no longer in this tab … Nothing was joined. Open the invitation link once more." (KOR-36) | – |
 
 Cancel handling (`AbortError`, `NotAllowedError`): return to the previous step with "Passkey creation was
@@ -1348,7 +1349,7 @@ list open/used/revoked/expired (windowed, newest first, paged with "Load more", 
 
 ### 7.5 Org switcher
 
-Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
+Responsive shell control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
 reconnects the stream. "Create organization" (non-private genesis with a new default workgroup) is available to
 every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
@@ -1715,9 +1716,11 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a slim brand-and-bell top bar,
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a slim brand-and-bell top bar that
+  also carries the joined notice and credential toasts,
   bottom navigation (Home, Tasks (the overview of §5.1a), Notifications, Monitoring, More), full-width screens and
-  drawers as full-screen sheets. Header controls other than the bell are reachable from More. From `md` to `lg`: a
+  drawers as full-screen sheets. The organization switcher, credit and platform-invitation controls are reachable
+  from More. From `md` to `lg`: a
   slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
   plus content, with the bell in the brand row; `Arbeit`, `Workgroups` and `Organisation` navigation groups; and a
   footer for billing, joined and platform-invitation notices, credential toasts, the person, organization switcher
