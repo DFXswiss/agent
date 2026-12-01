@@ -2,7 +2,7 @@
 
 Status: Superseded by ADR-088 (2026-11-25; accepted 2026-11-21)
 
-- KONZEPT: §13
+- [KONZEPT](../KONZEPT.md): §13
 - Deviates from DESIGN.md: no
 - Summary: Limits for controlled subagents (superseded by ADR-088)
 

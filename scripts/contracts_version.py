@@ -43,6 +43,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="print the contracts version")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     args = parser.parse_args(argv)
+    if not args.root.is_dir():
+        print(f"{args.root}: no contracts directory", file=sys.stderr)
+        return 2
     print(compute(args.root))
     return 0
 

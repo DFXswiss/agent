@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23, after an independent review of the draft: cryptography, rights, privacy)
 
-- KONZEPT: §8, §15 idea 30
+- [KONZEPT](../KONZEPT.md): [§8](../KONZEPT.md#k-8), [Idee 30](../KONZEPT.md#k-idee-30)
 - Deviates from DESIGN.md: no
 - Summary: Organization admins read every workgroup by inheritance (right and keys, history included; delivered by catch-up, revoked by rotation; credentials and platform sessions keep explicit access); key handling stays out of the user interface
 

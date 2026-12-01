@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21); the relay reads the program's screen (ADR-051, 2026-11-23)
 
-- KONZEPT: §4
+- [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no
 
 ## Context

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -107,6 +108,30 @@ def test_session_transition_rights(outbox: Outbox) -> None:
     bad_time = outbox.transition(5, session, "idle")
     bad_time["body"]["at"] = "2026-02-31T10:00:00.000Z"
     assert outbox.statuses(bad_time) == [(5, "rejected", "request_invalid")]
+
+
+def test_a_refused_transition_names_the_hub_state_and_the_full_state_is_taken(
+    outbox: Outbox, caplog: pytest.LogCaptureFixture
+) -> None:
+    """HOT-44: the result of a transition the state machine refused names the hub's state of the session (the runner
+    logs it), the hub logs both states and the code; the runner's full current state (`resync`) is then taken."""
+    _task, session = outbox.session()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.outbox"):
+        answer = outbox.ok(outbox.transition(1, session, "agent_starting"))
+    assert answer["results"] == [
+        {"origin_seq": 1, "status": "rejected", "error": "request_invalid", "state": "working"}
+    ]
+    contracts_registry().validate("api/device-outbox.response.json", answer)
+    assert (
+        f"session transition refused device_id={outbox.device.id} origin_seq=1 from=working to=agent_starting"
+        " code=request_invalid"
+    ) in caplog.text
+    assert outbox.statuses(outbox.transition(2, session, "agent_starting", resync=True)) == [(2, "ok", None)]
+    assert outbox.desk.session(session)["state"] == "agent_starting"
+    # refusals that are no step of the state machine name no state
+    assert outbox.ok(outbox.transition(3, new_id(), "idle"))["results"] == [
+        {"origin_seq": 3, "status": "rejected", "error": "not_found"}
+    ]
 
 
 # --- vm_state ---------------------------------------------------------------------------------------------------------
