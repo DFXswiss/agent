@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -110,7 +111,13 @@ def session(wg: str = WG, owner: str | None = ALICE) -> LocalSession:
 
 def operation(actor: str | None = ALICE, wg: str = WG) -> Any:
     return SimpleNamespace(
-        id=uuid7(), task_id=pid("task/one"), session_id=pid("session/one"), org_id=ORG, wg_id=wg, actor_id=actor
+        id=uuid7(),
+        task_id=pid("task/one"),
+        session_id=pid("session/one"),
+        org_id=ORG,
+        wg_id=wg,
+        actor_id=actor,
+        created_at=datetime.now(UTC),
     )
 
 

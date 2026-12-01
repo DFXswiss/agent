@@ -31,6 +31,7 @@ from agent_platform import (
     membership,
     modelaccess,
     names,
+    orgname,
     orgs,
     registry,
     relay,
@@ -268,7 +269,11 @@ def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, An
 
 
 def cmd_service_install(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    context.account(args).close()
+    account = context.account(args)
+    try:
+        claude.preflight(account, context.environ)  # HOT-39: no service for an organization's subscription
+    finally:
+        account.close()
     return claude.install_service(context.environ, args.interval, not args.no_load)
 
 
@@ -315,7 +320,18 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
         own_name = names.ensure_own_name(account, args.org)
     except PlatformError:
         own_name = "failed"
-    return {**orgs.org_show(account, args.org), "own_name": own_name}
+    # an admin's opening names a default workgroup still called "Default" like the org, and a private org still called
+    # "Private" (or after a new own name) "Privat <own name>", once (orgname.py)
+    try:
+        org_names = orgname.ensure_names(account, args.org)
+    except PlatformError:
+        org_names = "failed"
+    shown = orgs.org_show(account, args.org)
+    return {**shown, "own_name": own_name, "org_names": org_names}
+
+
+def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return orgname.org_rename(account, args.org, args.name)
 
 
 def cmd_org_invite(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -358,7 +374,8 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto)
+    per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
+    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto, vm_per_task=per_task)
 
 
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -943,6 +960,16 @@ def _org_commands(tree: Tree) -> None:
     sub.add_argument("--org", required=True)
     sub = tree.add(
         group,
+        "rename",
+        writing(cmd_org_rename),
+        "rename an organization (admins); its default workgroup follows unless it was named otherwise",
+        example='agent-platform org rename --org <org_id> --name "Acme Labs"',
+        words="umbenennen organisation firma name rename organization company",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True)
+    sub = tree.add(
+        group,
         "invite",
         writing(cmd_org_invite),
         "invite a user (prints invite_link once)",
@@ -1049,7 +1076,8 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         writing(cmd_wg_placement),
         "the workgroup's default device and VM",
         example="agent-platform wg placement --wg <wg_id>",
-        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement",
+        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement test-workgroup"
+        " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
     sub.add_argument("--wg", required=True)
@@ -1057,6 +1085,11 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
     choice.add_argument("--device", help="the default device for new tasks")
     choice.add_argument("--auto", action="store_true", help="choose automatically (clears the default)")
     sub.add_argument("--vm", help="the default VM on that device (needs --device)")
+    sub.add_argument(
+        "--vm-per-task",
+        choices=["on", "off"],
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
+    )
     group = tree.group("device", "execution devices")
     sub = tree.add(
         group,

@@ -77,7 +77,7 @@ platform-test-runner:
 	$(call platform_tests,$(RUNNER_TESTS) $(TOP_TESTS),--omit='*/agent_hub/*')
 
 platform-contracts:
-	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py
 
 platform-ci-linux:
 	scripts/guest-ci.sh
@@ -87,7 +87,7 @@ platform-web:
 		&& npm run build:check && npm run build
 
 contracts-version:
-	$(PYTHON) scripts/contracts_version.py --write
+	$(PYTHON) scripts/contracts_version.py
 
 # The runner copy of the reference crypto (decisions/CRY-03.md, HOT-08): write it after a change of
 # src/agent_hub/{crypto,log}, src/agent_hub/agents/vectors.py or their tests; the check only reports differing files.

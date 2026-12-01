@@ -13,7 +13,7 @@ test('the first task assigns a platform device and lands on the task page', asyn
   });
   const user = await freshUser(page, baseURL!);
   await expect(page.getByTestId('home.screen')).toBeVisible();
-  await expect(page.getByTestId('home.org')).toHaveText('Private');
+  await expect(page.getByTestId('home.org')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('home.wg')).toHaveValue(/.+/);
   // a new organization: every group of the situation view is empty and the suggestions are open
   await expect(page.getByTestId('attention.empty')).toHaveCount(4);
@@ -92,7 +92,7 @@ test('the workgroup choice lists only writable workgroups and the task lands in 
   await api.createWorkgroup(user.org, 'Archive readers', 'read');
   // the `log` frame brings the new workgroups (log and wrap jobs) without a reload
   const select = page.getByTestId('home.wg');
-  await expect(select.locator('option')).toHaveText(['Default', 'Research']);
+  await expect(select.locator('option')).toHaveText(['Privat Ada Lovelace', 'Research']);
   await select.selectOption(research);
   const task = await sendPrompt(page, 'A research task');
   const session = await mainSession(task);

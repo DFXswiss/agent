@@ -51,7 +51,8 @@
   process) is sent again the same way.
 - **Idle -> suspend** (`suspend_idle`): a main session `idle` for `SESSION_IDLE_SECONDS` without open prompts gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
-  are kept in memory; after a daemon restart a session counts as idle from the first time it is seen.
+  are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
+  the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
   the session area's stop. Nothing else reaches a pane (ADR-016).
 """
@@ -62,7 +63,7 @@ import asyncio
 import contextlib
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -614,6 +615,24 @@ class Deliverer:
                 await records.advance(conn, env.outbox, session.id, "suspended", at=env.at())
             self.idle_since.pop(session.id, None)
             self.line(f"suspended session_id={session.id}")
+
+    async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
+        """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
+        the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
+        main orchestrator's session). True for a session that is `suspended` afterwards."""
+        env = self.env
+        async with env.transaction() as conn:
+            busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)
+        found: dict[str, bool] = {}
+        for session_id in session_ids:
+            async with env.transaction() as conn:
+                session = await records.get(conn, session_id)
+            if session is not None and session.depth == 0 and session.state == "idle" and session_id not in busy:
+                await self._suspend(session)
+                async with env.transaction() as conn:
+                    session = await records.get(conn, session_id)
+            found[session_id] = session is not None and session.depth == 0 and session.state == "suspended"
+        return found
 
     # -- controls ------------------------------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@
 // shows the way to add one. Hidden while the first load runs and when the hub cannot answer (an older release has no
 // such route): the situation view stays as it was.
 import { Link } from 'react-router-dom';
-import { providerGroups } from '../../core/subscriptions/subscriptions';
+import { forFable, providerGroups } from '../../core/subscriptions/subscriptions';
 import { useNow } from '../countdown/useNow';
 import { ProviderList, TICK_MS, useTexts } from './ProviderList';
 import { useSubscriptions } from './useSubscriptions';
@@ -40,7 +40,8 @@ export function SubscriptionsCard() {
           </Link>
         </div>
       ) : (
-        <ProviderList groups={providerGroups(rows, now)} now={now} />
+        // the card has no switch "Fable": it shows what the page shows with it off (ADR-091 section 3a)
+        <ProviderList groups={providerGroups(forFable(rows, false), now)} now={now} />
       )}
     </section>
   );

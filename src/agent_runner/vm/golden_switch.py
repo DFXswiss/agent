@@ -6,10 +6,17 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
 
 - every session on the VM that is not `stopped` or `failed` is a main session in state `suspended` - else the hold
   `session_active` (a main session in any other state) or `subagent` (a child session: it lives in its parent's VM and
-  is never moved);
+  is never moved). An `idle` main session works no more than a suspended one (HOT-38): once nothing else keeps the VM,
+  the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
+  time, never for a session with an open prompt or the main orchestrator's session) and judges again - the paused
+  session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the VM
+  as `session_active`; a working session is never touched;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).
+
+A VM set aside after a failed restart (`runner.vm_broken`, HOT-34) is never visited: it keeps its disk for the
+analysis, and its paused sessions move with their next prompt (`vm.lifecycle`).
 
 `GoldenSwitch.run_pass()` (task `vm-pool`, after every refill) visits the outdated VMs - the ones a member asked for
 (`request`, from the desired state's `vm_switch`, section 5) first, then by VM ID - each under its workgroup's lock, so
@@ -18,7 +25,12 @@ no session start chooses the VM meanwhile:
 1. a hold by a session, an incomplete workspace or a session that can never be checkpointed on this VM
    (`checkpoint_impossible`): the VM stays as it is (reported) - it is neither started nor stopped for the switch. A
    request by hand covers the `checkpoint_impossible` holds the device had reported before the time of the request
-   (`forced`, only with a hub that knows the reason): those sessions move without the state of the old VM;
+   (`forced`, only with a hub that knows the reason): those sessions move without the state of the old VM. On a VM
+   whose guest is below the runner's minimum (`vm.guest_stand`) the switch covers them by itself (`outgrown`, HOT-38)
+   when no session on the VM works (all paused, or idle and paused first) and the context of each is already there (a
+   checkpoint of the session or its task, `Retire.fallbacks`): such a guest cannot export at all, and the runner can
+   no longer serve it, so waiting would keep nothing; a session without any checkpoint still holds the VM until a
+   request by hand. They continue from that checkpoint (`vm.guest_outgrown` is logged);
 2. a stopped VM held only by a due or missing checkpoint (e.g. a checkpoint of before migration `0034_golden_switch`,
    whose completeness is unknown, or a final checkpoint the stop did not finish in time) is started to take fresh
    checkpoints, when a slot is free without stopping another workgroup's VM (`capacity` otherwise); attempts follow
@@ -60,7 +72,7 @@ from typing import TYPE_CHECKING, Any
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.vm import records
+from agent_runner.vm import guest_stand, records
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.pool import format_time
@@ -127,27 +139,38 @@ class Verdict:
     holds: tuple[Hold, ...]
     sessions: tuple[str, ...]
     """The paused main sessions that move with the VM."""
+    idle: tuple[str, ...] = ()
+    """The `idle` main sessions: they hold the VM (`session_active`) until the switch pauses them (HOT-38)."""
 
-    def blocking(self, forced: frozenset[str] = frozenset()) -> tuple[Hold, ...]:
-        """The holds that keep the VM: all of them but the `FORCEABLE` ones of the sessions a request covers."""
-        return tuple(hold for hold in self.holds if not (hold.reason in FORCEABLE and hold.session_id in forced))
+    def blocking(self, forced: frozenset[str] = frozenset(), *, pausing: bool = False) -> tuple[Hold, ...]:
+        """The holds that keep the VM: all of them but the `FORCEABLE` ones of the sessions a request covers, and -
+        `pausing`, when the switch is about to pause them - those of the idle sessions."""
+        return tuple(
+            hold
+            for hold in self.holds
+            if not (hold.reason in FORCEABLE and hold.session_id in forced)
+            and not (pausing and hold.reason == "session_active" and hold.session_id in self.idle)
+        )
 
 
 async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
     """Whether the VM may move to a newer golden (module docstring)."""
     holds: list[Hold] = []
     paused: list[str] = []
+    idle: list[str] = []
     for session in await records.sessions_on(env.db, row.id):
         if session.depth > 0:
             holds.append(Hold("subagent", session.id))
         elif session.state != "suspended":
             holds.append(Hold("session_active", session.id))
+            if session.state == "idle":
+                idle.append(session.id)
         else:
             paused.append(session.id)
     if paused:
         reasons = await retire.checkpoints(row, paused)
         holds.extend(Hold(reason, sid) for sid in paused if (reason := reasons[sid]) is not None)
-    return Verdict(tuple(holds), tuple(paused))
+    return Verdict(tuple(holds), tuple(paused), tuple(idle))
 
 
 @dataclass
@@ -187,7 +210,13 @@ class GoldenSwitch:
             self.requested = await records.switch_requests(env.db)
             self._loaded = True
         golden = await records.ready_golden(env.db)
-        rows = [row for row in await records.live(env.db, *SWITCH_STATES) if row.wg_id is not None]
+        aside = {item.vm_id for item in await records.broken(env.db)}
+        # a VM made for one task (ADR-112) is never switched: it goes with its task; a VM set aside after a failed
+        # restart keeps its disk for the analysis: never started or deleted here (HOT-34)
+        candidates = await records.live(env.db, *SWITCH_STATES)
+        rows = [
+            row for row in candidates if row.wg_id is not None and row.dedicated_task_id is None and row.id not in aside
+        ]
         order = {vm_id: index for index, vm_id in enumerate(self.requested)}
         rows.sort(key=lambda row: (order.get(row.id, len(order)), row.id))
         switched: list[str] = []
@@ -205,11 +234,21 @@ class GoldenSwitch:
         await records.prune_attempts(env.db, sorted(live))
         return switched
 
+    async def replace(self, row: VmRow) -> bool:
+        """Replace the VM because an operator asked for it (`VmManager.replace_pass`, HOT-38): the steps of a switch
+        (holds, pause, final checkpoints, a fresh VM of the newest golden) also for a VM on the newest golden. Such a
+        VM's status is never sent as an `upgrade` (`_report`): no newer version waits for it. False while it waits."""
+        golden = await records.ready_golden(self.env.db)
+        return golden is not None and await self._visit(row, golden)
+
     async def _visit(self, row: VmRow, golden: GoldenRef) -> bool:
         assert row.wg_id is not None
         async with self.manager.lock(row.wg_id):
             current = await records.get(self.env.db, row.id)
             if current is None or current.state not in SWITCH_STATES:
+                return False
+            if await records.is_broken(self.env.db, current.id):
+                # set aside by a session start after this pass read its list (HOT-34): its disk is kept
                 return False
             try:
                 return await self._switch(current, golden)
@@ -231,13 +270,39 @@ class GoldenSwitch:
             key for (reason, key), first in reported.items() if reason in FORCEABLE and key and first <= at
         )
 
+    async def outgrown(self, row: VmRow, verdict: Verdict) -> frozenset[str]:
+        """The sessions whose `checkpoint_impossible` hold the switch ends by itself on a VM whose guest is below the
+        runner's minimum (`vm.guest_stand`, HOT-38): only when every session on the VM is a paused main session (or
+        an idle one the switch pauses first) - no session works, no child -, and only the sessions whose context is
+        already there (`Retire.fallbacks`: a checkpoint of the session or its task to continue from). Such a guest has
+        no export route at all (or refuses it), so waiting saves nothing: the runner can no longer serve the VM."""
+        sessions = {hold.session_id for hold in verdict.holds if hold.reason in SESSION_HOLDS}
+        impossible = [hold.session_id for hold in verdict.holds if hold.reason in FORCEABLE and hold.session_id]
+        if not impossible or not sessions <= set(verdict.idle):
+            return frozenset()
+        if not (await guest_stand.load(self.env.db)).unsupported(row.golden_version):
+            return frozenset()
+        times = await self.manager.retire.fallbacks(row, impossible)
+        return frozenset(sid for sid in impossible if times[sid] is not None)
+
+    async def covered(self, row: VmRow, verdict: Verdict) -> frozenset[str]:
+        """The sessions whose `checkpoint_impossible` hold does not keep the VM: covered by a request by hand
+        (`forced`) or outgrown (`outgrown`)."""
+        return await self.forced(row) | await self.outgrown(row, verdict)
+
     async def _switch(self, row: VmRow, golden: GoldenRef) -> bool:
         env, manager = self.env, self.manager
-        forced = await self.forced(row)
         if row.state == "running":
             await records.forget_attempt(env.db, row.id, "refresh")  # it ran for its sessions: fresh chances
         verdict = await judge(env, manager.retire, row)
-        held = await self._held(row, verdict.blocking(forced))
+        forced = await self.covered(row, verdict)
+        held = await self._held(row, verdict.blocking(forced, pausing=True))
+        if held is None and verdict.idle:
+            # nothing else keeps the VM: its idle sessions are paused (checkpointed like after their idle time)
+            await self._pause(row, verdict)
+            verdict = await judge(env, manager.retire, row)
+            forced = await self.covered(row, verdict)
+            held = () if verdict.idle else await self._held(row, verdict.blocking(forced))
         if held is not None:
             await self._report(row, golden, "waiting", verdict, *held)
             return False
@@ -251,10 +316,16 @@ class GoldenSwitch:
             await self._report(row, golden, "switching", verdict)
             row = await manager.stop_for_switch(row)
             verdict = await judge(env, manager.retire, row)
-            if verdict.blocking(forced):
+            if verdict.blocking(await self.covered(row, verdict)):
                 await self._report(row, golden, "waiting", verdict)
                 return False
         return await self._replace(row, golden, verdict)
+
+    async def _pause(self, row: VmRow, verdict: Verdict) -> None:
+        """Pause the idle sessions of the VM before it moves (the retire hooks' `pause`, HOT-38)."""
+        paused = await self.manager.retire.pause(row, list(verdict.idle))
+        count = sum(1 for done in paused.values() if done)
+        self.env.log("vm.golden_paused", {"vm_id": row.id, "sessions": count, "idle": len(verdict.idle)})
 
     async def _held(self, row: VmRow, holds: tuple[Hold, ...]) -> tuple[Hold, ...] | None:
         """The extra holds when the VM must wait now (none: `()`), None when the switch may go on; `holds` are the
@@ -295,6 +366,10 @@ class GoldenSwitch:
     async def _replace(self, row: VmRow, golden: GoldenRef, verdict: Verdict) -> bool:
         env, manager = self.env, self.manager
         await self._report(row, golden, "switching", verdict)
+        outgrown = await self.outgrown(row, verdict)
+        if outgrown:
+            env.log("vm.guest_outgrown", {"vm_id": row.id, "golden_version": row.golden_version,
+                                          "sessions": len(outgrown)})  # fmt: skip
         try:
             new = await manager.replacement(golden, row, replaced_by=self.hub_reads_status)
         except RunnerError as exc:
@@ -333,8 +408,11 @@ class GoldenSwitch:
         verdict: Verdict | None = None,
         *extra: Hold,
     ) -> None:
-        """Send the VM's `upgrade` status to the hub when it changed (`None`: current)."""
-        status = None if golden is None or state is None else await self._status(row, golden, state, verdict, extra)
+        """Send the VM's `upgrade` status to the hub when it changed (`None`: current, also for a VM on the newest
+        golden that an operator replaces)."""
+        status: dict[str, Any] | None = None
+        if golden is not None and state is not None and row.golden_version != golden.version:
+            status = await self._status(row, golden, state, verdict, extra)
         if not self.hub_reads_status or self._reported.get(row.id, None) == status:
             return  # nothing new (a VM never reported counts as current), or a hub that would refuse the field
         self._reported[row.id] = status
@@ -350,7 +428,7 @@ class GoldenSwitch:
         built_at = await records.golden_built_at(env.db, golden.version)
         if self.hub_reads_impossible:
             # the holds a request does not cover yet first, so a member always sees what still keeps the VM
-            covered = await self.forced(row)
+            covered = await (self.forced(row) if verdict is None else self.covered(row, verdict))
             holds.sort(key=lambda hold: hold.reason in FORCEABLE and hold.session_id in covered)
             shown = holds[:MAX_HOLDS_SHOWN]
             if self.hub_reads_status:

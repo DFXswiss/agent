@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: 08 §3, §7
+- Deviates from DESIGN.md: no
+
 ## Context
 The metric table of `08-monitoring.md` §3 names the total VM slots of a device `agent_runner_device_vm_slots_total`
 (type gauge). The same document (§7) requires `promtool check metrics` on the runner's textfile. Prometheus reserves the

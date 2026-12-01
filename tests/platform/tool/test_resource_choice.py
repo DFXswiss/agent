@@ -224,6 +224,15 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     assert chosen["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg, "--auto")[1]["placement"] is None
+    # ADR-112: a test workgroup - alone the switch keeps the default device, with --device both go along
+    marked = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
+    assert (marked["placement"], marked["vm_per_task"]) == (None, True)
+    both = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm-per-task", "off")[1]
+    assert (both["placement"], both["vm_per_task"]) == ({"device_id": device, "vm_id": None}, False)
+    kept = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
+    assert (kept["placement"], kept["vm_per_task"]) == ({"device_id": device, "vm_id": None}, True)
+    assert tool.run("wg", "placement", "--wg", wg)[1]["vm_per_task"] is True
+    assert hub.vm_per_task == {wg}
     for argv in (
         ("wg", "placement", "--wg", "x"),
         ("wg", "placement", "--wg", wg, "--device", "x"),
@@ -235,6 +244,7 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
         assert tool.run(*argv)[1]["error"] == "invalid_argument", argv
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
+    assert tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]["reason"] == "response_invalid"
 
 
 def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: User) -> None:

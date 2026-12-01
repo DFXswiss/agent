@@ -1253,6 +1253,9 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "name_hint": {
+          "$ref": "../common.json#/$defs/device_name_hint"
         }
       },
       "required": [
@@ -2300,6 +2303,20 @@
               "type": "null"
             }
           ]
+        },
+        "duplicate": {
+          "type": "boolean",
+          "description": "HOT-39, ADR-081 section 8: the primary record's account is already a subscription of one of the caller's organizations (the selection skips it); false for every other record; absent from an older hub"
+        },
+        "fable_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_fable_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2313,7 +2330,43 @@
         "reading"
       ],
       "additionalProperties": false,
-      "description": "a subscription of the caller with its newest reading (null before the first one) and the state the hub derives from it (null without a reading)"
+      "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+    },
+    "subscription_fable_state": {
+      "type": "object",
+      "properties": {
+        "usable": {
+          "type": "boolean"
+        },
+        "binding": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(five_hour|seven_day|weekly:[ -~]{1,64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "usable",
+        "binding",
+        "release"
+      ],
+      "additionalProperties": false,
+      "description": "the state of a subscription for using Fable only (ADR-091 section 3a): the rule of subscription_state over the 5 hours, the week and the week of Fable (a week per model whose model names Fable), the week of Fable binding on a tie; a used-up window without a known reset blocks too (release null)"
     },
     "subscription_state": {
       "type": "object",

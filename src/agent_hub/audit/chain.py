@@ -174,6 +174,14 @@ def _detail_value_valid(value: object) -> bool:
     return isinstance(value, str) and len(value) <= MAX_DETAIL_TEXT and is_printable_ascii(value)
 
 
+def detail_key_allowed(key: object) -> bool:
+    """A detail key of the form of section 2.9 that names no confidential plaintext (`_DETAIL_PLAINTEXT_RE`): the key
+    rule of `validate_row`, also checked against every contract detail schema (HOT-41)."""
+    return (
+        isinstance(key, str) and _DETAIL_KEY_RE.fullmatch(key) is not None and _DETAIL_PLAINTEXT_RE.search(key) is None
+    )
+
+
 def validate_row(row: AuditRow) -> None:
     """Refuse a row outside the form of section 2.9 and the audit row contract (metadata only)."""
     if row.actor_kind not in ACTOR_KINDS:
@@ -195,12 +203,7 @@ def validate_row(row: AuditRow) -> None:
     if not isinstance(row.detail, Mapping) or len(row.detail) > MAX_DETAIL_KEYS:
         raise AuditRowInvalid("detail")
     for key, value in row.detail.items():
-        if (
-            not isinstance(key, str)
-            or _DETAIL_KEY_RE.fullmatch(key) is None
-            or _DETAIL_PLAINTEXT_RE.search(key) is not None
-            or not _detail_value_valid(value)
-        ):
+        if not detail_key_allowed(key) or not _detail_value_valid(value):
             raise AuditRowInvalid("detail")
     violation = detail_violation(row.action, row.detail)
     if violation is not None:

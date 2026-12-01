@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §4
+- Deviates from DESIGN.md: no
+- Summary: The subscription login reads the terminal screen of `claude setup-token` (cursor positioning, input field, error while running)
+
 ## Context
 - The setup-token relay (ADR-011, 05-runner.md §11.2) runs `claude setup-token` in a PTY and used to read its raw
   output with the control sequences stripped. It had only ever run against the login-CLI double, which printed whole

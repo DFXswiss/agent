@@ -24,7 +24,8 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   session has ended (`stopped`, `failed`, or no longer known), all rows with `every`. The daemon task `usage_merge`
   runs it every `TICK_S`; rows left by a stopped daemon are written by the next one.
 
-Both take the outbox's transaction lock before a row lock (the lock order of `sessions.records`). The totals the hub
+Both take the outbox's transaction lock before a row lock (the lock order of `sessions.records`), or last in a
+transaction that writes its outbox items at its end (`sync.outbox.order_lock`, HOT-40). The totals the hub
 counts are unchanged; only the number of items falls (one per session and 10 s instead of one per request). The
 platform budget adds the cost of the pending rows (`model.uncounted`).
 """
@@ -40,7 +41,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.model.gateways import running_service
 from agent_runner.sessions.journal import MAX_COUNT
 from agent_runner.sessions.records import FINAL
-from agent_runner.sync.outbox import LOCK_ID
+from agent_runner.sync.outbox import order_lock
 
 WINDOW_S = 10.0
 TICK_S = 1.0
@@ -72,7 +73,7 @@ def merged(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _lock(conn: AsyncConnection[Any]) -> None:
-    await conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+    await order_lock(conn)
 
 
 async def add(conn: AsyncConnection[Any], env: Any, item: Mapping[str, Any]) -> None:

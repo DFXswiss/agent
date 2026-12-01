@@ -197,8 +197,8 @@ ignores the abandoned one).
 
 #### 3.1.1 Platform invitation
 
-No package. After gesture 2 (with PRF) the client creates the private organization: name "Private" (`de`: "Privat"),
-default workgroup "Default" (`de`: "Standard"), `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
+No package. After gesture 2 (with PRF) the client creates the private organization: name "Privat <display name>" (every locale),
+default workgroup named like the org, `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
 events, `member.profile` with the display name entered on the intro screen (required, 1–80 chars), all in
 `POST /v1/orgs` with `platform_invite_id` (`04-crypto.md` §5.3). Org invites also ask for the display name and send
 `member.profile` right after `accept`.
@@ -306,21 +306,31 @@ The home of an organization shows where people are needed, across all workgroups
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the counters a
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
-  `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – per provider a
-  collapsible line with the time to the reset, a bar and the share left of all its accounts together, never its
-  fullest account (named as such: "all 9", with one account "1 account"): the mean of what each subscription has left
-  in its binding window – the smaller rest of its 5-hour window and its week (a week per model does not count,
-  ADR-081 §2), so a subscription whose 5 hours or week are used up counts 0 % however much the other has; unreadable
-  subscriptions are left out and named with their number ("1 not readable"); next to it "usable now: X of N" and,
-  when an account waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"); opened, the
-  5-hour window, the week and the week per model as totals, every account with the source and age of its reading and
-  ALL its windows (5 hours, week, week per model; a token file its binding one), each with share left, bar and time to
-  its reset, and the age of the provider's newest read. A total counts the accounts that have a reading of that window:
-  what is left is the mean of their shares left, every account weighted equally (an account without the window does
-  not count), the time the one to the next reset among them. Whether an account is usable, the window that binds it
-  ("binding") and the release of an exhausted one ("not usable now until 14:05 (in 1 h 30 min)") are the hub's, by
+  `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
+  (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
+  und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
+  1. per provider ONE line: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
+     the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
+     "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
+     total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
+     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
+     subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
+     in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now";
+  2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
+     usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
+     as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
+     (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
+     subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
+     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red;
+  3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
+     binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
+     and age of its reading.
+  The clicks replace the former switch "detailed"; there are no totals per window. Whether an account is usable and
+  the release of an exhausted one ("usable again 14:05 (in 1 h 30 min)") are the hub's, by
   the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
-  now" and the next release count them as that summary does (ADR-091 §3). Amber at 30 % left or less, red at 10 % or
+  now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
+  Amber at 30 % left or less, red at 10 % or
   less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
   browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
   token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
@@ -328,10 +338,17 @@ The home of an organization shows where people are needed, across all workgroups
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same provider lines with "detailed" (opens all; the user's own choices come back when it is
-  switched off) and "least free first" (providers by what is left of their headline), and a table with provider,
-  account, name, status (logged in, not logged in with "Log in now", not readable, cannot be opened), note, use,
-  listed (record or token file), plan, free (share left) and reset per window, measuring device, checked (time of the
+  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
+  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
+  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
+  when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
+  5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
+  with it off) and "least free first" (providers by their net free), and a table with
+  provider, account, name, status (logged in, not logged in with "Log in now", not readable with "Log in now" – both
+  for a further subscription –, cannot be opened), note, use, listed (record or token file), plan, free (the one
+  figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
+  reset (its time),
+  measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
@@ -924,6 +941,16 @@ members, self-wrap + wraps for those members, every other admin and chosen devic
 event); the note says "Every admin of the organization can read it. You can write." (ADR-058), rename
 (`wg.profile`), archive (not the default workgroup).
 
+Admin: "Rename organization" (`core/org/orgname.ts`, twin of the tool's `org rename`): a new `org.profile` and, in the
+same `POST /v1/events`, a `wg.profile` giving the default workgroup the new name while its name still follows the
+organization's (the old org name, "Default" or "Standard"); a name chosen on purpose stays. The dialog says "The
+default workgroup takes the new name too, unless it was given a name of its own." Opening an org (the layout, once per
+org and sign-in, like the own name of ADR-073) an admin's client writes without a question: a default workgroup still
+called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
+`founder`) a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" gets
+"Privat <own name>", with its default workgroup while that still follows. The hub cannot read the names, so there is
+no migration on the hub.
+
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
@@ -965,6 +992,19 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).
+- **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
+  lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
+  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
+  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  remains while neither is known. An admin's client writes the proposal once as the label of every device without one
+  when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
+  at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
+  set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
+  (`ref`), whatever the reader made of it – verified, unverifiable or still pending. The set is built from the pages as
+  the hub answered them (plus the profile events the store holds from the live channel), never from the store alone,
+  which evicts old entries; an event of these pages whose header names no device writes nothing at all.
+  `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
+  `device add --this-computer` names the new device after its Mac right away under the same rule.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
@@ -1078,7 +1118,7 @@ tab, paste the code); "Name and note", "Use" (only measure, for sessions of the 
 pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
 not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
-further subscription that is not logged in. A login is started once per attempt; closing the dialog while it starts
+further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).** Settings section "Mailboxes"

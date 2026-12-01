@@ -1,6 +1,11 @@
 # ADR-082: The main orchestrator's own identity, real revocation and the orchestrator on platform hardware
 
 Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
+
+- KONZEPT: idea 30, idea 34, A3, E-04
+- Deviates from DESIGN.md: no
+- Summary: The main orchestrator has its own identity as a sub-principal of its user in every membership log (delegation certificate with generation), real revocation by rotation, conversion of earlier agents, and the orchestrator as a platform session
+
 the orchestrator on platform hardware) and amends ADR-056 §4a, §5, ADR-067 and ADR-071 where named. Implements concept
 idea 34 ("eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln … Widerruf … Der Orchestrator kann
 auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung, Schlüsselverteilung und Widerruf")

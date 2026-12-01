@@ -70,7 +70,7 @@ import functools
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -90,6 +90,7 @@ from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import FINAL, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
+from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents import results, store
 from agent_runner.subagents.extensions import (
@@ -248,6 +249,9 @@ class Subagents:
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
         desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"))
+        if await self._in_task_vm(parent):
+            # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
+            desired = replace(desired, vm_dedicated=True)
         refused = await model_refusal(self.env, desired)
         if refused is not None:
             code, message = refused
@@ -273,6 +277,11 @@ class Subagents:
         self.line(f"started child_session_id={child} parent_session_id={parent.id} operation_id={op.id}")
         self.wake()
         return {"session_id": child}
+
+    async def _in_task_vm(self, parent: LocalSession) -> bool:
+        """The parent runs in a VM made for its task (`runner.vm.dedicated_task_id`, ADR-112)."""
+        row = None if parent.vm_id is None else await vm_records.get(self.env.db, parent.vm_id)
+        return row is not None and row.dedicated_task_id == parent.task_id
 
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""
@@ -333,16 +342,16 @@ class Subagents:
         head = heads.get(key)
         if head is None:
             head = heads[key] = await self._journal_head(vm_id)
-        return await cursor.load_cursor(self.env.db, vm_id) >= head
+        return await cursor.load_cursor(reader(self.env.db), vm_id) >= head
 
     async def _journal_head(self, vm_id: str) -> int:
         """The guest journal's head of the VM, 0 when the VM does not run or cannot be reached (nothing to wait for)."""
-        row = await vm_records.get(self.env.db, vm_id)
+        row = await vm_records.get(reader(self.env.db), vm_id)
         if row is None or row.state != "running":
             return 0
         try:
             async with await self.env.client(row) as guest:
-                page = await guest.journal(await cursor.load_cursor(self.env.db, vm_id), limit=1, wait=0)
+                page = await guest.journal(await cursor.load_cursor(reader(self.env.db), vm_id), limit=1, wait=0)
         except (GuestError, RunnerError):
             return 0
         return page.head
@@ -482,8 +491,9 @@ class Subagents:
     # -- get_subagent_result -------------------------------------------------------------------------------------
 
     async def view(self, caller: LocalSession, child_id: str) -> dict[str, Any] | None:
-        """The `get_subagent_result` result for a child of `caller`, None for anything else."""
-        async with store_session(self.env.db) as conn:
+        """The `get_subagent_result` result for a child of `caller`, None for anything else (read on the read lane,
+        `store.pool.reader`, HOT-40)."""
+        async with store_session(reader(self.env.db)) as conn:
             row = await records.get(conn, child_id)
             if row is None:
                 requested = await store.requested_child(conn, caller.id, child_id)
@@ -506,7 +516,7 @@ class Subagents:
             return {"session_id": child_id, "state": "failed", "finished_at": finished}
         text = self.texts.get(child_id)
         if text is None:
-            async with store_session(self.env.db) as conn:
+            async with store_session(reader(self.env.db)) as conn:
                 text = await results.final_text(conn, self.env.storage_key, row)
             self.texts[child_id] = text
         return {"session_id": child_id, "state": "stopped", "final_text": text, "finished_at": finished}
@@ -573,7 +583,9 @@ class Subagents:
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
-                    reach, profile = await profile_check.read_profile(self.env.db, session.id, session.parent_id)
+                    reach, profile = await profile_check.read_profile(
+                        reader(self.env.db), session.id, session.parent_id
+                    )
                     call = QueryCall(self.env.context, session, tool_name, arguments, actor_id, reach, profile)
                     refused = profile_check.read_refusal(reach, tool_name, arguments)
                     outcome = refused if refused is not None else await self.tools[tool_name](call)
@@ -585,7 +597,10 @@ class Subagents:
                         self.line(f"query_arguments_refused tool={tool_name} session_id={session.id}")
                     else:
                         checked = arguments
-                await self._record(session, tool_name, checked, outcome, actor_id)
+                try:
+                    await self._record(session, tool_name, checked, outcome, actor_id)
+                except Exception as exc:  # the read is answered all the same (HOT-40)
+                    self.line(f"query_audit_failed tool={tool_name} error={type(exc).__name__}")
             await self._answer(vm, pending_id, outcome.answer())
         except Exception as exc:
             self.line(f"query_unanswered tool={tool_name} error={type(exc).__name__}")
@@ -608,7 +623,9 @@ class Subagents:
         The event's `ref` is the read target (04-crypto.md section 4.3: the hub refuses an empty one), the audited
         target ID - a UUID, as the header contract requires: the tools name checked IDs or scope IDs, else the session.
         The audit detail also names the workgroup read (`read_wg_id`, null on the organization level) and the
-        instructing human (`triggered_by`, null when unknown; ADR-089 section 4).
+        instructing human (`triggered_by`, null when unknown; ADR-089 section 4). Written on the read lane
+        (`SessionEnv.read_transaction`, HOT-40): a read never waits for a connection of the writers; when the write
+        fails the read is answered all the same (`query_audit_failed`).
         """
         at = self.env.at()
         target = outcome.target_id or session.id
@@ -625,7 +642,7 @@ class Subagents:
                 "triggered_by": actor_id,
             },
         }
-        async with self.env.transaction() as conn:
+        async with self.env.read_transaction() as conn:
             if arguments is not None:
                 read = {"tool": tool, "arguments": dict(arguments), "result_count": outcome.result_count}
                 await session_event(conn, self.env.outbox, session, kind="platform.read", body=read, ts=at, ref=target)

@@ -2,7 +2,8 @@
 
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
 per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
-migrations, open the pool, run the supervisor with the discovered tasks and shutdown hooks, then close the pool and
+migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
+the supervisor with the discovered tasks and shutdown hooks, then close the pool and
 stop the cluster.
 
 `uninstall_runner`: unload the service, call the registered cleaners (`<area>/uninstall.py:CLEANERS`, for example
@@ -27,7 +28,7 @@ from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.store.cluster import start_store, stop_store, store_exists
 from agent_runner.store.migrate import migrate
-from agent_runner.store.pool import open_pool
+from agent_runner.store.pool import open_store, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
 
 # Runner data below the home that `uninstall` deletes (the identity files are handled separately).
@@ -101,6 +102,8 @@ def run_daemon(
             raise RunnerError("migration_failed", result.step)
         specs = registry.tasks(host.package)
         hooks = registry.shutdown_hooks(host.package)
+        for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
+            announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
         announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
         return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
     finally:
@@ -116,7 +119,7 @@ async def _serve(
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
 ) -> int:
-    pool = await open_pool(dsn)
+    pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=host.stderr)
     try:
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=host.stderr)
         supervisor = Supervisor(
