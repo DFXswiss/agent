@@ -150,6 +150,9 @@ describe('events', () => {
     expect(await codeOf(() => event.sealEvent(Secret.random(), fields, big, alice.sig.privateKey))).toBe(
       'size_exceeded',
     );
+    const valid = await event.sealEvent(Secret.random(), fields, zero(1), alice.sig.privateKey);
+    const oversized = { ...valid, ct: b64uEncode(zero(event.MAX_CT_BYTES + 1)) };
+    expect(await codeOf(() => event.verifyEvent(oversized, alice.sigPublic()))).toBe('size_exceeded');
     expect(Object.keys(event)).not.toContain('MAX_TERMINAL_CT_BYTES');
   });
 });

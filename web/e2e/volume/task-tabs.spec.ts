@@ -28,9 +28,10 @@ const tab = (task: string, id: string) => `${task}?tab=${id}`;
 test('tab:terminal', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:terminal',
-    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'terminal'),
-    ready: (page) => page.getByTestId('task.terminal'),
+    path: orgPath(volume.data, `/t/${volume.data.big_task}`),
+    ready: (page) => page.getByTestId('task.terminal.protocol'),
     primary: (page) => page.getByTestId('chat.composer.prompt'),
+    scroll: (page) => page.getByTestId('task.terminal.protocol'),
   });
 });
 
