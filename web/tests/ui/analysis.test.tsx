@@ -70,6 +70,9 @@ describe('the button', () => {
     fireEvent.click(open);
     const dialog = screen.getByTestId('analysis.dialog');
     expect(dialog).toHaveAttribute('role', 'dialog');
+    // The dialog's form is portaled to the body, so it is not nested in the composer form.
+    expect(screen.getByTestId('composer').contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
     expect(dialog).toHaveAccessibleName('Optimize processes');
     expect(screen.getByTestId('analysis.wg')).toHaveFocus();
     expect(screen.getByTestId('analysis.wg')).toHaveValue(t.wg);

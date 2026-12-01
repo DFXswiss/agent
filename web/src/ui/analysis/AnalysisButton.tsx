@@ -7,6 +7,7 @@
 // failure may pass (`RETRYABLE` of the composer: same IDs, idempotent); `peer_outdated` says that a device of the
 // organization must be updated first.
 import { useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_DAYS, PERIODS, prepareAnalysis, type Scope } from '../../core/analysis/analysis';
 import { type PreparedTask, sendErrorCode, sendTask } from '../../core/tasks/send';
@@ -164,7 +165,7 @@ export function AnalysisButton(props: AnalysisButtonProps) {
       >
         {t('analysis.button')}
       </button>
-      {open && <AnalysisDialog {...props} onClose={() => setOpen(false)} />}
+      {open && createPortal(<AnalysisDialog {...props} onClose={() => setOpen(false)} />, document.body)}
     </>
   );
 }
