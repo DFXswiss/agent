@@ -1,6 +1,11 @@
 # ADR-088: Full subagents and limits as settings
 
 Status: Accepted (2026-11-25) – supersedes [ADR-017](017-subagent-limits.md) (fixed limits, one-shot children) and the
+
+- KONZEPT: [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Full subagents and limits as settings: children keep running across `subagent.instruct` until `subagent.stop` or their parent ends, one instruction per turn, a ping per turn; every subagent limit one hub setting with generous defaults and a clear message; reporting never cuts; a completeness check of fixed limits
+
 one-shot end, the 30-minute runtime and the single ping of [ADR-038](038-runner-subagent-control.md); supersedes
 decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot").
 
@@ -77,7 +82,9 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   limits as unknown.
 - **Room of the VM.** Children run in their parent's VM. Before a child is started or resumed the runner also checks the
   VM's room (`AGENT_RUNNER_SESSIONS_PER_VM`, ADR-075 §1): a full VM refuses with `limit_exceeded` and the sentence
-  naming that setting, never with a crash of the VM.
+  naming that setting, never with a crash of the VM. *Replaced (2026-11-27, HOT-32, ADR-075 addendum 5): a child is
+  never refused for the room of its VM - it belongs to running work; the reserve for children is kept when a new task
+  is placed (05-runner.md §3.3.1).*
 - **Clear message.** A request over a limit ends `rejected` (runner pre-check) or `denied` (hub) with `limit_exceeded`
   and a sentence that names the limit, its value and the setting, e.g. "This task already has 50 running subagents,
   the limit of this platform (setting subagent_max_running). Stop one with subagent.stop or wait until one ends." The

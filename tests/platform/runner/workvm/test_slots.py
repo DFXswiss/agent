@@ -29,7 +29,7 @@ from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import CallFailed, SlotState, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
 
-from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, World, session
+from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
 
 TASK_C = "0193000a-0000-7000-8000-0000000000c1"
 TASK_D = "0193000a-0000-7000-8000-0000000000d1"
@@ -121,9 +121,10 @@ def test_an_idle_vm_gives_its_slot_to_a_waiting_request_after_the_idle_time(worl
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
         first = await vms.request(of(TASK), {})
-        hold_polls(vms)
+        polls = hold_polls(vms)
         waiting = asyncio.ensure_future(vms.request(of(TASK_B), {}))
-        await until(lambda: len(vms.queue) == 1, "the second request waits")
+        # it waits once it looked and pauses: only then the clock may move past its deadline
+        await until(lambda: len(vms.queue) == 1 and len(polls) == 1, "the second request waits")
         assert waits(world) == 1
         assert await vms.idle_pass() == []  # not idle long enough
         world.now += timedelta(seconds=world.settings.idle_seconds)
@@ -571,6 +572,113 @@ def test_work_vms_give_way_to_workgroup_vms_only_when_idle(world: World) -> None
     assert any("gave_way need_mib=24576 released_mib=8192" in line for line in world.logs)
 
 
+def test_a_vm_a_working_session_used_seconds_ago_does_not_give_way(world: World) -> None:
+    """Review of HOT-32 ("laufende sessions nicht beenden"): a working session between two tool calls keeps its work
+    VM - its services, containers and background processes live there. It gives way only once it was not used for
+    `WORKVM_IDLE_SECONDS`, or once no working session may use it (here: the session is suspended)."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    for task_id in (TASK, TASK_B):
+        add_session(world, main_of(task_id), task_id, "working")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        for task_id in (TASK, TASK_B):
+            await vms.request(of(task_id), {})
+        await vms.call(None, of(TASK), "workvm_exec", {"command": "true", "sync": "none"})
+        world.helper.jobs.clear()  # the job ended: no job and no call in progress
+        world.now += timedelta(seconds=5)
+        kept = await vms.give_way(2 * 8192)  # both used seconds ago by a working session: none is stopped
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (main_of(TASK_B),))
+        suspended = await vms.give_way(2 * 8192)  # no working session may use TASK_B's VM any more
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.helper.jobs["0193000c-0000-7000-8000-000000000002"] = Job(command="sleep 100")
+        busy = await vms.give_way(8192)  # not used for the idle time, but a job runs in it: it keeps running
+        world.helper.jobs.clear()
+        idle = await vms.give_way(8192)  # TASK's VM was not used for the idle time
+        return [kept, suspended, busy, idle]
+
+    assert world.run(body) == [0, 8192, 0, 8192]
+    assert [reason for state, reason in states(world) if state == "stopped"] == ["idle", "idle"]
+    assert sorted(row["task_id"] for row in rows(world) if row["state"] == "stopped") == sorted([TASK, TASK_B])
+
+
+def test_an_idle_stop_backs_off_from_work_begun_after_the_look(world: World) -> None:
+    """The time between `give_way`'s look and the stop: under the VM's lock the stop checks the calls and the jobs
+    again and backs off, so a call or a job begun in between is never ended (its job would be recorded `lost`)."""
+    world.settings = dataclasses.replace(world.settings, slots=2, pool_size=0)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})
+        vm = await vm_of(vms, TASK)
+        vms.calls[vm.id] += 1  # a call began after the look
+        during_call = await vms.stop(vm, reason="idle", unless_busy=True)
+        vms.calls[vm.id] -= 1
+        world.helper.jobs["0193000c-0000-7000-8000-000000000001"] = Job(command="sleep 100")  # a job began
+        during_job = await vms.stop(vm, reason="idle", unless_busy=True)
+        world.helper.jobs.clear()
+        after = await vms.stop(vm, reason="idle", unless_busy=True)
+        return [during_call, during_job, after, (await records.get(vms.deps.db, vm.id)).state]  # type: ignore[union-attr]
+
+    assert world.run(body) == [False, False, True, "stopped"]
+
+
+def test_a_call_that_ended_between_the_look_and_the_stop_keeps_the_vm(world: World) -> None:
+    """`give_way` looks at every VM first and stops them one by one. A working session whose VM is further down the
+    list makes a short call (it starts a background process) while an earlier VM is stopped; when the call has ended
+    nothing runs and no call is in progress, but the VM was used just now: the stop backs off (`_unused` under the
+    VM's lock)."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    for task_id in (TASK, TASK_B):
+        add_session(world, main_of(task_id), task_id, "working")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        for task_id in (TASK, TASK_B):
+            await vms.request(of(task_id), {})
+            world.now += timedelta(seconds=1)  # TASK's VM was used first: it is stopped first
+        world.helper.jobs.clear()
+        world.now += timedelta(seconds=world.settings.idle_seconds)  # both unused: both on the list
+        stop = vms.stop
+
+        async def stopping(vm: Any, *, reason: str, unless_busy: bool = False) -> bool:
+            if vm.task_id == TASK:  # while the first VM is stopped, TASK_B's session makes a short call
+                await vms.call(None, of(TASK_B), "workvm_exec", {"command": "nohup sleep 100 &", "sync": "none"})
+                world.helper.jobs.clear()  # the call and its job ended: a background process is left
+            return await stop(vm, reason=reason, unless_busy=unless_busy)
+
+        vms.stop = stopping  # type: ignore[method-assign]
+        released = await vms.give_way(2 * 8192)
+        return [released, (await vm_of(vms, TASK)).state, (await vm_of(vms, TASK_B)).state]
+
+    assert world.run(body) == [8192, "stopped", "running"]
+
+
+def test_a_call_that_began_while_the_idle_stop_changed_the_state_keeps_the_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call counts before it reads the VM's state (`call`): when it began while the stop wrote `stopping`, it saw
+    `running`, so the stop sets the VM back to `running` and backs off."""
+    world.settings = dataclasses.replace(world.settings, slots=2, pool_size=0)
+    update = records.update
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})
+        vm = await vm_of(vms, TASK)
+        world.helper.jobs.clear()
+
+        async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
+            if fields.get("state") == "stopping":
+                vms.calls[workvm_id] += 1  # the call begins right now
+            return await update(db, workvm_id, **fields)
+
+        monkeypatch.setattr(records, "update", racing)
+        stopped = await vms.stop(vm, reason="idle", unless_busy=True)
+        monkeypatch.setattr(records, "update", update)
+        return [stopped, (await records.get(vms.deps.db, vm.id)).state]  # type: ignore[union-attr]
+
+    assert world.run(body) == [False, "running"]
+    assert [state for state, _reason in states(world) if state == "stopped"] == []
+
+
 def test_giving_way_takes_only_what_is_needed_and_passes_over_a_vm_that_stopped_meanwhile(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=4, pool_size=2)
 
@@ -581,7 +689,7 @@ def test_giving_way_takes_only_what_is_needed_and_passes_over_a_vm_that_stopped_
         await vms.request(of(TASK), {})
         world.helper.jobs.clear()
 
-        async def gone(vm: Any, *, reason: str) -> bool:  # it stopped meanwhile (another path got there first)
+        async def gone(vm: Any, *, reason: str, unless_busy: bool = False) -> bool:  # it stopped meanwhile
             return False
 
         vms.stop = gone  # type: ignore[method-assign]
@@ -637,8 +745,11 @@ def test_the_slot_metrics_are_rendered_only_with_work_vms() -> None:
     assert 'agent_runner_admission_active{kind="work"} 2' in with_slots
     assert 'agent_runner_admission_waiting{kind="session"} 0' in with_slots
     without = textfile.render(textfile.metrics_of(dataclasses.replace(sample.snapshot(1.0), workvm_slots=None)))
-    # the slot and capacity series go; the start counters of 13-work-vm.md section 7 are device counters and stay
-    assert not [line for line in without.splitlines() if "agent_runner_workvm_" in line and "_start" not in line]
+    slot_metrics = ("agent_runner_workvm_slots", "agent_runner_workvm_requests_waiting", "agent_runner_workvm_stopped",
+                    "agent_runner_workvm_memory_free_bytes", "agent_runner_workvm_cpu_load_ratio",
+                    "agent_runner_workvm_disk_used_bytes", "agent_runner_admission_")  # fmt: skip
+    # the slot metrics go; the start counters (13-work-vm.md section 7) are device counters and stay
+    assert not [name for name in slot_metrics if name in without]
 
 
 def test_a_failing_mirror_row_does_not_hold_the_queue(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

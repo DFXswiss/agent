@@ -259,7 +259,7 @@ def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path
 
 
 def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
-    control, link, github, _clock, _logs = _controller(tmp_path)
+    control, link, _github, _clock, _logs = _controller(tmp_path)
     link.fits["standard"] = False
     link.fail["capacity"] = [LinkDown("x")]
     _tick(control)
@@ -327,10 +327,11 @@ def test_a_check_the_runner_refuses_or_forgot_ends_with_error(tmp_path: Path) ->
 
 
 def test_failures_at_github_are_retried(tmp_path: Path) -> None:
-    control, link, github, _clock, logs = _controller(tmp_path)
+    control, _link, github, _clock, logs = _controller(tmp_path)
     github.fail = {"open_pulls": ["unreachable"]}
     _tick(control)
-    assert control.metrics.polled_at is None
+    unpolled = control.metrics.polled_at
+    assert unpolled is None
     assert "ci.github_failed call=open_pulls error=unreachable" in logs
     github.fail = {"definition": ["server_error"]}
     _tick(control)
@@ -345,7 +346,7 @@ def test_failures_at_github_are_retried(tmp_path: Path) -> None:
 
 
 def test_an_unreachable_runner_delays_the_decision(tmp_path: Path) -> None:
-    control, link, github, _clock, logs = _controller(tmp_path)
+    control, link, _github, _clock, logs = _controller(tmp_path)
     link.fail["pull"] = [LinkDown("x")]
     link.fail["audit"] = [LinkRefused("request_invalid")]
     _tick(control)
@@ -363,7 +364,7 @@ def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
         async def call(_op: str, **_body: Any) -> Any:
             return answer
 
-        link.call = call  # type: ignore[method-assign]
+        link.call = call  # type: ignore[method-assign,assignment]
         return await control.pulls.find(REPO, 7)
 
     assert asyncio.run(find({"owner": "x"})) is None

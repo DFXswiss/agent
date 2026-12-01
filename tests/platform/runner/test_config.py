@@ -17,7 +17,8 @@ from agent_runner.config import (
     NAMES,
     OPERATOR_GITHUB_ONE_USER,
     PREFIX,
-    REMOVED_LIMITS,
+    REMOVED_CAPACITY_SETTINGS,
+    RETIRED_NAMES,
     Config,
     check_platform,
     environment,
@@ -55,6 +56,7 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.home == runner_home
     assert cfg.hub_url == "http://127.0.0.1:9"
     assert cfg.platform_root_key == root_key
+    # one small size for every session VM; more need means more VMs (HOT-32)
     assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib) == (4, 8192, 20)
     assert cfg.pool_size == 1
     assert (cfg.ignored, cfg.test_pool_empty) == ((), False)
@@ -88,8 +90,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 58
-    assert not REMOVED_LIMITS & set(NAMES)
+    assert len(NAMES) == len(set(NAMES)) == 59
+    assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
+    assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
     assert "TEST_MODE" in NAMES
     assert frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"}) == HUB_NAMES
@@ -814,7 +817,17 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
 
 
-@pytest.mark.parametrize("name", sorted(REMOVED_LIMITS))
+def test_the_store_connections_are_a_setting_with_an_empty_default(base: dict[str, str]) -> None:
+    """HOT-40: empty = one per daemon task plus the sessions' share (`store.pool.store_size`)."""
+    assert load(base).store_connections is None
+    cfg = load({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "120"})
+    assert cfg.store_connections == 120
+    assert environment(cfg)["AGENT_RUNNER_STORE_CONNECTIONS"] == "120"
+    refused({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "7"}, "STORE_CONNECTIONS")
+    refused({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "1001"}, "STORE_CONNECTIONS")
+
+
+@pytest.mark.parametrize("name", sorted(REMOVED_CAPACITY_SETTINGS))
 def test_old_fixed_limits_are_ignored_not_refused(base: dict[str, str], name: str) -> None:
     """ADR-075 addendum 2: a fixed capacity limit of an older runner.env - with any value - is ignored (no
     `config_invalid`), named in `retired` for the one line in the log, and never written back."""

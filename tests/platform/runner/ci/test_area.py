@@ -95,7 +95,8 @@ def _run(world: World, body: Body, **settings: Any) -> Any:
 async def _ended(area: Area, check_id: str) -> dict[str, Any]:
     found = area.checks[check_id]
     assert found.task is not None
-    await found.task
+    await asyncio.gather(found.task, return_exceptions=True)  # a check cancelled before it began
+    await asyncio.sleep(0)  # its done callback ran
     return dict(await area.handle("result", {"check_id": check_id}))
 
 
@@ -248,7 +249,7 @@ def test_final_results_are_kept_for_a_while(world: World, spool: Path) -> None:
         ((b"", "killed", 137), "cancelled", 137, "cancelled"),
     ],
 )
-def test_the_state_follows_the_job(
+def test_the_state_follows_the_job(  # noqa: PLR0917 - the fixtures and the parameters of one case
     world: World, spool: Path, script: tuple[bytes, str, int | None], state: str, exit_code: int | None, reason: Any
 ) -> None:
     world.scripts[PASSING] = script
@@ -299,8 +300,12 @@ def test_failures_around_the_job_end_the_check_with_error(world: World, spool: P
         original = area.workvms.deps.shell_for
 
         def broken(vm: Any) -> Any:
-            async def call(*_args: Any, **_kwargs: Any) -> ShellResult:
-                raise WorkVmError("workvm_unreachable")
+            shell = original(vm)
+
+            async def call(argv: Any, **kwargs: Any) -> ShellResult:
+                if "/bin/sh" in argv:  # the VM is lost when the head archive goes in
+                    raise WorkVmError("workvm_unreachable")
+                return await shell(argv, **kwargs)
 
             return call
 

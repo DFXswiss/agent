@@ -1,6 +1,11 @@
 # ADR-059: Work VM on request – the session asks for its own Ubuntu VM and may do anything in it
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
+
+- KONZEPT: §3, §9, §10, §11, ideas 27, 28, 44, 46
+- Deviates from DESIGN.md: no
+- Summary: Work VM on request: the session asks for its own isolated Ubuntu VM and may do anything inside it; internet only through the device's Cloudflare client, fail-closed (client's decision)
+
 Threat model: `docs/platform/security/work-vm-threat-model.md`
 
 ## Context
@@ -138,7 +143,8 @@ resources, not by a fixed number (points 7-9):
    report, so the hub's free workgroup slots (`vm_slots_free`) are not reduced by them and sessions are placed as if
    they were not there; when a workgroup VM then needs their RAM, the VM area asks for it
    (`<area>/capacity.py:RECLAIM`) and the work VMs give way at once - the pool first, then idle VMs (no job and no call
-   in progress; stopped, `idle`, their disks stay and they start again when there is room), least recently used first.
+   in progress, and not used for `WORKVM_IDLE_SECONDS` or without a working session that may use them, HOT-32;
+   stopped, `idle`, their disks stay and they start again when there is room), least recently used first.
    **Running work is never ended silently**: a VM with a job or a call in progress keeps running, and the session
    waits for room or is placed again by the hub (ADR-049). The warm workgroup pool never makes them give way (a warm
    VM is speculative). Run VMs of `test.run` and browser VMs belong to their run or browser session and do not yield.

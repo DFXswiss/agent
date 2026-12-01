@@ -2,6 +2,7 @@
 // same tab (no window, frame or fetch), so the handover secret is a form field and never part of a URL or the browser
 // history. The hub's CSP allows it (`form-action 'self' http://127.0.0.1:*`).
 import type { LoopbackForm } from '../../../core/agents/pairing';
+import '../../../core/i18n/lazy/connect';
 
 export function submitHandover(form: LoopbackForm, doc: Document = document): void {
   const element = doc.createElement('form');

@@ -7,6 +7,16 @@ legacy `agent_cli.store` `origin_seq`), never below `pushed_origin_seq + 1` (a w
 position before it wrote any item continues there, DR-01). A rolled-back writer releases the lock without leaving a
 number behind. The insert sends `NOTIFY runner_outbox`, delivered after the commit, which wakes the push loop.
 
+Writing at the end of the transaction (HOT-40, `deferred`): the outbox lock serializes every writer until its
+commit, so a writer that took it early held it through everything its transaction did afterwards - a journal page
+through hundreds of statements, each waiting for its turn in the daemon's event loop - and every other writer waited
+behind it with a pooled connection. A transaction of the session area (`SessionEnv.transaction`) therefore only
+checks and collects its items; right before its commit they are written in their order: the lock, one query for the
+next number, one insert with the notification. No code of the transaction runs while it holds the lock. The order
+within a transaction is kept, and transactions are numbered in the order they take the lock, as before. Code that
+took the lock first to keep the lock order with row locks (`order_lock`) leaves that to the end in such a
+transaction.
+
 The body is stored as plaintext JSON sealed with the storage key (`crypto.storage.seal_local`, purpose `outbox`,
 context `<origin_seq>:<item_kind>`). An `event` item stores the **draft** of a device-authored event: header fields
 without `epoch`, `author`, `lh`, `salt`, `nonce`, plus the plaintext body. It is sealed at its first push attempt
@@ -39,7 +49,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -213,9 +224,95 @@ async def _next_seq(conn: AsyncConnection[Any]) -> int:
     return int(row[0])
 
 
+PENDING = "_outbox_pending"
+"""Attribute of a connection whose transaction writes its outbox items at its end (`deferred`): their list."""
+
+
+def deferring(conn: Any) -> bool:
+    """Whether the transaction on `conn` writes its outbox items at its end (`deferred`)."""
+    return getattr(conn, PENDING, None) is not None
+
+
+def mark(conn: Any) -> int:
+    """The number of items the transaction on `conn` collected so far (0 when it does not collect)."""
+    pending = getattr(conn, PENDING, None)
+    return 0 if pending is None else len(pending)
+
+
+def forget(conn: Any, kept: int) -> None:
+    """Drop the items collected after `mark` returned `kept` (their savepoint was rolled back)."""
+    pending = getattr(conn, PENDING, None)
+    if pending is not None:
+        del pending[kept:]
+
+
+async def order_lock(conn: AsyncConnection[Any]) -> None:
+    """Take the outbox lock now, before row locks, in a transaction that writes its items at once (the lock order of
+    `sessions.records`); nothing in a transaction that writes them at its end: it takes the lock last (`deferred`)."""
+    if not deferring(conn):
+        await _lock(conn)
+
+
+@asynccontextmanager
+async def deferred(conn: AsyncConnection[Any], storage_key: bytes) -> AsyncIterator[None]:
+    """The transaction on `conn` collects its outbox items and writes them at the end of this block, right before
+    its commit (HOT-40): the outbox lock, which every writer holds until its commit, is then held only for those
+    statements and the commit - never while the transaction does its other work or waits for anything. A block on
+    a connection that already collects passes. Leaving the block with an exception writes nothing (the transaction
+    rolls back)."""
+    if deferring(conn):
+        yield
+        return
+    setattr(conn, PENDING, [])
+    try:
+        yield
+        items: list[tuple[str, dict[str, Any], bytes]] = getattr(conn, PENDING)
+        setattr(conn, PENDING, None)
+        if items:
+            await write(conn, storage_key, items)
+    finally:
+        setattr(conn, PENDING, None)
+
+
+async def write(conn: AsyncConnection[Any], storage_key: bytes, items: list[tuple[str, dict[str, Any], bytes]]) -> None:
+    """Number and write collected items `(item_kind, body, raw)` in their order, under the outbox lock, in two round
+    trips before the commit: the lock and the query for the next number and the scope queues go out together (one
+    pipeline; the query runs after the lock was granted, with its own snapshot), then one insert with the
+    notification. While a scope queue exists each item goes the way of `enqueue` (rare: an event that could not be
+    sealed)."""
+    async with conn.pipeline():
+        await _lock(conn)
+        cur = await conn.execute(
+            "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),"
+            " COALESCE((SELECT value::bigint FROM runner.sync_state WHERE key = %s), 0)) + 1,"
+            " EXISTS (SELECT 1 FROM runner.outbox_held) FROM runner.outbox",
+            (PUSHED,),
+        )
+    row = await cur.fetchone()
+    assert row is not None
+    first, held = int(row[0]), bool(row[1])
+    if held:
+        for item_kind, checked, raw in items:
+            await _append(conn, storage_key, item_kind, checked, raw)
+        return
+    numbers = list(range(first, first + len(items)))
+    kinds = [item_kind for item_kind, _checked, _raw in items]
+    blobs = [
+        seal_local(storage_key, "outbox", outbox_context(seq, item_kind), raw)
+        for seq, (item_kind, _checked, raw) in zip(numbers, items, strict=True)
+    ]
+    await conn.execute(
+        "WITH written AS (INSERT INTO runner.outbox (origin_seq, item_kind, body_ct)"
+        " SELECT * FROM unnest(%s::bigint[], %s::text[], %s::bytea[]) RETURNING 1)"
+        " SELECT pg_notify(%s, '') FROM (SELECT count(*) FROM written) AS done",
+        (numbers, kinds, blobs, CHANNEL),
+    )
+
+
 async def enqueue(conn: AsyncConnection[Any], storage_key: bytes, item_kind: str, body: Mapping[str, object]) -> int:
     """Append one item in the caller's transaction; returns its `origin_seq`, or 0 (no number yet) when the item joined
-    the queue of its scope (it is numbered when the queue is released, see the module docstring).
+    the queue of its scope (it is numbered when the queue is released, see the module docstring) or when the
+    transaction writes its items at its end (`deferred`; the item is checked now).
 
     `conn` must be inside a transaction (`async with conn.transaction():`, or a non-autocommit connection that the
     caller commits); in autocommit mode outside a transaction block the advisory lock would end with the statement
@@ -225,7 +322,18 @@ async def enqueue(conn: AsyncConnection[Any], storage_key: bytes, item_kind: str
         raise ValueError("enqueue needs an open transaction")
     checked = check_item(item_kind, body)
     raw = _json(checked)
+    pending = getattr(conn, PENDING, None)
+    if pending is not None:
+        pending.append((item_kind, checked, raw))
+        return 0
     await _lock(conn)
+    return await _append(conn, storage_key, item_kind, checked, raw)
+
+
+async def _append(
+    conn: AsyncConnection[Any], storage_key: bytes, item_kind: str, checked: dict[str, Any], raw: bytes
+) -> int:
+    """Number and write one checked item, or put it into its scope's queue; the caller holds the outbox lock."""
     queue = await _queue_of(conn, item_kind, checked)
     if queue is not None:
         await _insert_held(conn, storage_key, queue, item_kind, raw)

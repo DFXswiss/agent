@@ -27,6 +27,8 @@ export const BULK_KINDS: ReadonlySet<string> = new Set([
   'test.run',
   // every action of a session's browser (ADR-085): read by the record view, never pulled
   'browser.action',
+  // the keys typed into a local session (ADR-308): one per 40 ms of typing
+  'session.input',
 ]);
 
 /** Every other event kind (contracts/enums/event-kinds.json without `BULK_KINDS`): what `resync` pulls. */
@@ -51,6 +53,8 @@ export const OTHER_KINDS: readonly string[] = [
   // the names a support person needs (ADR-096): one per release or change, never in masses
   'support.info',
   'task.meta',
+  // a topic of captured tasks (ADR-107 section 3): one per creation or renaming, never in masses
+  'topic.profile',
   'wg.profile',
   'whiteboard.delete',
   'whiteboard.edit',

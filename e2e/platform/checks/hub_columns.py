@@ -61,6 +61,8 @@ CATEGORIES: dict[str, str] = {
     "contexts": "Context checkpoints (ADR-072): IDs, epoch, chunk counts, sizes, digest and chunk hashes, the signed "
     "manifest, times; pull-request links: opaque tag, epoch, task and session or the user who linked it, the sealed "
     "body of fixed length (ADR-084); restore outcomes",
+    "attachments": "Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk "
+    "count, sizes, chunk hashes and the digest, upload and commit times",
     "profiles": "Rights profiles (ADR-094): names of own profiles, the operation types they allow, their read reach, "
     "who changed them and when; the profile snapshot of a task or a child session",
 }
@@ -78,6 +80,9 @@ CONTENT: dict[str, frozenset[str]] = {
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062)
     "operator": frozenset({"text", "jsonb"}),
+    # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
+    # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
+    "hardware": frozenset({"text"}),
 }
 CHECKED = ("code", "codes", "json", "lines")
 TOKEN = r"^[A-Za-z0-9_.:/+=-]*$"
@@ -106,6 +111,9 @@ community_reject: community | wrapper_id:uuid user_id:uuid rejected_at:time
 community_request: community | user_id:uuid id:uuid kem_pub:bytes sig:bytes created_at:time offered_at:time
   epoch:number wrap:bytes@ciphertext wrapped_by:uuid wrap_sig:bytes wrapped_at:time
 community_wrap: community | epoch:number user_id:uuid wrap:bytes@ciphertext sig:bytes created_at:time
+attachment_chunk: attachments | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes
+attachment_object: attachments | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids author_id:uuid@ids state:code
+  chunks:number size:number digest:code created_at:time updated_at:time completed_at:time
 context_chunk: contexts | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes
 context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uuid@ids session_id:uuid@ids
   author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code manifest_text:json sig:bytes
@@ -116,7 +124,7 @@ credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
-  updated_at:time features:codes@metrics offline_since:time@metrics
+  updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
@@ -178,6 +186,7 @@ quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_a
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
   device_id:uuid
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
+subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
@@ -199,6 +208,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   orchestrator_at:time
   agent_profile:json@profiles
   agent_path:code@mainagents
+  local_session:flag
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
@@ -206,7 +216,7 @@ session_transition: tasks | session_id:uuid seq:number state:code reason:code at
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
-  number:number@mainagents
+  number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time
@@ -245,6 +255,7 @@ wg: logs | id:uuid@ids org_id:uuid is_default:flag created_seq:number archived_s
 wg_access: logs | wg_id:uuid user_id:uuid access:code granted_seq:number revoked_seq:number inherited:flag
 wg_device: logs | wg_id:uuid device_id:uuid assigned_seq:number unassigned_seq:number
 wg_placement: tasks | wg_id:uuid device_id:uuid vm_id:code set_by:uuid set_at:time
+wg_vm_policy: tasks | wg_id:uuid vm_per_task:flag set_by:uuid set_at:time
 whiteboard_entry: events | id:uuid@ids org_id:uuid level:code wg_id:uuid task_id:uuid author_id:uuid
   created_event_id:uuid latest_event_id:uuid created_at:time updated_at:time deleted:flag notify:flag@notifications
 """

@@ -11,7 +11,8 @@ from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.prompts.resume import Resumer, desired_of
 from agent_runner.sessions import records
-from agent_runner.subagents import limits
+from agent_runner.vm import tasks as vm_tasks
+from agent_runner.vm.room import Room
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import OWNER
@@ -86,6 +87,41 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
             "agent_starting",
         ]
         assert any(f"started child_session_id={child}" in line for line in found.lines)
+
+    run(rig, body)
+
+
+def test_a_child_of_a_test_workgroup_task_starts_in_its_parents_vm_of_the_task(rig: Rig) -> None:
+    """ADR-112 (review of HOT-38): the parent runs in a VM made for its task; the child started through
+    `Subagents.start_child` asks for that task's VM (`dedicated`), lands in its parent's VM and is accepted there."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        parent_vm = (await found.stored(parent)).vm_id
+        assert parent_vm is not None
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET dedicated_task_id = %s WHERE id = %s", (TASK, parent_vm))
+        child = uuid7()
+        op = await found.subagent(parent, child=child)
+        assert (op.state, op.child_session_id) == ("succeeded", child)
+        call = found.ops.kit.vms.calls[-1]
+        assert (call["session_id"], call["prefer"], call["dedicated"]) == (child, [parent_vm], TASK)
+        stored = await found.stored(child)
+        assert (stored.vm_id, stored.state) == (parent_vm, "agent_starting")  # the child's amender accepted it
+        (request,) = creates(found)
+        assert request["session_id"] == child
+
+    run(rig, body)
+
+
+def test_a_child_of_an_ordinary_task_asks_for_no_vm_of_its_own(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        op = await found.subagent(parent, child=uuid7())
+        assert op.state == "succeeded"
+        assert "dedicated" not in found.ops.kit.vms.calls[-1]
 
     run(rig, body)
 
@@ -293,31 +329,22 @@ def test_a_vm_with_an_older_guest_takes_no_child_deeper_than_2(rig: Rig) -> None
     run(rig, body)
 
 
-def test_a_vm_without_free_resources_refuses_a_child(rig: Rig) -> None:
-    """No fixed number of sessions per VM (ADR-075 addendum 2): the VM's measured room decides (`vm.room`)."""
+def test_a_full_vm_never_refuses_a_child(rig: Rig) -> None:
+    """HOT-32: a child runs in the VM of its task and belongs to running work - it is never refused because that VM
+    is full (measured full here); the reserve for children is kept when new tasks are placed (`vm.room`)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
-        room = [True]
 
-        async def session_room(row: Any) -> bool:
-            return room[0]
+        async def session_room(row: Any) -> Room:
+            return Room(False, 512, 2048, 1.1, 1.2)  # full: RAM and CPU used up
 
-        vars(env.context)[limits.VM_MANAGER_KEY] = SimpleNamespace(
+        vars(env.context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(
             env=SimpleNamespace(db=found.env.pool, session_room=session_room)
         )
-        for n in range(11):  # eleven children run: no number refuses the twelfth
+        for n in range(11):  # eleven children run: no number and no full VM refuses the twelfth
             await add_child(found, parent, "working", n)
-        assert (await found.subagent(parent)).state == "succeeded"
-        room[0] = False
-        op = await found.subagent(parent, decision={"state": "rejected", "error_code": "limit_exceeded"})
-        assert op.answer is not None
-        assert op.answer["error"]["message"] == (
-            "The computer of this task has no free resources for one more session right now (its RAM or CPU is used"
-            " up). Stop a subagent with subagent.stop or wait until one ends."
-        )
-        room[0] = True
         assert (await found.subagent(parent)).state == "succeeded"
 
     run(rig, body)

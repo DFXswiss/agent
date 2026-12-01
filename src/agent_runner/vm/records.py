@@ -13,6 +13,9 @@ attempts (`attempt`, `put_attempt`, `forget_attempt(s)`, `prune_attempts`: `runn
 requests by hand it took over (`switch_requests`, `take_requests`, `request_time`: `runner.golden_switch_request`)
 across restarts; `mark_reported` and `hold_reported`: which holds a hub showed, since when (HOT-24).
 
+`runner.vm_broken` names the VMs whose restart failed (HOT-34): `mark_broken` sets one aside, `broken` lists the live
+ones (a VM the reconciliation marked `deleted` no longer counts).
+
 The control token itself is kept in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600, directory 0700, written once and
 atomically) and in memory; `TokenStore.read` refuses a file whose hash differs from the row (`vm_token_invalid`).
 
@@ -38,7 +41,7 @@ from agent_runner.vm.capacity import Candidate
 
 COLUMNS = (
     "id, lima_name, golden_version, wg_id::text AS wg_id, org_id::text AS org_id, state, control_token_hash, cpus,"
-    " memory_mib, created_at, assigned_at, last_session_at"
+    " memory_mib, created_at, assigned_at, last_session_at, dedicated_task_id::text AS dedicated_task_id"
 )
 # Session states that keep a VM busy (03-api.md session states without suspended and the terminal ones).
 ACTIVE_SESSION_STATES = (
@@ -70,6 +73,8 @@ class VmRow:
     created_at: datetime
     assigned_at: datetime | None
     last_session_at: datetime | None
+    dedicated_task_id: str | None = None
+    """The task this VM was made for (a test workgroup, ADR-112); None: a shared workgroup VM."""
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,18 @@ async def of_workgroup(db: Any, wg_id: str) -> list[VmRow]:
         db, f"SELECT {COLUMNS} FROM runner.vm WHERE wg_id = %s AND state <> 'deleted' ORDER BY id", (wg_id,)
     )
     return [VmRow(**row) for row in rows]
+
+
+async def session_tasks(db: Any, vm_id: str) -> dict[str, str]:
+    """The task of every session on the VM that has not ended (`vm.room` groups a task's main session and its
+    subagents, HOT-32)."""
+    rows = await _rows(
+        db,
+        "SELECT id::text AS id, task_id::text AS task_id FROM runner.session"
+        " WHERE vm_id = %s AND state NOT IN ('stopped', 'failed')",
+        (vm_id,),
+    )
+    return {row["id"]: row["task_id"] for row in rows}
 
 
 async def assign_session(db: Any, session_id: str, vm_id: str) -> None:
@@ -188,14 +205,19 @@ async def transition(db: Any, vm_id: str, expect: Sequence[str], **fields: Any) 
     return VmRow(**rows[0]) if rows else None
 
 
-async def take_pool(db: Any, golden_version: str, org_id: str, wg_id: str, at: datetime) -> VmRow | None:
-    """Atomically move the oldest pool VM of the golden to `assigning` for the workgroup (None: pool empty)."""
+async def take_pool(
+    db: Any, golden_version: str, org_id: str, wg_id: str, at: datetime, *, size: tuple[int, int]
+) -> VmRow | None:
+    """Atomically move the oldest pool VM of the golden and of `size` (`(cpus, memory_mib)`, the size of a new VM) to
+    `assigning` for the workgroup (None: no such pool VM)."""
+    cpus, memory_mib = size
     rows = await _rows(
         db,
         "UPDATE runner.vm SET state = 'assigning', org_id = %s, wg_id = %s, assigned_at = %s"
         " WHERE id = (SELECT id FROM runner.vm WHERE state = 'pool' AND golden_version = %s"
+        " AND cpus = %s AND memory_mib = %s"
         " ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING " + COLUMNS,
-        (org_id, wg_id, at, golden_version),
+        (org_id, wg_id, at, golden_version, cpus, memory_mib),
     )
     return VmRow(**rows[0]) if rows else None
 
@@ -263,6 +285,21 @@ async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
         (vm_id,),
     )
     return [SessionOnVm(**row) for row in rows]
+
+
+async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
+    """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
+    `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once
+    the guest took it -, oldest first."""
+    rows = await _rows(
+        db,
+        f"SELECT {COLUMNS} FROM runner.vm v WHERE v.state <> 'deleted' AND v.dedicated_task_id IS NOT NULL"
+        " AND GREATEST(v.created_at, v.assigned_at, v.last_session_at) < %s"
+        " AND NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.vm_id = v.id AND s.state NOT IN ('stopped', 'failed'))"
+        " ORDER BY created_at, id",
+        (before,),
+    )
+    return [VmRow(**row) for row in rows]
 
 
 async def golden_built_at(db: Any, version: str) -> datetime | None:
@@ -404,6 +441,52 @@ async def mark_reported(db: Any, vm_id: str, keys: Sequence[tuple[str, str]], at
             " AND (reason, session_key) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
             (at, vm_id, [key[0] for key in keys], [key[1] for key in keys]),
         )
+
+
+@dataclass(frozen=True)
+class BrokenVm:
+    """A VM set aside after a failed restart (HOT-34)."""
+
+    vm_id: str
+    wg_id: str | None
+    code: str
+    marked_at: datetime
+
+
+async def mark_broken(db: Any, vm_id: str, code: str, at: datetime) -> bool:
+    """Set the VM aside; True when it was not set aside before (the first time counts)."""
+    async with db.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO runner.vm_broken (vm_id, code, marked_at) VALUES (%s, %s, %s) ON CONFLICT (vm_id) DO NOTHING",
+            (vm_id, code, at),
+        )
+        return bool(cur.rowcount == 1)
+
+
+async def is_broken(db: Any, vm_id: str) -> bool:
+    """Whether the VM was set aside after a failed restart (read again under a workgroup lock, HOT-34)."""
+    rows = await _rows(db, "SELECT 1 FROM runner.vm_broken WHERE vm_id = %s", (vm_id,))
+    return bool(rows)
+
+
+async def broken(db: Any) -> list[BrokenVm]:
+    """The live VMs set aside after a failed restart, oldest first."""
+    rows = await _rows(
+        db,
+        "SELECT b.vm_id, v.wg_id::text AS wg_id, b.code, b.marked_at FROM runner.vm_broken b"
+        " JOIN runner.vm v ON v.id = b.vm_id WHERE v.state <> 'deleted' ORDER BY b.marked_at, b.vm_id",
+    )
+    return [BrokenVm(**row) for row in rows]
+
+
+async def replace_requests(db: Any) -> list[str]:
+    """The VMs an operator asked to replace (`agent-runner vm replace`, HOT-38), oldest request first."""
+    rows = await _rows(db, "SELECT vm_id FROM runner.vm_replace_request ORDER BY requested_at, vm_id")
+    return [str(row["vm_id"]) for row in rows]
+
+
+async def forget_replace(db: Any, vm_id: str) -> None:
+    await _execute(db, "DELETE FROM runner.vm_replace_request WHERE vm_id = %s", (vm_id,))
 
 
 async def switched_to(db: Any, old_vm_id: str) -> str | None:

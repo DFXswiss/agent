@@ -168,11 +168,11 @@ class Metrics:
         age = 0.0 if self.polled_at is None else now - self.polled_at
         metrics = [
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
-            counter("agent_ci_heads_refused_total", "Pull request heads not checked, by reason.", "reason", self.refused),
+            counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
             counter("agent_ci_definitions_invalid_total", f"Heads with an invalid {PATH}.", None, self.invalid),
             counter("agent_ci_checks_deferred_total", "Ticks a queued check waited for capacity.", None, self.deferred),
             counter("agent_ci_checks_ended_total", "Checks that ended, by state.", "state", self.ended),
-            counter("agent_ci_check_failures_total", "Checks the runner did not start, by stage.", "stage", self.failures),
+            counter("agent_ci_check_failures_total", "Checks not started, by stage.", "stage", self.failures),
             counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
             gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
             gauge("agent_ci_checks_waiting", "Checks queued for capacity.", len(waiting)),
@@ -475,9 +475,7 @@ class Controller:
             self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
         workvm = answer.get("workvm_id")
         self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
-        await self._audit_end(
-            head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None
-        )
+        await self._audit_end(head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None)
 
     async def _audit_end(self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None) -> None:
         if run.audited or head.attribution is None:

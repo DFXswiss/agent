@@ -18,6 +18,52 @@
       "minLength": 22,
       "maxLength": 87382
     },
+    "attachment_ref": {
+      "type": "object",
+      "description": "one file attached to a prompt (ADR-109, 04-crypto.md section 4.14): the sealed object at the hub, its file name and media type (only here, inside the prompt's ciphertext), its length in bytes, the workgroup epoch of its key, the salt of its key and the digest over the SHA-256 of its sealed chunks in index order",
+      "properties": {
+        "object": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "file name: no control character, no / or \\, not . or ..",
+          "pattern": "^(?:[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.\\.[^\u0000-\u001f\u007f/\\\\]+)$",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "type": {
+          "type": "string",
+          "description": "media type in lower case without parameters",
+          "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$",
+          "maxLength": 127
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33554432
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "salt": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "digest": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        }
+      },
+      "required": [
+        "object",
+        "name",
+        "type",
+        "bytes",
+        "epoch",
+        "salt",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
     "header_device": {
       "type": "object",
       "description": "event header, exact key set (04-crypto.md section 4.3); the device-authored kinds except session.terminal, all workgroup-scoped (scope wg, wg set)",
@@ -487,10 +533,35 @@
           "type": "string",
           "description": "free text",
           "maxLength": 4096
+        },
+        "github_org": {
+          "type": "string",
+          "description": "the GitHub organisation or account of the task (ADR-107 section 4); empty clears it",
+          "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$"
+        },
+        "github_repo": {
+          "type": "string",
+          "description": "the repository owner/name of the task (ADR-107 section 4); empty clears it",
+          "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100})?$"
         }
       },
       "required": [
         "title"
+      ],
+      "additionalProperties": false
+    },
+    "body_topic_profile": {
+      "type": "object",
+      "description": "A topic of the organization's captured tasks (ADR-107 section 3); header ref = the topic ID, the newest event of a ref wins.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-100 characters, single line (UTF-8 body JSON, non-ASCII allowed)",
+          "pattern": "^[^\r\n]{1,100}$"
+        }
+      },
+      "required": [
+        "name"
       ],
       "additionalProperties": false
     },
@@ -505,12 +576,12 @@
         },
         "attachments": {
           "type": "array",
-          "description": "reserved, empty in v1",
+          "description": "files and images attached to the prompt (ADR-109, 04-crypto.md section 4.14): each a sealed object at the hub, named and bound by this reference; empty for a prompt of text only",
           "items": {
-            "type": "null"
+            "$ref": "#/$defs/attachment_ref"
           },
           "minItems": 0,
-          "maxItems": 0
+          "maxItems": 10
         }
       },
       "required": [
@@ -650,6 +721,21 @@
     },
     "body_session_terminal": {
       "$ref": "../guest/journal/record.json#/$defs/body_session_terminal"
+    },
+    "body_session_input": {
+      "type": "object",
+      "description": "keys the starter of a local session typed into its terminal (ADR-308): the text a terminal emulator produces for them, typed into the tmux session by the runner of the starter's Mac",
+      "properties": {
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
     },
     "body_session_status": {
       "description": "status of a session (03-api.md section 10): an error, a state, or an operation the platform holds until the task owner acts (KOR-25)",
@@ -1599,6 +1685,30 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_mail_find"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "dfx.debug"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_dfx_debug"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"

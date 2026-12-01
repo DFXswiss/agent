@@ -49,7 +49,7 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
-  await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Default']);
+  await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace']);
   // the overview is a link of its own: a reload unlocks again and shows it after the log is verified
   await visit(page, `/o/${user.org}/tasks`);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
@@ -103,13 +103,17 @@ test('a member sees the tasks of the workgroups they can read, never those of an
     'Market report for Switzerland',
     'Plan the product launch',
   ]);
-  await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Default', 'Research', 'Default']);
+  // Bob is in two organizations (his own and Ada's): the dashboard names the organization of each row (ADR-108)
+  await expect(rows.getByTestId('tasks.row.wg')).toHaveText([/ · Default$/, / · Research$/, / · Default$/]);
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Bob Member', 'Ada Lovelace', 'Ada Lovelace']);
+  // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret"
   await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
     'All workgroups',
-    'Default',
-    'Research',
+    / · Default$/,
+    / · Research$/,
+    / · Default$/,
   ]);
+  await expect(page.getByTestId('tasks.filter.org').locator('option')).toHaveCount(3);
   expect(requested).toContain(`/v1/workgroups/${research}/tasks`);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 
@@ -157,6 +161,6 @@ test('the overview loads the next page across workgroups when the end of the lis
   await page.getByTestId('tasks.more').click();
   await expect(rows).toHaveCount(56);
   await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('Task 0');
-  await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Default');
+  await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('tasks.more')).toHaveCount(0);
 });

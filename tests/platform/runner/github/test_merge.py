@@ -161,7 +161,8 @@ def test_the_merge_gate_of_agent_ci_needs_green_checks_per_repository(
 
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=[])
-        home = Path(r.ok.env.context.config.home)
+        home = tmp_path / "home"
+        r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
         (home / "ci").mkdir(parents=True, exist_ok=True)
         area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
         (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")

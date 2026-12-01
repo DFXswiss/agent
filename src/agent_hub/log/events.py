@@ -49,6 +49,7 @@ GRACE = timedelta(seconds=600)
 """E6: the previous epoch is accepted this long after the rotation (not for removed authors)."""
 
 ORG_ADMIN = "org_admin"
+ORG_MEMBER = "org_member"
 ORG_MEMBER_SELF = "org_member_self"
 WG_WRITE = "wg_write"
 DEVICE_ASSIGNED_WG = "device_assigned_wg"
@@ -56,6 +57,7 @@ DEVICE_ASSIGNED_WG_SESSION = "device_assigned_wg_session"
 WG_RELEASE = "wg_release"
 RIGHTS = {
     ORG_ADMIN: "author is an admin of the org",
+    ORG_MEMBER: "author is a member of the org",
     ORG_MEMBER_SELF: "author is an org member and ref == author",
     WG_WRITE: "author has write access to the workgroup",
     DEVICE_ASSIGNED_WG: "author device is assigned to the workgroup",
@@ -89,6 +91,7 @@ _ORG_ENTRY = {"wg": "empty", "task": "empty", "ref": "entry"}
 _WG_ENTRY = {"wg": "scope_id", "ref": "entry"}
 _WG_TASK = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "empty"}
 _SESSION = {"wg": "scope_id", "task": "set", "session": "set"}
+_SESSION_INPUT = {"wg": "scope_id", "task": "set", "session": "set", "ref": "empty"}
 _ORG_LEVEL = "org level"
 _WG_LEVEL = "wg level: task empty; task level: task set"
 
@@ -99,6 +102,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("device.profile", "org", (USER,), ORG_ADMIN, {"wg": "empty", "ref": "device"}),
     # an admin-given name of a member or of an invitation's person (ADR-073)
     KindRule("member.name", "org", (USER,), ORG_ADMIN, {"wg": "empty", "ref": "subject"}),
+    # a topic of captured tasks, created by whoever captures (ADR-107 section 3)
+    KindRule("topic.profile", "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
     *(
         rule
         for kind in ("whiteboard.entry", "whiteboard.edit", "whiteboard.delete")
@@ -124,6 +129,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
     KindRule("prompt", "wg", (USER,), WG_WRITE, _WG_TASK),
+    # keys the starter types into a local session (ADR-308 section 6)
+    KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),
     *(
         KindRule(f"session.{name}", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION)
         for name in ("output", "tool", "hook", "file", "terminal", "status", "error")
@@ -204,6 +211,8 @@ def has_right(rule: KindRule, state: OrgState, header: Mapping[str, object], sup
     author, scope_id = cast(str, header["author"]), cast(str, header["scope_id"])
     if rule.right == ORG_ADMIN:
         return state.is_admin(author)
+    if rule.right == ORG_MEMBER:
+        return state.member(author) is not None
     if rule.right == ORG_MEMBER_SELF:
         return state.member(author) is not None and header["ref"] == state.acting(author)
     if rule.right == WG_WRITE:

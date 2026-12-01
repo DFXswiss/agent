@@ -30,6 +30,7 @@
     "runner.operator_github_users",
     "session.model_switched",
     "mail.read",
+    "dfx.read",
     "session.continued",
     "ci.job"
   ]

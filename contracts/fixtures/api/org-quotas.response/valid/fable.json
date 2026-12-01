@@ -1,0 +1,65 @@
+{
+  "own": {
+    "windows": [],
+    "unreadable": null,
+    "limited": null
+  },
+  "operator": {
+    "granted": true,
+    "subscriptions": [
+      {
+        "label": "max-01",
+        "state": "usable",
+        "readable": true,
+        "used_percent": 90,
+        "resets_at": "2026-11-26T12:00:00.000Z",
+        "limited_at": null,
+        "until": null,
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "fable": {
+          "used_percent": 10,
+          "resets_at": "2026-11-26T14:00:00.000Z",
+          "release": null
+        }
+      },
+      {
+        "label": "max-02",
+        "state": "usable",
+        "readable": true,
+        "used_percent": 100,
+        "resets_at": "2026-11-26T12:00:00.000Z",
+        "limited_at": null,
+        "until": null,
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "fable": {
+          "used_percent": 30,
+          "resets_at": "2026-11-21T14:05:00.000Z",
+          "release": "2026-11-26T12:00:00.000Z"
+        }
+      },
+      {
+        "label": "max-03",
+        "state": "blocked",
+        "readable": true,
+        "used_percent": null,
+        "resets_at": null,
+        "limited_at": null,
+        "until": null,
+        "fetched_at": null,
+        "fable": {
+          "used_percent": null,
+          "resets_at": null,
+          "release": null
+        }
+      }
+    ]
+  },
+  "platform": {
+    "available": true
+  },
+  "summary": {
+    "usable": 2,
+    "exhausted": 0,
+    "next_release": null
+  }
+}

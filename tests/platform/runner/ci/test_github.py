@@ -128,11 +128,17 @@ def test_a_status_is_written_on_the_head() -> None:
     app = _app(double)
     repository = config().repositories[0]
     asyncio.run(
-        app.status(repository, SHA, state="pending", context="agent/unit", description="queued", target_url="https://t/1")
+        app.status(
+            repository, SHA, state="pending", context="agent/unit", description="queued", target_url="https://t/1"
+        )
     )
     asyncio.run(app.status(repository, SHA, state="failure", context="agent/unit", description="x" * 200))
     assert double.statuses == [
-        (REPO, SHA, {"state": "pending", "context": "agent/unit", "description": "queued", "target_url": "https://t/1"}),
+        (
+            REPO,
+            SHA,
+            {"state": "pending", "context": "agent/unit", "description": "queued", "target_url": "https://t/1"},
+        ),
         (REPO, SHA, {"state": "failure", "context": "agent/unit", "description": "x" * 137 + "..."}),
     ]
     with pytest.raises(ValueError, match="neutral"):
@@ -163,13 +169,17 @@ def test_the_installation_token_is_kept_until_shortly_before_it_expires() -> Non
 def test_without_its_permission_a_call_is_forbidden(permissions: dict[str, str], call: str) -> None:
     app = _app(_github(**permissions))
     repository = config().repositories[0]
-    calls = {
-        "open_pulls": lambda: app.open_pulls(repository),
-        "definition": lambda: app.definition(repository, SHA),
-        "status": lambda: app.status(repository, SHA, state="success", context="agent/unit", description="ok"),
-    }
+
+    async def main() -> None:
+        if call == "open_pulls":
+            await app.open_pulls(repository)
+        elif call == "definition":
+            await app.definition(repository, SHA)
+        else:
+            await app.status(repository, SHA, state="success", context="agent/unit", description="ok")
+
     with pytest.raises(GitHubUnavailable, match="forbidden"):
-        asyncio.run(calls[call]())
+        asyncio.run(main())
 
 
 def test_a_revoked_token_is_dropped() -> None:

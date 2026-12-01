@@ -884,6 +884,25 @@
       "owner": "CTR-01"
     },
     {
+      "method": "POST",
+      "path": "/v1/sessions/{session}/input",
+      "name": "session-input",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "session": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/session-input.request.json",
+      "response": "api/session-input.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LCL-01"
+    },
+    {
       "method": "GET",
       "path": "/v1/sessions/{session}",
       "name": "session-get",
@@ -961,6 +980,68 @@
       "read_resource": "task.log.chunk",
       "streaming": false,
       "owner": "KOR-43"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}",
+      "name": "workgroup-attachment-chunk-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "object": "uuid",
+        "index": "q_index"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-attachment-chunk-put.request.json",
+      "response": "api/workgroup-attachment-chunk-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ATT-01"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/attachments/{object}/commit",
+      "name": "workgroup-attachment-commit",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "object": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-attachment-commit.request.json",
+      "response": "api/workgroup-attachment-commit.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ATT-01"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}",
+      "name": "workgroup-attachment-chunk",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "object": "uuid",
+        "index": "q_index"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-attachment-chunk.request.json",
+      "response": "api/workgroup-attachment-chunk.response.json",
+      "read_resource": "workgroup.attachment.chunk",
+      "streaming": false,
+      "owner": "ATT-01"
     },
     {
       "method": "GET",
@@ -1793,6 +1874,26 @@
       "read_resource": "device.context.chunk",
       "streaming": false,
       "owner": "KOR-33"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/attachments/{object}/chunks/{index}",
+      "name": "device-attachment-chunk",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "object": "uuid",
+        "index": "q_index"
+      },
+      "request_kind": "query",
+      "request": "api/device-attachment-chunk.request.json",
+      "response": "api/device-attachment-chunk.response.json",
+      "read_resource": "device.attachment.chunk",
+      "streaming": false,
+      "owner": "ATT-01"
     },
     {
       "method": "POST",
@@ -2651,6 +2752,25 @@
       "owner": "KOR-41"
     },
     {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/fields",
+      "name": "task-fields-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-fields-put.request.json",
+      "response": "api/task-fields-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-77"
+    },
+    {
       "method": "GET",
       "path": "/v1/platform/waiting",
       "name": "platform-waiting",
@@ -2742,6 +2862,25 @@
       "read_resource": "org.attention.summary",
       "streaming": false,
       "owner": "KOR-39"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts",
+      "name": "orgs-tasks-counts",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks-counts.request.json",
+      "response": "api/orgs-tasks-counts.response.json",
+      "read_resource": "org.tasks.counts",
+      "streaming": false,
+      "owner": "KOR-77"
     },
     {
       "method": "GET",

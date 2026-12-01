@@ -107,17 +107,22 @@ NAMES = (
     "BROWSER_IDLE_SECONDS",
     "BROWSER_LIVE_MAX_KBPS",
     "BROWSER_SEARCH_URL",
+    # The store connections of the daemon (HOT-40)
+    "STORE_CONNECTIONS",
 )
-REMOVED_LIMITS = frozenset(
+REMOVED_CAPACITY_SETTINGS = frozenset(
     {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
 )
 """Fixed capacity limits that no longer exist (the free resources decide, ADR-075 addendum 2): set in an older
-`runner.env` they are ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`)."""
+`runner.env` they are ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`). The
+retired setting `POOL_SIZE` is in `RETIRED_NAMES`."""
 # Required for the daemon (`run`, `service install`); commands that never talk to the hub load without them.
 HUB_NAMES = frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"})
 
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
+    # the one size of every new workgroup VM (HOT-32: small and the same for all; more need means more VMs); a change
+    # applies to new VMs only, a running VM keeps its size and its sessions
     "VM_CPUS": (4, 1, 256),
     "VM_MEMORY_MIB": (8192, 1024, 4_194_304),
     "VM_DISK_GIB": (20, 5, 65_536),
@@ -153,6 +158,9 @@ _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
     # per core) is at most this; empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
     "CPU_LOAD_MAX_PERCENT": (10, 100),
+    # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
+    # the server's max_connections (`store.pool.open_store`)
+    "STORE_CONNECTIONS": (8, 1000),
 }
 WORKVM_SIZES = ("standard", "large", "xlarge")
 _URL_DEFAULTS = {
@@ -231,8 +239,10 @@ class Config:
     cpu_load_max_percent: int | None = None
     """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
     about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
+    store_connections: int | None = None
+    """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
     retired: tuple[str, ...] = ()
-    """Names of `REMOVED_LIMITS` set in the environment: ignored, named once in the log at the start."""
+    """Names of `REMOVED_CAPACITY_SETTINGS` set in the environment: ignored, named once in the log at the start."""
     github_oauth_client_id: str | None = None
     """Public client ID of the OAuth App whose device flow "Connect GitHub" prefers (KOR-65, ADR-015 addendum)."""
     github_app_slug: str | None = None
@@ -329,9 +339,9 @@ def load_config(
     """
     check_platform(platform)
     for key in sorted(env):
-        if key.startswith(PREFIX) and key[len(PREFIX) :] not in (*NAMES, *RETIRED_NAMES, *REMOVED_LIMITS):
+        if key.startswith(PREFIX) and key[len(PREFIX) :] not in (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS):
             raise RunnerError("config_invalid", key[len(PREFIX) :])
-    retired = tuple(sorted(name for name in REMOVED_LIMITS if PREFIX + name in env))
+    retired = tuple(sorted(name for name in REMOVED_CAPACITY_SETTINGS if PREFIX + name in env))
     ignored = tuple(name for name in RETIRED_NAMES if PREFIX + name in env)
 
     def raw(name: str) -> str:
@@ -378,6 +388,7 @@ def load_config(
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
         cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
+        store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,
         session_idle_seconds=integers["SESSION_IDLE_SECONDS"],
         vm_idle_seconds=integers["VM_IDLE_SECONDS"],

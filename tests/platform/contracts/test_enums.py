@@ -44,7 +44,9 @@ SPEC_ERRORS: dict[int, str] = {
     # 14-community.md section 4.1 (KOR-26)
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
-    " identity_forbidden",
+    " identity_forbidden"
+    # ADR-308 (contracts/changes/E-47.md)
+    " input_forbidden",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"
@@ -53,7 +55,11 @@ SPEC_ERRORS: dict[int, str] = {
     # 14-community.md section 4.1 (KOR-26)
     " community_not_member community_epoch_exists community_no_key placement_invalid"
     # 13-work-vm.md section 13.6 (contracts/changes/KOR-44.md): no valid watch lease for live frames
-    " not_watched",
+    " not_watched"
+    # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
+    " subscription_duplicate_account"
+    # ADR-308 (contracts/changes/E-47.md)
+    " session_ended session_local",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -94,6 +100,8 @@ SPEC_SESSION_FAILURES = (
     " model_quota_exhausted"
     # ADR-087 section 3 (contracts/changes/KOR-58.md): the hub moved the session off a failed device
     " device_failed"
+    # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
+    " vm_set_aside"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -108,8 +116,9 @@ SPEC_OUTBOX_AUDIT = (
     " runner.operator_github_users"  # ADR-078 section 7 (contracts/changes/KOR-47.md)
     " session.model_switched"  # ADR-081 section 5 (contracts/changes/KOR-50.md)
     " mail.read"  # ADR-099 section 7 (contracts/changes/KOR-74.md)
+    " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
-    " ci.job"  # spec 16 section 17.6 (contracts/changes/CI-01.md)
+    " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -183,15 +192,21 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 """Rights profiles (ADR-094): own profiles of an org or a workgroup, the profile of a task."""
 # ADR-096 (KOR-56): the support release
 KOR56_AUDIT = "support.people support.write support.name"
+# ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
+KOR77_AUDIT = "task.fields"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
+# ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
+DBG01_AUDIT = "dfx.read"
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
+# ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
+ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
-# spec 16 section 17.6 (CI-01): one step of a self-hosted CI job
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
@@ -203,7 +218,8 @@ SPEC_ATTENTION = {
         "since_desc",
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
-        " limit_reached",  # ADR-088
+        " limit_reached"  # ADR-088
+        " vm_set_aside",  # HOT-34
     ),
     "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
     "done": ("since_desc", "idle closed"),
@@ -214,6 +230,7 @@ SPEC_EVENT_MATRIX = [
     ("wg.profile", "org", "user", "org_admin"),
     ("member.profile", "org", "user", "org_member_self"),
     ("member.name", "org", "user", "org_admin"),
+    ("topic.profile", "org", "user", "org_member"),  # ADR-107 section 3 (contracts/changes/KOR-77.md)
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -227,6 +244,7 @@ SPEC_EVENT_MATRIX = [
     ("task.meta", "wg", "device", "device_assigned_wg"),
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
+    ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
     ("session.output", "wg", "device", "device_assigned_wg_session"),
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),
@@ -248,7 +266,9 @@ SPEC_EVENT_MATRIX = [
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
-    "org.profile wg.profile member.profile member.name device.profile task.meta task.agent_name prompt whiteboard.entry"
+    "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
+    " session.input"
+    " whiteboard.entry"
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
     " session.terminal session.status session.error operation.params operation.result platform.read workvm.run"
@@ -327,7 +347,8 @@ def test_audit_actions(index: dict[str, Any]) -> None:
     expected |= set(KOR47_AUDIT.split()) | set(KOR50_AUDIT.split()) | set(KOR48_AUDIT.split())
     expected |= set(KOR58_AUDIT.split()) | set(KOR51_AUDIT.split()) | set(KOR56_AUDIT.split())
     expected |= set(KOR74_AUDIT.split()) | set(HOT28_AUDIT.split()) | set(KOR76_AUDIT.split())
-    expected |= set(ADR106_AUDIT.split()) | set(CI01_AUDIT.split())
+    expected |= set(KOR77_AUDIT.split()) | set(ADR106_AUDIT.split())
+    expected |= set(ATT01_AUDIT.split()) | set(DBG01_AUDIT.split()) | set(CI01_AUDIT.split())
     for prefix, values in SPEC_AUDIT_PATTERNS.items():
         expected |= {f"{prefix}.{value}" for value in values.split()}
     expected |= {f"read.{e['read_resource']}" for e in index["endpoints"] if e["read_resource"]}

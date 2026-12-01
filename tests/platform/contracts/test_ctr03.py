@@ -42,7 +42,7 @@ SPEC_PLATFORM_TYPES = (
     " user_certify user_decertify platform_policy org_operator_subscriptions"  # ADR-079
 )
 # 04-crypto.md section 4.4 and 02-data-model.md section 2.7 (device_request.kind).
-SPEC_CREDENTIAL_KINDS = "github anthropic_api_key claude_subscription mailbox"
+SPEC_CREDENTIAL_KINDS = "github anthropic_api_key claude_subscription mailbox dfx_debug"
 SPEC_REQUEST_KINDS = "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open"
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -95,8 +95,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     rows = [e for e in index["endpoints"] if e["owner"] == "CTR-03"]
     # later packages add device rows of their own (KOR-33: context checkpoints; KOR-44: the browser; KOR-57: the
     # orchestrator session; KOR-69: subscriptions; KOR-53: the analysis reads of a workgroup; KOR-74: mailboxes;
-    # ADR-106: the device's end of a VNC tunnel)
-    owners = ("KOR-33", "KOR-44", "KOR-57", "KOR-69", "KOR-53", "KOR-74", "ADR-106")
+    # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel)
+    owners = ("KOR-33", "KOR-44", "KOR-57", "KOR-69", "KOR-53", "KOR-74", "ATT-01", "ADR-106")
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
         e["path"] for e in index["endpoints"] if e["path"].startswith("/v1/device/")
@@ -179,7 +179,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
         assert row["max_ct_bytes"] == limits.get(row["kind"], limits["default_ct_bytes"]), row
         # devices pull every kind but the watched kinds and the admin-given names (ADR-073: the sessions name members
         # from their own profiles; 13-work-vm.md section 13.6: the watched kinds)
-        not_pulled = {"session.terminal", "browser.action", "member.name", "support.info"}  # support.info: ADR-096
+        # support.info: ADR-096; topic.profile: ADR-107 (sessions need no topic names)
+        not_pulled = {"session.terminal", "browser.action", "member.name", "support.info", "topic.profile"}
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
         assert row["body"] in contracts.schemas

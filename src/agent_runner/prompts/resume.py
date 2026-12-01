@@ -54,7 +54,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions
+from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import LocalSession
@@ -72,7 +72,7 @@ MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
 the session fails with that reason."""
 UNEXPECTED = "agent_start_failed"
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted"})
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
@@ -165,7 +165,7 @@ class Resumer:
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
-            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer)
+            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, **vm_choice(desired))
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id

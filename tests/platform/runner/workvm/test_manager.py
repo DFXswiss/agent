@@ -1481,12 +1481,13 @@ def test_no_work_vm_is_offered_while_the_volume_is_missing(world: World) -> None
 def test_login_vms_need_no_session_count_for_no_limit_are_not_billed_and_go_with_the_login(world: World) -> None:
     from agent_runner.workvm import billing_vms  # noqa: PLC0415
 
+    # no number of VMs per organization or owner any more (ADR-075 addendum 2): the login VMs are only not billed
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
 
     async def body(vms: WorkVms) -> tuple[Any, Any, list[Any], Any]:
         first = await vms.obtain_login("0193000a-0000-7000-8000-0000000000a1")
         second = await vms.obtain_login("0193000a-0000-7000-8000-0000000000a2")
-        task_vm = await request(vms)  # login VMs hold slots, the third slot is free for the task VM
+        task_vm = await request(vms)  # a further slot for a task VM
         async with vms.deps.db.connection() as conn:
             billed = await billing_vms.VMS(None, conn)
         await vms.delete(first, reason="login_ended")

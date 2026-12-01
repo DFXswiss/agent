@@ -190,7 +190,8 @@ def test_status_reports_a_start_that_waits_in_the_queue(world: World, monkeypatc
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
         await current_guest_vm(vms)
         vms.deps.sleep = poll
-        vms.queue.append(earlier := Waiter("earlier"))  # a request ahead that cannot start
+        earlier = Waiter("earlier")  # a request before it in the queue (a new VM)
+        vms.queue.append(earlier)
         before = await vms.call(None, session(), "workvm_status", {})
         await vms.call(None, session(), "workvm_exec", EXEC)
         while vms.starting[("task", TASK)].ticket is None:  # the start waits in the queue
@@ -486,7 +487,8 @@ def test_a_second_cancel_waits_for_the_teardown_of_a_start_without_a_row(
         held = HeldDeleted(vms)
         vms.deps.emit = held
         vms.deps.sleep = poll
-        vms.queue.append(earlier := Waiter("earlier"))  # a request ahead that cannot start
+        earlier = Waiter("earlier")  # a request before it in the queue (a new VM)
+        vms.queue.append(earlier)
         await vms.call(None, session(), "workvm_exec", EXEC)
         start = vms.starting[("task", TASK)]
         while start.ticket is None:  # the start waits in the queue

@@ -466,6 +466,11 @@
             },
             "limited": {
               "$ref": "#/$defs/quota_limited"
+            },
+            "account_ref": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "HOT-39, ADR-081 section 8: the account behind the measured token, the hex SHA-256 of claude-account: and the lower-case account UUID of the provider's profile endpoint; only towards a hub with subscriptions.api >= 3"
             }
           },
           "required": [
@@ -2872,6 +2877,93 @@
           "properties": {
             "action": {
               "type": "string",
+              "const": "dfx.read"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action dfx.read: a session queried the DFX API debug endpoint with the operation dfx.debug (ADR-110 section 6); the debug sign-in is target_id (target_kind credential). The operation, the sign-in's owner, the table, a summary of the filter (columns and operators of the WHERE tree, never a value), the number of rows answered and the outcome - never a result value. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "operation_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "owner_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "table": {
+                  "type": "string",
+                  "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+                },
+                "filter": {
+                  "type": "string",
+                  "pattern": "^[ -~]{0,256}$"
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "params_invalid",
+                    "limit_exceeded",
+                    "switched_off",
+                    "upstream_error",
+                    "timeout"
+                  ]
+                }
+              },
+              "required": [
+                "operation_id",
+                "owner_id",
+                "table",
+                "filter",
+                "rows",
+                "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
               "const": "session.continued"
             },
             "result": {
@@ -2900,7 +2992,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, ADR-070). The prompt ID is the continuation's, never its text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, ADR-070). continuation_id is the ID of the continuation prompt, never its text (HOT-41: no detail key names a prompt). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
               "type": "object",
               "properties": {
                 "cause": {
@@ -2910,7 +3002,7 @@
                     "model"
                   ]
                 },
-                "prompt_id": {
+                "continuation_id": {
                   "$ref": "../common.json#/$defs/uuid"
                 },
                 "triggered_by": {
@@ -2926,7 +3018,7 @@
               },
               "required": [
                 "cause",
-                "prompt_id",
+                "continuation_id",
                 "triggered_by"
               ],
               "additionalProperties": false

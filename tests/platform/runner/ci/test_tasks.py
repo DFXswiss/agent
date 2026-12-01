@@ -54,7 +54,8 @@ def test_settings(home: Path) -> None:
     _write(home, {"socket": "/run/ci.sock", "gid": 20})
     assert tasks.settings(home) == tasks.AreaSettings(Path("/run/ci.sock"), 20)
     assert not tasks.gated(home, "example-org/example-repo")  # the gate is off by default
-    _write(home, {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": ["Example-Org/Example-Repo"]})
+    gate = ["Example-Org/Example-Repo"]
+    _write(home, {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": gate})
     assert tasks.settings(home) == tasks.AreaSettings(
         Path("/run/ci.sock"), 20, Path("/var/spool"), ("example-org/example-repo",)
     )
@@ -121,7 +122,11 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
             await asyncio.sleep(0.01)
         link = RunnerLink(socket)
         await link.call(
-            "audit", task_id="0193000c-0000-7000-8000-0000000000c3", target_id="pull:1:a", result="denied", detail=detail
+            "audit",
+            task_id="0193000c-0000-7000-8000-0000000000c3",
+            target_id="pull:1:a",
+            result="denied",
+            detail=detail,
         )
         with pytest.raises(LinkRefused, match="internal"):  # the stand-in work VMs cannot answer
             await link.call("capacity", size="standard")

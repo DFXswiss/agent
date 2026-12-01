@@ -50,12 +50,14 @@ CONTEXT_KEEP = "AGENT_HUB_CONTEXT_KEEP"
 CONTEXT_ORG_BYTES = "AGENT_HUB_CONTEXT_ORG_BYTES"
 LOG_KEEP = "AGENT_HUB_LOG_KEEP"
 LOG_ORG_BYTES = "AGENT_HUB_LOG_ORG_BYTES"
+ATTACHMENT_ORG_BYTES = "AGENT_HUB_ATTACHMENT_ORG_BYTES"
 CAPACITY_REFUSALS = "AGENT_HUB_CAPACITY_REFUSALS"
 REFUSAL_HOLD_SECONDS = "AGENT_HUB_REFUSAL_HOLD_SECONDS"
 DEVICE_FAILOVER_SECONDS = "AGENT_HUB_DEVICE_FAILOVER_SECONDS"
 SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
+CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -81,12 +83,14 @@ KNOWN_VARIABLES = frozenset(
         CONTEXT_ORG_BYTES,
         LOG_KEEP,
         LOG_ORG_BYTES,
+        ATTACHMENT_ORG_BYTES,
         CAPACITY_REFUSALS,
         REFUSAL_HOLD_SECONDS,
         DEVICE_FAILOVER_SECONDS,
         SUBAGENT_MAX_DEPTH,
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
+        CONTEXT_CLOSED_DAYS,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -111,11 +115,16 @@ GIB = 1024**3
 DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
 DEFAULT_CONTEXT_KEEP = 3
 MAX_CONTEXT_KEEP = 1000
+DEFAULT_CONTEXT_CLOSED_DAYS = 30
+"""Days a closed task keeps its checkpoint (ADR-111 section 1)."""
+MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
 MAX_LOG_KEEP = 999_999
 DEFAULT_LOG_ORG_BYTES = 100 * GIB
+DEFAULT_ATTACHMENT_ORG_BYTES = 50 * GIB
+"""The sealed bytes of every attachment of prompts of one organisation (ADR-109 section 3)."""
 MAX_CONTEXT_BYTES = 2**53 - 1
 DEFAULT_SUBAGENT_MAX_DEPTH = 5
 """Nesting depth of subagents (ADR-088 section 2; main session 0; 0 = no limit)."""
@@ -250,6 +259,9 @@ class HubConfig:
     """`AGENT_HUB_LOG_KEEP`: complete logs kept per task; older ones are deleted on a commit (ADR-080 section 3)."""
     log_org_bytes: int = DEFAULT_LOG_ORG_BYTES
     """`AGENT_HUB_LOG_ORG_BYTES`: the sealed log bytes of all tasks of one organisation (apart from the checkpoints)."""
+    attachment_org_bytes: int = DEFAULT_ATTACHMENT_ORG_BYTES
+    """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-109
+    section 3)."""
     downloads_dir: Path | None = None
     """`AGENT_HUB_DOWNLOADS_DIR`: the download area of an own device (ADR-074 section 7); None = no downloads."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
@@ -261,6 +273,8 @@ class HubConfig:
     """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS` (ADR-088 section 2)."""
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
+    context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
+    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -597,6 +611,9 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         ),
         log_keep=_bounded_int(environ, LOG_KEEP, DEFAULT_LOG_KEEP, _SECONDS_RE, MAX_LOG_KEEP),
         log_org_bytes=_bounded_int(environ, LOG_ORG_BYTES, DEFAULT_LOG_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES),
+        attachment_org_bytes=_bounded_int(
+            environ, ATTACHMENT_ORG_BYTES, DEFAULT_ATTACHMENT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
+        ),
         downloads_dir=_downloads_dir(environ),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
@@ -616,4 +633,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
             ),
         ),
         retired=tuple(sorted(name for name in environ if name in RETIRED_VARIABLES)),
+        context_closed_days=_bounded_int(
+            environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
+        ),
     )

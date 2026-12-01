@@ -10,7 +10,7 @@ storage key is derived from the device's Ed25519 seed (`crypto.storage.storage_k
 has no runtime (None): the sync tasks then end at once.
 
 Tests may set `sync_options` on the context (`SyncOptions`) to inject the HTTP transport, the wall clock, the jitter
-source, the WebSocket connector, the discovery package and the sealer.
+source, the WebSocket connector, the discovery package, the sealer and the hardware name (`agent_runner.hardware`).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import Any
 import httpx
 from psycopg import AsyncConnection
 
-from agent_runner import registry
+from agent_runner import hardware, registry
 from agent_runner.crypto.storage import storage_key
 from agent_runner.encoding import b64u_decode
 from agent_runner.sync import extensions, outbox
@@ -46,6 +46,7 @@ class SyncOptions:
     sealer: Sealer | None = None
     package: str | None = None
     pusher_settings: Mapping[str, Any] = field(default_factory=dict)
+    device_name: Callable[[], str | None] = hardware.suggestion
 
 
 @dataclass
@@ -105,6 +106,7 @@ def build(context: Any, options: SyncOptions) -> SyncRuntime:
         sleep=host.sleep,
         backoff=Backoff(random=options.random),
         connect=options.connect,
+        device_name=options.device_name,
     )
     return SyncRuntime(client=client, pusher=pusher, ws=ws, storage_key=key, wall=options.wall)
 

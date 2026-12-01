@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §6, §8, §10
+- Deviates from DESIGN.md: no
+- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`)
+
 ## Context
 - The concept requires every action, change and execution to be recorded with actor, time, task, session, workgroup,
   device, target, result and changes ([KONZEPT §6 point 4](../KONZEPT.md#k-6-b4)),

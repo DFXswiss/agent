@@ -168,9 +168,7 @@ class AppGitHub:
     async def definition(self, repository: Repository, sha: str) -> bytes | None:
         async def read(client: GitHubClient) -> bytes | None:
             try:
-                answer = await client.request(
-                    "GET", f"/repos/{repository.repo}/contents/{PATH}", params={"ref": sha}
-                )
+                answer = await client.request("GET", f"/repos/{repository.repo}/contents/{PATH}", params={"ref": sha})
             except GitHubError as error:
                 if error.kind == "not_found":
                     return None
@@ -193,9 +191,11 @@ class AppGitHub:
         async def fetch(client: GitHubClient) -> int:
             descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
             with os.fdopen(descriptor, "wb") as handle:
-                return await client.download(
-                    f"/repos/{repository.repo}/tarball/{sha}", handle.write, max_bytes=ARCHIVE_MAX
-                )
+
+                def write(chunk: bytes) -> None:
+                    handle.write(chunk)
+
+                return await client.download(f"/repos/{repository.repo}/tarball/{sha}", write, max_bytes=ARCHIVE_MAX)
 
         try:
             written: int = await self._call(repository, fetch)

@@ -70,12 +70,7 @@ def _check(data: object, pointer: str, default_size: str) -> Check:
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
         raise DefinitionError(f"{pointer}/timeout_seconds")
     cwd = data.get("cwd", ".")
-    if (
-        not isinstance(cwd, str)
-        or CWD.fullmatch(cwd) is None
-        or cwd.startswith("/")
-        or ".." in cwd.split("/")
-    ):
+    if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):
         raise DefinitionError(f"{pointer}/cwd")
     return Check(name, command, str(size), timeout, cwd)
 

@@ -7,9 +7,14 @@
 // above the screen (`TerminalStart`, with "Retry" for writers). After a resume or failover the view follows the new main
 // session. The model access card and the queue of waiting instructions appear as in the chat; readers see the TUI as
 // it is (its own box included) and a quiet "You have read access".
+//
+// A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac: for the starter the screen itself
+// takes the keyboard while the session lives (`InputQueue` → `session.input` events), there is no `ClaudeInput`, and a
+// line names the command that reopens it locally; every other reader sees it read-only with a line saying so.
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline } from '../../../core/chat/timeline';
+import { InputQueue, localSession, sendInput } from '../../../core/sessions/input';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { settled } from '../../../core/tasks/countdown';
 import { retryPrompt } from '../../../core/tasks/send';
@@ -26,12 +31,13 @@ import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
 import { ClaudeInput, RULE_COLOR } from './ClaudeInput';
 import { TerminalStart } from './TerminalStart';
+import '../../../core/i18n/lazy/terminal';
 
 const TerminalView = lazy(() => import('../../terminal/TerminalView'));
 
 function TerminalTaskView({ task }: { readonly task: TaskRow }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const select = useMemo(() => selectTimeline(task.wg_id, task.task_id), [task.wg_id, task.task_id]);
   const items = useStore(select, app.store);
   const main = useStore(
@@ -48,6 +54,25 @@ function TerminalTaskView({ task }: { readonly task: TaskRow }) {
   const starting = !settled(task, main) || failed;
   const boxed = layout !== null && layout.box !== null;
   const muted = 'px-2 font-mono text-sm';
+  const { local, live, typing } = localSession(main, userId);
+  const [inputFailed, setInputFailed] = useState<string | null>(null);
+  const { org_id, wg_id, task_id } = task;
+  // one queue per session, so keys typed while the store changes keep their order
+  const queue = useMemo(
+    () =>
+      session === null
+        ? null
+        : new InputQueue({
+            send: async (data) => {
+              await sendInput(app.tasks, { org_id, wg_id, task_id }, session, data);
+              setInputFailed(null);
+            },
+            onError: setInputFailed,
+          }),
+    [app, session, org_id, wg_id, task_id],
+  );
+  // a live local session takes keys, not prompts (the hub refuses them, `session_local`)
+  const prompting = writer && !live;
   return (
     <section
       className="flex min-h-0 flex-1 flex-col"
@@ -91,21 +116,44 @@ function TerminalTaskView({ task }: { readonly task: TaskRow }) {
             }
           >
             <TerminalView
-              key={session}
+              key={`${session}${typing ? '.typing' : ''}`}
               org={task.org_id}
               wg={task.wg_id}
               session={session}
               variant="task"
               onLayout={setLayout}
+              {...(typing ? { onInput: (data: string) => queue!.push(data) } : {})}
             >
-              {writer && boxed && <ClaudeInput composer={composer} placement="box" layout={layout} />}
+              {prompting && boxed && <ClaudeInput composer={composer} placement="box" layout={layout} />}
             </TerminalView>
           </Suspense>
         </ChunkBoundary>
       )}
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {writer && !boxed && <ClaudeInput composer={composer} placement="docked" layout={layout} />}
-      {!writer && (
+      {prompting && !boxed && <ClaudeInput composer={composer} placement="docked" layout={layout} />}
+      {inputFailed !== null && (
+        <p
+          className={muted}
+          style={{ color: THEME.brightRed }}
+          role="alert"
+          data-testid="task.terminal.local-session.failed"
+        >
+          {`⎿ ${t('task.terminal.local-session.failed', { reason: error(inputFailed).title })}`}
+        </p>
+      )}
+      {local && (
+        <p
+          className={muted}
+          style={{ color: RULE_COLOR }}
+          data-testid="task.terminal.local-session"
+          data-typing={typing}
+        >
+          {typing
+            ? t('task.terminal.local-session.reopen', { session: session! })
+            : t('task.terminal.local-session.read-only')}
+        </p>
+      )}
+      {!writer && !local && (
         <p className={muted} style={{ color: RULE_COLOR }} data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>

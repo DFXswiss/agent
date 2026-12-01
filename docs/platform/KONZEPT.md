@@ -1011,7 +1011,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** erweitert [§2 Punkt 5](#k-2-b5) (Task mit ID, Kurzbeschreibung und Workgroup) um diese Felder und um das
   Erfassen ohne Agent; ändert [Idee 43](#k-idee-43) (jeder Task erhält seinen Hauptagenten) dahin, dass ein erfasster
   Task seinen Agenten erst beim Start bekommt; ergänzt [E-21](#e-21). Einzelheiten: Auslegung [A22](#a-22).
-- **Umsetzung:** offen – Bau als Aufgabe auf agent.
+- **Umsetzung:** gebaut – [ADR-107](adr/107-captured-tasks.md) (KOR-77); die Aufgabenübersicht als Dashboard über
+  alle Organisationen mit diesen Filtern und Zählern [ADR-108](adr/108-task-dashboard.md).
 
 <a id="e-42"></a>
 
@@ -1073,6 +1074,78 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und [E-08](#e-08) (Arbeits-VM auf Anforderung): Die automatische Wahl nimmt eine einheitliche kleine Größe, mehr
   Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)).
 - **Umsetzung:** nicht beauftragt – nur Konzept.
+
+<a id="e-45"></a>
+
+### E-45 – Prompts tragen Dateien und Bilder
+
+- **Datum:** 2026-11-27
+- **Regel:** Wer einem Agenten schreibt, kann dem Prompt – dem ersten eines Tasks wie jedem weiteren – Dateien und
+  Bilder anhängen, nicht nur Text. Die Anhänge sind Ende-zu-Ende verschlüsselt wie der Prompt selbst und werden als
+  eigene Objekte beim Hub abgelegt, damit sie in voller Größe und Qualität ankommen (Variante B, keine verkleinerten
+  Bilder im Prompt). Der Agent findet sie als Dateien in seinem Arbeitsbereich, der Prompt nennt ihre Pfade; im
+  Chatverlauf sieht jeder Leser des Tasks die Anhänge, Bilder als Bild.
+- **Wortlaut:** „ich hätte auf […] gern die option nicht nur mit text zu arbeiten sondern auch bilder hochzuladen“ und
+  auf die Frage nach der Variante „B, soll für Dateien und Bilder funktionieren“
+- **Bezug:** ergänzt [§6 Punkt 2](#k-6-b2) (Prompts als verschlüsselte Inhalte) um Anhänge; hebt die frühere
+  Festlegung „attachments reserved, empty in v1“ des Prompt-Inhalts ([spec/03-api.md](spec/03-api.md) §10) auf.
+- **Umsetzung:** gebaut – [ADR-109](adr/109-prompt-attachments.md) (ATT-01); Anhänge mit dem Agentenwerkzeug
+  ([E-04](#e-04)) folgen in einem eigenen Paket.
+
+<a id="e-46"></a>
+
+### E-46 – Nur Text, keine Bildschirm- oder Videoaufzeichnungen
+
+- **Datum:** 2026-12-01
+- **Regel:** Die Plattform speichert und überträgt ausschliesslich Text und versionierten Text, wie bei Git.
+  Bildschirm-, Terminal- und Videoaufzeichnungen sind verboten: keine Aufzeichnung von Bildschirm- oder
+  Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
+  im Hub, in Checkpoints, in Sicherungen oder im Web. Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
+  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand. Vorhandene
+  Aufzeichnungen werden vollständig gelöscht. Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
+- **Wortlaut:** „Bildschirmaufzeichnungen sind verboten! wir arbeiten ausschliesslich mit text und versioniertem text a
+  la git“ und „alle videodateien vollständig löschen! mittels pr sicherstellen das sowas nie wieder passiert. wir
+  speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
+- **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
+  Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+- **Umsetzung:** offen – Aufzeichnung in Gast, Runner, Hub und Web entfernen, vorhandene Aufzeichnungen löschen,
+  Prüfung gegen Rückfall (eigener PR).
+
+<a id="e-47"></a>
+
+### E-47 – Lokaler Agent per Desktop-Icon: dieselbe tmux-Session lokal und auf agent.dfx.swiss steuerbar
+
+- **Datum:** 2026-11-30
+- **Regel:** Ein Icon auf dem macOS-Schreibtisch startet einen lokalen Agenten: Jeder Doppelklick legt eine neue,
+  unabhängige tmux-Session an, startet darin Claude Code auf dem eigenen Rechner, öffnet das lokale Terminal und
+  meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist. Lokal und auf agent.dfx.swiss wird dieselbe
+  tmux-Session beobachtet und interaktiv gesteuert. Das Schließen des Terminalfensters beendet Claude Code nicht;
+  bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine Auswahl bestehender Sessions
+  beim Start gehört nicht zu V1.
+- **Wortlaut:**
+  > ## 1. Local Agent Desktop Launcher – V1
+  >
+  > - Auf dem macOS-Desktop befindet sich ein Icon zum Starten eines lokalen Agents.
+  > - Jeder Doppelklick erstellt eine neue, unabhängige tmux-Session und startet darin Claude Code.
+  > - Die Session wird automatisch bei `agent.dfx.swiss` registriert und ist dort sichtbar.
+  > - Die Ausführung erfolgt vollständig auf dem lokalen Rechner.
+  > - Das lokale Terminal öffnet sich automatisch.
+  > - Die Session kann sowohl lokal als auch über `agent.dfx.swiss` überwacht und interaktiv gesteuert werden. Beide
+  >   Oberflächen greifen auf dieselbe tmux-Session zu.
+  > - Beim Schliessen des lokalen Terminalfensters läuft Claude Code im Hintergrund weiter.
+  > - Bestehende Sessions können jederzeit wieder geöffnet werden.
+  > - Mehrere Sessions können parallel ausgeführt werden.
+  > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
+  >   Session.
+- **Bezug:** löst für lokal gestartete Sessions die Nur-lesen-Regel von [§6 Punkt 7](#k-6-b7) und
+  [E-43](#e-43) ab (Terminal nur lesbar, kein Tastaturweg; [ADR-016](adr/016-stored-read-only-terminal.md),
+  [ADR-105](adr/105-claude-code-view-as-task-default.md)); ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+  [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
+  Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
+  Plattform-VMs gelten §6 Punkt 7, E-43 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
+  lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
+- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

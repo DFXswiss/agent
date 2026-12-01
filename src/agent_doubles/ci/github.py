@@ -222,7 +222,9 @@ class CiGitHub:
             return self._json(201, {"state": json.loads(body).get("state")})
         return None
 
-    def handle(self, method: str, path: str, headers: dict[str, str], query: str = "", body: bytes = b"") -> Answer:
+    def handle(  # noqa: PLR0911 - one return per route and answer
+        self, method: str, path: str, headers: dict[str, str], query: str = "", body: bytes = b""
+    ) -> Answer:
         self.journal.append((method, path))
         lowered = {key.lower(): value for key, value in headers.items()}
         fault = self._fault(path)

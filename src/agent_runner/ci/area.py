@@ -8,7 +8,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
-| `result` | `check_id` | `state` and, once final, `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, `workvm_id` |
+| `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
@@ -309,6 +309,7 @@ class Area:
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
         self.checks[found.check_id] = found
         found.task = asyncio.ensure_future(self._run(found))
+        found.task.add_done_callback(lambda task: self._settled(found, task))
         self.log(f"runner.ci check_started check_id={found.check_id} task_id={owner.task_id}")
         return {"check_id": found.check_id}
 
@@ -324,6 +325,12 @@ class Area:
             if found.workvm_id is None and found.task is not None:
                 found.task.cancel()  # still waiting for its VM: nothing ran
         return {}
+
+    def _settled(self, found: Check, task: asyncio.Task[None]) -> None:
+        """A check whose task was cancelled before it began ends `cancelled` too (nothing ran)."""
+        if task.cancelled() and found.state not in FINAL:
+            found.end("cancelled", reason=found.cancel or "stopped")
+            found.ended_at = self.clock()
 
     async def _run(self, found: Check) -> None:
         begun = self.clock()
@@ -348,7 +355,7 @@ class Area:
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, found)))
 
-    async def _execute(self, vm: WorkVm, found: Check) -> None:
+    async def _execute(self, vm: WorkVm, found: Check) -> None:  # noqa: PLR0912 - one branch per way a check ends
         shell = self.workvms.deps.shell_for(vm)
         try:
             unpacked = await shell(
@@ -401,9 +408,7 @@ class Area:
                 else:
                     found.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
                 return
-            stop = found.cancel or (
-                "credit_exhausted" if self.workvms.deps.exhausted(found.owner.org_id) else None
-            )
+            stop = found.cancel or ("credit_exhausted" if self.workvms.deps.exhausted(found.owner.org_id) else None)
             if stop is not None or self.clock() >= deadline:
                 with contextlib.suppress(WorkVmError):
                     await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)

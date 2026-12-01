@@ -213,3 +213,14 @@ describe('github.pull_status without its checks (KOR-48)', () => {
     expect(checkResponseBody('github.pull_status', { step: 'failed', code: 'github_not_connected' })).not.toBeNull();
   });
 });
+
+describe('vnc.open (ADR-106)', () => {
+  it('is never sent by the browser, which reads only its failure', () => {
+    expect(isRequestKind('vnc.open')).toBe(true);
+    expect(validRequestBody('vnc.open', { kind: 'login', id: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(
+      false,
+    );
+    expect(checkResponseBody('vnc.open', { step: 'done', reason: 'closed' })).toBeNull();
+    expect(checkResponseBody('vnc.open', { step: 'failed', code: 'no_screen' })).not.toBeNull();
+  });
+});

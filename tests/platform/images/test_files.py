@@ -88,14 +88,17 @@ def test_session_mount_fragment() -> None:
     assert lines == ["/srv/sessions /srv/sessions none bind,noexec,nosuid,nodev 0 0"]
 
 
-def test_sudoers_fragment_allows_only_restarting_the_guest_services() -> None:
+def test_sudoers_fragment_allows_only_restarting_the_guest_services_and_limas_reads() -> None:
     text = (FILES / "usr/local/lib/agent-guest/sudoers.in").read_text(encoding="utf-8")
     rules = [line for line in text.splitlines() if line and not line.startswith("#")]
     assert rules == [
         "Cmnd_Alias AGENT_GUEST_RESTART = /usr/bin/systemctl restart agent-guest-control, "
         "/usr/bin/systemctl restart agent-guest-control.service, /usr/bin/systemctl restart agent-guest-api, "
         "/usr/bin/systemctl restart agent-guest-api.service",
-        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART",
+        # HOT-34: the reads Lima's host agent runs with sudo at every start (readiness scripts, cloud-init log)
+        "Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env, "
+        "/usr/bin/tail -n 20 /var/log/cloud-init-output.log",
+        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ",
     ]
     assert "*" not in text  # sudoers wildcards also match blanks, i.e. further arguments
 

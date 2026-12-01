@@ -12,7 +12,8 @@ import pytest
 
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Refusal, attribute
-from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError, parse as parse_checks
+from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError
+from agent_runner.ci.definition import parse as parse_checks
 from agent_runner.ci.repos import ConfigError, load, parse, repo_name
 
 from .kit import PR_OWNER, REPO, config, config_data, write_config

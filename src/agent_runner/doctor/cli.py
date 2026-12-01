@@ -11,10 +11,19 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.keys orgs=<verified org logs> scope_keys=<n>
     runner.status.vm vm_id=… lima_name=… state=… wg_id=<id|none> golden_version=…      (per VM, not deleted)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
+    runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
+        supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
+    runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
         cpu_load_pct=… cpu_load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
+
+The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
+golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
+(`current`, `previous`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
+its instance takes in the Lima home (allocated blocks; `unknown` for a shared cache or an unreadable directory).
+`vms_unsupported` counts the VMs on a guest below `min_guest`.
 
 `doctor` runs the checks of `doctor.checks` and prints `runner.doctor.check name=… result=ok|warn|fail detail=…
 [value=…]` per check and `runner.doctor result=ok|warn|fail` last; the exit code is 1 when a check failed. With
@@ -33,6 +42,8 @@ from __future__ import annotations
 
 import argparse
 import functools
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -41,10 +52,11 @@ from agent_runner import admission, service
 from agent_runner.config import Config
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
+from agent_runner.metrics.device import lima_home
 from agent_runner.sessions.records import FINAL
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
-from agent_runner.vm import lima
+from agent_runner.vm import guest_stand, lima
 from agent_runner.workvm import accounts
 from agent_runner.workvm.records import SLOT_STATES
 
@@ -93,7 +105,7 @@ ACTIVE_VM_STATES = ["assigning", "running", "stopping"]
 ACTIVE_WORKVM_STATES = ["starting", "running", "stopping", "deleting"]
 
 
-def _rows(dsn: str | None) -> dict[str, Any]:
+def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
     empty: dict[str, Any] = {
         "state": {},
         "last": 0,
@@ -104,6 +116,7 @@ def _rows(dsn: str | None) -> dict[str, Any]:
         "sessions": [],
         "workvm": None,
         "kinds": [],
+        "goldens": [],
     }
     if dsn is None:
         return empty
@@ -131,6 +144,7 @@ def _rows(dsn: str | None) -> dict[str, Any]:
             states = list(SLOT_STATES)
             slots = conn.execute(WORKVM_SLOTS, (states, states)).fetchone()
             kinds = conn.execute(ADMISSION, (ACTIVE_VM_STATES, ACTIVE_WORKVM_STATES, list(admission.KINDS))).fetchall()
+            goldens = guest_stand.golden_uses(conn, lima)
     except psycopg.Error:
         raise RunnerError("store_unavailable") from None
     assert row is not None
@@ -146,6 +160,7 @@ def _rows(dsn: str | None) -> dict[str, Any]:
         "sessions": sessions,
         "workvm": tuple(int(value) for value in slots),
         "kinds": [(str(kind), int(active), int(waiting)) for kind, active, waiting in kinds],
+        "goldens": goldens,
     }
 
 
@@ -153,7 +168,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     identity = ctx.identity(config)
     with store_cli.existing_store(config, ctx) as dsn:
-        found = _rows(dsn)
+        found = _rows(dsn, Path(lima_home(ctx.host.env)))
     out = ctx.out
     if identity is None:
         out.fact("status.identity", {"enrolled": False})
@@ -202,6 +217,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             "status.session",
             {"session_id": sid, "state": session_state, "wg_id": wg, "vm_id": vm_id or "none", "depth": depth},
         )
+    _golden_facts(out, found["goldens"])
     slots = [(str(vm[2]), int(vm[5])) for vm in found["vms"]]
     physical = capacity_module.physical_memory_mib()
     held = capacity_module.SLOT_STATES
@@ -229,6 +245,40 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     for kind, active, waiting in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
         out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting})
     return EXIT_OK
+
+
+def _size(value: int | None) -> int | str:
+    return "unknown" if value is None else value
+
+
+def _golden_facts(out: Any, goldens: list[guest_stand.GoldenUse]) -> None:
+    """`status.golden` per golden version and the sum `status.goldens` (HOT-38, module docstring)."""
+    for use in goldens:
+        out.fact(
+            "status.golden",
+            {
+                "version": use.version,
+                "guest_version": use.guest_version or "unknown",
+                "state": use.state,
+                "vms": use.vms,
+                "supported": use.supported,
+                "role": use.role,
+                "bytes": _size(use.bytes),
+            },
+        )
+    known = [use.bytes for use in goldens if use.bytes is not None]
+    unused = [use for use in goldens if use.unused]
+    out.fact(
+        "status.goldens",
+        {
+            "count": len(goldens),
+            "bytes": sum(known),
+            "unused": len(unused),
+            "unused_bytes": sum(use.bytes or 0 for use in unused),
+            "min_guest": guest_stand.MIN_GUEST_TEXT,
+            "vms_unsupported": sum(use.vms for use in goldens if not use.supported),
+        },
+    )
 
 
 def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: int, workgroup_mib: int) -> None:
@@ -278,6 +328,19 @@ def _report(ctx: Any, found: list[checks.Check]) -> int:
     return EXIT_FAILURE if overall == checks.FAIL else EXIT_OK
 
 
+def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, int]]], bool] | None = None) -> int:
+    """The work VM slots of this device for the volume check: as many as the RAM holds (`accounts.slot_count`, at
+    least 1, no setting, ADR-059 addendum 4) once the slot accounts are installed (`agent-runner workvm install`),
+    else 0; in self mode the RAM alone."""
+    count = accounts.slot_count(capacity_module.physical_memory_mib(), config.memory_reserve_mib)
+    if config.workvm_slots_self:
+        return count
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the daemon's area, only here
+
+    probe = workvm_service.installed if installed is None else installed
+    return count if probe(accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)) else 0
+
+
 def daemon_path(config: Config, ctx: Any) -> str:
     """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
     plist = service.read_plist(service.plist_path(config, ctx.host))
@@ -300,12 +363,15 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     found: list[checks.Check] = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
     try:
         with store_cli.existing_store(config, ctx) as dsn:
-            facts = checks.read_store(dsn)
+            facts = checks.read_store(dsn, Path(lima_home(ctx.host.env)))
     except RunnerError:
         facts = checks.StoreFacts()
     found += [
         checks.check_store(facts),
+        checks.check_store_connections(facts),
         checks.check_golden(facts),
+        checks.check_guest_stand(facts),
+        checks.check_golden_disk(facts),
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         *checks.check_hub(config, identity, options),
@@ -313,9 +379,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_subscriptions(config),
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
-        checks.check_workvm_volume(
-            config, options.volume, options.fstab, config.workvm_slots_self or options.workvms_installed(config)
-        ),
+        checks.check_workvm_volume(config, workvm_slots(config), options.volume, options.fstab),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

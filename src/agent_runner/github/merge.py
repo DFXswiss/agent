@@ -16,9 +16,9 @@
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
-  the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's refusals
-  are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is
-  `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
+  the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's
+  refusals are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks,
+  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """

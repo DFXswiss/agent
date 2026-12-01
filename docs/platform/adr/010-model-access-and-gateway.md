@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §4, §6, §14.4
+- Deviates from DESIGN.md: no
+- Summary: Model access and model gateway
+
 ## Context
 - KONZEPT §4: Claude Code only; users may store a Claude subscription or an Anthropic API key; without own credentials and hardware DFX servers and DFX model access via OpenRouter with DeepSeek as default; compatibility to be checked.
 - Spike C (Claude Code 2.1.330): all 12 tested DeepSeek models work via OpenRouter without proxy or patch (tools, MCP, multi-turn, 100k context, errors). `deepseek/deepseek-v4.1-flash-1017`: full tool turn 0.13 ¢, 100k question 1.5 ¢. Claude Code's own cost figures use Opus prices for unknown models (30–40× too high); real cost arrives as `usage.cost` in the OpenRouter stream. Subscription quotas only via `GET /api/oauth/usage` (unofficial).

@@ -13,6 +13,7 @@ import os
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,6 +46,10 @@ def test_format_time_and_settings_from_config() -> None:
         cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60,
     )  # fmt: skip
     assert settings.pool_size == POOL_SIZE == 1
+
+    # a VM of another size than a new one (HOT-32: it keeps its sessions and takes no new one)
+    assert SETTINGS.current_size(SimpleNamespace(cpus=4, memory_mib=8192))  # type: ignore[arg-type]
+    assert not SETTINGS.current_size(SimpleNamespace(cpus=8, memory_mib=16384))  # type: ignore[arg-type]
 
 
 def test_selftest_provisioning_is_a_valid_yq_append() -> None:

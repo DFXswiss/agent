@@ -23,6 +23,12 @@ and foreign owners are `404 not_found` for reads and `403 forbidden` for device 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
 ADR-079; the attempts are created in the same transaction and announced after the commit).
+
+The owner's `claude_subscription` write may name the account behind the sealed token (`account_ref`, HOT-39, ADR-081
+section 8; any other kind with it is `400 params_invalid`): when that account is already a subscription of one of the
+owner's organizations nothing is stored (`409 subscription_duplicate_account`,
+`agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
+it forgets the previous naming until the next measurement names the account again.
 """
 
 from __future__ import annotations
@@ -50,21 +56,28 @@ from agent_hub.requests.store import authorizes_write
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
+from agent_hub.subscriptions import accounts
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 
 
-class PutBody(BaseModel):
-    """Body of `PUT /v1/me/credentials/{kind}` (the record form is checked by `records`)."""
+class RecordBody(BaseModel):
+    """A record and the version it replaces (the record form is checked by `records`)."""
 
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any]
     expected_version: Version
 
 
-class DevicePutBody(PutBody):
+class PutBody(RecordBody):
+    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for `claude_subscription` (HOT-39)."""
+
+    account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+
+
+class DevicePutBody(RecordBody):
     """Body of `PUT /v1/device/credentials/{owner}/{kind}`."""
 
     request_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")]
@@ -76,7 +89,7 @@ class RotateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(max_length=4)
+    records: list[dict[str, Any]] = Field(max_length=5)
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -125,10 +138,16 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind, now = user_id(principal), _kind(kind), context.clock()
+    subscription = found_kind == records.SUBSCRIPTION
+    if body.account_ref is not None and not subscription:
+        raise HubError("params_invalid")
 
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        if subscription:
+            # HOT-39: an account that is an organization's subscription is never stored again as an own one
+            accounts.refuse_duplicate(connection, user, body.account_ref)
         change = records.put_record(
             connection,
             owner=user,
@@ -139,6 +158,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             now=now,
             root_key=context.config.platform_root_key,
         )
+        if subscription:
+            accounts.uploaded(connection, user, body.account_ref, now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         return change, account_change(connection, user, "credential_changed", now, target=found_kind)

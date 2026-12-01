@@ -96,7 +96,29 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
         B,
         8000,
     ),
-    ("after a refusal a running VM needs none", [dev(A, free=0, vm="running", refused=True), dev(B, free=8)], A, 2500),
+    # HOT-32: the runner measured the running VM full and refused; a device with a free slot takes the session
+    (
+        "after a refusal a running VM needs a slot",
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=8)],
+        B,
+        8000,
+    ),
+    (
+        "after a refusal a running VM: a device with a free slot, not with a running VM",
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=1), dev(C, free=0, vm="other", refused=True)],
+        B,
+        8000,
+    ),
+    ("after a refusal a running VM with a slot", [dev(A, free=1, vm="running", refused=True), dev(B, free=8)], A, 2500),
+    ("after a refusal a running VM with a pool VM", [dev(A, free=0, pool=1, vm="running", refused=True)], A, 3000),
+    # no device can do better: the refused device's running VM is asked again (its room may be back)
+    ("after a refusal a running VM is the last resort", [dev(A, free=0, vm="running", refused=True)], A, 2500),
+    (
+        "after a refusal the last resort loses to any other level",
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=0, vm="stopped")],
+        B,
+        6500,
+    ),
     ("after a refusal a stopped VM with a slot", [dev(A, free=1, vm="stopped", refused=True), dev(B, free=8)], A, 6500),
     (
         "after a refusal another state needs a slot",
