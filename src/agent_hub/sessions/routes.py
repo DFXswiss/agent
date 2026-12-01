@@ -1,7 +1,6 @@
-"""Routes of the sessions area (03-api.md section 4.6): `GET /v1/sessions/{session}` (`task:read`),
+"""Routes of the sessions area (03-api.md section 4.6): `GET /v1/sessions/{session}` (`task:read`) and
 `POST /v1/sessions/{session}/control` (`task:write`, `{action: "interrupt" | "stop"}`; the hint `session.control`
-reaches the device, the runner reports the resulting transitions) and `POST /v1/sessions/{session}/input`
-(`task:write`, `{event}`: the keys the starter of a local session typed, ADR-308; `agent_hub.sessions.localinput`)."""
+reaches the device, the runner reports the resulting transitions)."""
 
 from __future__ import annotations
 
@@ -11,13 +10,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from agent_hub.agents.identity import actor
 from agent_hub.errors import HubError
-from agent_hub.events import notify
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.sessions import localinput
 from agent_hub.tasks import read, service
 from agent_hub.tasks.routes import _run
 from agent_hub.workgroups.routes import path_id
@@ -30,13 +26,6 @@ class ControlRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     action: Literal["interrupt", "stop"]
-
-
-class InputRequest(BaseModel):
-    """Body of `POST /v1/sessions/{session}/input`."""
-
-    model_config = ConfigDict(extra="forbid")
-    event: dict[str, Any]
 
 
 def _session(context: HubContext, user: UUID, session: UUID) -> dict[str, Any]:
@@ -60,17 +49,3 @@ async def control_session(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_run, context, service.control, user, path_id(session), body.action)
-
-
-def _input(context: HubContext, user: UUID, session: UUID, event: dict[str, Any], author: str) -> dict[str, Any]:
-    stored = localinput.add_input(context, user, session, event, author=author)
-    notify.announce(stored)
-    return {"scope_seq": stored[0].scope_seq}
-
-
-@router.post("/v1/sessions/{session}/input", auth="browser", right="task:write")
-async def input_session(
-    context: Context, principal: CurrentPrincipal, session: str, body: InputRequest
-) -> dict[str, Any]:
-    user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_input, context, user, path_id(session), body.event, actor(principal).id)

@@ -286,7 +286,7 @@ def test_the_agent_tool_wheels_cover_its_third_party_imports() -> None:
                 todo.append(found)
             else:
                 third.add(top)
-    assert {name.split(".")[0] for name in seen} == {"agent_platform", "agent_runner", "agent_guest", "agent_cli"}
+    assert {name.split(".")[0] for name in seen} == {"agent_platform", "agent_runner", "agent_cli"}
     assert {name for name in seen if name.startswith("agent_cli")} <= {"agent_cli", "agent_cli.keys"}
     assert third == {"httpx", "cryptography"}
     text = INSTALL.read_text(encoding="utf-8")

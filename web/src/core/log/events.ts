@@ -125,8 +125,6 @@ export const KIND_RULES: readonly KindRule[] = [
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),
-  // keys the starter types into a local session (ADR-308 section 6)
-  rule('session.input', 'wg', [USER], WG_WRITE, { wg: 'scope_id', task: 'set', session: 'set', ref: 'empty' }),
   ...['output', 'tool', 'hook', 'file', 'terminal', 'status', 'error'].map((name) =>
     rule(`session.${name}`, 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   ),

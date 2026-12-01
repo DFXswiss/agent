@@ -1772,11 +1772,6 @@
    "/$defs/body_session_file/oneOf/2/properties/paths/maxItems": "answer",
    "/$defs/body_session_hook/properties/rule/maximum": "integer",
    "/$defs/body_session_hook_summary/properties/tools/maxProperties": "answer",
-   "/$defs/body_session_terminal/properties/cols/maximum": "integer",
-   "/$defs/body_session_terminal/properties/frames/items/items/anyOf/0/maximum": "integer",
-   "/$defs/body_session_terminal/properties/frames/items/maxItems": "answer",
-   "/$defs/body_session_terminal/properties/frames/maxItems": "answer",
-   "/$defs/body_session_terminal/properties/rows/maximum": "integer",
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
   "contracts/guest/relay-answer.request.json": {
@@ -2002,8 +1997,7 @@
    "/$defs/data_metrics/properties/samples/maxItems": "answer"
   },
   "contracts/ws/sse/query.json": {
-   "/properties/browser/maxItems": "open",
-   "/properties/terminal/maxItems": "open"
+   "/properties/browser/maxItems": "open"
   }
  }
 }

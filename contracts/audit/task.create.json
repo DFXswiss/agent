@@ -26,13 +26,6 @@
         true
       ],
       "description": "a task captured without an agent (ADR-107 section 5); absent for every other task"
-    },
-    "local": {
-      "type": "boolean",
-      "enum": [
-        true
-      ],
-      "description": "a task whose main session is local on the caller's own Mac (ADR-308); absent for every other task"
     }
   },
   "required": [

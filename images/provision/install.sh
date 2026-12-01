@@ -154,7 +154,7 @@ for wheel in $TOOL_WHEELS; do
   file=$(fetch "$(version "tool_wheel_${wheel}_url")" "$(version "tool_wheel_${wheel}_sha256")" "$wheel.whl")
   python3 -I -m zipfile -e "$file" "$tool_dir.part/lib"
 done
-for part in agent_platform agent_runner agent_guest; do
+for part in agent_platform agent_runner; do
   [ -d "$BUNDLE/src/$part" ] || die "bundle without src/$part"
   cp -R "$BUNDLE/src/$part" "$tool_dir.part/lib/$part"
 done

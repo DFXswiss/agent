@@ -127,13 +127,8 @@ class ControlUnit:
     def states(self, session_id: str) -> list[dict[str, Any]]:
         return [r["body"] for r in self.records() if r["kind"] == "session.state" and r["session_id"] == session_id]
 
-    def terminal(self, session_id: str) -> str:
-        return "".join(
-            frame[2]
-            for record in self.records()
-            if record["kind"] == "session.terminal" and record["session_id"] == session_id
-            for frame in record["body"]["frames"]
-        )
+    def kinds(self) -> set[str]:
+        return {record["kind"] for record in self.records()}
 
 
 StartUnits = Callable[[str, tuple[str, ...], bool], ControlUnit]
@@ -289,10 +284,16 @@ def type_into(session_id: str, text: str) -> None:
     subprocess.run(argv, check=True, env=tmux.CLIENT_ENV)
 
 
+def pane(session_id: str) -> str:
+    """What the pane shows now (read by the test only; the guest never records it, E-46)."""
+    argv = tmux.Tmux(socket=TMUX_SOCKET).argv("capture-pane", "-p", "-t", f"={tmux.session_name(session_id)}:")
+    return subprocess.run(argv, capture_output=True, text=True, check=False, env=tmux.CLIENT_ENV).stdout
+
+
 def test_a_real_restart_of_the_control_unit_keeps_the_running_session(control_unit: ControlUnit) -> None:
     """NB-14 (AUD-02): ``systemctl restart`` of ``agent-guest-control`` while a session runs - the session unit and its
-    terminal stay, the restarted process records the output again (marker ``recorder restarted``) and sees the
-    agent's end (``agent_exited``)."""
+    terminal stay, the restarted process attaches its text capture again and sees the agent's end
+    (``agent_exited``). Nothing of the pane reaches the journal (E-46)."""
     sid = new_id()
     created = control_unit.client.request("POST", "/v1/sessions", request(session_id=sid, limits=LIMITS))
     assert (created.status, created.json()) == (200, {"state": "sandbox_ready"}), created.body
@@ -302,20 +303,19 @@ def test_a_real_restart_of_the_control_unit_keeps_the_running_session(control_un
     started = time.monotonic()
     agent_pid = int(unit_property(sid, "MainPID"))
     type_into(sid, "before-restart")
-    wait_for(lambda: "before-restart" in control_unit.terminal(sid), 15)
+    wait_for(lambda: "before-restart" in pane(sid), 15, lambda: pane(sid)[-500:])
 
     before = control_unit.main_pid()
     restarted = subprocess.run(["systemctl", "restart", control_unit.name], capture_output=True, text=True, check=False)
     assert restarted.returncode == 0, restarted.stderr
     wait_for(lambda: control_unit.main_pid() not in (0, before) and control_unit.answering(), 30)
-    # the start-up hooks run after the sockets serve: the recorder is attached again when its marker is recorded
-    wait_for(lambda: "recorder restarted" in control_unit.terminal(sid), 20, lambda: control_unit.terminal(sid)[-500:])
 
     assert unit_property(sid, "ActiveState") == "active"
     assert int(unit_property(sid, "MainPID")) == agent_pid  # the agent was never touched
     type_into(sid, "after-restart")
-    wait_for(lambda: "after-restart" in control_unit.terminal(sid), 15, lambda: control_unit.terminal(sid)[-500:])
-    assert "recorder restarted" in control_unit.terminal(sid)
+    wait_for(lambda: "after-restart" in pane(sid), 15, lambda: pane(sid)[-500:])
+    assert "session.terminal" not in control_unit.kinds()
+    assert not os.path.exists(f"/srv/sessions/{sid}/terminal.cast")
     assert control_unit.states(sid)[-1]["state"] in ("agent_starting", "prompt_delivering", "working")
     # beyond the start window counted from the start before the restart: `agent_exited`
     time.sleep(max(0.0, sessions.START_WINDOW_SECONDS + 0.5 - (time.monotonic() - started)))

@@ -124,7 +124,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id"
         " ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false),"
         " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.wg_id = a.wg_id AND s.vm_id IS NULL"
-        " AND NOT s.local_session AND s.state = ANY(%s)),"
+        " AND s.state = ANY(%s)),"
         " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = w.org_id AND o.device_id = d.id"
         " AND o.unassigned_seq IS NULL),"
         " EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'wg' AND k.scope_id = a.wg_id"

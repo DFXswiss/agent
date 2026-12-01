@@ -121,10 +121,6 @@ class Tmux:
     def capture(self, name: str) -> str:
         return self._call(self.argv("capture-pane", "-p", "-t", f"={name}:")).stdout
 
-    def command(self, *args: str) -> subprocess.CompletedProcess[str]:
-        """Any other tmux command on this server; its result, also for a failed status (local sessions, ADR-308)."""
-        return self._call(self.argv(*args), check=False)
-
 
 def write_launch(path: str, command: Sequence[str], status: str, env: Mapping[str, str] | None = None) -> None:
     """The launch file of ``exec`` (root 0600, atomic); ``status`` receives the exit code; ``env`` is added to the

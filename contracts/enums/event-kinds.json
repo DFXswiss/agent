@@ -13,8 +13,7 @@
     "whiteboard.entry"
   ],
   "size_limits": {
-    "default_ct_bytes": 262144,
-    "session.terminal": 65536
+    "default_ct_bytes": 262144
   },
   "kinds": [
     {
@@ -253,20 +252,6 @@
       }
     },
     {
-      "kind": "session.input",
-      "scope": "wg",
-      "authors": [
-        "user"
-      ],
-      "right": "wg_write",
-      "header": {
-        "wg": "scope_id",
-        "task": "set",
-        "session": "set",
-        "ref": "empty"
-      }
-    },
-    {
       "kind": "session.output",
       "scope": "wg",
       "authors": [
@@ -307,19 +292,6 @@
     },
     {
       "kind": "session.file",
-      "scope": "wg",
-      "authors": [
-        "device"
-      ],
-      "right": "device_assigned_wg_session",
-      "header": {
-        "wg": "scope_id",
-        "task": "set",
-        "session": "set"
-      }
-    },
-    {
-      "kind": "session.terminal",
       "scope": "wg",
       "authors": [
         "device"

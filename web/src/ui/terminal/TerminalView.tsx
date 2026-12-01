@@ -11,8 +11,7 @@
 //   (bounded) tail and is swapped in the same way, and the window leaves memory.
 //
 // There is no input path: the screens have input disabled and no handlers (`xterm.ts`), paste is cancelled; selection
-// and copy work. The one exception is variant `task` of a local session for its starter (`onInput`, KONZEPT E-47,
-// ADR-308 section 8): the screens take the keyboard and paste and hand what was typed to `onInput`. The label "Read-only view – prompts are entered in the chat" is always visible. The screens keep the
+// and copy work. The label "Read-only view – prompts are entered in the chat" is always visible. The screens keep the
 // recorded geometry and scroll horizontally on narrow screens; the font follows the container width.
 //
 // Variant `task` (the task tab "Claude Code", KONZEPT E-43, ADR-105) is the terminal alone, as a local terminal shows
@@ -79,11 +78,6 @@ export interface TerminalViewProps {
   readonly onLayout?: (layout: TerminalLayout) => void;
   /** Variant `task`: drawn over the screen, in its coordinates. */
   readonly children?: ReactNode;
-  /**
-   * Variant `task` of a local session for its starter (ADR-308 section 8): the screens take the keyboard and paste,
-   * and every typed piece goes here; absent: read-only. Read when the screens open.
-   */
-  readonly onInput?: (data: string) => void;
 }
 
 /** The layout of the front screen in its viewport `space`: cells, font, scroll position and the TUI's input box. */
@@ -178,15 +172,7 @@ export function offsetLabel(ms: number): string {
   return `${minutes}:${seconds}`;
 }
 
-export default function TerminalView({
-  org,
-  wg,
-  session,
-  variant = 'session',
-  onLayout,
-  children,
-  onInput,
-}: TerminalViewProps) {
+export default function TerminalView({ org, wg, session, variant = 'session', onLayout, children }: TerminalViewProps) {
   const fill = variant === 'task';
   const { app } = useAppEnv();
   const viewport = useRef<HTMLDivElement>(null);
@@ -194,12 +180,8 @@ export default function TerminalView({
   const fills = useRef(fill);
   const reported = useRef('');
   const report = useRef(onLayout);
-  /** Whether the screens take the keyboard (fixed when they open) and the newest `onInput`. */
-  const interactive = useRef(fill && onInput !== undefined);
-  const typed = useRef(onInput);
   useEffect(() => {
     report.current = onLayout;
-    typed.current = onInput;
   });
   const { t, error } = useI18n();
   const entry = useStore((state) => state.terminal.sessions[session] ?? null, app.store);
@@ -248,10 +230,9 @@ export default function TerminalView({
         report.current!(layout);
       }, 0);
     };
-    const input = interactive.current ? (data: string) => typed.current!(data) : undefined;
     const mounted: Screens = {
-      a: openScreen(hosts.a, cols, rows, undefined, input),
-      b: openScreen(hosts.b, cols, rows, undefined, input),
+      a: openScreen(hosts.a, cols, rows),
+      b: openScreen(hosts.b, cols, rows),
       hosts,
       front: 'a',
       lastSeq: -1,
@@ -279,8 +260,6 @@ export default function TerminalView({
       queued: null,
     };
     screens.current = mounted;
-    // the terminal of a local session has the keyboard at once, like a newly opened local terminal window
-    if (input !== undefined) mounted.a.terminal.focus();
     const fit = mounted.fit;
     fit();
     window.addEventListener('resize', fit);
@@ -440,11 +419,8 @@ export default function TerminalView({
         style={{ background: THEME.background }}
         role="region"
         aria-label={t('terminal.viewport')}
-        onPasteCapture={(event) => {
-          if (!interactive.current) event.preventDefault();
-        }}
+        onPasteCapture={(event) => event.preventDefault()}
         data-testid="terminal.viewport"
-        data-interactive={fill && onInput !== undefined}
       >
         <div className={fill ? 'relative w-max min-w-full' : 'relative'}>
           <div

@@ -583,10 +583,6 @@
             }
           ],
           "description": "a subagent's place below its main agent (ADR-095 section 1): handle #<task number>.<agent_path>; null for a main session"
-        },
-        "local_session": {
-          "type": "boolean",
-          "description": "a local session on its starter's own Mac (ADR-308): its starter types into its terminal; absent from an older hub: false"
         }
       },
       "required": [

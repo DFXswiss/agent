@@ -44,9 +44,7 @@ SPEC_ERRORS: dict[int, str] = {
     # 14-community.md section 4.1 (KOR-26)
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
-    " identity_forbidden"
-    # ADR-308 (contracts/changes/E-47.md)
-    " input_forbidden",
+    " identity_forbidden",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"
@@ -57,9 +55,7 @@ SPEC_ERRORS: dict[int, str] = {
     # 13-work-vm.md section 13.6 (contracts/changes/KOR-44.md): no valid watch lease for live frames
     " not_watched"
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
-    " subscription_duplicate_account"
-    # ADR-308 (contracts/changes/E-47.md)
-    " session_ended session_local",
+    " subscription_duplicate_account",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -241,12 +237,10 @@ SPEC_EVENT_MATRIX = [
     ("task.meta", "wg", "device", "device_assigned_wg"),
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
-    ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
     ("session.output", "wg", "device", "device_assigned_wg_session"),
     ("session.tool", "wg", "device", "device_assigned_wg_session"),
     ("session.hook", "wg", "device", "device_assigned_wg_session"),
     ("session.file", "wg", "device", "device_assigned_wg_session"),
-    ("session.terminal", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
     ("operation.params", "wg", "device", "device_assigned_wg"),
@@ -264,11 +258,10 @@ SPEC_EVENT_MATRIX = [
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
     "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
-    " session.input"
     " whiteboard.entry"
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
-    " session.terminal session.status session.error operation.params operation.result platform.read workvm.run"
+    " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state"
 )
 
@@ -424,7 +417,7 @@ def test_event_kind_matrix(contracts: Contracts) -> None:
     assert sorted(matrix) == sorted(SPEC_EVENT_MATRIX)
     assert set(document["rights"]) == {right for *_, right in SPEC_EVENT_MATRIX}
     assert document["notify_allowed"] == ["whiteboard.entry"]
-    assert document["size_limits"] == {"default_ct_bytes": 262144, "session.terminal": 65536}
+    assert document["size_limits"] == {"default_ct_bytes": 262144}
     kinds = sorted({row["kind"] for row in rows})
     assert kinds == sorted(SPEC_EVENT_KINDS.split())
     assert sorted(common_enum(contracts, "event_kind")) == kinds

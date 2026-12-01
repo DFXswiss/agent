@@ -2,8 +2,7 @@
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
-  stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first - except the
-  local sessions on the owner's Mac (ADR-308, section `local_sessions` of `agent_hub.localsessions`) -, with the
+  stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
@@ -75,8 +74,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
-        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed') AND NOT s.local_session"
-        " ORDER BY s.created_at, s.id",
+        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed') ORDER BY s.created_at, s.id",
         (request.device_id,),
     ).fetchall()
     sessions: list[dict[str, Any]] = []
