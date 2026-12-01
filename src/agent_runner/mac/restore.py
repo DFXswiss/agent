@@ -1,4 +1,4 @@
-"""The emergency path: DFU restore of a box from its controller (ADR-112 section 6b; 17-dedicated-mac.md section 6).
+"""The emergency path: DFU restore of a box from its controller (ADR-325 section 6b; 17-dedicated-mac.md section 6).
 
 For a box that no longer starts, or whose MDM erase failed, the controller - an Apple-silicon Mac with a USB-C cable to
 the box's DFU port - restores macOS completely:

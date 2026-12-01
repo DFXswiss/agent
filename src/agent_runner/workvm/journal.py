@@ -140,7 +140,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
     ),
 }
 """Argument rules per tool (`contracts/mcp/objects.json#/$defs/input_workvm_*`; a test compares the key sets).
-`target` `"mac"` sends the call to the session's dedicated Mac (ADR-112 section 3), `"vm"` (the default) to the work
+`target` `"mac"` sends the call to the session's dedicated Mac (ADR-325 section 3), `"vm"` (the default) to the work
 VM."""
 
 
@@ -354,7 +354,7 @@ class Calls:
             return _error("unavailable", "The work VM call failed. Try again.")
 
     async def _on_mac(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        """A call with `target: "mac"`: the session's dedicated Mac (ADR-112 section 3)."""
+        """A call with `target: "mac"`: the session's dedicated Mac (ADR-325 section 3)."""
         if self.macs is None:
             return _error("unavailable", NO_STOCK)
         try:

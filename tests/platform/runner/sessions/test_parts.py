@@ -117,9 +117,15 @@ def test_desired_sessions_are_parsed() -> None:
     assert desired_module.parse(wire(placed)) == placed
     # an older hub's `vm_new_allowed` is read past: no fixed number of VMs per workgroup (ADR-075 addendum 2)
     assert desired_module.parse({**wire(placed), "vm_new_allowed": False}) == placed
-    older = {key: value for key, value in wire(desired(4)).items() if key != "vm_id_pref"}
+    older = {key: value for key, value in wire(desired(4)).items() if key not in ("vm_id_pref", "vm_dedicated")}
     parsed = desired_module.parse({**older, "resume_from": None})
     assert (parsed.resume_from, parsed.vm_id_pref) == (None, None)
+    # ADR-325: a session of a test workgroup (absent: an ordinary one)
+    tested = replace(desired(5), vm_dedicated=True)
+    assert desired_module.parse(wire(tested)) == tested
+    assert parsed.vm_dedicated is False
+    assert desired_module.vm_choice(tested) == {"dedicated": tested.task_id}
+    assert desired_module.vm_choice(parsed) == {}
 
 
 @pytest.mark.parametrize(
@@ -136,6 +142,7 @@ def test_desired_sessions_are_parsed() -> None:
         {"resume_from": "x"},
         {"vm_id_pref": "vm-1"},
         {"vm_id_pref": 5},
+        {"vm_dedicated": 1},
     ],
 )
 def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:

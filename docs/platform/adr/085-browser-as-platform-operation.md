@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25)
 
+- [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
+- Deviates from DESIGN.md: no
+- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) with the picture after it, the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
+
 ## Context
 - Concept idea 28 ([KONZEPT](../KONZEPT.md#k-idee-28)): browser use is requested through the platform; it provides an
   isolated Ubuntu Lima VM with a browser that the session controls through controlled interfaces; activities are

@@ -1,4 +1,4 @@
-// Chat item `mac.state` (17-dedicated-mac.md section 8, ADR-112): the dedicated Mac of a session – waiting for a free
+// Chat item `mac.state` (17-dedicated-mac.md section 8, ADR-325): the dedicated Mac of a session – waiting for a free
 // box (its place and why), assigned (box, model, chip, until when) or released (with the reason and its runtime in
 // h/min/s) – and the purpose the session gave. A body that does not follow the contract is a neutral row with a code,
 // never content.

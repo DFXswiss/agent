@@ -1,4 +1,4 @@
-"""Observer of the guest's `session.state` records (`sessions.extensions` `OBSERVERS`, ADR-032; ADR-112 section 5): a
+"""Observer of the guest's `session.state` records (`sessions.extensions` `OBSERVERS`, ADR-032; ADR-325 section 5): a
 session in a final state gives back its session Mac, and the task Mac when no other session of the task is active
 (`session_ended`, or `task_closed` when its task was closed). A paused session keeps its Mac: a box cannot be paused
 like a VM; idle and expiry decide. The work itself runs in the background (the journal page's transaction)."""

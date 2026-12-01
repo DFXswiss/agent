@@ -5,6 +5,9 @@ its own follows the root-signed switch `open_platform_access` (off until the own
 platform invitations come from every user while `open_platform_invites` is on, and a task waiting for platform access
 asks the users with the platform role `operator`.
 
+- [KONZEPT](../KONZEPT.md): §1, §3, §4
+- Deviates from DESIGN.md: no (beyond 002/004)
+
 ## Context
 KONZEPT §3: by default DFX provides the execution servers; without own credentials and hardware the system uses
 DFX servers and DFX model access (§4). Platform devices and the platform model budget are therefore a resource that

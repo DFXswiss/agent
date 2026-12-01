@@ -4,6 +4,10 @@ Status: Accepted (2026-11-25) – supersedes [ADR-017](017-subagent-limits.md) (
 one-shot end, the 30-minute runtime and the single ping of [ADR-038](038-runner-subagent-control.md); supersedes
 decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot").
 
+- [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Full subagents and limits as settings: children keep running across `subagent.instruct` until `subagent.stop` or their parent ends, one instruction per turn, a ping per turn; every subagent limit one hub setting with generous defaults and a clear message; reporting never cuts; a completeness check of fixed limits
+
 Implements [Idee 26](../KONZEPT.md#k-idee-26) ("Die Plattform startet eine vollwertige Claude-Code-Session … Der
 Subagent berichtet an seinen übergeordneten Agenten"), interpretations [A1](../KONZEPT.md#a-1) (a subagent may do what
 its main agent may), [A10](../KONZEPT.md#a-10) (subagents get follow-up instructions and keep running),

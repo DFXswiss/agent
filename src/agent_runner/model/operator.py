@@ -20,10 +20,16 @@ runner log and the metrics.
   the format check of the subscription login); a refresh token or anything else is ignored with `reason=format`.
   A file is read again only when its identity (device, inode, modification time, size) changed, so a renewed token is
   picked up at the next scan and an unchanged file costs one `open`/`fstat`.
-- **Choice** (`Pool.choose`): among the usable files (not used up, ADR-081) the one with the most room in its quota
-  (the lowest `used_percent` of its fullest window of the last reading, `quota.operator`; files without a known quota
-  after those with one), then the one with the fewest bound sessions, then the one unused the longest (bound or
-  answered last), then by name.
+- **Choice** (`Pool.choose`, ADR-081 section 3): among the usable files (not used up, ADR-081) the one with the
+  lowest **estimated load** (`Pool.load`): the `used_percent` of its fullest window of the last reading
+  (`quota.operator`) plus `START_SHARE` points for each session bound to it since that reading (not yet in the
+  figure) and `LIVE_SHARE` points for each other session bound to it (it keeps drawing until the next reading). A file
+  without a reading (its usage endpoint refused the token, or the reading had no window of the whole subscription)
+  is on the same scale: it starts from the mean `used_percent` of the usable files with a reading (0 without any),
+  and every session bound to it in this daemon counts `START_SHARE` (no figure ever contains it). Then the one with
+  the fewest bound sessions, then the one unused the longest (bound or answered last), then by name. The estimate
+  only orders the usable files: it never excludes one (no cap per file), so when only one file has room every start
+  goes there.
 - **Binding** (`bind`, table `runner.operator_binding`): a session is bound to a file, never to a value. The gateway
   of the guest holds the token it was provisioned with; whenever the identity of the bound file changes the runner
   provisions the current content again (`model.gateways`, the task `operator_subscriptions` checks every
@@ -102,6 +108,13 @@ belong to a request sent with the token before (a late record of an expired, alr
 LIMIT_S = 600.0
 """One session blocks or defers at most one file within this time (the guest is untrusted: a forged refusal cannot
 take the whole pool away)."""
+START_SHARE = 10.0
+"""Points of a file's fullest window one session bound since the file's last reading is expected to draw before the
+next reading (ADR-081 section 3: eleven sessions filled a five-hour window in about 90 minutes, roughly 9 points
+each; another window rose 39 points in one hour)."""
+LIVE_SHARE = 2.0
+"""Points a session bound before the file's last reading is expected to draw until the next one (its start, the
+expensive part, is in the figure already)."""
 REFUSED = frozenset({401, 403})
 LIMITED = 429
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -222,6 +235,11 @@ class Pool:
     """The file's current content refused the model ("not in the plan", `model.limits.Limits.refuses`; HOT-26)."""
     quota: dict[str, float] = field(default_factory=dict)
     """File name -> `used_percent` of its fullest window of the last reading (`model.limits.fullest`)."""
+    measured: dict[str, float] = field(default_factory=dict)
+    """File name -> time (`clock`) of the reading behind `quota` (`measure`)."""
+    bound_at: dict[str, float] = field(default_factory=dict)
+    """Session ID -> time (`clock`) of its binding; a binding loaded from the store has none (older than any reading
+    of this daemon)."""
     reported: dict[str, object] = field(default_factory=dict)
     platform: Callable[[], PlatformState | None] = lambda: None
     """The verified platform state of the daemon (`orgs.book`), None before the first verification."""
@@ -385,13 +403,45 @@ class Pool:
         if not usable:
             return None
         counts = Counter(self.bindings.values())
+        base = self.base(usable)
 
-        def order(name: str) -> tuple[bool, float, int, float, str]:
-            room = self.quota.get(name)
-            used = (room is None, room or 0.0)
-            return (*used, counts[name], self.last_used.get(name, float("-inf")), name)
+        def order(name: str) -> tuple[float, int, float, str]:
+            return (self.load(name, base), counts[name], self.last_used.get(name, float("-inf")), name)
 
         return min(usable, key=order)
+
+    def base(self, names: Iterable[str]) -> float:
+        """The `used_percent` an entry without a reading counts with: the mean of the known ones among `names`, 0.0
+        without any (module docstring)."""
+        known = [self.quota[name] for name in names if name in self.quota]
+        return sum(known) / len(known) if known else 0.0
+
+    def load(self, name: str, base: float | None = None) -> float:
+        """The estimated load of an entry for the choice (module docstring); without a reading of its own the entry
+        starts from `base` (by default that of the usable entries)."""
+        used = self.quota.get(name)
+        if used is None:
+            used = self.base(n for n in self.entries() if self.state(n) == USABLE) if base is None else base
+        since = self.measured.get(name, float("-inf"))
+        fresh = live = 0
+        for session_id, bound in self.bindings.items():
+            if bound != name:
+                continue
+            if self.bound_at.get(session_id, float("-inf")) > since:
+                fresh += 1
+            else:
+                live += 1
+        return used + START_SHARE * fresh + LIVE_SHARE * live
+
+    def measure(self, name: str, used: float | None) -> None:
+        """A quota reading of `name`: the `used_percent` of its fullest window, None when not readable; the bindings
+        made until now are in the figure from here on."""
+        if used is None:
+            self.quota.pop(name, None)
+            self.measured.pop(name, None)
+        else:
+            self.quota[name] = used
+            self.measured[name] = self.clock()
 
     # -- refusals ----------------------------------------------------------------------------------------------------
 
@@ -543,7 +593,7 @@ async def bound(context: Any, session_id: str) -> str | None:
 async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
     await load(context, pool)
     pool.bindings[session_id] = name  # before the store's round trip: a concurrent start sees it
-    pool.last_used[name] = pool.delivered_at[session_id] = pool.clock()
+    pool.last_used[name] = pool.delivered_at[session_id] = pool.bound_at[session_id] = pool.clock()
     async with store_session(context.pool) as conn:
         await conn.execute(
             "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s) "
@@ -569,6 +619,7 @@ async def unbind(context: Any, session_id: str) -> None:
     if pool is None:
         return
     await load(context, pool)
+    pool.bound_at.pop(session_id, None)
     if pool.bindings.pop(session_id, None) is None:
         return
     async with store_session(context.pool) as conn:
@@ -592,6 +643,7 @@ async def prune(context: Any, keep: set[str]) -> None:
         pool.reported.pop(f"exhausted:{sid}", None)
         pool.reported.pop(f"limited:{sid}", None)
         pool.delivered_at.pop(sid, None)
+        pool.bound_at.pop(sid, None)
         pool.acted_at.pop(sid, None)
         pool.acted_on.pop(sid, None)
 

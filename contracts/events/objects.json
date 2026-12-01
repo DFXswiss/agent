@@ -11,13 +11,6 @@
       "minLength": 22,
       "maxLength": 349526
     },
-    "ct_terminal": {
-      "type": "string",
-      "description": "AES-256-GCM ciphertext of a terminal chunk, at most 64 KiB decoded (04-crypto.md E8)",
-      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
-      "minLength": 22,
-      "maxLength": 87382
-    },
     "attachment_ref": {
       "type": "object",
       "description": "one file attached to a prompt (ADR-109, 04-crypto.md section 4.14): the sealed object at the hub, its file name and media type (only here, inside the prompt's ciphertext), its length in bytes, the workgroup epoch of its key, the salt of its key and the digest over the SHA-256 of its sealed chunks in index order",
@@ -66,7 +59,7 @@
     },
     "header_device": {
       "type": "object",
-      "description": "event header, exact key set (04-crypto.md section 4.3); the device-authored kinds except session.terminal, all workgroup-scoped (scope wg, wg set)",
+      "description": "event header, exact key set (04-crypto.md section 4.3); the device-authored kinds, all workgroup-scoped (scope wg, wg set)",
       "properties": {
         "v": {
           "type": "integer",
@@ -245,34 +238,13 @@
     },
     "event_other": {
       "type": "object",
-      "description": "event of any kind except session.terminal",
+      "description": "event of any kind",
       "properties": {
         "header": {
           "$ref": "../common.json#/$defs/event_header_other"
         },
         "ct": {
           "$ref": "#/$defs/ct"
-        },
-        "sig": {
-          "$ref": "../common.json#/$defs/b64u_64"
-        }
-      },
-      "required": [
-        "header",
-        "ct",
-        "sig"
-      ],
-      "additionalProperties": false
-    },
-    "event_terminal": {
-      "type": "object",
-      "description": "event of kind session.terminal (at most 64 KiB ciphertext)",
-      "properties": {
-        "header": {
-          "$ref": "../common.json#/$defs/event_header_terminal"
-        },
-        "ct": {
-          "$ref": "#/$defs/ct_terminal"
         },
         "sig": {
           "$ref": "../common.json#/$defs/b64u_64"
@@ -409,9 +381,6 @@
             "sig"
           ],
           "additionalProperties": false
-        },
-        {
-          "$ref": "#/$defs/event_terminal"
         }
       ]
     },
@@ -720,8 +689,20 @@
     "body_session_file": {
       "$ref": "../guest/journal/record.json#/$defs/body_session_file"
     },
-    "body_session_terminal": {
-      "$ref": "../guest/journal/record.json#/$defs/body_session_terminal"
+    "body_session_input": {
+      "type": "object",
+      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
     },
     "body_session_status": {
       "description": "status of a session (03-api.md section 10): an error, a state, or an operation the platform holds until the task owner acts (KOR-25)",

@@ -24,6 +24,7 @@ import {
   type WorkvmRow,
 } from './tree';
 import { useUnits } from './units';
+import '../../../core/i18n/lazy/names';
 
 export interface TreeActions {
   readonly org: string;
@@ -248,7 +249,7 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
     <>
       <Header item={device} prefix="monitoring.device">
         <h2 className="font-medium" data-testid="monitoring.device.name">
-          {deviceName(t, { id: device.device_id, label: row.label })}
+          {deviceName(t, { id: device.device_id, label: row.label, hint: device.name_hint ?? null })}
         </h2>
         <span className="text-sm" data-testid="monitoring.device.online" data-online={String(device.online)}>
           {t(device.online ? 'monitoring.online' : 'monitoring.offline')}

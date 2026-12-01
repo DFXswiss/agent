@@ -1,4 +1,4 @@
-"""Dedicated Macs of this runner (ADR-112; docs/platform/spec/17-dedicated-mac.md sections 2 to 7).
+"""Dedicated Macs of this runner (ADR-325; docs/platform/spec/17-dedicated-mac.md sections 2 to 7).
 
 `Macs` owns the stock of the device and every dedicated Mac:
 
@@ -125,9 +125,9 @@ class Deps:
     capture: Capture | None = None
     """Stores the output of a final job (`mac, shell, identity, job_id, output_bytes`) as a log; returns its ref."""
     offer_screen: Callable[[Box, str], Awaitable[None]] = field(default_factory=lambda: _no_offer)
-    """Offers the screen of a box that waits for a click in Setup Assistant (ADR-112 section 6a); default: none."""
+    """Offers the screen of a box that waits for a click in Setup Assistant (ADR-325 section 6a); default: none."""
     screen_for: Callable[[Box], Any] | None = None
-    """The box's own screen (`screen.MacScreen`) for the owner's `vnc.open` of kind `mac` (ADR-112 section 4)."""
+    """The box's own screen (`screen.MacScreen`) for the owner's `vnc.open` of kind `mac` (ADR-325 section 4)."""
 
 
 def new_mac_id() -> str:
@@ -349,7 +349,7 @@ class Macs:
             return Status("failed", f"erase could not start ({type(error).__name__})")
 
     async def _fall_back(self, box: Box, way: str, problem: str) -> bool:
-        """The emergency path (ADR-112 section 6b): a failed MDM erase of a box cabled for DFU becomes a DFU restore
+        """The emergency path (ADR-325 section 6b): a failed MDM erase of a box cabled for DFU becomes a DFU restore
         from the controller. False when there is none (the caller fails the box)."""
         if way != "mdm" or box.ecid is None or "restore" not in self.deps.erasers:
             return False
@@ -391,14 +391,14 @@ class Macs:
 
     async def _offer_screen(self, box: Box, problem: str) -> None:
         """A click is needed in Setup Assistant: offer the box's screen to the person responsible for the stock
-        (ADR-112 section 6a, through the VNC block of ADR-106; `Deps.offer_screen`)."""
+        (ADR-325 section 6a, through the VNC block of ADR-106; `Deps.offer_screen`)."""
         try:
             await self.deps.offer_screen(box, problem)
         except Exception as error:  # the box stays in `setup` with its reason; the log keeps the fact
             self.deps.log(f"runner.mac screen_offer_failed box={box.name} error={type(error).__name__}")
 
     async def restore(self, name: str) -> Box:
-        """The DFU restore from the controller (the emergency path, ADR-112 section 6b): for a box that is not
+        """The DFU restore from the controller (the emergency path, ADR-325 section 6b): for a box that is not
         assigned - also one whose erase is running or failed, or that does not start any more."""
         box = await records.box_named(self.deps.db, name)
         if box is None:
@@ -420,7 +420,7 @@ class Macs:
         return found
 
     async def verify(self, box: Box) -> bool:
-        """Free the box only when its new installation is proven (ADR-112 section 7); else it is `failed`."""
+        """Free the box only when its new installation is proven (ADR-325 section 7); else it is `failed`."""
         try:
             host_key = await self.deps.control.host_key(box)
             probe = await self.deps.control.probe(box, host_key)

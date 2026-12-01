@@ -37,6 +37,7 @@ HOST = "AGENT_HUB_HOST"
 PORT = "AGENT_HUB_PORT"
 STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
+TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -57,6 +58,7 @@ DEVICE_FAILOVER_SECONDS = "AGENT_HUB_DEVICE_FAILOVER_SECONDS"
 SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
+CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -70,6 +72,7 @@ KNOWN_VARIABLES = frozenset(
         PORT,
         STATIC_DIR,
         DOWNLOADS_DIR,
+        TEXTFILE_DIR,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -89,6 +92,7 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_DEPTH,
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
+        CONTEXT_CLOSED_DAYS,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -111,8 +115,12 @@ DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_CATALOG_BYTES = 1024 * 1024
 GIB = 1024**3
 DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
-DEFAULT_CONTEXT_KEEP = 3
+DEFAULT_CONTEXT_KEEP = 1
+"""Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
+DEFAULT_CONTEXT_CLOSED_DAYS = 30
+"""Days a closed task keeps its checkpoint (ADR-111 section 1)."""
+MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
@@ -137,7 +145,6 @@ LIMITS: Mapping[str, int] = MappingProxyType(
         "event_batch_bytes": 4 * 1024 * 1024,
         "events_per_request": 100,
         "event_ct_bytes": 256 * 1024,
-        "terminal_ct_bytes": 64 * 1024,
         "whiteboard_text_bytes": 64 * 1024,
         "session_certificate_seconds": 43080,
         "invite_user_seconds": 72 * 3600,
@@ -259,6 +266,9 @@ class HubConfig:
     section 3)."""
     downloads_dir: Path | None = None
     """`AGENT_HUB_DOWNLOADS_DIR`: the download area of an own device (ADR-074 section 7); None = no downloads."""
+    textfile_dir: Path | None = None
+    """`AGENT_HUB_TEXTFILE_DIR`: the host node_exporter's textfile directory for `agent_hub.prom` (HOT-37, ADR-111
+    section 4); None = no file."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -268,6 +278,8 @@ class HubConfig:
     """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS` (ADR-088 section 2)."""
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
+    context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
+    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -426,13 +438,13 @@ def _static_dir(environ: Mapping[str, str]) -> Path:
     return path.resolve()
 
 
-def _downloads_dir(environ: Mapping[str, str]) -> Path | None:
-    value = _value(environ, DOWNLOADS_DIR)
+def _downloads_dir(environ: Mapping[str, str], name: str = DOWNLOADS_DIR) -> Path | None:
+    value = _value(environ, name)
     if value is None:
         return None
     path = Path(value)
     if not path.is_absolute() or not path.is_dir():
-        raise ConfigError(f"{DOWNLOADS_DIR} must be the absolute path of an existing directory")
+        raise ConfigError(f"{name} must be the absolute path of an existing directory")
     return path.resolve()
 
 
@@ -608,6 +620,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
             environ, ATTACHMENT_ORG_BYTES, DEFAULT_ATTACHMENT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
         ),
         downloads_dir=_downloads_dir(environ),
+        textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),
@@ -626,4 +639,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
             ),
         ),
         retired=tuple(sorted(name for name in environ if name in RETIRED_VARIABLES)),
+        context_closed_days=_bounded_int(
+            environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
+        ),
     )

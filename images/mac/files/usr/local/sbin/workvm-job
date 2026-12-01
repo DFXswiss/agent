@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Job helper of a dedicated Mac (ADR-112 section 3; docs/platform/spec/17-dedicated-mac.md section 4).
+"""Job helper of a dedicated Mac (ADR-325 section 3; docs/platform/spec/17-dedicated-mac.md section 4).
 
 The box's bootstrap package installs the work image's helper unchanged as
 `/usr/local/libexec/agent-mac/workvm-job-core` and this file as `/usr/local/sbin/workvm-job`. It speaks exactly the

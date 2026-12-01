@@ -4,8 +4,9 @@
 // The list is the verified log's: every active device member of the org (newest first) with its kind (platform
 // devices carry the `platform_seq` of their certification), its assigned workgroups and – for platform devices – whether
 // the verified platform log still certifies it. The hub's device list (`GET /v1/orgs/{org}/devices`) only adds what the
-// hub may know in plaintext: presence, last seen, agent version and capacity (`capacity_low`, 03-api.md section
-// 4.6.2); a device the hub lists but the log does not know is not shown. The hub's list is read page by page
+// hub may know in plaintext: presence, last seen, agent version, capacity (`capacity_low`, 03-api.md section
+// 4.6.2) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
+// the log does not know is not shown. The hub's list is read page by page
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
 // `device.profile` event of each device (org scope, `ref` = device, written by an admin).
 //
@@ -51,6 +52,7 @@ import {
 } from './batch';
 import { type Capacity, count, isCapacity } from './capacity';
 import { workgroupOrder } from './members';
+import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
 
 export const DEVICE_PROFILE = 'device.profile';
@@ -80,7 +82,7 @@ export const DETAIL_FIELDS = [
   'sessions_active',
   'sessions_per_vm',
   'vms_max',
-  // the stock of dedicated Macs of the device (ADR-112 section 9), only when it has one
+  // the stock of dedicated Macs of the device (ADR-325 section 9), only when it has one
   'macs_total',
   'macs_free',
   'macs_assigned',
@@ -132,6 +134,14 @@ export interface HubDevice {
   readonly assigned_org?: boolean;
   /** Live VMs of the workgroups the user may read, with their sessions. */
   readonly vms?: readonly DeviceVm[];
+  /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
+  readonly name_hint?: string;
+}
+
+/** The row with its proposal checked: a malformed `name_hint` is dropped, never the row. */
+function hubDevice(row: HubDevice): HubDevice {
+  const { name_hint: hint, ...rest } = row as HubDevice & { readonly name_hint?: unknown };
+  return { ...rest, ...withNameHint(hint) };
 }
 
 const isHubDevice = (value: unknown): value is HubDevice =>
@@ -161,7 +171,7 @@ export async function loadOrgDevices(
   const path = `/v1/orgs/${encodeURIComponent(org)}/devices`;
   const page = await readHubPage(context.client, path, 'devices', before, LIMIT_MAX);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
-  return { rows: [...page.items], nextBefore: page.nextBefore, truncated: page.truncated };
+  return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
 }
 
 /** Used and total VM slots and the used share (0 for a device without slots). */

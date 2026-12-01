@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+import agent_guest
 from agent_guest import __main__ as cli
 from agent_guest import control as control_module
 from agent_guest import registry
@@ -90,7 +91,7 @@ def test_health_unassigned(control_client: ControlClient, schemas: SchemaSet) ->
     assert reply.status == 200
     body = reply.json()
     assert body == {
-        "guest_version": "0.14.0",
+        "guest_version": agent_guest.__version__,
         "claude_version": "2.1.330",
         "state": "unassigned",
         "sessions": [],
@@ -356,7 +357,7 @@ def test_concurrent_appends_through_api_sock(
 
 
 def test_hello_and_resolve(api_client: ApiClient, context: ControlContext, session: Session) -> None:
-    assert api_client.hello() == {"guest_version": "0.14.0"}
+    assert api_client.hello() == {"guest_version": agent_guest.__version__}
     assert api_client.resolve_session(SESSION_TOKEN) == {
         "id": SESSION_ID,
         "uid": 20000,

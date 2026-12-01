@@ -225,7 +225,7 @@ describe('vnc.open (ADR-106)', () => {
   });
 });
 
-describe('mac.restore (ADR-112)', () => {
+describe('mac.restore (ADR-325)', () => {
   it('is never sent by the browser, which reads only its failure', () => {
     expect(isRequestKind('mac.restore')).toBe(true);
     expect(validRequestBody('mac.restore', { box: 'mini-01' }, false)).toBe(false);

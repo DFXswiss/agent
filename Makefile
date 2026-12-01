@@ -22,7 +22,8 @@ RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_l
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
-	platform-test-hub platform-test-runner contracts-version runner-crypto-copy runner-crypto-copy-check
+	platform-test-hub platform-test-runner platform-test-affected contracts-version runner-crypto-copy \
+	runner-crypto-copy-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -76,8 +77,15 @@ platform-test-hub:
 platform-test-runner:
 	$(call platform_tests,$(RUNNER_TESTS) $(TOP_TESTS),--omit='*/agent_hub/*')
 
+# The tests a merge of the base into a branch touches (HOT-43, scripts/affected_tests.py): the merge lane runs these
+# after the merge and the full platform-ci only before the merge into the base. SINCE: the branch before the merge.
+SINCE ?= HEAD^1
+platform-test-affected:
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -n $(PLATFORM_TEST_WORKERS) -m "not linux and not live" \
+		$$($(PYTHON) scripts/affected_tests.py $(SINCE))
+
 platform-contracts:
-	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py
 
 platform-ci-linux:
 	scripts/guest-ci.sh
@@ -87,7 +95,7 @@ platform-web:
 		&& npm run build:check && npm run build
 
 contracts-version:
-	$(PYTHON) scripts/contracts_version.py --write
+	$(PYTHON) scripts/contracts_version.py
 
 # The runner copy of the reference crypto (decisions/CRY-03.md, HOT-08): write it after a change of
 # src/agent_hub/{crypto,log}, src/agent_hub/agents/vectors.py or their tests; the check only reports differing files.

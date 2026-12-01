@@ -22,6 +22,8 @@ from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.sessions.gate import QueueState
+from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
 
@@ -47,11 +49,14 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         counters={
             "agent_runner_device_verify_failures_total": 2,
             "agent_runner_device_metrics_dropped_total": 0,
+            "agent_runner_device_outbox_rejected_total": 0,
             "agent_runner_vm_start_failures_total": 1,
             "agent_runner_operator_github_connects_total": 0,
             "agent_runner_operator_github_connect_failures_total": 0,
+            "agent_runner_device_reads_slow_total": 0,
             "agent_runner_workvm_starts_total": 3 + step,
             "agent_runner_workvm_cold_starts_total": 1 + step,
+            "agent_runner_workvm_start_failures_total": 0,
             "agent_runner_workvm_start_queue_seconds_total": 0.5 + 2.0 * step,
             "agent_runner_workvm_start_clone_seconds_total": 12.25 + 12.0 * step,
             "agent_runner_workvm_start_boot_seconds_total": 30.0 + 25.0 * step,
@@ -127,8 +132,19 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         disk_used_gib=150,
         kinds={"session": (1, 0), "work": (2, 0), "ci": (0, 0)},
     )
+    store = (
+        PoolStats(name="agent-runner", size=45, in_use=6, idle=2, waiting=0, timeouts=0),
+        PoolStats(name="agent-runner-read", size=8, in_use=1, idle=2, waiting=0, timeouts=0),
+    )
     return Snapshot(
-        wall=wall, at=at, device=device, vms=(running, pool, stopped), sessions=sessions, workvm_slots=slots
+        wall=wall,
+        at=at,
+        device=device,
+        vms=(running, pool, stopped),
+        sessions=sessions,
+        workvm_slots=slots,
+        store=store,
+        starts=QueueState(running=1 if step else 0, waiting=0, longest_wait_s=0.0),
     )
 
 

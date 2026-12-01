@@ -31,6 +31,12 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`).
+
+The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
+`agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
+`agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
+queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
+`agent_runner_session_starts{state}` (`running`, `waiting`) and `agent_runner_session_start_wait_seconds_max`.
 """
 
 from __future__ import annotations
@@ -151,6 +157,11 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
     single("agent_runner_device_vm_memory_used_bytes", "VM memory in use from the budget.", capacity.used_mib * MIB)
     single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
     single("agent_runner_device_capacity_low", "1 when less than 10 % of the VM slots are free.", capacity.capacity_low)
+    single(
+        "agent_runner_device_vms_broken",
+        "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
+        device.vms_broken,
+    )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
         metric.add(counter.labels, device.counters[counter.key])
@@ -190,6 +201,38 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         active.add((("kind", kind),), count)
         queued.add((("kind", kind),), waits)
     return [held, waiting, stopped, memory, cpu, disk, active, queued]
+
+
+def _store(snapshot: Snapshot) -> list[Metric]:
+    """The daemon's store connections per pool (HOT-40): in use, idle, requests waiting, size, timeouts."""
+    used = _gauge("agent_runner_store_connections", "Store connections of the daemon by pool and state.")
+    size = _gauge("agent_runner_store_connections_max", "Largest number of store connections of the pool.")
+    waiting = _gauge("agent_runner_store_connection_requests_waiting", "Requests waiting for a store connection.")
+    timeouts = Metric(
+        "agent_runner_store_connection_timeouts_total", "counter", "Requests that got no store connection in time."
+    )
+    for found in snapshot.store:
+        pool: Labels = (("pool", found.name),)
+        used.add((*pool, ("state", "in_use")), found.in_use)
+        used.add((*pool, ("state", "idle")), found.idle)
+        size.add(pool, found.size)
+        waiting.add(pool, found.waiting)
+        timeouts.add(pool, found.timeouts)
+    return [used, size, waiting, timeouts, *_starts(snapshot)]
+
+
+def _starts(snapshot: Snapshot) -> list[Metric]:
+    """The queue of session starts and resumes (HOT-42); without samples before the session service exists."""
+    queue = snapshot.starts
+    starts = _gauge("agent_runner_session_starts", "Session starts and resumes running or waiting for their turn.")
+    longest = _gauge(
+        "agent_runner_session_start_wait_seconds_max", "Longest wait of a session start or resume for its turn."
+    )
+    if queue is not None:
+        starts.add((("state", "running"),), queue.running)
+        starts.add((("state", "waiting"),), queue.waiting)
+        longest.add((), queue.longest_wait_s)
+    return [starts, longest]
 
 
 def _vms(snapshot: Snapshot) -> list[Metric]:
@@ -267,7 +310,13 @@ def _operator(summary: Summary) -> list[Metric]:
 def metrics_of(
     snapshot: Snapshot, spend: Mapping[str, float] | None = None, operator: Summary | None = None
 ) -> list[Metric]:
-    """Every metric of 08-monitoring.md section 3 for `snapshot` (device, work VM slots, VMs, sessions in that order),
-    then the operator's subscriptions when they are configured."""
-    found = [*_device(snapshot, spend), *_workvm_slots(snapshot), *_vms(snapshot), *_sessions(snapshot)]
+    """Every metric of 08-monitoring.md section 3 for `snapshot` (device, store connections, work VM slots, VMs,
+    sessions in that order), then the operator's subscriptions when they are configured."""
+    found = [
+        *_device(snapshot, spend),
+        *_store(snapshot),
+        *_workvm_slots(snapshot),
+        *_vms(snapshot),
+        *_sessions(snapshot),
+    ]
     return found if operator is None else [*found, *_operator(operator)]

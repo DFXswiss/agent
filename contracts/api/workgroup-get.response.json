@@ -55,6 +55,10 @@
           "type": "null"
         }
       ]
+    },
+    "vm_per_task": {
+      "type": "boolean",
+      "description": "the workgroup is a test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-325); absent from an older hub"
     }
   },
   "required": [

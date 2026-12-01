@@ -1,4 +1,4 @@
-"""Device request `mac.restore` (ADR-112 section 6b; 17-dedicated-mac.md section 6): the emergency path as a platform
+"""Device request `mac.restore` (ADR-325 section 6b; 17-dedicated-mac.md section 6): the emergency path as a platform
 operation of the controller - only the device's Mac operators, only a box of its stock, answered with the box's
 state."""
 

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Pull requests at a glance and "Fix conflicts": a pull-request index the hub cannot read (sealed link bodies bound to task and origin), a fresh state read by a device request with GitHub's asynchronous `mergeable` shown as "being checked", one button that sends a fixed instruction to the original session, `github.merge_base` and the merge commit with two parents verified against the preparation, fast-forward push, never a merge of the pull request
+
 ## Context
 - [Idee 41](../KONZEPT.md#k-idee-41): a button on the pull request starts the AI-supported resolution of merge
   conflicts, preferably by resuming the original session; changes, GitHub actions and optional tests run through

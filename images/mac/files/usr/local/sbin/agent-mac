@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Box helper of a dedicated Mac (ADR-112 sections 3, 4 and 7; docs/platform/spec/17-dedicated-mac.md section 4).
+"""Box helper of a dedicated Mac (ADR-325 sections 3, 4 and 7; docs/platform/spec/17-dedicated-mac.md section 4).
 
 Installed by the box's bootstrap package; the runner calls it as `sudo -n /usr/local/sbin/agent-mac …` over SSH as
 the controller account `agentctl`. Every answer is one JSON line (the runner checks it against a closed shape).

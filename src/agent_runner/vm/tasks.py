@@ -2,8 +2,12 @@
 
 | Task | Loop |
 |---|---|
-| `vm-pool` | startup reconciliation (once), then refill and golden switch (ADR-093) after every assignment and 60 s |
+| `vm-pool` | reconciliation (once), refill, golden switch, golden clean-up, test task VMs, replace, rebuild |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
+
+`vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
+Its last steps delete the VMs of finished test tasks (ADR-325), carry out the operators' `agent-runner vm replace`
+requests and make the fresh VM of every workgroup VM whose instance was found missing (HOT-38).
 
 Both tasks share one `VmManager` per daemon context: `manager_for(context)` builds it on first use from the
 configuration (`limactl` from `PATH`, the daemon's store pool, `$AGENT_RUNNER_HOME/vm/` for the tokens) and keeps it
@@ -107,6 +111,7 @@ def build_manager(context: Any) -> VmManager:
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
+        golden_records=config.home / "golden",
     )
     env.session_room = room.checker(
         env, load_max=config.vm_load_max_percent / 100, tasks_of=lambda row: records.session_tasks(env.db, row.id)
@@ -133,6 +138,10 @@ async def run_pool(context: Any) -> None:
     while not context.stopping.is_set():
         await manager.refill()
         await manager.golden_switch.run_pass()
+        await manager.golden_cleanup.run_pass()
+        await manager.dedicated_pass()
+        await manager.replace_pass()
+        await manager.rebuild_pass()
         await manager.wait_refill(POOL_INTERVAL_S)
 
 

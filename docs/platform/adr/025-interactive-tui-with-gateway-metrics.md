@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §6
+- Deviates from DESIGN.md: no
+
 ## Context
 - KONZEPT §6 requires a native Claude Code terminal view (read-only) next to the chat; Spike B ran Claude Code interactively in tmux.
 - Spike C recommended `--input-format/--output-format stream-json` for robust injection and metrics (`stream_event` cost, `get_context_usage`), but that mode has no native terminal view.

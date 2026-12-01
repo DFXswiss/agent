@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- [KONZEPT](../KONZEPT.md): [§10](../KONZEPT.md#k-10)
+- Deviates from DESIGN.md: no
+- Summary: Platform imports (`files/import`: checkout, work-VM results) are the workspace scanner's baseline; dependency and build directories are not scanned; bulk passes and changes beyond a per-session window become one `session.file` summary
+
 ## Context
 - The guest's workspace scanner (05-runner.md §6.4, `agent_guest/scanner.py`) reports every new, changed or deleted
   file of a session's workspace as `session.file {path, op, sha256, size, patch}`; a new file's patch is its whole

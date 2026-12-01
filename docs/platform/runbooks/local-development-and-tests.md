@@ -28,11 +28,11 @@ For the hub tests a missing variable fails the suite (`pytest.fail`); the runner
 
 | Command | What it runs |
 |---|---|
-| `make platform-ci` | `ruff check` + `ruff format --check`, `mypy --strict`, pytest of hub, runner, guest, doubles, agent tool, probes library and monitoring helpers with **one** gate of 100 % lines and branches (`.coveragerc-platform`, combined with the Linux part), contract version check, web gates (`npm run lint`, `typecheck`, `test:coverage` – Vitest, `src/core` 100 % –, `test:e2e` – Playwright with the merged monocart gate over `src` 100 % –, `build:check`, `build` with the SRI/CSP check), E2E orchestrator lint/types/tests (100 %) |
+| `make platform-ci` | `ruff check` + `ruff format --check`, `mypy --strict`, pytest of hub, runner, guest, doubles, agent tool, probes library and monitoring helpers with **one** gate of 100 % lines and branches (`.coveragerc-platform`, combined with the Linux part), contract version tests and the derived-file guard, web gates (`npm run lint`, `typecheck`, `test:coverage` – Vitest, `src/core` 100 % –, `test:e2e` – Playwright with the merged monocart gate over `src` 100 % –, `build:check`, `build` with the SRI/CSP check), E2E orchestrator lint/types/tests (100 %) |
 | `make platform-ci-linux` (on the runner device) | `scripts/guest-ci.sh`: the tests marked `linux` (Landlock, systemd units, nftables, guest services) as root in the Lima VM `<prefix>guest-ci`; copies `.coverage.linux.*` back for `coverage combine` |
 | `make platform-test-hub`, `make platform-test-runner` | short runs of one part, gated at 100 % for the files of that part |
 | `make platform-web`, `make platform-e2e` | the web gates and the E2E orchestrator gates alone |
-| `make contracts-version` | regenerates the derived `contracts/VERSION` |
+| `make contracts-version` | prints the contracts version computed from `contracts/` (never stored, see `contracts/README.md`) |
 
 The gates must be green before a change lands. They bind fixed local ports: never run two gate runs at the same time
 on one machine with the same port range.
@@ -64,4 +64,5 @@ Other suites on the runner device: the attack suite `scripts/run-atk.sh --prefix
 
 Commits: one English sentence ending with a period, signed. New extension points are discovered, never added to
 central lists (ADR-027 §4); schema migrations take the next free number; contract changes are additive with a note
-`contracts/changes/<id>.md`. Decisions: `docs/platform/decisions/<id>.md`; architecture decisions: next free ADR.
+`contracts/changes/<id>.md`. Decisions: `docs/platform/decisions/<id>.md`; architecture decisions: an ADR numbered by
+the pull request that adds it (`docs/platform/adr/README.md`).

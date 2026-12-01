@@ -5,15 +5,22 @@ import { EXPIRY_HOURS } from '../../../core/org/invites';
 import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
 import { expiryLabel } from '../members/InviteSection';
+import '../../../core/i18n/lazy/names';
 
 const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 
-/** A device's label, or "Device without a name" (ADR-073). */
+/** A device's label, else the hardware name its runner proposed (`name-hint.ts`), else "Device without a name"
+ *  (ADR-073). */
 export function deviceName(
   t: (key: string, params?: Record<string, string>) => string,
-  row: { id: string; label: string | null },
+  row: {
+    readonly id: string;
+    readonly label: string | null;
+    readonly hint?: string | null;
+    readonly hub?: { readonly name_hint?: string } | null;
+  },
 ) {
-  return row.label ?? t('names.device.unknown');
+  return row.label ?? row.hint ?? row.hub?.name_hint ?? t('names.device.unknown');
 }
 
 /** Copies `text`; the label turns into `copiedLabel` once the clipboard took it. */

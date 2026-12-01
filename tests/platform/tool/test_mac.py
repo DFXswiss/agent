@@ -1,4 +1,4 @@
-"""The dedicated Macs of a session (17-dedicated-mac.md sections 8 and 9, ADR-112): `session mac` against the hub
+"""The dedicated Macs of a session (17-dedicated-mac.md sections 8 and 9, ADR-325): `session mac` against the hub
 double (current state per Mac, newest first, runtime of the session and of the task), the contract check of the
 `mac.state` body, and a command on the Mac in `session workvm`."""
 
@@ -121,7 +121,7 @@ def test_session_mac_refusals(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_mac_restore_asks_the_device(tool: Tool, hub: HubFake, account: User) -> None:
-    """The emergency path (ADR-112 section 6b): the device request `mac.restore` with the box's name."""
+    """The emergency path (ADR-325 section 6b): the device request `mac.restore` with the box's name."""
     assign_device(tool, hub, account)
     done = {"step": "done", "box": "mini-01", "state": "erasing", "problem": None}
     relay(hub).script["mac.restore"] = [[(done, True)], [({"step": "failed", "code": "forbidden"}, True)]]

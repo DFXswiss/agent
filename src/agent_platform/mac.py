@@ -1,4 +1,4 @@
-"""The dedicated Macs of a session (17-dedicated-mac.md sections 8 and 9, ADR-112; twin of `web/src/core/mac/state.ts`
+"""The dedicated Macs of a session (17-dedicated-mac.md sections 8 and 9, ADR-325; twin of `web/src/core/mac/state.ts`
 and the chat item `mac.state`).
 
 - `parse_state`: a decrypted `mac.state` body checked against `contracts/events/objects.json` (every field required, no
@@ -9,7 +9,7 @@ and the chat item `mac.state`).
   `assigned` with box, model, chip and `until`, `released` with its reason), newest first, and the runtime of the
   session's and of the task's Macs. The events are the task's `mac.state` events of the workgroup scope, opened and
   verified like the chat. There is no release command: only the session requests or releases its Mac.
-- `mac restore --device --box`: the device request `mac.restore` (the emergency path, ADR-112 section 6b); the device
+- `mac restore --device --box`: the device request `mac.restore` (the emergency path, ADR-325 section 6b); the device
   answers `done` with the box's state (`erasing`, or `failed` with the reason) or `failed` (`forbidden` for anyone
   who is not an operator of the device's dedicated Macs).
 """
@@ -148,7 +148,7 @@ def _macs(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _restore(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """The device request `mac.restore`: the DFU restore of a box from the device that controls it (ADR-112 §6b)."""
+    """The device request `mac.restore`: the DFU restore of a box from the device that controls it (ADR-325 §6b)."""
     prepared = submit(account, choose_device(account, args.device), RESTORE_KIND, {"box": args.box})
     found = wait(account, prepared, args.wait, frozenset({"done", "failed"}))
     return {"box": args.box, **finish(prepared, found)}

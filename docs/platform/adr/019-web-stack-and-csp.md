@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §5, §6
+- Deviates from DESIGN.md: no
+
 ## Context
 - Legacy hub UI: static HTML with inline scripts, no CSP (`PASSKEY-PROTOCOL.md` §10.1 asks for CSP).
 - Spike D: WebCrypto core proven byte-identical with Python; recommendation TypeScript strict + Vite + React 18 + Tailwind 3 (consistent with the DFX `app`), Vitest + Playwright with merged V8 coverage via monocart.

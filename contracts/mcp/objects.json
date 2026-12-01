@@ -1631,7 +1631,7 @@
         "vm",
         "mac"
       ],
-      "description": "vm (default): the work VM; mac: the session's dedicated Mac (mac.request, ADR-112)"
+      "description": "vm (default): the work VM; mac: the session's dedicated Mac (mac.request, ADR-325)"
     },
     "input_workvm_exec": {
       "type": "object",
@@ -1997,7 +1997,7 @@
     },
     "workvm_status_mac": {
       "type": "object",
-      "description": "the session's dedicated Mac (workvm_status with target mac, ADR-112)",
+      "description": "the session's dedicated Mac (workvm_status with target mac, ADR-325)",
       "properties": {
         "mac_id": {
           "$ref": "../ops/objects.json#/$defs/mac_id"
@@ -2127,7 +2127,7 @@
     },
     "output_workvm_status": {
       "type": "object",
-      "description": "workvm: the work VM; mac (target mac): the dedicated Mac (ADR-112); the runner sends exactly one of them",
+      "description": "workvm: the work VM; mac (target mac): the dedicated Mac (ADR-325); the runner sends exactly one of them",
       "properties": {
         "mac": {
           "anyOf": [

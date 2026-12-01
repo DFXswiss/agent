@@ -5,7 +5,8 @@
   Failures are injected per operation (`fail`).
 - `FakeVms` stands in for `VmManager`: `ensure_vm` takes the first preferred live VM of the workgroup, else reuses
   its first `runner.vm` row, else inserts one (golden `g1`, Claude Code 2.1.330), books it for the session, records
-  the call (`calls`) or raises the configured `RunnerError`.
+  the call (`calls`) or raises the configured `RunnerError`; like the manager it never takes a VM set aside after a
+  failed restart (`runner.vm_broken`, HOT-34).
 - `Kit` (from `kit(env)`) runs the RUN-03 reconcile steps 1-3 once against the rig's hub, so the verified logs and
   the workgroup and org keys of org `a` are in the store, and builds a `SessionEnv` with the rig's real sync runtime
   (outbox, sealer, pusher against the contract-checking fake hub).
@@ -39,6 +40,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.outbox import open_item
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 from ..reconcile.rig import DEVICE, Env, pid, scope_key
@@ -177,6 +179,10 @@ class FakeVms:
     touched: list[str] = field(default_factory=list)
     on_ensure: Callable[[], None] | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
+    bonds: list[Bond | None] = field(default_factory=list)
+    full: set[str] = field(default_factory=set)
+    """Preferred VMs without room that a main session leaves (HOT-48; the full rule is `vm.lifecycle`'s, tested in
+    `tests/platform/runner/vm/test_preferred_room.py`)."""
 
     async def ensure_vm(
         self,
@@ -185,8 +191,16 @@ class FakeVms:
         *,
         session_id: str | None = None,
         prefer: Sequence[str] = (),
+        dedicated: str | None = None,
+        bond: Bond | None = None,
     ) -> VmRow:
-        self.calls.append({"session_id": session_id, "prefer": list(prefer)})
+        self.bonds.append(bond)
+        if bond is not None and bond.depth == 0:
+            prefer = [vm_id for vm_id in prefer if vm_id not in self.full]
+        call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
+        if dedicated is not None:
+            call["dedicated"] = dedicated  # a session of a test workgroup (ADR-325)
+        self.calls.append(call)
         if self.on_ensure is not None:
             self.on_ensure()
         if self.error is not None:
@@ -197,8 +211,10 @@ class FakeVms:
         return row
 
     async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str]) -> VmRow:
-        rows = await vm_records.of_workgroup(self.db, wg_id)
+        aside = {item.vm_id for item in await vm_records.broken(self.db)}
+        rows = [row for row in await vm_records.of_workgroup(self.db, wg_id) if row.id not in aside]
         preferred = [row for vm_id in prefer for row in rows if row.id == vm_id]
+        rows = [row for row in rows if row.id not in self.full]
         if preferred or rows:
             return await vm_records.update(self.db, (preferred or rows)[0].id, state="running")
         self.created += 1

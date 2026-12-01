@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §1 proposals
+- Deviates from DESIGN.md: no
+- Summary: Invitation code lifecycle
+
 ## Context
 KONZEPT §1 lists as "proposals, not yet decided": one-time codes, expiry times, revocation/unpairing. Spike D showed that the code never needs to reach the hub (only `invite_id` derived by HKDF) and that a malicious hub cannot substitute keys (`inv_sig`).
 

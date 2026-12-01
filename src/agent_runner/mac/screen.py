@@ -1,4 +1,4 @@
-"""The screen of a dedicated Mac for its owner (ADR-112 section 4, the VNC block of ADR-106).
+"""The screen of a dedicated Mac for its owner (ADR-325 section 4, the VNC block of ADR-106).
 
 `MacScreen` is a `Screen` of ADR-106 (`start(password)`, `connect()`, `stop()`): `start` switches the box's own Screen
 Sharing on for the allocation's account with the one-time VNC password (`agent-mac screen-start`, the password on stdin,

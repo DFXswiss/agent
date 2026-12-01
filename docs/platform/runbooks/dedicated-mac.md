@@ -1,4 +1,4 @@
-# Runbook: dedicated Macs (ADR-112, 17-dedicated-mac.md)
+# Runbook: dedicated Macs (ADR-325, 17-dedicated-mac.md)
 
 For the operator of an execution device that controls a stock of dedicated Macs.
 

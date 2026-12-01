@@ -1,4 +1,4 @@
-"""The platform's MDM interface for dedicated Macs (ADR-112 sections 6 and 6a; 17-dedicated-mac.md section 6).
+"""The platform's MDM interface for dedicated Macs (ADR-325 sections 6 and 6a; 17-dedicated-mac.md section 6).
 
 The runner never depends on one MDM product. `Mdm` is the interface of what the platform needs from any MDM:
 
@@ -62,7 +62,7 @@ class MdmError(RunnerError):
 
 @dataclass(frozen=True)
 class EnrollmentSettings:
-    """What the ADE profile of the stock must say so a box sets itself up after an erase (ADR-112 section 6a)."""
+    """What the ADE profile of the stock must say so a box sets itself up after an erase (ADR-325 section 6a)."""
 
     await_device_configuration: bool = True
     skip_panes: tuple[str, ...] = (

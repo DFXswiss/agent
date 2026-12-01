@@ -1,4 +1,4 @@
-"""Erasing a box before the next task (ADR-112 section 6; 17-dedicated-mac.md section 6).
+"""Erasing a box before the next task (ADR-325 section 6; 17-dedicated-mac.md section 6).
 
 An `Eraser` starts the erase of one box and reports how far it is: `running`, `done` (erased and set up again; the
 manager then verifies the box itself, `Macs.verify`), `setup` (a person must finish the set-up; `detail` names what)

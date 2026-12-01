@@ -106,7 +106,7 @@ def test_macs_for_builds_once_and_none_before_enrollment(monkeypatch: pytest.Mon
     restore = deps.erasers["restore"]
     assert isinstance(restore, DfuRestore)
     assert restore.follow is None  # no MDM connector: the operator finishes the set-up after a restore
-    assert deps.offer_screen is _no_offer  # until the VNC block offers the screen of a box (ADR-112 section 6a)
+    assert deps.offer_screen is _no_offer  # until the VNC block offers the screen of a box (ADR-325 section 6a)
     assert asyncio.run(_no_offer(cast(Any, None), "x")) is None
     with_mdm = service.build_erasers(config(tmp_path, mac_mdm_command=Path("/opt/mdm")), None, deps.now, None)
     assert cast(DfuRestore, with_mdm["restore"]).follow is with_mdm["mdm"]

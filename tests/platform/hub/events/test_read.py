@@ -1,4 +1,4 @@
-"""U-HUB-events (read): `GET /v1/scopes/{scope_id}/events` - filters, `session.terminal` only on request, pagination,
+"""U-HUB-events (read): `GET /v1/scopes/{scope_id}/events` - filters, `browser.action` only on request, pagination,
 head, rights (a reader of a foreign workgroup gets `404`), parameter checks and the read log (03-api.md sections 1 and
 4.4)."""
 
@@ -23,22 +23,22 @@ def _seqs(response: Any) -> list[int]:
 
 
 def _fill(scene: Scene) -> dict[str, Any]:
-    """seq 1 settings, 2 prompt (task A), 3 output (session of A), 4 terminal (same session), 5 whiteboard (ref),
-    6 prompt (task B)."""
+    """seq 1 settings, 2 prompt (task A), 3 output (session of A), 4 browser action (same session, a watched kind),
+    5 whiteboard (ref), 6 prompt (task B)."""
     task, session = scene.start_session()
     entry = new_id()
     settings = scene.wg_event(scene.writer)
     prompt = scene.prompt(scene.writer, task)
     assert scene.post(scene.writer, settings, prompt).status_code == 200
     scene.append(scene.device, scene.session_event(scene.device, session))
-    scene.append(scene.device, scene.session_event(scene.device, session, "session.terminal"))
+    scene.append(scene.device, scene.session_event(scene.device, session, "browser.action"))
     board = scene.wg_event(scene.writer, "whiteboard.entry", ref=entry)
     other_task = new_id()
     assert scene.post(scene.writer, board, scene.prompt(scene.writer, other_task)).status_code == 200
     return {"task": task, "session": session, "entry": entry, "settings": settings, "other_task": other_task}
 
 
-def test_read_returns_stored_events_without_terminal(scene: Scene) -> None:
+def test_read_returns_stored_events_without_the_watched_kind(scene: Scene) -> None:
     filled = _fill(scene)
     response = scene.read(scene.reader)
     assert _seqs(response) == [1, 2, 3, 5, 6]
@@ -55,9 +55,9 @@ def test_read_returns_stored_events_without_terminal(scene: Scene) -> None:
 def test_read_filters(scene: Scene) -> None:
     filled = _fill(scene)
     assert _seqs(scene.read(scene.reader, kinds="prompt")) == [2, 6]
-    assert _seqs(scene.read(scene.reader, kinds="session.terminal,session.output")) == [3, 4]
+    assert _seqs(scene.read(scene.reader, kinds="browser.action,session.output")) == [3, 4]
     assert _seqs(scene.read(scene.reader, task=filled["task"])) == [2, 3]
-    assert _seqs(scene.read(scene.reader, task=filled["task"], kinds="session.terminal")) == [4]
+    assert _seqs(scene.read(scene.reader, task=filled["task"], kinds="browser.action")) == [4]
     assert _seqs(scene.read(scene.reader, session=filled["session"])) == [3]
     assert _seqs(scene.read(scene.reader, ref=filled["entry"])) == [5]
     assert _seqs(scene.read(scene.reader, ref=new_id())) == []
@@ -101,7 +101,7 @@ def test_read_newest_first(scene: Scene) -> None:
     assert _seqs(scene.read(scene.reader, before="1")) == []
     assert _seqs(scene.read(scene.reader, before="0")) == []
     # the filters and the watched kinds apply as with `after`
-    assert _seqs(scene.read(scene.reader, before="7", kinds="session.terminal,prompt")) == [6, 4, 2]
+    assert _seqs(scene.read(scene.reader, before="7", kinds="browser.action,prompt")) == [6, 4, 2]
     assert _seqs(scene.read(scene.reader, before="7", task=filled["task"])) == [3, 2]
     assert "next_before" not in scene.read(scene.reader).json()
     both = scene.read(scene.reader, before="7", after="1")
@@ -206,10 +206,10 @@ def test_read_newest_first_with_before(scene: Scene) -> None:
     assert _seqs(scene.read(scene.reader, before="1")) == []
     assert _seqs(scene.read(scene.reader, before="0")) == []
     assert _seqs(scene.read(scene.reader, before="7", kinds="prompt")) == [6, 2]
-    assert _seqs(scene.read(scene.reader, before="7", kinds="session.terminal,session.output")) == [4, 3]
+    assert _seqs(scene.read(scene.reader, before="7", kinds="browser.action,session.output")) == [4, 3]
     assert _seqs(scene.read(scene.reader, before="7", task=filled["task"])) == [3, 2]
     assert _seqs(scene.read(scene.reader, before="7", session=filled["session"])) == [3]
-    assert _seqs(scene.read(scene.reader, before="7", session=filled["session"], kinds="session.terminal")) == [4]
+    assert _seqs(scene.read(scene.reader, before="7", session=filled["session"], kinds="browser.action")) == [4]
     assert _seqs(scene.read(scene.reader, before="7", ref=filled["entry"])) == [5]
 
 
@@ -249,7 +249,7 @@ def test_every_page_is_read_in_index_order(scene: Scene) -> None:
                 {},
                 {"task": UUID(filled["task"])},
                 {"session": UUID(filled["session"])},
-                {"session": UUID(filled["session"]), "kinds": {"session.terminal"}},
+                {"session": UUID(filled["session"]), "kinds": {"browser.action"}},
                 {"kinds": {"prompt", "session.output"}},
                 {"ref": filled["entry"]},
             ):

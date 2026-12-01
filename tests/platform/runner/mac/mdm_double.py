@@ -1,4 +1,4 @@
-"""An MDM double for the dedicated Macs (ADR-112 section 6a): the platform's `Mdm` interface in memory, with the
+"""An MDM double for the dedicated Macs (ADR-325 section 6a): the platform's `Mdm` interface in memory, with the
 behaviour of an MDM with Automated Device Enrollment - `EraseDevice` is queued, acknowledged on the next check-in,
 the box enrolls again after the erase (optionally waiting on a Setup Assistant pane), the agent package installs.
 

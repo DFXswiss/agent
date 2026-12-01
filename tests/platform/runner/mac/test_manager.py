@@ -348,7 +348,7 @@ def test_a_screen_that_cannot_be_offered_is_logged(world: MacWorld) -> None:
     assert "runner.mac screen_offer_failed box=mini-01 error=RuntimeError" in world.logs
 
 
-# -- the owner's screen (ADR-112 section 4, `vnc.open` of kind `mac`) --------------------------------------------
+# -- the owner's screen (ADR-325 section 4, `vnc.open` of kind `mac`) --------------------------------------------
 
 
 def test_only_the_task_owner_gets_the_screen_of_an_assigned_mac(world: MacWorld) -> None:
@@ -386,7 +386,7 @@ def test_only_the_task_owner_gets_the_screen_of_an_assigned_mac(world: MacWorld)
     world.run(body)
 
 
-# -- the emergency path: DFU restore from the controller (ADR-112 section 6b) ------------------------------------
+# -- the emergency path: DFU restore from the controller (ADR-325 section 6b) ------------------------------------
 
 ECID = "0x1A2B3C4D5E6F"
 

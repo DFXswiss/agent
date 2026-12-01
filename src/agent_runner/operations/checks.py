@@ -404,7 +404,7 @@ TYPES: Mapping[str, TypeRules] = {
         (),
     ),
     "browser.close": TypeRules({}, ()),
-    # docs/platform/spec/17-dedicated-mac.md section 2 (ADR-112)
+    # docs/platform/spec/17-dedicated-mac.md section 2 (ADR-325)
     "mac.request": TypeRules(
         {"purpose": _text(1, 500), "duration_minutes": _range(15, 10080), "scope": _one_of("task", "session")},
         ("purpose",),

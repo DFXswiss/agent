@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): §6, §14.6
+- Deviates from DESIGN.md: no
+- Summary: Scope queues keep an event the runner cannot seal from holding back the device's other items (runner, agent repository)
+
 ## Context
 - The runner outbox is numbered gaplessly per device (`origin_seq`, 03-api.md §6.1) and pushed in that order. An
   `event` item is stored as a draft and sealed at its first push attempt with the current epoch of its scope and the

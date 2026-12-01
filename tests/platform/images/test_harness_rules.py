@@ -65,7 +65,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     ),
     # ADR-110 (DBG-01)
     "dfx.debug": ({"table", "select", "limit"}, {"where", "groupBy", "orderBy", "offset"}),
-    # ADR-112
+    # ADR-325
     "mac.request": ({"purpose"}, {"duration_minutes", "scope"}),
     "mac.release": (set(), {"scope"}),
 }
@@ -139,7 +139,7 @@ MANDATORY = [
     "only through the GitHub operations",
     "The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.",
     "type `workvm.release`",
-    # ADR-112: the dedicated Mac
+    # ADR-325: the dedicated Mac
     "order a dedicated Mac",
     'the work VM tools with `"target": "mac"`',
     "erased completely before another task gets it",

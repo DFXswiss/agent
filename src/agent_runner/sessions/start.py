@@ -1,6 +1,7 @@
 """Start of a main session (05-runner.md section 6.1 steps 1-5, 03-api.md sections 6.1 and 7.1, ADR-009, ADR-010).
 
-`Starter.start(desired)` runs the steps for one session the hub scheduled on this device:
+`Starter.start(desired)` runs the steps for one session the hub scheduled on this device, once its turn in the
+daemon's queue of starts and resumes came (`sessions.gate`: at most `STARTS_AT_ONCE` at a time, HOT-42):
 
 0. local row `requested` (a session already known locally is never started twice);
 1. `vm_assigning`: `VmManager.ensure_vm` in the order of ADR-075 section 4 (the hub's `vm_id_pref`, then the VM
@@ -21,7 +22,8 @@ guest moves there only after the tools arrived and the TUI is up) and `working` 
 (`sessions/journal.py`). Every transition carries the
 device time. Failures end the session `failed` with the reason of `session-failure-reasons.json`:
 
-- VM could not be made ready (clone/start/restart): `vm_start_failed`;
+- VM could not be made ready (clone/start/restart): `vm_start_failed`; the workgroup's VM was set aside after a
+  failed restart and no replacement could be made (HOT-34): `vm_set_aside`;
 - no slot free and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
 - guest not reachable, not healthy or not assigned to the workgroup: `guest_unreachable`;
 - no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
@@ -30,7 +32,9 @@ device time. Failures end the session `failed` with the reason of `session-failu
 - guest refused the sandbox or the credential: `sandbox_failed`;
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
-Any other error of a step (store, extension provider) fails the session with `agent_start_failed`. A guest session
+Any other error of a step (store, extension provider) fails the session with `agent_start_failed` - except a store that
+gave no connection in time before the guest session was created (`PoolTimeout`, a peak): then steps 1-3 are taken up
+again, `STORE_ATTEMPTS` times in all (`start_deferred`, HOT-42). A guest session
 that was created before a later step failed is stopped again (best effort). When the session ends while its start
 runs (the guest journal reported `failed`, the hub stopped it), the start stops and does not continue
 (`reason="ended"`).
@@ -51,19 +55,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from psycopg_pool import PoolTimeout
+
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, selection
 from agent_runner.prompts import speaker
 from agent_runner.sessions import harness, profiles, records
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 HEALTH_TIMEOUT_S = 5.0
@@ -72,9 +79,12 @@ STEP_BUDGET_S = {"model": 0.05, "sandbox": 0.3}
 TOOLS_BUDGET_S = 2.0
 TUI_BUDGET_S = 2.0
 ACCEPT_BUDGET_S = 0.5
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted"})
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 REFRESH_TIMEOUT_S = 0.5
 UNEXPECTED = "agent_start_failed"
+STORE_ATTEMPTS = 3
+"""Runs of steps 1-3 when the store gave no connection in time (`PoolTimeout`, a peak; HOT-42) before the start
+fails; once the guest session exists a busy store fails the start as before."""
 MEASURED = ("vm", "vm_ready", "model", "sandbox", "agent_starting", "tools_ready", "prompt_delivering", "working")
 JOURNAL_MEASURED = frozenset({"tools_ready", "prompt_delivering", "working"})
 
@@ -208,6 +218,11 @@ class Starter:
             self.env.line(f"start_fail_unrecorded session_id={session_id} error={type(exc).__name__}")
 
     async def start(self, desired: Desired) -> StartReport:
+        """Start the session when its turn in the daemon's queue of starts and resumes came (`sessions.gate`)."""
+        async with self.env.turn("start", desired.session_id):
+            return await self._start(desired)
+
+    async def _start(self, desired: Desired) -> StartReport:
         env = self.env
         sid = desired.session_id
         async with env.transaction() as conn:
@@ -226,43 +241,62 @@ class Starter:
             return StartReport(session_id=sid, started=False, reason="known")
         timer = StartTimer(started=env.clock())
         self.timers[sid] = timer
-        created_guest = False
-        try:
-            await self._step(sid, "vm_assigning")
-            row = await self._ensure_vm(desired, timer)
-            async with await self._client(row) as guest:
-                await self._check_guest(guest, desired)
-                await self._step(sid, "vm_ready", fields={"vm_id": row.id})
-                self.observe(sid, "vm_ready")
-                env.watch(row)
-                choice, credential = await self._model(desired)
-                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-                self.observe(sid, "model")
-                request = await self._request(desired, choice)
-                created_guest = True
-                await self._create(guest, request, row.id)
-                await self._provision(guest, sid, credential)
-                # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
-                await self._step(sid, "sandbox_ready")
-                self.observe(sid, "sandbox")
-                await self._step(sid, "agent_starting")
-                self.observe(sid, "agent_starting")
-                await env.vms.touch(row.id)
-        except Ended:
-            self.timers.pop(sid, None)
-            if created_guest:
-                await self._stop_guest(sid)
-            self.env.line(f"start_ended session_id={sid}")
-            return StartReport(session_id=sid, started=False, reason="ended", path=timer.path, timer=timer)
-        except Exception as exc:
-            reason = exc.reason if isinstance(exc, StartFailed) else UNEXPECTED
-            if not isinstance(exc, StartFailed):
-                self.env.line(f"start_error session_id={sid} error={type(exc).__name__}")
-            if created_guest:
-                await self._stop_guest(sid)
-            await self._fail(sid, reason)
-            return StartReport(session_id=sid, started=False, reason=reason, path=timer.path, timer=timer)
-        return StartReport(session_id=sid, started=True, path=timer.path, timer=timer)
+        guest_made = [False]
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                await self._steps(desired, timer, guest_made)
+            except PoolTimeout as exc:
+                if guest_made[0] or attempt == STORE_ATTEMPTS:
+                    return await self._failed(sid, exc, timer, guest_made[0])
+                # the store gave no connection in time (a peak): the steps so far stand, they are taken up again
+                env.line(f"start_deferred session_id={sid} attempt={attempt} reason=store_busy")
+                continue
+            except Ended:
+                self.timers.pop(sid, None)
+                if guest_made[0]:
+                    await self._stop_guest(sid)
+                self.env.line(f"start_ended session_id={sid}")
+                return StartReport(session_id=sid, started=False, reason="ended", path=timer.path, timer=timer)
+            except Exception as exc:
+                return await self._failed(sid, exc, timer, guest_made[0])
+            return StartReport(session_id=sid, started=True, path=timer.path, timer=timer)
+
+    async def _steps(self, desired: Desired, timer: StartTimer, guest_made: list[bool]) -> None:
+        """Steps 1-5 (module docstring); `guest_made[0]` turns True before the guest session is created. Steps 1-3
+        may run again after a busy store (`STORE_ATTEMPTS`): a state already reached and a VM already booked stand."""
+        env = self.env
+        sid = desired.session_id
+        await self._step(sid, "vm_assigning")
+        row = await self._ensure_vm(desired, timer)
+        async with await self._client(row) as guest:
+            await self._check_guest(guest, desired)
+            await self._step(sid, "vm_ready", fields={"vm_id": row.id})
+            self.observe(sid, "vm_ready")
+            env.watch(row)
+            choice, credential = await self._model(desired)
+            await self._set(sid, model_access=choice.access, model_id=choice.model_id)
+            self.observe(sid, "model")
+            request = await self._request(desired, choice)
+            guest_made[0] = True
+            await self._create(guest, request, row.id)
+            await self._provision(guest, sid, credential)
+            # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
+            await self._step(sid, "sandbox_ready")
+            self.observe(sid, "sandbox")
+            await self._step(sid, "agent_starting")
+            self.observe(sid, "agent_starting")
+            await env.vms.touch(row.id)
+
+    async def _failed(self, sid: str, exc: Exception, timer: StartTimer, guest_made: bool) -> StartReport:
+        reason = exc.reason if isinstance(exc, StartFailed) else UNEXPECTED
+        if not isinstance(exc, StartFailed):
+            self.env.line(f"start_error session_id={sid} error={type(exc).__name__}")
+        if guest_made:
+            await self._stop_guest(sid)
+        await self._fail(sid, reason)
+        return StartReport(session_id=sid, started=False, reason=reason, path=timer.path, timer=timer)
 
     async def _set(self, session_id: str, **fields: object) -> None:
         async with self.env.transaction() as conn:
@@ -295,9 +329,13 @@ class Starter:
                 desired.wg_id,
                 session_id=desired.session_id,
                 prefer=prefer,
+                bond=Bond(desired.session_id, desired.task_id, desired.depth),
+                **vm_choice(desired),
             )
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
+        except PoolTimeout:
+            raise  # a busy store: the start takes the steps up again (`STORE_ATTEMPTS`)
         except Exception as exc:
             env.line(f"vm_error session_id={desired.session_id} error={type(exc).__name__}")
             raise StartFailed("vm_start_failed") from None

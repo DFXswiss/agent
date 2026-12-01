@@ -1,6 +1,6 @@
-# 17 Dedicated Mac (ADR-112)
+# 17 Dedicated Mac (ADR-325)
 
-Decision of the client of 2026-11-26 (ADR-112): besides a Linux work VM, a session can order a dedicated Mac, a whole
+Decision of the client of 2026-11-26 (ADR-325): besides a Linux work VM, a session can order a dedicated Mac, a whole
 physical Mac mini of a stock of boxes the operator released for it. This chapter is binding for the runner (area
 `agent_runner/mac/`), the box's bootstrap package (`images/mac/`), the contracts, the hub and the web. It builds on
 13-work-vm.md: wherever this chapter says nothing, the rule of the work VM holds.
@@ -53,7 +53,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
   scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
-- **Screen for the owner** (ADR-106, ADR-112 §4): `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac
+- **Screen for the owner** (ADR-106, ADR-325 §4): `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac
   <session>`, the session's device) – the Mac that session works on (`Macs.mac_of`), only while `assigned` and only
   when the requester is the task's owner (else `no_screen`; an agent's request `forbidden` as for every `vnc.open`).
   `agent_runner.mac.screen.mac_offer`: `MacScreen` starts Screen Sharing with the one-time password
@@ -74,7 +74,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at each verification (§6).
-- **Network** (ADR-112 §8): the box is cabled only to the controller (Thunderbolt Bridge or a USB-C Ethernet adapter),
+- **Network** (ADR-325 §8): the box is cabled only to the controller (Thunderbolt Bridge or a USB-C Ethernet adapter),
   never to the site network; the controller forwards its traffic only out of the Cloudflare client's tunnel and blocks
   private, link-local, loopback and its own addresses (pf anchor `com.apple/001.agent.mac`, fail-closed; written by
   the installation step of the live test, like the work VM's anchor). Wi-Fi is switched off by the MDM's restriction.
@@ -99,8 +99,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - Every erase has a method, `mdm` or `restore` (`runner.mac_erase.method`; the box's own `erase_method` is the
   default). The daemon's erase pass (every 30 s) asks the method's eraser how far it is: `running`, `done` (then the
   verification), `setup` (a click is needed: the box goes `setup` with the reason, its screen is offered,
-  `Deps.offer_screen`), `failed`. A failed MDM erase of a box with an ECID falls back to the restore (ADR-112 §6b).
-- **MDM interface** (`agent_runner.mac.mdm`, ADR-112 §6a): `Mdm` with `devices()`, `device(serial)`,
+  `Deps.offer_screen`), `failed`. A failed MDM erase of a box with an ECID falls back to the restore (ADR-325 §6b).
+- **MDM interface** (`agent_runner.mac.mdm`, ADR-325 §6a): `Mdm` with `devices()`, `device(serial)`,
   `clear_activation_lock(serial)`, `erase(serial)`, `command(serial, id)`, `install_package(serial, package)`.
   `MdmEraser`: start = the device is known and assigned by ADE, Activation Lock cleared, `EraseDevice` sent, the command
   ID and the time kept in `runner.mac_erase` (`mdm_command`, `mdm_sent_at`); status = the command `acknowledged`, the
@@ -123,7 +123,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `device` = `{serial (^[A-Z0-9]{8,14}$), enrolled, enrolled_at, last_seen (ISO-8601 with zone or null),
   ade_assigned, setup_pane (null or a pane name), packages [names]}`, exactly these keys. Without a connector every
   MDM erase fails `mdm_not_configured` (and falls back to the restore when the box is cabled).
-- **Restore** (`agent_runner.mac.restore.DfuRestore`, ADR-112 §6b): for a box with an ECID (`agent-runner mac add
+- **Restore** (`agent_runner.mac.restore.DfuRestore`, ADR-325 §6b): for a box with an ECID (`agent-runner mac add
   --ecid 0x…`): `sudo -n /usr/local/sbin/macvdmtool dfu`, then `cfgutil --format JSON list` every 3 s (at most 90 s)
   until the ECID shows up, then `cfgutil --ecid <ECID> restore` in the background (at most 2 h). After the restore,
   with a connector the MDM follow-up of `MdmEraser` (`done` / `setup`), else `setup`: the operator finishes Setup
@@ -139,7 +139,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
   erase is a row of `runner.mac_erase` (method, start, end, outcome).
 
-## 7. Data (runner migration 0043)
+## 7. Data (runner migration 0051)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
 = `released_at − created_at`.
 
@@ -164,7 +164,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   cable from an Apple-silicon controller to the box's DFU port for the restore), on Ethernet through the controller.
 - Apple Business Manager (free; D-U-N-S number of DFX) with the boxes added (bought through Apple or an authorised
   reseller, or added with Apple Configurator for iPhone) and assigned to the MDM server.
-- An MDM with an API (recommendation of ADR-112 §6a: hosted, Mosyle Business first, Jamf Pro as fallback) and its
+- An MDM with an API (recommendation of ADR-325 §6a: hosted, Mosyle Business first, Jamf Pro as fallback) and its
   connector for `MAC_MDM_COMMAND`; the APNs MDM push certificate (through the vendor, renewed yearly); the ADE profile
   of `EnrollmentSettings.profile()`; a Remote Management/Screen Sharing profile (macOS lets only an MDM switch Screen
   Sharing on remotely); the agent package signed with a Developer ID Installer certificate (Apple Developer Program).

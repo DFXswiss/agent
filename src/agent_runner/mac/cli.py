@@ -1,10 +1,10 @@
-"""`agent-runner mac ...`: the operator's stock of dedicated Macs (ADR-112; 17-dedicated-mac.md section 9).
+"""`agent-runner mac ...`: the operator's stock of dedicated Macs (ADR-325; 17-dedicated-mac.md section 9).
 
 | Command | Effect |
 |---|---|
 | `mac key` | create the runner's SSH key `<home>/mac/id_ed25519` once and print its public half |
 | `mac add --name --host --serial --model --chip --cpus --memory-gib --disk-gib --erase [--port]` | add a box |
-| `mac ready NAME` | verify a box in `setup` or `failed`; free when the check of ADR-112 section 7 holds |
+| `mac ready NAME` | verify a box in `setup` or `failed`; free when the check of ADR-325 section 7 holds |
 | `mac erase NAME` | erase a box that is not assigned |
 | `mac retire NAME` | take a box that is not assigned out of the stock |
 | `mac restore NAME` | the emergency path: DFU restore of a box from this controller (the daemon runs it) |
@@ -228,7 +228,7 @@ def cmd_list(_args: argparse.Namespace, ctx: Any) -> int:
 
 
 def register(subparsers: Any) -> None:
-    mac = subparsers.add_parser("mac", help="the stock of dedicated Macs (ADR-112)")
+    mac = subparsers.add_parser("mac", help="the stock of dedicated Macs (ADR-325)")
     actions = mac.add_subparsers(dest="mac_command", metavar="ACTION", required=True)
     key = actions.add_parser("key", help="create the runner's SSH key for the boxes and print its public half")
     key.set_defaults(handler=cmd_key)

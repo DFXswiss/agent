@@ -31,6 +31,7 @@ import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/testrun';
 
 export const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'github.list_repositories',

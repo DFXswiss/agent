@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10)
+- Deviates from DESIGN.md: no
+- Summary: A `github.*` operation without a connection is held up to 15 min and the connection is requested in the task's chat
+
 ## Context
 - The owner's first real task ("look at the newest issue in <org>/<repo>") ended with an explanation of what the
   session could not do. GitHub was not connected; the session never asked for an operation.

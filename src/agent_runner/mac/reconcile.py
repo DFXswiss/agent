@@ -1,4 +1,4 @@
-"""Reconcile step `mac` (order 46, after the work VMs; ADR-112 section 5): on every desired state of the hub the Macs
+"""Reconcile step `mac` (order 46, after the work VMs; ADR-325 section 5): on every desired state of the hub the Macs
 of the tasks it names closed are released (`task_closed`) and those of organizations whose credit is used up on a
 platform device (`credit_exhausted`). The hub is untrusted: it can only make the device give up a Mac early."""
 

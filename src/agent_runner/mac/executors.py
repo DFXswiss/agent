@@ -1,5 +1,5 @@
 """Executors of `mac.request` and `mac.release` (`<area>/executors.py:EXECUTORS`, ADR-027 section 4, ADR-041;
-docs/platform/spec/17-dedicated-mac.md sections 2 and 5, ADR-112).
+docs/platform/spec/17-dedicated-mac.md sections 2 and 5, ADR-325).
 
 They run after the hub accepted the operation (the request is audited there). A new dedicated Mac keeps the
 operation's acting user as the person who triggered it (ADR-083 section 2).

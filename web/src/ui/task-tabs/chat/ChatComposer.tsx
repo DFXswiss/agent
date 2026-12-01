@@ -5,8 +5,12 @@
 // images go with the prompt (ADR-109, `composer/Attachments.tsx`): button, drop or paste; uploaded before it is sealed.
 // `useComposer` holds text, sending, controls and the failure; the input of the task tab "Claude Code"
 // (`task-tabs/terminal/ClaudeInput.tsx`, KONZEPT E-43) uses it as well, so both send the same signed prompt.
+// For the starter of a live local session (KONZEPT E-47, ADR-308) the same input sends a text message instead
+// (`session.input`, `core/sessions/input.ts`), without files; the runner of the starter's Mac writes it into the
+// session.
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { controlSession, type ControlAction, sendPrompt } from '../../../core/chat/actions';
+import { inputSendable, localSession, sendInput } from '../../../core/sessions/input';
 import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
 import { sendable, sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
@@ -40,6 +44,8 @@ export interface Composer {
   readonly working: boolean;
   /** The main session is alive (End session stops it). */
   readonly alive: boolean;
+  /** The input writes text messages to a live local session of the reader (no prompt, no files). */
+  readonly local: boolean;
   readonly send: () => Promise<void>;
   readonly control: (action: ControlAction) => Promise<void>;
 }
@@ -51,7 +57,9 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<Composer['failure']>(null);
-  const disabled = sending || !online || !sendable(text);
+  const userId = useStore((state) => state.me.userId, app.store);
+  const local = localSession(main, userId).typing;
+  const disabled = sending || !online || !(local ? inputSendable(text) : sendable(text));
   const attachments = useAttachments();
   const handlers = attachHandlers(attachments, sending);
 
@@ -60,11 +68,15 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     setSending(true);
     setFailure(null);
     try {
-      // the files first: the prompt names only objects the hub holds complete (ADR-109)
-      const refs = await attachments.upload(app.tasks, task.org_id, task.wg_id);
-      await sendPrompt(app.tasks, task, text, refs);
+      if (local) {
+        await sendInput(app.tasks, task, main!.row.session_id, text);
+      } else {
+        // the files first: the prompt names only objects the hub holds complete (ADR-109)
+        const refs = await attachments.upload(app.tasks, task.org_id, task.wg_id);
+        await sendPrompt(app.tasks, task, text, refs);
+        attachments.clear();
+      }
       setText('');
-      attachments.clear();
     } catch (thrown) {
       setFailure({ key: 'task.chat.send.failed', code: sendErrorCode(thrown) });
     }
@@ -91,6 +103,7 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     failure,
     working: main?.row.state === 'working',
     alive: main !== null && !ENDED.has(main.row.state),
+    local,
     send,
     control,
   };
@@ -99,8 +112,21 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
 export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly main: SessionEntry | null }) {
   const { t, error } = useI18n();
   const composer = useComposer(task, main);
-  const { text, setText, online, sending, attachments, handlers, disabled, failure, working, alive, send, control } =
-    composer;
+  const {
+    text,
+    setText,
+    online,
+    sending,
+    attachments,
+    handlers,
+    disabled,
+    failure,
+    working,
+    alive,
+    local,
+    send,
+    control,
+  } = composer;
   const label = useId();
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -121,9 +147,9 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         event.preventDefault();
         void send();
       }}
-      onDrop={handlers.onDrop}
-      onDragOver={handlers.onDragOver}
+      {...(local ? {} : { onDrop: handlers.onDrop, onDragOver: handlers.onDragOver })}
       data-testid="chat.composer"
+      data-local={local}
     >
       <label htmlFor={label} className="sr-only">
         {t('task.chat.prompt.label')}
@@ -131,14 +157,14 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
       <textarea
         id={label}
         className="min-h-20 w-full rounded border border-gray-300 p-2"
-        placeholder={t('task.chat.prompt.placeholder')}
+        placeholder={t(local ? 'task.chat.local-session.placeholder' : 'task.chat.prompt.placeholder')}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
-        onPaste={handlers.onPaste}
+        {...(local ? {} : { onPaste: handlers.onPaste })}
         data-testid="chat.composer.prompt"
       />
-      <AttachmentList attachments={attachments} disabled={sending} testId="chat.composer.attachments" />
+      {!local && <AttachmentList attachments={attachments} disabled={sending} testId="chat.composer.attachments" />}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
@@ -148,7 +174,7 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         >
           {online ? t('task.chat.send') : t('task.chat.offline')}
         </button>
-        <AttachButton attachments={attachments} disabled={sending} testId="chat.composer.attach" />
+        {!local && <AttachButton attachments={attachments} disabled={sending} testId="chat.composer.attach" />}
         {working && (
           <button
             type="button"

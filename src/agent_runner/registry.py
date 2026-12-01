@@ -15,7 +15,7 @@ runner finds it here. Areas are the sub-packages of the root package, visited in
 | `<area>/hints.py:HANDLERS` | mapping WebSocket hint kind -> handler |
 | `<area>/uninstall.py:CLEANERS` | sequence of `Cleaner`, called by `uninstall` before the store is deleted |
 | `<area>/capacity.py:USAGE` | `async USAGE(context) -> vm.capacity.Usage`: VMs and memory of the area (ADR-075) |
-| `<area>/capacity.py:REPORT` | optional `async REPORT(db) -> Mapping[str, int]`: further capacity counters (ADR-112) |
+| `<area>/capacity.py:REPORT` | optional `async REPORT(db) -> Mapping[str, int]`: further capacity counters (ADR-325) |
 
 `USAGE` is counted against the VM budget and reported as `work_vms_running` (KOR-41, decisions/KOR-41.md).
 
@@ -188,7 +188,7 @@ def capacity_reclaimers(package: str = ROOT_PACKAGE) -> list[Callable[[Any, int]
 
 def capacity_reports(package: str = ROOT_PACKAGE) -> list[Callable[[Any], Awaitable[Mapping[str, int]]]]:
     """The optional `REPORT` providers of the areas' capacity modules (`async REPORT(db)`: further counters of the
-    heartbeat's `capacity`, e.g. the dedicated Macs of ADR-112), in area order; a module without one adds nothing."""
+    heartbeat's `capacity`, e.g. the dedicated Macs of ADR-325), in area order; a module without one adds nothing."""
     found: list[Callable[[Any], Awaitable[Mapping[str, int]]]] = []
     for area in areas(package):
         qualified = f"{package}.{area}.capacity"

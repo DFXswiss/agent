@@ -1,4 +1,4 @@
-"""Rows of the dedicated Macs in the runner store (migration 0043; 17-dedicated-mac.md section 7).
+"""Rows of the dedicated Macs in the runner store (migration 0051; 17-dedicated-mac.md section 7).
 
 - `runner.mac_box`: the stock - one row per box with its place in the cycle `setup` -> `free` -> `assigned` ->
   `erasing` (-> `setup` for an erase that needs the operator) -> `free`; `failed` waits for the operator, `retired` is

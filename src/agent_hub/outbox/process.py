@@ -14,12 +14,16 @@
    (org rows, scope heads, then the audit lock). If that call refuses, the events are stored one by one in savepoints
    to find the refused ones: the first event whose refusal is `epoch_stale` (E6) gets `status:"reseal"` and processing
    stops there (`acked_through` = the previous item, no later item is processed and none is answered); any other
-   content refusal rejects that event. Resealing is only offered for E6: the checks of `append_events` stop at the
-   first failing rule, and E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
+   content refusal (as in rule 3) rejects that event. Resealing is only offered for E6: the checks of `append_events`
+   stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
 3. **Handlers in order.** Every new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in its own
    savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`). A content refusal (`HubError` with a
-   status below 500, a body that breaks its contract, or a value the database refuses as data) rolls the savepoint
-   back and acknowledges the item as `rejected` with the error code; the sequence continues.
+   status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
+   that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
+   acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
+   `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
+   with both states, HOT-44); the sequence continues. A single item's content never fails the whole push; a failure
+   of the hub's own state (any other exception, also a plain `ValueError`) always does.
 4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030), one `outbox.rejected` audit row per
    rejected item, and `device_stream.last_origin_seq` = the last stored item - all in the same transaction.
 
@@ -40,20 +44,34 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+import pydantic
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.transitions import TransitionRefused
 
 LOG = logging.getLogger("agent_hub.outbox")
 RESEAL_CODE = "epoch_stale"
-DATA_REFUSALS = (psycopg.errors.DataError, psycopg.errors.CheckViolation, UnicodeEncodeError)
-"""Refusals of a value (out of range, impossible, not encodable) that make an item a poison item, not a server
-failure. Every other exception of a handler (e.g. a unique violation) is a server failure that fails the push."""
+DATA_REFUSALS = (
+    psycopg.errors.DataError,
+    psycopg.errors.CheckViolation,
+    UnicodeEncodeError,
+    AuditRowInvalid,
+    pydantic.ValidationError,
+)
+"""Refusals of the item's own content that make it a poison item, not a server failure: a value the database refuses
+(out of range, impossible, not encodable), an audit row outside its form (`AuditRowInvalid`, e.g. a detail key of a
+runner-supplied row that the plaintext guard refuses, HOT-41) and a model that refuses a value of the item
+(`pydantic.ValidationError`). Such an item is `rejected` with `request_invalid` and its own `outbox.rejected` row; it
+never blocks the items after it. Every other exception is a server failure that fails the push, which the runner
+retries - also a plain `ValueError` from the hub's own state (e.g. a stored price list or log entry that does not
+parse, an internal invariant): it says nothing about the item and must never reject it for good."""
+REFUSED_CODE = "request_invalid"
 
 
 def item_digest(item: RawItem) -> bytes:
@@ -80,17 +98,28 @@ class Planned:
 
 @dataclass(frozen=True)
 class Result:
-    """One entry of `results`."""
+    """One entry of `results`; `state` is the hub's state of the session of a refused `session_transition` (HOT-44)."""
 
     origin_seq: int
     status: str
     error: str | None = None
+    state: str | None = None
 
     def json(self) -> dict[str, Any]:
         found: dict[str, Any] = {"origin_seq": self.origin_seq, "status": self.status}
         if self.error is not None:
             found["error"] = self.error
+        if self.state is not None:
+            found["state"] = self.state
         return found
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """The content refusal of one item: its code and, for a refused session transition, the hub's state."""
+
+    code: str
+    state: str | None = None
 
 
 @dataclass
@@ -175,6 +204,19 @@ def _content_refusal(error: HubError) -> str:
     return error.code
 
 
+def _poison(device: UUID, origin_seq: int, item_kind: str, error: Exception) -> str:
+    """The code of a content refusal that is no `HubError` (`DATA_REFUSALS`), logged with the class of the refusal
+    only: its text may carry a value of the item."""
+    LOG.warning(
+        "outbox item refused for its content device_id=%s origin_seq=%d item_kind=%s refusal=%s",
+        device,
+        origin_seq,
+        item_kind,
+        type(error).__name__,
+    )
+    return REFUSED_CODE
+
+
 def store_events(push: PushContext, new: Sequence[Planned]) -> EventPhase:
     """Rule 2 (module docstring)."""
     phase = EventPhase()
@@ -205,6 +247,8 @@ def store_events(push: PushContext, new: Sequence[Planned]) -> EventPhase:
         return phase
     except HubError as error:
         _content_refusal(error)
+    except DATA_REFUSALS:
+        pass  # one of the events is refused for its content: found below, one by one
     for seq, event in candidates:
         try:
             with connection.transaction():
@@ -218,20 +262,34 @@ def store_events(push: PushContext, new: Sequence[Planned]) -> EventPhase:
                 phase.reseal = seq
                 break
             phase.rejected[seq] = code
+        except DATA_REFUSALS as error:
+            phase.rejected[seq] = _poison(push.device, seq, "event", error)
     return phase
 
 
-def run_item(item: ItemContext, raw: RawItem) -> str | None:
-    """Rule 3 for one item: None when its chain applied, else the code of its content refusal."""
+def run_item(item: ItemContext, raw: RawItem) -> Refusal | None:
+    """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
+    logged with the hub's and the reported state and the code (IDs and states only, HOT-44)."""
     try:
         body = parse(raw.item_kind, raw.body)
         with item.connection.transaction():
             for handler in chains()[raw.item_kind]:
                 handler(item, body)
+    except TransitionRefused as error:
+        code = _content_refusal(error)
+        LOG.warning(
+            "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
+            item.device,
+            item.origin_seq,
+            error.current,
+            error.new,
+            code,
+        )
+        return Refusal(code, error.current)
     except HubError as error:
-        return _content_refusal(error)
-    except DATA_REFUSALS:
-        return "request_invalid"
+        return Refusal(_content_refusal(error))
+    except DATA_REFUSALS as error:
+        return Refusal(_poison(item.device, item.origin_seq, raw.item_kind, error))
     return None
 
 
@@ -273,17 +331,19 @@ def process(
             outcome.results.append(Result(seq, "reseal"))
             break
         code = phase.rejected.get(seq)
-        if code is None:
+        refusal = None if code is None else Refusal(code)
+        if refusal is None:
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=phase.stored.get(seq))
-            code = run_item(item, entry.item)
-            if code is None:
+            refusal = run_item(item, entry.item)
+            if refusal is None:
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
-        if code is None:
+        code = None if refusal is None else refusal.code
+        if refusal is None:
             outcome.results.append(Result(seq, "ok"))
         else:
-            outcome.results.append(Result(seq, "rejected", code))
-            rejected.append((entry, code))
+            outcome.results.append(Result(seq, "rejected", refusal.code, refusal.state))
+            rejected.append((entry, refusal.code))
         receipts.append(
             (device, seq, entry.item.item_kind, entry.digest, "ok" if code is None else "rejected", code, now)
         )

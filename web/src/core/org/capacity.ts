@@ -19,7 +19,7 @@ export interface Capacity {
   readonly sessions_per_vm?: number;
   /** VMs of the device that occupy a slot (0 = only the memory budget decides). */
   readonly vms_max?: number;
-  /** The stock of dedicated Macs (ADR-112 section 9): boxes not retired, free, assigned, being erased or set up. */
+  /** The stock of dedicated Macs (ADR-325 section 9): boxes not retired, free, assigned, being erased or set up. */
   readonly macs_total?: number;
   readonly macs_free?: number;
   readonly macs_assigned?: number;

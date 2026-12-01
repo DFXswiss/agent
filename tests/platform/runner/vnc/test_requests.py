@@ -89,7 +89,7 @@ def test_no_screen_of_the_owner_is_no_screen_and_a_server_that_does_not_start_fa
 
 
 def test_the_dedicated_mac_of_a_session_is_a_target(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`{kind: "mac", id}` (ADR-112 section 4): the Mac's offer comes from `mac.screen.mac_offer`; without one the
+    """`{kind: "mac", id}` (ADR-325 section 4): the Mac's offer comes from `mac.screen.mac_offer`; without one the
     answer is `no_screen`, with one the server starts and stops like any screen."""
     asked: list[tuple[str, float]] = []
     screen = DoubleScreen(VncServer(), fail=True)

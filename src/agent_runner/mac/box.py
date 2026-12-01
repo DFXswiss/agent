@@ -1,4 +1,4 @@
-"""How the runner reaches a box of the stock (ADR-112 sections 1, 3 and 7; 17-dedicated-mac.md sections 4 and 5).
+"""How the runner reaches a box of the stock (ADR-325 sections 1, 3 and 7; 17-dedicated-mac.md sections 4 and 5).
 
 The box holds no platform key. The runner reaches it over SSH on the controller's private link as the controller
 account `agentctl`, with the runner's own key (`<home>/mac/id_ed25519`, created by `agent-runner mac key`; only its

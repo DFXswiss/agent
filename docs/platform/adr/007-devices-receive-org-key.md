@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §8, §12
+- Deviates from DESIGN.md: no
+
 ## Context
 Spike D recommended that devices receive only workgroup keys, never the org key, to limit exposure. KONZEPT §8 lets sessions read members, workgroups and whiteboards within their rights; §12 defines an org-level whiteboard. Org-level names (workgroups, members, devices) and the org whiteboard are encrypted under OK.
 

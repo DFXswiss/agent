@@ -6,7 +6,7 @@ The owner asks for a VNC connection to the screen of a sandbox that waits for a 
   it waits, `agent_runner.vnc.screens`);
 - `{kind: "session", id}` - the platform browser of the session `id`, whose task owner is the requester (the browser
   VM of ADR-085, while it is open);
-- `{kind: "mac", id}` - the dedicated Mac the session `id` works on, whose task owner is the requester (ADR-112
+- `{kind: "mac", id}` - the dedicated Mac the session `id` works on, whose task owner is the requester (ADR-325
   section 4, `agent_runner.mac.screen.mac_offer`, while it is assigned).
 
 Only the owner's **own identity** opens a screen: a request of the owner's agent is answered `failed` `forbidden`

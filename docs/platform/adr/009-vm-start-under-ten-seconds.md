@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §3, §14.3
+- Deviates from DESIGN.md: no
+- Summary: VM start below ten seconds
+
 ## Context
 KONZEPT §3: on the first task of a new organization/workgroup, VM and session must be ready in < 10 s; the UI shows a countdown. Spike A on the large runner device (Lima 2.3.0, vz, Ubuntu 24.04, 4 vCPU/8 GiB/20 GiB):
 - warm-pool assignment 0.10 s (median, max 0.13 s);

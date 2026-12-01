@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §3, §10, §14.2
+- Deviates from DESIGN.md: no
+- Summary: Session isolation inside the workgroup VM
+
 ## Context
 - KONZEPT §3: one VM per workgroup and device; several tasks share the VM but run in isolated session sandboxes. §10: Claude Code must not run programs, scripts, shells, git, tests, builds or subagents, nor tamper with hooks; hooks block, the sandbox enforces.
 - Spike B (Claude Code 2.1.330, Ubuntu 24.04, kernel 6.8): 27 scripted attacks from a deterministic model double and 42 tool calls of a red-teamed DeepSeek session (26 hook denies) – no breakout; 38 OS-level probes in an identical sandbox – no breakout. Each layer alone stopped every attack.

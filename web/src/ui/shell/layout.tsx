@@ -6,8 +6,11 @@
 // from `lg` a left sidebar. Routes that need an unlocked identity send a locked or anonymous browser to
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
 // landing org does when none is active yet (`AppSession.landingOrg`, KOR-68); the user's own name is
-// written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), and an org
-// in the blocking error state shows that state instead of the screen.
+// written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin's
+// client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
+// default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
+// after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
+// state instead of the screen.
 import { useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
@@ -58,6 +61,11 @@ export function Layout() {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
     void ensureOwnNameOnce(app.tasks, org, orgs);
+    // the naming jobs run once per org and nothing waits for them: their code loads with them, not with the first
+    // load (06-web.md section 12.2). The module is a plain parameter: a destructured one makes the bundler wrap the
+    // import() in an async function that the integrity check cannot read (HOT-47).
+    void import('../../core/org/device-names').then((names) => names.labelUnnamedDevicesOnce(app.tasks, org));
+    void import('../../core/org/orgname').then((names) => names.ensureNamesOnce(app.tasks, org));
   }, [app, org, unlocked, member]);
   useEffect(() => watchSessionExpiry(app.store), [app]);
   useEffect(() => {

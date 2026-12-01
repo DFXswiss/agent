@@ -5,8 +5,9 @@
   assigned to and, for platform devices, whether the verified platform log still certifies it; labels from the newest
   verified `device.profile` of the org scope, `organization` when the verified log assigns it to the whole
   organization (`device_assign_org`, ADR-075 section 5); the hub's list (`GET /v1/orgs/{org}/devices`) only adds
-  presence, version, capacity (with its counters and limits) and the device's VMs with workgroup and sessions, and a
-  device the log does not know is not shown.
+  presence, version, capacity (with its counters and limits), the device's VMs with workgroup and sessions and the
+  hardware name its runner proposed (`name_hint`), and a device the log does not know is not shown. For an admin a
+  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
   with `--org` instead of `--wg` the end of an assignment to the whole organization (`device_unassign_org`, ADR-075).
 - `device rename`: a new `device.profile` event (org scope, `ref` = device) sealed with the current org key.
@@ -62,12 +63,44 @@ def labels(account: Account, org: str) -> dict[str, str]:
     return found
 
 
+def labelled(account: Account, org: str) -> frozenset[str] | None:
+    """The devices that have any `device.profile` event, whatever its status (verified, unverifiable, not yet
+    readable): taken from the unchecked header (`ref`) of every stored event of the kind, all pages. None when an event
+    of the answer names no device in its header (it could be any device's label: then no device counts as unnamed)."""
+    found = set()
+    for item in scope_events(account, org, {"kinds": DEVICE_PROFILE}):
+        event = item.get("event") if isinstance(item, dict) else None
+        header = event.get("header") if isinstance(event, dict) else None
+        if not isinstance(header, dict) or header.get("kind") != DEVICE_PROFILE:
+            return None
+        ref = header.get("ref")
+        if not isinstance(ref, str) or not ref:
+            return None
+        found.add(ref)
+    return frozenset(found)
+
+
+def name_hint(value: object) -> str | None:
+    """A proposal of the hub's list (`name_hint`) that is a valid label, else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return device_label(value)
+    except PlatformError:
+        return None
+
+
+def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
+    hint = name_hint(row.get("name_hint"))
+    return {**{key: row.get(key) for key in HUB_FIELDS}, **({} if hint is None else {"name_hint": hint})}
+
+
 def _hub_rows(account: Account, org: str) -> dict[str, dict[str, Any]]:
     answer = account.call("GET", f"/v1/orgs/{segment(org)}/devices")
     rows = answer.get("devices")
     if not isinstance(rows, list) or not all(isinstance(row, dict) and "device_id" in row for row in rows):
         raise unverified("response_invalid")
-    return {str(row["device_id"]): {key: row.get(key) for key in HUB_FIELDS} for row in rows}
+    return {str(row["device_id"]): _hub_row(row) for row in rows}
 
 
 def _order(state: OrgState) -> list[str]:
@@ -99,9 +132,39 @@ def device_rows(account: Account, org: str) -> list[dict[str, Any]]:
     ]
 
 
+def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
+    """An admin names every device without a label once by the hardware name its runner proposed (`name_hint`): a
+    `device.profile` sealed and signed like `device rename`, without a question. A label a person set is never
+    touched: a device with any `device.profile` event counts as labelled, also one that cannot be verified
+    (`labelled`). A write that fails (no current org key, a refusal) is left for the next list. The devices named."""
+    if not account.org_log(org).state.is_admin(account.user_id):
+        return []
+    known = labelled(account, org)
+    if known is None:
+        return []
+    named = []
+    for row in rows:
+        hint = (row["hub"] or {}).get("name_hint")
+        if row["label"] is not None or hint is None or row["device_id"] in known:
+            continue
+        try:
+            device_rename(account, row["device_id"], hint, org)
+        except PlatformError:
+            continue
+        row["label"] = hint
+        named.append(row["device_id"])
+    return named
+
+
+def _org_devices(account: Account, org: str) -> dict[str, Any]:
+    rows = device_rows(account, org)
+    named = label_unnamed(account, org, rows)
+    return {"org_id": org, "devices": rows, **({"named": named} if named else {})}
+
+
 def device_list(account: Account, org: str | None) -> dict[str, Any]:
     orgs = [org] if org is not None else [str(item["org_id"]) for item in account.me().get("orgs", [])]
-    return {"orgs": [{"org_id": found, "devices": device_rows(account, found)} for found in orgs]}
+    return {"orgs": [_org_devices(account, found) for found in orgs]}
 
 
 # --- unassign ---

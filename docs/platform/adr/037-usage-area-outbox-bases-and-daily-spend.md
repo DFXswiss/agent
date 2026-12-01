@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): §6, §11
+- Deviates from DESIGN.md: no
+
 ## Context
 - ADR-030 lets only the outbox area register the base handler of an outbox item kind; other areas can only extend a
   kind. HUB-14 owns the hub side of usage and quotas (KONZEPT §6, 03-api.md §6.1) and takes the `usage` and `quota`

@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): 07 §5.2, §9
+- Deviates from DESIGN.md: no
+
 ## Context
 The M1 scenarios B (SCN-02) need three things inside the run's VMs that the hardened golden does not allow:
 1. **Hooks forced to HTTP 500** (E2E-34, `07-testing.md` §2.1, §9 fault switches): the guest honours

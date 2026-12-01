@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §9
+- Deviates from DESIGN.md: yes (§19.1, github-accounts)
+- Summary: GitHub App, device flow, REST only
+
 ## Context
 - KONZEPT §9: users connect and disconnect their GitHub account; repository access, branches, commits, pushes, PRs and comments; rights limited to the connected account and released repositories; everything audited; recommendation to evaluate a GitHub App with granular permissions; Claude Code never runs git.
 - Legacy: OAuth App with scope `read:user repo` stored in plaintext at the hub; `agent` executes `git`/`gh` with per-account config directories (`docs/github-accounts.md`).

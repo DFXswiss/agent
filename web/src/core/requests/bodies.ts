@@ -275,7 +275,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       );
     case 'vnc.open':
     case 'mac.restore':
-      // the agent tool opens the remote screen (ADR-106) and asks for a DFU restore (ADR-112); the browser sends neither
+      // the agent tool opens the remote screen (ADR-106) and asks for a DFU restore (ADR-325); the browser sends neither
       return false;
   }
 }
@@ -383,7 +383,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return registered.get(kind)?.response(body) ?? false;
       case 'vnc.open':
       case 'mac.restore':
-        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-112 section 6b)
+        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b)
         return false;
     }
   })();

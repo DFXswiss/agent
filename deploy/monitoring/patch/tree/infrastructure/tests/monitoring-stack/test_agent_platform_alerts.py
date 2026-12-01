@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regression contract for the agent platform rules (agent-platform.yaml).
 
-Source of the file: DFXswiss/agent deploy/monitoring/ (prepared patch). Pinned here: the seven rules and their
+Source of the file: DFXswiss/agent deploy/monitoring/ (prepared patch). Pinned here: the nine rules and their
 UIDs (at most 40 characters, the Grafana limit), the group conventions (folder Infrastructure, interval 1m,
 execErrState and noDataState OK), the labels severity and component, the query/reduce/threshold wiring and the
 per-device zero fallback of the absence rule: every device in its selector has its own
@@ -28,6 +28,10 @@ UIDS = [
     "agent-runner-session-oom",
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
+    "agent-hub-database-per-task",
+    "agent-runner-vm-broken",
+    "agent-runner-reads-slow",
+    "agent-runner-outbox-rejected",
 ]
 
 

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-26)
 
+- [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26), [E-31](../KONZEPT.md#e-31)
+- Deviates from DESIGN.md: no
+- Summary: Sessions read mailboxes through the platform: several mailboxes per member as `mailbox` credentials (the first one the mailbox of the automatic login), released to workgroups (sealed release, plaintext mirror), read by the device itself with the operation `mail.find` (filters, spam folder, text and links, a built-in wait of up to five minutes), never in a VM and never with the password in the session; audit `mail.read` with mailbox, time and number; the rule "what can be a platform operation needs no VM"
+
 ## Context
 - The client (2026-11-26, KOR-74): "wenn ein agent einen unbuntu braucht um ein e-mail postfach abzurufen dann haben
   wir was falsch gemacht". Five agents registering new subscriptions each started a work VM to read one sign-in mail

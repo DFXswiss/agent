@@ -91,6 +91,41 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
     run(rig, body)
 
 
+def test_a_child_of_a_test_workgroup_task_starts_in_its_parents_vm_of_the_task(rig: Rig) -> None:
+    """ADR-325 (review of HOT-38): the parent runs in a VM made for its task; the child started through
+    `Subagents.start_child` asks for that task's VM (`dedicated`), lands in its parent's VM and is accepted there."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        parent_vm = (await found.stored(parent)).vm_id
+        assert parent_vm is not None
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET dedicated_task_id = %s WHERE id = %s", (TASK, parent_vm))
+        child = uuid7()
+        op = await found.subagent(parent, child=child)
+        assert (op.state, op.child_session_id) == ("succeeded", child)
+        call = found.ops.kit.vms.calls[-1]
+        assert (call["session_id"], call["prefer"], call["dedicated"]) == (child, [parent_vm], TASK)
+        stored = await found.stored(child)
+        assert (stored.vm_id, stored.state) == (parent_vm, "agent_starting")  # the child's amender accepted it
+        (request,) = creates(found)
+        assert request["session_id"] == child
+
+    run(rig, body)
+
+
+def test_a_child_of_an_ordinary_task_asks_for_no_vm_of_its_own(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        op = await found.subagent(parent, child=uuid7())
+        assert op.state == "succeeded"
+        assert "dedicated" not in found.ops.kit.vms.calls[-1]
+
+    run(rig, body)
+
+
 def test_the_settings_of_the_hub_reach_the_child(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

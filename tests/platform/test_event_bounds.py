@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_guest import journal, limits, recorder
+from agent_guest import journal, limits
 from agent_runner.model import merge
 from agent_runner.sync.codes import ITEM_KINDS
 
@@ -23,7 +23,6 @@ EVENT_BOUNDS = {
     "session.tool": "the guest's session.tool records (one per tool call); clipped field by field at 256 KiB",
     "session.hook": "the guest's session.hook records: routine calls as one summary per 10 s",
     "session.file": "the guest's session.file records (FileLimits)",
-    "session.terminal": "the guest's session.terminal records (TerminalLimits); split at 64 KiB",
     "session.status": "one per failed session or failed prompt delivery",
     "operation.params": "one per request_operation call (the guest's operation.request)",
     "operation.result": "one per finished operation",
@@ -73,8 +72,6 @@ def test_every_device_event_kind_and_outbox_item_kind_has_a_bound() -> None:
 
 
 def test_the_bounds_are_the_documented_settings() -> None:
-    assert limits.TerminalLimits(quiet_ms=100, max_age_ms=1000, record_json=60 * 1024) == limits.TERMINAL
-    assert limits.TERMINAL.record_json <= recorder.MAX_BODY_JSON  # below the 64 KiB ciphertext bound of E8
     assert limits.HOOKS.summary_seconds == 10.0
     assert limits.FileLimits(100, 600.0, 1000, 8 * 1024 * 1024, 20) == limits.FILES
     assert merge.WINDOW_S == 10.0

@@ -9,6 +9,10 @@ Amended by ADR-079 (2026-11-24): the platform no longer protects `main`, `master
 default; for the operator's account, as for every account, GitHub's own branch protection applies, and a workgroup may
 set its own list.
 
+- [KONZEPT](../KONZEPT.md): §9
+- Deviates from DESIGN.md: yes (as ADR-015)
+- Summary: Approved users connect GitHub at once with the operator's token on a platform device; second way beside ADR-015
+
 ## Context
 - ADR-015 connects a user's GitHub account through the device flow of a GitHub App. It needs a registered App
   (`GITHUB_CLIENT_ID`) and a user who confirms a code at GitHub.

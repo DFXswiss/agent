@@ -3,6 +3,10 @@
 Status: Accepted (2026-11-22); partly superseded by ADR-088 (2026-11-25): the one-shot end, the runtime and the single
 ping are superseded by ADR-088
 
+- [KONZEPT](../KONZEPT.md): §13
+- Deviates from DESIGN.md: no
+- Summary: Runner control of subagent sessions (start, one-shot end, final text, forwarded reads; one-shot end, runtime and single ping superseded by ADR-088)
+
 ## Context
 05-runner.md §13 and ADR-017 define controlled subagents: the platform starts a child session after the hub accepted
 `subagent.request`, the first `Stop` ends the child, its last assistant message becomes `final_text`, the parent gets a

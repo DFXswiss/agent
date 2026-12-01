@@ -4,6 +4,10 @@ Status: Accepted (2026-11-24). Amends ADR-026 (platform access), ADR-052 (operat
 branches no longer protect the operator's account on the platform side), ADR-075 §7 (operator's waiting list) and
 ADR-076 §5 and §8 (notifications, actions).
 
+- [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: No approval as a precondition: the register of prerequisites with a completeness test, root-signed switches (`open_platform_access`, `open_platform_invites`), the operator-subscription list in the platform log and the role `operator`, no protected-branch default, and missing model access, credit and devices are asked for
+
 ## Context
 - Rule [E-11](../KONZEPT.md#e-11): what the user or the connected account may do, the AI may do too, without anything
   being entered, unlocked or confirmed first; restricting settings are voluntary options, never a precondition, and

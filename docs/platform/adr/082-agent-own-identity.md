@@ -7,6 +7,10 @@ auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung
 for the agent, and closes the "later hardening" of interpretation A3. Respects E-03, E-04, E-11, E-19, E-25, E-27.
 Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
 
+- [KONZEPT](../KONZEPT.md): [Idee 30](../KONZEPT.md#k-idee-30), [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04)
+- Deviates from DESIGN.md: no
+- Summary: The main orchestrator has its own identity as a sub-principal of its user in every membership log (delegation certificate with generation), real revocation by rotation, conversion of earlier agents, and the orchestrator as a platform session
+
 ## Context
 - Since ADR-056 a paired agent receives the **user's identity bundle** (sealed to its key and to the handover secret
   `r`). Revocation refuses its key at the hub and deletes the sealed copy there, but the agent's own copy keeps

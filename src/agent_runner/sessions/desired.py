@@ -5,7 +5,9 @@ checked; a malformed list fails the step (`wire.ResponseInvalid`). Whether the d
 against the verified membership log by the step, never by this list. `resume_from` and `vm_id_pref` (ADR-075 section 4)
 are optional: absent, there is no previous session and no preferred VM. A preferred VM is only a preference: the VM
 manager takes it only when it is a live VM of the session's workgroup. An older hub's `vm_new_allowed` is read past: no
-fixed number of VMs per workgroup exists (ADR-075 addendum 2).
+fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-325, optional, default false) marks
+a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
+`vm_choice`).
 """
 
 from __future__ import annotations
@@ -52,6 +54,8 @@ class Desired:
     model_id_pref: str | None
     resume_from: str | None = None
     vm_id_pref: str | None = None
+    vm_dedicated: bool = False
+    """The session's workgroup is a test workgroup (ADR-325): its task runs in a fresh VM of its own."""
     model_required: bool = False
     """`model_id_pref` was asked for explicitly (the `model_id` of a `subagent.request`, never a field of the hub): only
     an access whose catalog allows that model is taken (`model.access.walk`, HOT-31)."""
@@ -74,6 +78,9 @@ def parse(item: object) -> Desired:
     vm = data.get("vm_id_pref")
     if vm is not None and (not isinstance(vm, str) or not _VM_ID_RE.fullmatch(vm)):
         raise wire.ResponseInvalid("sessions")
+    dedicated = data.get("vm_dedicated", False)
+    if not isinstance(dedicated, bool):
+        raise wire.ResponseInvalid("sessions")
     return Desired(
         session_id=wire.uuid_text(data.get("session_id"), "sessions"),
         task_id=wire.uuid_text(data.get("task_id"), "sessions"),
@@ -87,7 +94,13 @@ def parse(item: object) -> Desired:
         model_id_pref=None if model is None else _text(model, "sessions"),
         resume_from=None if resume is None else wire.uuid_text(resume, "sessions"),
         vm_id_pref=vm,
+        vm_dedicated=dedicated,
     )
+
+
+def vm_choice(desired: Desired) -> dict[str, str]:
+    """The extra argument of `ensure_vm` for the session: `dedicated` (its task) in a test workgroup (ADR-325)."""
+    return {"dedicated": desired.task_id} if desired.vm_dedicated else {}
 
 
 def desired_sessions(answer: Mapping[str, Any]) -> list[Desired]:

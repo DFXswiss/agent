@@ -2,9 +2,9 @@
 section 6.2), and the live frames of the platform browser `POST /v1/device/sessions/{session}/browser/live` (section
 6.1, KOR-44). The channels are streaming routes: the request pipeline verifies the signature and the key kind, the
 responses are never response-signed (03-api.md section 1). The browser channel is a read (ADR-063 section 3): the
-route records `read.stream` of the organization, `read.stream.terminal` for each session whose terminal output it
-watches and `read.stream.browser` for each session whose platform browser it watches before the stream starts, and
-drops the opened stream when that fails; a refused stream is recorded by the pipeline. The device channel carries
+route records `read.stream` of the organization and `read.stream.browser` for each session whose platform browser it
+watches before the stream starts, and drops the opened stream when that fails (`read.stream.terminal` is no longer
+written: there is no terminal stream, E-46); a refused stream is recorded by the pipeline. The device channel carries
 hints only and is not logged; the live route writes no audit row per frame (`agent_hub.stream.browser`). The work
 happens in the process's `StreamService` (`agent_hub.stream.service`)."""
 
@@ -29,6 +29,8 @@ from agent_hub.device.access import device_view
 from agent_hub.device.features import HEADER as FEATURES_HEADER
 from agent_hub.device.features import parse_features
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.device.name_hint import HEADER as NAME_HEADER
+from agent_hub.device.name_hint import parse_name
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.readlog import read_row
@@ -68,14 +70,13 @@ def _service(service: StreamService | None) -> StreamService:
 
 
 def stream_rows(principal: Principal, query: StreamQuery, at: datetime) -> list[AuditRow]:
-    """`read.stream` of the organization, `read.stream.terminal` and `read.stream.browser` of each watched session
-    (workgroup and task placed by the log)."""
+    """`read.stream` of the organization and `read.stream.browser` of each watched session (workgroup and task placed
+    by the log)."""
     opened = read_row(principal, resource="stream", status=200, path_params={}, query={}, at=at)
     rows = [replace(opened, org_id=query.org)]
-    for resource, sessions in (("stream.terminal", query.terminals), ("stream.browser", query.browsers)):
-        for session in sorted(sessions, key=str):
-            row = read_row(principal, resource=resource, status=200, path_params={}, query={}, at=at)
-            rows.append(replace(row, org_id=query.org, session_id=session))
+    for session in sorted(query.browsers, key=str):
+        row = read_row(principal, resource="stream.browser", status=200, path_params={}, query={}, at=at)
+        rows.append(replace(row, org_id=query.org, session_id=session))
     return rows
 
 
@@ -85,7 +86,6 @@ async def stream(
     principal: CurrentPrincipal,
     *,
     org: Annotated[str, Query()],
-    terminal: Annotated[list[str] | None, Query()] = None,
     cursors: Annotated[str | None, Query()] = None,
     monitoring: Annotated[str | None, Query()] = None,
     account: Annotated[str | None, Query()] = None,
@@ -93,9 +93,7 @@ async def stream(
     browser_kbps: Annotated[str | None, Query()] = None,
 ) -> StreamingResponse:
     """The browser live channel of one org."""
-    query = parse_query(
-        org, terminal or [], cursors, monitoring, account, browser=browser or [], browser_kbps=browser_kbps
-    )
+    query = parse_query(org, cursors, monitoring, account, browser=browser or [], browser_kbps=browser_kbps)
     service = _service(service_of(request.app))
     opened = await service.open_browser(cast(UUID, principal.principal_id), query, principal.key_id)
     context = service.context
@@ -116,7 +114,8 @@ async def device_ws(websocket: WebSocket, principal: ActiveDevice) -> None:
         await websocket.close(1012)
         return
     features = parse_features(websocket.headers.get(FEATURES_HEADER))
-    await service.run_device(websocket, cast(UUID, principal.principal_id), features)
+    name = parse_name(websocket.headers.get(NAME_HEADER))
+    await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name)
 
 
 class LiveRequest(BaseModel):

@@ -19,7 +19,7 @@
 // `browser.open` (ADR-085) has the requested URL as subject and the browser ID, the opened URL and the VM's ready time
 // as facts; `browser.close` the browser ID, the number of actions and the reason. `subagent.instruct` (ADR-088) has
 // the start of its prompt as subject and the subagent session as fact; `subagent.stop` the subagent session as subject
-// and fact with its state after the stop. `mac.request` (ADR-112) has its purpose as subject and the dedicated Mac,
+// and fact with its state after the stop. `mac.request` (ADR-325) has its purpose as subject and the dedicated Mac,
 // its box and the end of its reservation as facts; `mac.release` the dedicated Mac.
 import { safeUrl } from '../chat/links';
 import { parseTestRunResult, TEST_RUN_TYPE, type TestRunResult } from '../chat/testrun';

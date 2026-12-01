@@ -107,7 +107,9 @@ NAMES = (
     "BROWSER_IDLE_SECONDS",
     "BROWSER_LIVE_MAX_KBPS",
     "BROWSER_SEARCH_URL",
-    # Dedicated Macs (ADR-112; docs/platform/spec/17-dedicated-mac.md)
+    # The store connections of the daemon (HOT-40)
+    "STORE_CONNECTIONS",
+    # Dedicated Macs (ADR-325; docs/platform/spec/17-dedicated-mac.md)
     "MAC_IDLE_SECONDS",
     "MAC_QUEUE_SECONDS",
     "MAC_LOST_SECONDS",
@@ -154,7 +156,7 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
     "BROWSER_IDLE_SECONDS": (600, 60, 3600),
     "BROWSER_LIVE_MAX_KBPS": (3000, 100, 100_000),
-    # Dedicated Macs (ADR-112 sections 2 and 5): idle release, the wait for a free box, an unreachable box.
+    # Dedicated Macs (ADR-325 sections 2 and 5): idle release, the wait for a free box, an unreachable box.
     "MAC_IDLE_SECONDS": (3600, 60, 604_800),
     "MAC_QUEUE_SECONDS": (3600, 0, 86_400),
     "MAC_LOST_SECONDS": (300, 30, 86_400),
@@ -166,6 +168,9 @@ _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
     # per core) is at most this; empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
     "CPU_LOAD_MAX_PERCENT": (10, 100),
+    # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
+    # the server's max_connections (`store.pool.open_store`)
+    "STORE_CONNECTIONS": (8, 1000),
 }
 WORKVM_SIZES = ("standard", "large", "xlarge")
 _URL_DEFAULTS = {
@@ -244,6 +249,8 @@ class Config:
     cpu_load_max_percent: int | None = None
     """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
     about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
+    store_connections: int | None = None
+    """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
     retired: tuple[str, ...] = ()
     """Names of `REMOVED_CAPACITY_SETTINGS` set in the environment: ignored, named once in the log at the start."""
     github_oauth_client_id: str | None = None
@@ -300,15 +307,15 @@ class Config:
     claude_oauth_client_id: str = DEFAULT_CLAUDE_OAUTH_CLIENT_ID
     """The client ID of that renewal (the pinned Claude Code's)."""
     mac_idle_seconds: int = 3600
-    """A dedicated Mac without a call and without a running job this long is released (ADR-112 section 5)."""
+    """A dedicated Mac without a call and without a running job this long is released (ADR-325 section 5)."""
     mac_queue_seconds: int = 3600
-    """How long a `mac.request` waits for a free box (ADR-112 section 2)."""
+    """How long a `mac.request` waits for a free box (ADR-325 section 2)."""
     mac_lost_seconds: int = 300
-    """A dedicated Mac whose box does not answer this long is released `failed` (ADR-112 section 5)."""
+    """A dedicated Mac whose box does not answer this long is released `failed` (ADR-325 section 5)."""
     mac_mdm_command: Path | None = None
-    """The operator's MDM connector, the platform's MDM adapter `mac.mdm.CommandMdm` (ADR-112 section 6a)."""
+    """The operator's MDM connector, the platform's MDM adapter `mac.mdm.CommandMdm` (ADR-325 section 6a)."""
     mac_operators: frozenset[str] = frozenset()
-    """Users who may ask this device for a DFU restore of a box (device request `mac.restore`, ADR-112 section 6b)."""
+    """Users who may ask this device for a DFU restore of a box (device request `mac.restore`, ADR-325 section 6b)."""
     login_sandbox: str = "vm"
     """`LOGIN_SANDBOX`: where the mailbox automation drives its browser (ADR-100 section 3): `vm` - a login VM per
     login (the work VMs), `process` - a Chromium process of the device per login (devices without work VMs, the
@@ -401,6 +408,7 @@ def load_config(
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
         cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
+        store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,
         session_idle_seconds=integers["SESSION_IDLE_SECONDS"],
         vm_idle_seconds=integers["VM_IDLE_SECONDS"],

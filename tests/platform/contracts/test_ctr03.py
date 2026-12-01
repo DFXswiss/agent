@@ -28,7 +28,7 @@ SPEC_HINTS = (
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
 # (KOR-39).
 SPEC_SSE_FRAMES = (
-    "hello event terminal task session operation log wraps notification device_response metrics community resync"
+    "hello event task session operation log wraps notification device_response metrics community resync"
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
 )
@@ -182,7 +182,7 @@ def test_event_kinds_table(contracts: Contracts) -> None:
         # devices pull every kind but the watched kinds and the admin-given names (ADR-073: the sessions name members
         # from their own profiles; 13-work-vm.md section 13.6: the watched kinds)
         # support.info: ADR-096; topic.profile: ADR-107 (sessions need no topic names)
-        not_pulled = {"session.terminal", "browser.action", "member.name", "support.info", "topic.profile"}
+        not_pulled = {"browser.action", "member.name", "support.info", "topic.profile"}
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
         assert row["body"] in contracts.schemas
@@ -197,7 +197,7 @@ def test_event_header_variants(contracts: Contracts) -> None:
     events = defs(contracts, "events/objects.json")
     base = common["event_header"]
     matrix = enum_file("event-kinds.json")["kinds"]
-    device_kinds = sorted({m["kind"] for m in matrix if "device" in m["authors"]} - {"session.terminal"})
+    device_kinds = sorted({m["kind"] for m in matrix if "device" in m["authors"]})
     assert {m["scope"] for m in matrix if "device" in m["authors"]} == {"wg"}
     for name, kinds in (("header_device", device_kinds), ("header_operation_params", ["operation.params"])):
         header = events[name]
@@ -216,10 +216,10 @@ def test_event_header_variants(contracts: Contracts) -> None:
                     expected["$ref"] = "../common.json" + expected["$ref"]
                 assert prop == expected, (name, key)
     other = common["event_header_other"]["properties"]["kind"]["enum"]
-    assert sorted(other) == sorted({m["kind"] for m in matrix} - {"session.terminal"})
+    assert sorted(other) == sorted({m["kind"] for m in matrix})
 
 
-@pytest.mark.parametrize("kind", ["session.output", "session.tool", "session.hook", "session.file", "session.terminal"])
+@pytest.mark.parametrize("kind", ["session.output", "session.tool", "session.hook", "session.file"])
 def test_session_bodies_are_the_journal_bodies(contracts: Contracts, kind: str) -> None:
     """03-api.md section 10: session.* event bodies are the journal bodies of section 7.2 (CTR-02)."""
     name = f"body_{kind.replace('.', '_')}"

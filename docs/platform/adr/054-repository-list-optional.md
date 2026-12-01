@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- [KONZEPT](../KONZEPT.md): §9
+- Deviates from DESIGN.md: no
+- Summary: The workgroup repository list is optional: without one every repository the GitHub connection reaches is allowed (owner's decision, replaces the default of concept §9)
+
 ## Context
 - Concept §9 limits GitHub rights to "the connected account and released repositories". The specification turned
   that into a workgroup allow-list (`settings.workgroup` `repositories`, 03-api §9) whose default was empty, and an

@@ -6,6 +6,10 @@ platform-log refresh without a restart; an entry of the log wins over the enviro
 remains for the move only, and `OPERATOR_SUBSCRIPTION_DIR` alone is a valid configuration. Points 2 and 7 below read
 accordingly.
 
+- [KONZEPT](../KONZEPT.md): §4
+- Deviates from DESIGN.md: no
+- Summary: Operator subscriptions: sessions of approved organizations use the operator's Claude subscriptions on a platform device (runner only, bound to token files)
+
 ## Context
 - A session needs model access (05-runner.md §10.1). Without an own `claude_subscription` or `anthropic_api_key` of
   the owner and without the platform key (`OPENROUTER_KEY_FILE`) it fails with `model_access_unavailable`.

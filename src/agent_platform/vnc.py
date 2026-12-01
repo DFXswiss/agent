@@ -7,7 +7,7 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    humans is answered by the person, never by a model. The device and the hub check it again.
 2. The target: `--login` the `claude.login` request whose check for humans waits (its device), `--session` the
    session whose platform browser is open (the session's device), `--task` the newest open platform browser of the
-   task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-112 section 4).
+   task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-325 section 4).
 3. The tool sends `vnc.open {kind, id}` (sealed to the device, slot = the target) and waits up to `--wait` seconds for
    `{step: "vnc", key, password}`; a failure is `device_request_failed` with its code (`no_screen`, `forbidden`, ...).
 4. It listens on `127.0.0.1` only (a free port) and opens the viewer itself, no link to click: on macOS the built-in
@@ -218,5 +218,5 @@ def register(tree: Tree) -> None:
     sub.add_argument("--login", help="the claude.login request whose check for humans waits")
     sub.add_argument("--session", help="the session whose platform browser is open")
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
-    sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-112)")
+    sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-325)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")

@@ -90,7 +90,7 @@ export interface WorkvmState {
 }
 
 const workvmId = pattern(/^wvm-[0-9a-f]{8}$/);
-/** A run's machine: a work VM, or a dedicated Mac (ADR-112: a command on the Mac is a `workvm.run` of its `mac_id`). */
+/** A run's machine: a work VM, or a dedicated Mac (ADR-325: a command on the Mac is a `workvm.run` of its `mac_id`). */
 const machineId = pattern(/^(wvm|mac)-[0-9a-f]{8}$/);
 
 const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log'>, Check>> = {

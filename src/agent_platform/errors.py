@@ -41,6 +41,17 @@ NEXT: dict[str, str] = {
         "Use Claude Code once, then run `agent-platform claude sync`, or run `agent-platform claude setup-token`."
     ),
     "claude_cli_missing": "Install Claude Code (the `claude` program) or set AGENT_PLATFORM_CLAUDE.",
+    "claude_account_unreadable": (
+        "The provider's profile of this computer's Claude Code token could not be read (network or provider), so "
+        "nothing was stored; run `agent-platform claude sync` again in a few minutes."
+    ),
+    "subscription_duplicate_account": (
+        "This computer's Claude Code is signed in with an account that is already a subscription of one of your "
+        "organizations, so it is not stored as an own subscription (it would spend the same quota twice and first). "
+        "Nothing to do: the organization's subscription serves your sessions. An own subscription needs another "
+        "account in Claude Code; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is "
+        "removed with `agent-platform subscriptions remove --id <id>`."
+    ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
         "then `agent-platform github connect --from-gh` again; or pipe a token: "
@@ -119,6 +130,19 @@ NEXT: dict[str, str] = {
         "run the command again in a few seconds; `fork` means its branch lives in another repository, which is not "
         "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
         "instruction without this check."
+    ),
+    "tmux_missing": (
+        "This Mac has no tmux: run `agent-platform local install`, which installs it with Homebrew; without Homebrew "
+        "install Homebrew (https://brew.sh) first."
+    ),
+    "device_missing": (
+        "This Mac is no execution device of a workgroup yet (see `reason`): run `agent-platform local install`, which "
+        "adds it (one macOS dialog)."
+    ),
+    "local_unavailable": (
+        "The local session could not be started on this Mac (see `reason`): `socket_dir_unsafe` means the directory "
+        "/tmp/dfx-agent-<uid> belongs to another account or is open to others - remove it and run the command again; "
+        "`tmux_failed` means tmux did not start the session - the task exists and fails by itself within a minute."
     ),
 }
 CODES = frozenset(NEXT)

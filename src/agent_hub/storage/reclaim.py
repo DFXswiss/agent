@@ -1,0 +1,72 @@
+"""Giving the space of removed rows back to the file system (HOT-37, ADR-111 section 1): `agent-hub storage-reclaim`.
+
+PostgreSQL reuses the space of deleted rows for new rows of the same table (autovacuum marks it free), so after the
+cleanup the tables stop growing at once; the files keep their size until a table is rewritten. The choice:
+
+- **`VACUUM (FULL, ANALYZE)`, one table at a time** (the default). It rewrites only the live rows into a new file
+  (the disk needs room for that copy) and needs an `ACCESS EXCLUSIVE` lock on that one table for the time of the
+  copy - about a minute per GB that remains (for `event` the rows kept after the terminal recordings went). Every
+  statement runs with a `lock_timeout` (`--lock-timeout-ms`, default 5 s): a table the live hub holds busy is
+  skipped and reported, never waited for in a queue that would block the hub's own statements behind the vacuum;
+  run it again later for the skipped ones. Writers of a locked table wait: device pushes and checkpoint uploads are
+  retried by the runner, so nothing is lost.
+- **`pg_repack`** would rewrite without the long lock, but it needs a server extension installed by a superuser and
+  a client of the server's exact version on the host; for tables that are small after the cleanup this buys seconds
+  at the price of a new privileged component. Not used.
+- **`--plain`**: `VACUUM (ANALYZE)` without `FULL` - no exclusive lock, gives back only empty pages at the end of a
+  table; for a hub that cannot spare even a short lock.
+
+It runs as the database owner (`AGENT_HUB_OWNER_DATABASE`, like `agent-hub migrate`): only the owner may vacuum the
+hub's tables. One JSON line per table on stdout: `{"table", "before", "after", "seconds"}` or `{"table", "skipped":
+"lock_timeout"}`.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, TextIO
+
+import psycopg
+from psycopg import sql
+
+TABLES = ("outbox_receipt", "metric_sample", "context_object", "context_chunk", "event")
+"""The tables the cleanup and the retention jobs remove many rows from, roughly small to large after the cleanup."""
+DEFAULT_LOCK_TIMEOUT_MS = 5000
+
+
+def _size(connection: psycopg.Connection[Any], table: str) -> int:
+    row = connection.execute("SELECT pg_catalog.pg_total_relation_size(%s::regclass)", (f"hub.{table}",)).fetchone()
+    assert row is not None  # one row always
+    return int(row[0])
+
+
+def reclaim(
+    connection: psycopg.Connection[Any],
+    out: TextIO,
+    *,
+    tables: tuple[str, ...] = TABLES,
+    full: bool = True,
+    lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS,
+) -> int:
+    """Vacuum the tables one by one on an autocommit owner connection (module docstring); the number skipped."""
+    skipped = 0
+    statement = "VACUUM (FULL, ANALYZE) {}" if full else "VACUUM (ANALYZE) {}"
+    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, false)", (f"{lock_timeout_ms}ms",))
+    for table in tables:
+        before = _size(connection, table)
+        started = time.monotonic()
+        try:
+            connection.execute(sql.SQL(statement).format(sql.Identifier("hub", table)))
+        except psycopg.errors.LockNotAvailable:
+            skipped += 1
+            print(json.dumps({"table": table, "skipped": "lock_timeout"}), file=out, flush=True)
+            continue
+        record = {
+            "table": table,
+            "before": before,
+            "after": _size(connection, table),
+            "seconds": round(time.monotonic() - started, 3),
+        }
+        print(json.dumps(record, separators=(",", ":")), file=out, flush=True)
+    return skipped

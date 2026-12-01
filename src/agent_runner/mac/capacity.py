@@ -1,4 +1,4 @@
-"""The dedicated Macs in the device's capacity (ADR-112 section 9; `<area>/capacity.py`).
+"""The dedicated Macs in the device's capacity (ADR-325 section 9; `<area>/capacity.py`).
 
 A box holds none of the controller's RAM or VM slots (`USAGE` is empty, `RECLAIM` gives nothing back); it is a
 resource of its own: `REPORT` adds the counters `macs_total` (the stock without retired boxes), `macs_free`,

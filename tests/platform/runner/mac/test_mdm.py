@@ -1,4 +1,4 @@
-"""The platform's MDM interface (ADR-112 section 6a; 17-dedicated-mac.md section 6): the connector adapter with its
+"""The platform's MDM interface (ADR-325 section 6a; 17-dedicated-mac.md section 6): the connector adapter with its
 closed answers, the erase over any MDM (Activation Lock cleared, `EraseDevice`, re-enrollment by Automated Device
 Enrollment, the agent package, a pane that needs a click), the state kept in the store, and the full cycle - erase and
 verification before a box is handed out again - over the MDM double."""
@@ -428,7 +428,7 @@ def test_the_erase_state_survives_in_the_store(world: MacWorld) -> None:
 
 def test_the_full_cycle_over_the_mdm_double(world: MacWorld) -> None:
     """Release, `EraseDevice` over the MDM, re-enrollment, the agent package, verification - and only then the next
-    task gets the box (ADR-112 sections 6 and 7)."""
+    task gets the box (ADR-325 sections 6 and 7)."""
     box = world.add("mini-01")
     other = "0193000a-0000-7000-8000-0000000000d1"
     mdm = FakeMdm(lambda: world.now)

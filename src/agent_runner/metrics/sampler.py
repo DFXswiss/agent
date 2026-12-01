@@ -4,8 +4,9 @@
 
 1. collects device values, `limactl list --json`, the host side of every running instance and the guest's
    `GET /v1/metrics` of every VM in `pool`/`assigning`/`running` (concurrently, each probe bounded by its timeout),
-   the capacity (05 section 3.4), the local sessions, the sync state (WebSocket open, `sync_fatal`, backlog) and the
-   work VMs (KOR-29, `agent_runner.metrics.workvm`);
+   the capacity (05 section 3.4), the local sessions, the sync state (WebSocket open, `sync_fatal`, backlog), the
+   work VMs (KOR-29, `agent_runner.metrics.workvm`) and the store connections (HOT-40); the store is read through the
+   read lane (`store.pool.reader`), so a pool full of writers does not stop the sample;
 2. builds one entry per entity (`Snapshot`);
 3. writes sink A (textfile, only with `AGENT_RUNNER_TEXTFILE_DIR`) and sink B (outbox, only when enrolled).
 
@@ -31,6 +32,9 @@ from agent_runner.metrics.session import SessionEntry, SessionTracker, session_r
 from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary, pool_for
 from agent_runner.quota.openrouter import spend_metrics
+from agent_runner.sessions.service import start_queue
+from agent_runner.store.pool import reader
+from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
@@ -112,7 +116,9 @@ class Sampler:
         wall = self.wall()
         at = datetime.fromtimestamp(wall, UTC)
         manager = manager_for(context)
-        rows = await vm_records.live(manager.env.db)
+        store = tuple(pool_stats(context.pool))  # before the reads below wait for a connection
+        reads = reader(context.pool)  # the read lane: the sample still works while the writers fill the pool
+        rows = await vm_records.live(reads)
         instances = await self._instances(manager)
         probed = [
             row
@@ -127,7 +133,7 @@ class Sampler:
         )
         clock = context.host.clock()
         guests = {row.id: answer for row, answer in zip(probed, answers, strict=True)}
-        local = await session_rows(manager.env.db, at)
+        local = await session_rows(reads, at)
         entries = self.sessions.entries(local, guests, at, clock)
         by_vm: dict[str, Counter[str]] = {}
         for entry in entries:
@@ -143,7 +149,7 @@ class Sampler:
             )
             for row in rows
         )
-        async with context.pool.connection() as conn:
+        async with reads.connection() as conn:
             fatal = await sync_outbox.sync_fatal(conn)
             backlog = await sync_outbox.backlog(conn)
             # the scope queues of KOR-08 (KOR-10, AUD-02 NB-09): items and scopes, one indexed count
@@ -160,6 +166,7 @@ class Sampler:
             counters=counters.device_values(context, self.sink.dropped),
             held=int(held[0]),
             held_scopes=int(held[1]),
+            vms_broken=len(await manager.broken()),
         )
         workvms = await workvm.entries(context, self.tools, at, self.line)
         return Snapshot(
@@ -170,6 +177,8 @@ class Sampler:
             sessions=tuple(entries),
             workvms=workvms,
             workvm_slots=await workvm.slots(context),
+            store=store,
+            starts=start_queue(context),
         )
 
     def hub_sessions(self, entries: tuple[SessionEntry, ...]) -> list[SessionEntry]:

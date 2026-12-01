@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [E-05](../KONZEPT.md#e-05), [E-27](../KONZEPT.md#e-27), [E-29](../KONZEPT.md#e-29)
+- Deviates from DESIGN.md: no
+- Summary: GitHub reaches every repository of the account: "Connect GitHub" signs in with an OAuth App first (GitHub App and token stay), every access refusal is held with one next step (install, approve, SSO, token, check access) that goes on by itself, devices announce their GitHub ways, `--from-gh` for agents
+
 ## Context
 - Rule [E-29](../KONZEPT.md#e-29): the GitHub connection works for every customer, always and everywhere, with every
   repository the customer's GitHub account can reach - own account, own or third-party organisation, fork. Rule

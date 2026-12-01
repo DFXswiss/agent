@@ -1,5 +1,5 @@
 # Root control process of the guest agent (docs/platform/spec/05-runner.md section 5.1, 03-api.md section 7):
-# control socket for the runner host, api.sock for the API process, sessions, tmux, recorder, journal.
+# control socket for the runner host, api.sock for the API process, sessions, tmux, text capture, journal.
 [Unit]
 Description=agent.dfx.swiss guest control
 After=local-fs.target systemd-tmpfiles-setup.service agent-guest-harden.service

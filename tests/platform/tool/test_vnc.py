@@ -209,7 +209,7 @@ def test_the_session_and_task_targets_name_the_sessions_device(monkeypatch: pyte
     assert vnc.target_of(cast(Any, None), args) == ("session", session, device)
     args = SimpleNamespace(login=None, session=None, task=uuid7())
     assert vnc.target_of(cast(Any, None), args) == ("session", session, device)
-    # the dedicated Mac a session works on (ADR-112 section 4)
+    # the dedicated Mac a session works on (ADR-325 section 4)
     mac_args = SimpleNamespace(login=None, session=None, task=None, mac=session)
     assert vnc.target_of(cast(Any, None), mac_args) == ("mac", session, device)
     with pytest.raises(PlatformError):

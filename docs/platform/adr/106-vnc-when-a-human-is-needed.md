@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-26)
 
+- [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
+- Deviates from DESIGN.md: no
+- Summary: Remote control by VNC when a process needs a human: a real RFB connection to the screen of the login or browser VM (Chromium with a window on Xvfb, `x11vnc` on the VM's loopback, one-time password), only for the owner's own identity, never an agent; `vnc.open` and a tunnel through the hub's signed WebSockets, encrypted end to end per direction; `needs_human` as the event, `agent-platform vnc` and `subscriptions --vnc` open Screen Sharing without a link; closes when the process goes on or after idle; audit without content
+
 ## Context
 - The client (2026-11-26): "ich will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann
   gibst du mir kurz vnc"; earlier: "bei so einer situation bitte vnc öffnene, dann mach ich das kurz". Occasion: when

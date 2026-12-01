@@ -1,6 +1,7 @@
 """Closed code lists the sync client relies on (03-api.md sections 6.1 and 11).
 
-Copies of `contracts/enums/error-codes.json` (codes with `origin` `hub`) and `contracts/enums/outbox-item-kinds.json`;
+Copies of `contracts/enums/error-codes.json` (codes with `origin` `hub`), `contracts/enums/outbox-item-kinds.json` and
+the states of `contracts/enums/session-states.json`;
 the runner package does not read `contracts/` at run time. `tests/platform/runner/sync/test_tasks.py` keeps them
 equal to the contracts.
 """
@@ -78,6 +79,9 @@ HUB_ERROR_CODES = frozenset(
         "params_invalid",
         "peer_outdated",
         "placement_forbidden",
+        "input_forbidden",
+        "session_ended",
+        "session_local",
         "placement_invalid",
         "platform_access_denied",
         "platform_invite_required",
@@ -94,6 +98,7 @@ HUB_ERROR_CODES = frozenset(
         "signature_missing",
         "size_exceeded",
         "statement_invalid",
+        "subscription_duplicate_account",
         "time_skew",
         "unauthorized",
         "unavailable",
@@ -123,3 +128,21 @@ ITEM_KINDS = (
     "session_wait",
 )
 """Outbox item kinds in the order of `contracts/enums/outbox-item-kinds.json` (= the CHECK of `runner.outbox`)."""
+
+SESSION_STATES = (
+    "requested",
+    "vm_assigning",
+    "vm_ready",
+    "sandbox_ready",
+    "agent_starting",
+    "prompt_delivering",
+    "working",
+    "idle",
+    "suspended",
+    "resuming",
+    "stopping",
+    "stopped",
+    "failed",
+)
+"""Session states in the order of `contracts/enums/session-states.json` (the `state` of a refused transition's result,
+HOT-44)."""

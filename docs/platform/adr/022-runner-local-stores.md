@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §6
+- Deviates from DESIGN.md: no
+
 ## Context
 KONZEPT §6: all relevant events are stored immediately and locally on the execution device. The `agent` repository uses a local PostgreSQL cluster (`agent_cli.pg`: loopback only, own port, trust auth, identity file outside the DB). Spike B's guest used SQLite. The VM boot path must stay small (ADR-009).
 

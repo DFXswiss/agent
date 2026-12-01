@@ -19,7 +19,6 @@ export const BULK_KINDS: ReadonlySet<string> = new Set([
   'session.tool',
   'session.file',
   'session.hook',
-  'session.terminal',
   'usage',
   // the jobs of a session's work VM (KOR-29): one per command, written at its start and end
   'workvm.run',
@@ -34,7 +33,7 @@ export const OTHER_KINDS: readonly string[] = [
   // the state of a session's browser (ADR-085): one per open and close, never in masses
   'browser.state',
   'device.profile',
-  // a session's dedicated Mac (ADR-112): waiting, assigned, released - a handful per Mac
+  // a session's dedicated Mac (ADR-325): waiting, assigned, released - a handful per Mac
   'mac.state',
   // an admin-given name of a member (ADR-073): one per naming, never in masses
   'member.name',
@@ -46,6 +45,8 @@ export const OTHER_KINDS: readonly string[] = [
   'prompt',
   // a session's failure: one per failure, never in masses
   'session.error',
+  // a text message of the starter of a local session (ADR-308): one per message, like a prompt
+  'session.input',
   'session.status',
   'settings.workgroup',
   // the name a person gives a main agent (ADR-095 section 2): one per renaming, never in masses

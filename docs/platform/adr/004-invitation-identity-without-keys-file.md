@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §1, §2
+- Deviates from DESIGN.md: yes (§5, §7, §24.2, §25.3, §25.15)
+
 ## Context
 - KONZEPT §1: users, customers and devices join only by invitation code; users set up a passkey; devices authenticate with a device key "similar to SSH, without SSH"; §2: start without configuration.
 - Legacy: passkeys only for staff, each key added by a PR to `keys.yaml`, baked into the image, plus a GitHub account with the same handle (`PASSKEY-PROTOCOL.md`); devices pair by GitHub OAuth and receive an HMAC token.

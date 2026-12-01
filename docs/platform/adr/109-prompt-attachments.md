@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-27)
 
+- [KONZEPT](../KONZEPT.md): [E-45](../KONZEPT.md#e-45), [§6 Punkt 2](../KONZEPT.md#k-6-b2)
+- Deviates from DESIGN.md: no
+- Summary: Files and images attached to prompts: each file sealed by the browser as an object of its own at the hub (1 MiB chunks under a key from `WK`, at most 32 MiB per file and 10 per prompt), named and bound by the signed prompt (name, type, size, epoch, salt, digest only inside its ciphertext), shown in the chat (images as previews), imported by the runner into the session's workspace under `attachments/<event id>/` with the paths in the typed prompt
+
 Implements [E-45](../KONZEPT.md#e-45) and extends [§6 Punkt 2](../KONZEPT.md#k-6-b2) (prompts are encrypted content);
 keeps the zero-knowledge hub of [ADR-003](003-zero-knowledge-hub.md) and follows the sealed objects of
 [ADR-072](072-session-context-resume.md) and [ADR-080](080-test-runs-as-operations.md).

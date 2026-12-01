@@ -1,4 +1,4 @@
-"""Dedicated Macs in the runtime meter (`<area>/billing_vms.py:VMS` of `agent_runner.billing.meter`; ADR-112 section
+"""Dedicated Macs in the runtime meter (`<area>/billing_vms.py:VMS` of `agent_runner.billing.meter`; ADR-325 section
 10, ADR-062): every assigned Mac of this device is billed to the second as `vm_kind` `mac`, price-list size `mac`, from
 its assignment to its release. A task Mac is borne by the task's sessions on this device in a holding state (split
 evenly like a task work VM), else by the session that requested it; a session Mac by its session. The erase of a box

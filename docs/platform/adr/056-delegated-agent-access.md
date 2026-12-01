@@ -3,6 +3,10 @@
 Status: Accepted (2026-11-23); amended 2026-11-23 by the owner's decision "Nachtrag 2" (one main orchestrator
 per user, concept idea 34; §4a, §9)
 
+- [KONZEPT](../KONZEPT.md): §1, §4, §5, §8
+- Deviates from DESIGN.md: no
+- Summary: Delegated agent access: the user's own AI agent pairs with one passkey gesture (loopback handover secret, sealed identity, scoped allow-list) and sets the account up, incl. the transfer of the local Claude Code login
+
 ## Context
 - Only the user's browser can set up an account today: connect the Claude subscription (OAuth dialog with a code),
   connect GitHub, create an organization, invite members, allow repositories. A user without technical knowledge

@@ -64,7 +64,7 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "macs_erasing",
     }
 )
-"""Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-112)."""
+"""Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325)."""
 
 SESSION_STATES = frozenset(
     {

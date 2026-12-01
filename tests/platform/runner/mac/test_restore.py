@@ -1,4 +1,4 @@
-"""The emergency path (ADR-112 section 6b; 17-dedicated-mac.md section 6): DFU restore of a box from its controller
+"""The emergency path (ADR-325 section 6b; 17-dedicated-mac.md section 6): DFU restore of a box from its controller
 with `macvdmtool` and `cfgutil`, against fake commands - the box is restarted into DFU, found by its ECID, restored in
 the background, followed by the MDM after the restore or handed to the operator."""
 

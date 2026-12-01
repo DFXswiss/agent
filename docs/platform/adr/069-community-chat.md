@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
+- Deviates from DESIGN.md: no
+- Summary: Community: one group chat of all users under a shared community key with anonymous key requests; moderation at the hub
+
 ## Context
 - The owner asked for a "Community" area on the platform: one group chat in which every user of the platform can
   talk with every other user, next to the organizations (KOR-26).

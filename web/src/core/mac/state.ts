@@ -1,4 +1,4 @@
-// The dedicated Mac of a session (17-dedicated-mac.md section 8, ADR-112; twin of `agent_platform/mac.py`):
+// The dedicated Mac of a session (17-dedicated-mac.md section 8, ADR-325; twin of `agent_platform/mac.py`):
 //
 // - `parseMacState`: a `mac.state` body checked against `contracts/events/objects.json` (`body_mac_state`: every
 //   field required, no other field), else null (the chat shows a neutral row);

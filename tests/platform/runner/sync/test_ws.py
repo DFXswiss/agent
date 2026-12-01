@@ -16,7 +16,7 @@ from websockets.frames import Close
 from agent_runner.sync import outbox
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
-from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, WsClient
+from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, NAME_HEADER, WsClient, name_headers
 
 from .conftest import Harness, run
 from .test_outbox import fixture_body
@@ -121,7 +121,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert "runner.sync ws_connected count=1\n" in log
             assert env.hub.ws_features == [
                 "log.admit,log.org_assign,log.policy,log.support,vm.choice,github.ways,github.identities,"
-                "prompt.withdraw,subscriptions,agent.profiles,platform.analysis,subscriptions.parallel"
+                "prompt.withdraw,subscriptions,agent.profiles,platform.analysis,subscriptions.parallel,vnc"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -134,6 +134,52 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 assert await outbox.get_state(conn, outbox.WS_LAST_CONNECT) is not None
 
     run(body)
+
+
+def test_the_upgrade_names_the_hardware_once(harness: Harness) -> None:
+    """The proposal for the device's label rides on every upgrade request (percent-encoded), determined once."""
+
+    async def body() -> None:
+        asked: list[int] = []
+
+        def device_name() -> str:
+            asked.append(1)
+            return " Mac Studio M5 Ultra \u2013 Büro\n"
+
+        async with harness.env(options={"device_name": device_name}) as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            encoded = "Mac%20Studio%20M5%20Ultra%20%E2%80%93%20B%C3%BCro"
+            assert env.hub.ws_names == [encoded, encoded]
+            assert asked == [1]
+
+    run(body)
+
+
+@pytest.mark.parametrize("outcome", ["none", "error"])
+def test_the_upgrade_without_a_hardware_name(harness: Harness, outcome: str) -> None:
+    async def body() -> None:
+        def device_name() -> str | None:
+            if outcome == "error":
+                raise RuntimeError("secret detail")
+            return None
+
+        async with harness.env(options={"device_name": device_name}) as env:
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_names == [None]
+            log = env.log()
+            assert ("runner.sync device_name_failed error=RuntimeError\n" in log) is (outcome == "error")
+            assert "secret detail" not in log
+
+    run(body)
+
+
+def test_name_headers() -> None:
+    assert name_headers(None) == {}
+    assert name_headers(" \n ") == {}
+    assert name_headers("MacBook Pro M4 Max") == {NAME_HEADER: "MacBook%20Pro%20M4%20Max"}
 
 
 def test_beat_soon_sends_the_next_heartbeat_at_once(harness: Harness) -> None:

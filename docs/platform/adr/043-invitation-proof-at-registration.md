@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): §1
+- Deviates from DESIGN.md: no
+
 ## Context
 `register/begin {invite_id}` and `register/finish` (03-api.md §4.1, 04-crypto.md §5.1) bound a new user to an open
 invitation by its `invite_id` alone. The `invite_id` is not secret to everyone but the invitee:

@@ -1,4 +1,4 @@
-"""Production wiring of the dedicated Macs (ADR-112; 17-dedicated-mac.md).
+"""Production wiring of the dedicated Macs (ADR-325; 17-dedicated-mac.md).
 
 `macs_for(context)` builds the daemon's `Macs` once (None before enrollment). The stock lives in the runner store, so
 a device without boxes simply answers `workvm_unavailable`. The runner's SSH key and the pinned host keys are in

@@ -52,13 +52,20 @@ const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.st
 
 describe('task page', () => {
   it('shows the tabs from the registry and switches by the tab parameter', async () => {
-    // the default tab is "Claude Code" (KONZEPT E-43); without a main session it says that Claude Code is starting
+    // the default tab is "Claude Code" (KONZEPT E-43, E-46): the text protocol; without a main session it says that
+    // Claude Code is starting
     const { t, router } = await taskPage({ search: '', task: { main_session_id: null }, session: null });
     const tabs = screen.getAllByTestId(/^task\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
-    expect(tabs.slice(0, 3)).toEqual(['task.tabs.terminal', 'task.tabs.chat', 'task.tabs.sessions']);
+    expect(tabs.slice(0, 4)).toEqual([
+      'task.tabs.terminal',
+      'task.tabs.chat',
+      'task.tabs.details',
+      'task.tabs.sessions',
+    ]);
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent('Claude Code');
-    expect(screen.getByTestId('task.terminal.waiting')).toBeInTheDocument();
+    expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
+    expect(screen.getByTestId('terminal.start')).toBeInTheDocument();
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
     // the slim bar's tabs are light on the dark page
     expect(screen.getByTestId('task.tabs.terminal')).toHaveClass('text-white');

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §4
+- Deviates from DESIGN.md: no
+- Summary: Claude Code as the only agent software in v1
+
 ## Context
 KONZEPT §4: Claude Code is the only agent software in version 1; later support of other agent software is optional. The sandbox, hooks and managed settings (ADR-008) are specific to Claude Code 2.1.x.
 

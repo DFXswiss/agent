@@ -36,7 +36,7 @@ field says USD.
   `factors` (0 ≤ f ≤ 100) turn them into the customer price per DFX access kind. Thinking tokens are part of
   `output_tokens` and have no own price. A model without entry uses `default`.
 - Runtime prices are USD per VM hour (≥ 0, at most 1000) per size; `session` is the workgroup VM, `standard`, `large`,
-  `xlarge` the work VM sizes, `mac` the hour of a dedicated Mac (ADR-112); an unknown size uses `default`.
+  `xlarge` the work VM sizes, `mac` the hour of a dedicated Mac (ADR-325); an unknown size uses `default`.
 - Unknown keys are refused (`price_list_invalid`), so a typo never silently prices 0.
 - Token charge = round_half_even(Σ count_k × price_k × factor) micro-USD (USD per Mtok = micro-USD per token).
   Runtime charge = round_half_even(runtime_ms × per_hour / 3.6) micro-USD.
@@ -73,7 +73,7 @@ has no account).
   a run VM go to their session. A stopped VM (paused session) costs nothing. Without credit no new work or run VM
   starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7). Granularity of the meter
   as for session VMs: a VM is counted from the first tick that sees it until the last (at most 5 s at each end).
-- Dedicated Macs (ADR-112, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
+- Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
   goes to its session. The erase of a box afterwards is device overhead and not billed.
 - Browser VMs (KOR-44, ADR-085 §2): a browser VM (scope `browser`) is billed like a run VM – `vm_kind` `work`, size

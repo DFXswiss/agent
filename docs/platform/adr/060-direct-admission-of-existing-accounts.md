@@ -3,6 +3,10 @@
 Status: Accepted (2026-11-23); amended by ADR-073 (an admitted person's own display name is written when it opens
 the org; admins give a provisional name when admitting)
 
+- [KONZEPT](../KONZEPT.md): [§1](../KONZEPT.md#k-1), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
+- Deviates from DESIGN.md: no
+- Summary: Admins admit existing accounts directly (`admit`); identities anchored in the platform log (`user_certify`, invitation identity proof), no credential key without consent, runner capability gate
+
 ## Context
 An org membership came into being only through an `invite` entry that the invitee accepts with its own signature
 (`accept`, 04-crypto.md §4.7, §5.2a): every person with an account had to open a second link and take part. The owner

@@ -104,7 +104,7 @@ def _log_ref(value: object) -> bool:
 LOG_REF: Check = _log_ref
 
 RUN_SHAPE: Mapping[str, Check] = {
-    "workvm_id": _pattern(r"(wvm|mac)-[0-9a-f]{8}"),  # a command on a dedicated Mac names its mac_id (ADR-112)
+    "workvm_id": _pattern(r"(wvm|mac)-[0-9a-f]{8}"),  # a command on a dedicated Mac names its mac_id (ADR-325)
     "job_id": _pattern(r"j-[0-9a-f]{12}"),
     "kind": _one_of("exec", "browse"),
     "command": _text(4096),

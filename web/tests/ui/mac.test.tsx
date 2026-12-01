@@ -1,4 +1,4 @@
-// U-WEB-ui-mac: the dedicated Mac of a session (ADR-112, 17-dedicated-mac.md section 8): the contract check of the
+// U-WEB-ui-mac: the dedicated Mac of a session (ADR-325, 17-dedicated-mac.md section 8): the contract check of the
 // `mac.state` body, its title key and runtime, and every branch of the chat item `mac.state` rendered on its own;
 // the operation cards of `mac.request` / `mac.release` and the Mac counters of a device.
 import { render, screen } from '@testing-library/react';

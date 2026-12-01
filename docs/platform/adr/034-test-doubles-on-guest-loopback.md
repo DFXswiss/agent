@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): – (07 §5.2)
+- Deviates from DESIGN.md: no
+
 ## Context
 `07-testing.md` §5.2 puts the model double on the runner device and lets the guest reach it "via the Lima host
 address". The guest model gateway, however, accepts plain `http://` only to a loopback upstream: the credential

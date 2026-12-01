@@ -1,4 +1,4 @@
-"""Device request `mac.restore` (`<area>/requests.py:HANDLERS`; ADR-112 section 6b): the emergency path as a platform
+"""Device request `mac.restore` (`<area>/requests.py:HANDLERS`; ADR-325 section 6b): the emergency path as a platform
 operation of the controller - a person asks the device that controls a box for its DFU restore.
 
 Only the users in `MAC_OPERATORS` of this device may (anyone else: `failed` `forbidden`, log line

@@ -97,7 +97,7 @@ NO_ACTOR = (
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry"})
+CAUSES = frozenset({"credit", "model", "retry", "branch"})
 
 
 class Acting(Protocol):
@@ -162,7 +162,8 @@ async def continuation(
 
 def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | None, cause: str) -> dict[str, Any]:
     """The outbox audit row `session.continued` of a continuation handed to the guest: the person taken over
-    (`triggered_by`, null when the interrupted turn had none)."""
+    (`triggered_by`, null when the interrupted turn had none) and the continuation prompt's ID (`continuation_id`; a
+    detail key never names a prompt, `agent_hub.audit.chain` refuses such keys, HOT-41)."""
     return {
         "action": CONTINUED,
         "result": "ok",
@@ -170,7 +171,7 @@ def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | 
         "session_id": session_id,
         "target_kind": "session",
         "target_id": session_id,
-        "detail": {"cause": cause, "prompt_id": prompt_id, "triggered_by": actor_id},
+        "detail": {"cause": cause, "continuation_id": prompt_id, "triggered_by": actor_id},
     }
 
 
