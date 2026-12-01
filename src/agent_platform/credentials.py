@@ -26,7 +26,7 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 
 KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules")
 RULES_MAX_CHARS = 20000
-"""The `text` bound of `contracts/credentials/personal_rules.json` (ADR-111)."""
+"""The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
 EMAIL_RE = re.compile(r"[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}")
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
@@ -180,7 +180,7 @@ def _subscription(body: dict[str, Any]) -> bool:
 
 
 def valid_rules(value: object) -> bool:
-    """The `text` of a `personal_rules` body (ADR-111): 1 to `RULES_MAX_CHARS` characters, not only white space, no
+    """The `text` of a `personal_rules` body (ADR-344): 1 to `RULES_MAX_CHARS` characters, not only white space, no
     NUL."""
     return isinstance(value, str) and 1 <= len(value) <= RULES_MAX_CHARS and value.strip() != "" and "\x00" not in value
 

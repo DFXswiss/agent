@@ -1,3 +1,3 @@
 """Platform guest agent inside each Lima VM; standard library only (docs/platform/spec/05-runner.md section 5)."""
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"

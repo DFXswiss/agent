@@ -170,7 +170,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `personal_rules {text}` (the user's personal harness rules, at most 20 000 characters, loaded
-into every new session of the user; ADR-111 – no secret, but user content the hub must not read). Authors: the
+into every new session of the user; ADR-344 – no secret, but user content the hub must not read). Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 

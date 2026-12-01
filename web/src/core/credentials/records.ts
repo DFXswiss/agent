@@ -90,7 +90,7 @@ export interface SubscriptionBody {
   readonly expires_at?: string;
 }
 
-/** The user's personal harness rules (ADR-111): Markdown loaded into every new session of the user. */
+/** The user's personal harness rules (ADR-344): Markdown loaded into every new session of the user. */
 export interface PersonalRulesBody {
   readonly text: string;
 }

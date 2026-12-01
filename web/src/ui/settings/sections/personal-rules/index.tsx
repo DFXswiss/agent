@@ -1,4 +1,4 @@
-// Settings section "Personal rules" (06-web.md section 8.2a, ADR-111, rule E-46): the user's standing instructions for
+// Settings section "Personal rules" (06-web.md section 8.2a, ADR-344, rule E-46): the user's standing instructions for
 // every new session of theirs, edited as Markdown in one field. The rules are a credential record of the user
 // (`core/credentials/rules.ts`), sealed in the browser under the user's `CK`; the hub stores ciphertext only. "Save"
 // stores the text (a new version), "Remove rules" deletes the record. A record that does not open is named with its

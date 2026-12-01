@@ -108,7 +108,7 @@ def test_unusable_context_is_refused(context: str) -> None:
 
 
 def test_the_personal_rules_are_the_last_block_verbatim() -> None:
-    """ADR-111 section 4: after every block of the platform (also a restart notice), headings of the user included;
+    """ADR-344 section 4: after every block of the platform (also a restart notice), headings of the user included;
     they are no fact lines."""
     rules = "\n# My rules\n\n- Answer in German.\n## Style\nShort.\n\n"
     text = harness.render(RULES, facts(restarted=True), CONTEXT, rules)

@@ -63,7 +63,7 @@ def test_create_errors(
 def test_create_renders_the_personal_rules_into_the_harness_file(
     manager: sessions.SessionManager, control_client: ControlClient, schemas: SchemaSet, tmp_path: Path
 ) -> None:
-    """ADR-111 section 4: the rules of the request are the last block of the session's harness file."""
+    """ADR-344 section 4: the rules of the request are the last block of the session's harness file."""
     body = request()
     body["harness"] = {**body["harness"], "personal_rules": "# Mine\n\n- Answer in German.\n"}
     assert schemas.errors("guest/sessions-create.request.json", body) == []

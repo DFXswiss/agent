@@ -1160,7 +1160,7 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   in now/again" of a subscription with its own mailbox is automatic and goes only to such a device
   (`no_device_available` otherwise).
 
-### 8.2a Personal rules (ADR-111, rule E-46)
+### 8.2a Personal rules (ADR-344, rule E-46)
 
 Settings section "Personal rules" (`settings/personal-rules`, after the connected agents): one Markdown field with a
 character count (at most 20 000 characters, the count turns red above), "Save rules" and "Remove rules". The rules

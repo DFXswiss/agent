@@ -1,5 +1,5 @@
--- 0047_personal_rules: the user's personal harness rules as a credential record of the kind `personal_rules`
--- (ADR-111; 02-data-model.md section 2.7, 04-crypto.md section 4.4).
+-- 0050_personal_rules: the user's personal harness rules as a credential record of the kind `personal_rules`
+-- (ADR-344; 02-data-model.md section 2.7, 04-crypto.md section 4.4).
 --
 -- The rules are one record per user in `hub.credential` like the Anthropic API key: sealed under the user's credential
 -- key `CK`, so the hub stores ciphertext and sees only owner, kind, version and epoch. Only the change notices of

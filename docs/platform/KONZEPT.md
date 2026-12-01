@@ -1117,7 +1117,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Regeln sind vertrauliche Inhalte nach [§5 Punkt 1](#k-5-b1) und [§5 Punkt 2](#k-5-b2). Sie heben keine Regel des
   Harness auf ([§10 Punkt 2](#k-10-b2) bis [§10 Punkt 5](#k-10-b5) gelten weiter). [Idee 43](#k-idee-43) (frischer
   Kontext je Task) bleibt: die Regeln sind Anweisungen des Nutzers, keine Historie anderer Tasks.
-- **Umsetzung:** gebaut – [ADR-111](adr/111-personal-harness-rules.md).
+- **Umsetzung:** gebaut – [ADR-344](adr/344-personal-harness-rules.md).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

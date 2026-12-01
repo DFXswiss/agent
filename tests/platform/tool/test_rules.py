@@ -1,4 +1,4 @@
-"""`agent-platform rules show|set|clear|sync` and the rules round of `claude watch` (ADR-111 section 7, rule E-46).
+"""`agent-platform rules show|set|clear|sync` and the rules round of `claude watch` (ADR-344 section 7, rule E-46).
 
 The rules are the user's `personal_rules` record at the hub fake, sealed under the user's `CK`; the local file is
 `rules/agent-dfx-swiss.md` in the tool's Claude Code configuration directory (`CLAUDE_CONFIG_DIR`)."""

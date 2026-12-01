@@ -36,6 +36,7 @@ DIGESTS = {
     "0.13.0": "0818adbbdacf961e22baaafe7cb53834c46f20eed5d4b36c5b0a8ab1e678d83e",  # DBG-01: the tool dfx_debug
     # HOT-34: the session failure reason vm_set_aside (journal record; the guest itself never writes it)
     "0.14.0": "eb3d378f9b8bd85fe4cf496a5a6e3a7eda64f85f8e7c9b2f0174e6d9b5a3de4b",
+    "0.15.0": "7db238807394301faec954e54b3d160ae8f30eb384f484be3cf64fa06253494c",  # ADR-344: harness.personal_rules
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 

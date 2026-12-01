@@ -1,4 +1,4 @@
-// The user's personal harness rules (ADR-111, rule E-46): one `personal_rules` credential record of the user
+// The user's personal harness rules (ADR-344, rule E-46): one `personal_rules` credential record of the user
 // (`contracts/credentials/personal_rules.json`, body `{text}`), sealed under the user's `CK` with the functions of
 // `records.ts`, so the hub stores ciphertext only. Every new session of the user reads them (the runner puts them into
 // its harness); the agent tool keeps a copy for the Claude Code sessions of the user's own computer.

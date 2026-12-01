@@ -28,7 +28,7 @@ The context block has a fixed structure (decisions/GST-02.md):
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
    session learns what changed from the session notice
-7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-111): the
+7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-344): the
    task owner's own rules verbatim, the last block of the file, so a heading of the user's text never splits a block
    of the platform. They are no fact lines: a resumed conversation keeps the rules of its first start like the rest
    of its system prompt
@@ -66,7 +66,7 @@ DIR_MODE = 0o711
 MAX_CONTEXT_CHARS = 65536
 MAX_PERSONAL_RULES_CHARS = 20000
 PERSONAL_RULES_HEADING = "# Personal rules of the task owner"
-"""The heading of the last block (ADR-111); the section "Personal rules of the task owner" of ``RULES.md`` says how
+"""The heading of the last block (ADR-344); the section "Personal rules of the task owner" of ``RULES.md`` says how
 the session treats it."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (

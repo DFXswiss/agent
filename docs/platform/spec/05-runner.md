@@ -1150,9 +1150,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
-- Personal rules of the task owner (ADR-111, rule E-46): the request amender `rules.personal` opens the owner's
+- Personal rules of the task owner (ADR-344, rule E-46): the request amender `rules.personal` opens the owner's
   `personal_rules` credential record (cached, else fetched once within 0.5 s) for every session start – main session,
-  subagent, restart – and sends the text as `harness.personal_rules` (guest 0.14.0 and later); the guest renders it
+  subagent, restart – and sends the text as `harness.personal_rules` (guest 0.15.0 and later); the guest renders it
   verbatim as the last block of the harness file under `# Personal rules of the task owner`, after every block of the
   platform. An older guest gets it quoted (`  > `) at the end of the context block, left out when the block would pass
   its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line

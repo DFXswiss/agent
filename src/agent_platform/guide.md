@@ -618,7 +618,7 @@ agent-platform rules clear
 agent-platform rules sync                                        # the copy for Claude Code on this computer
 ```
 
-Personal rules (ADR-111, rule E-46): your user's standing instructions, like a personal `CLAUDE.md`, sealed under your
+Personal rules (ADR-344, rule E-46): your user's standing instructions, like a personal `CLAUDE.md`, sealed under your
 user's credential key as the record `personal_rules`; the hub never reads them. Every new session of your user has
 them in its context: on DFX devices and own devices the runner puts them into the harness, and `rules sync` writes
 them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of

@@ -263,7 +263,7 @@ def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, An
 
     def round_upkeep(account: Account) -> None:
         upkeep.sync(account)
-        # the personal rules of the Claude Code sessions of this computer follow the stored ones (ADR-111)
+        # the personal rules of the Claude Code sessions of this computer follow the stored ones (ADR-344)
         rules.refresh(account, context.environ)
 
     return claude.watch(
