@@ -145,6 +145,8 @@ TABLES = {
         "actor_id",
         # 0019 (KOR-65): the next step of an operation held for repository access
         "held_next",
+        # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
+        "dfx_admitted_at",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],

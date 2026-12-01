@@ -1837,7 +1837,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 `dfx.debug` (`agent_runner.dfxdebug`), read only:
 - **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
   (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), only when the person whose
-  instruction started the turn is the task owner (`rights_denied` otherwise, also without an acting user), the record
+  instruction started the turn is the task owner (`rights_denied` otherwise, also without an acting user; a
+  continuation the platform writes for an interrupted turn acts for the person of that turn, HOT-28), the record
   verifies and opens (`not_found`: no record or one that does not verify or open names
   `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
   it), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write` access there
@@ -1846,6 +1847,13 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Checks** (`dfxdebug.dto`, formal step 1): the DTO's form and the bounds of the WHERE tree (depth ≤ 5, ≤ 200
   nodes, ≤ 50 leaves, ≤ 5 children, `IN`/`NOT IN` ≤ 100 values, `IS NULL`/`IS NOT NULL` without a value, strings
   ≤ 1024 characters), iteratively. Tables and columns are the endpoint's allowlist.
+- **Bounds** (`dfxdebug.limits`, in the pre-check, so for the tool `dfx_debug` and `request_operation` alike): per
+  task owner over all the owner's sessions on the device at most 2 admitted queries open at once (`received`,
+  `accepted`, `executing`) and at most 20 admitted in the last 60 s (not counted: `rejected`, `denied`, `expired`);
+  beyond that `limit_exceeded` with what to do, and nothing reaches the API. The check takes
+  `pg_advisory_xact_lock` on the owner, counts the owner's admitted queries in any order of creation or commit and
+  sets `operation.dfx_admitted_at` (migration 0046) in the same transaction; a query refused by the guest
+  (`local_error`), the access check or the bound (`checked.error`) is never admitted and never counts.
 - **Query** (`dfxdebug.client`): `POST {api_url}/auth/signIn {address, signature}` → `accessToken`, then
   `POST {api_url}/support/debug` with the DTO and the bearer token; 30 s per request, no redirects; the token exists
   only in the call's frame. There is no other request (no `poll`).
