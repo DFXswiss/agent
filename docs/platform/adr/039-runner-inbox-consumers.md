@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §6
+- Deviates from DESIGN.md: no
+- Summary: Runner inbox consumers (verified events to other areas)
+
 ## Context
 05-runner.md §2.3/§2.4 make the inbox (RUN-03) pull every event of the device's scopes and verify it before anything
 acts on it; the events are then needed by other areas: prompts (RUN-05), workgroup settings (operations), profiles

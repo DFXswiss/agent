@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: §11, §13
+- Deviates from DESIGN.md: no
+
 ## Context
 03-api.md §8.3 check H4 includes the platform budget ("subagents: depth, parallel, total; budget"), and §2 names
 `AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY`. The registration of operations is built by HUB-12 (`agent_hub.operations`),

@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: §6
+- Deviates from DESIGN.md: no
+
 ## Context
 05-runner.md §2.2 step 6, §6.2 and §6.3 and 03-api.md §4.6.3 and §6.1 require that only signed, verified `prompt`
 events of workgroup writers reach a session, exactly once and in event order, also after interruptions and a wipe of

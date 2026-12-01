@@ -197,8 +197,8 @@ ignores the abandoned one).
 
 #### 3.1.1 Platform invitation
 
-No package. After gesture 2 (with PRF) the client creates the private organization: name "Private" (`de`: "Privat"),
-default workgroup "Default" (`de`: "Standard"), `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
+No package. After gesture 2 (with PRF) the client creates the private organization: name "Privat <display name>" (every locale),
+default workgroup named like the org, `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
 events, `member.profile` with the display name entered on the intro screen (required, 1–80 chars), all in
 `POST /v1/orgs` with `platform_invite_id` (`04-crypto.md` §5.3). Org invites also ask for the display name and send
 `member.profile` right after `accept`.
@@ -951,6 +951,16 @@ members, self-wrap + wraps for those members, every other admin and chosen devic
 event); the note says "Every admin of the organization can read it. You can write." (ADR-058), rename
 (`wg.profile`), archive (not the default workgroup).
 
+Admin: "Rename organization" (`core/org/orgname.ts`, twin of the tool's `org rename`): a new `org.profile` and, in the
+same `POST /v1/events`, a `wg.profile` giving the default workgroup the new name while its name still follows the
+organization's (the old org name, "Default" or "Standard"); a name chosen on purpose stays. The dialog says "The
+default workgroup takes the new name too, unless it was given a name of its own." Opening an org (the layout, once per
+org and sign-in, like the own name of ADR-073) an admin's client writes without a question: a default workgroup still
+called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
+`founder`) a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" gets
+"Privat <own name>", with its default workgroup while that still follows. The hub cannot read the names, so there is
+no migration on the hub.
+
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
@@ -992,6 +1002,19 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).
+- **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
+  lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
+  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
+  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  remains while neither is known. An admin's client writes the proposal once as the label of every device without one
+  when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
+  at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
+  set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
+  (`ref`), whatever the reader made of it – verified, unverifiable or still pending. The set is built from the pages as
+  the hub answered them (plus the profile events the store holds from the live channel), never from the store alone,
+  which evicts old entries; an event of these pages whose header names no device writes nothing at all.
+  `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
+  `device add --this-computer` names the new device after its Mac right away under the same rule.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-30)
 
+- KONZEPT: [E-19](../KONZEPT.md#e-19), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
+- Deviates from DESIGN.md: no
+- Summary: Tests run in a VM of their own: a workgroup marked "test workgroup: a VM of its own per task" (`vm_per_task`, set with the workgroup's placement, `agent-platform wg placement --vm-per-task on`, the workgroup screen) runs every task in a fresh VM of the current golden that no other session shares; the hub marks such sessions `vm_dedicated`, the runner makes the VM for the task (`runner.vm.dedicated_task_id`) and deletes it once no session of the task lives on it; the release's operational test runs in such a workgroup
+
 Implements the requirement of HOT-38 "tests gehören doch in eine eigene VM" and [E-19](../KONZEPT.md#e-19) (exclude the
 class: no test runs on what earlier work left behind), with [E-04](../KONZEPT.md#e-04) and
 [E-26](../KONZEPT.md#e-26) (the setting is a command as well as a control on the screen) and

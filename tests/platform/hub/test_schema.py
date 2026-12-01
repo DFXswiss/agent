@@ -137,6 +137,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
+        ("name_hint", T),  # migration 0049: the hardware name the runner proposes
     ],
     "device_presence": [("device_id", U), ("hub_instance", T), ("connected_at", TS), ("last_heartbeat_at", TS)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],

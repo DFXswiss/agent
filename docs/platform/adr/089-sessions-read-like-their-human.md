@@ -1,6 +1,11 @@
 # ADR-089: Sessions read like their human
 
 Status: Accepted (2026-11-25) – supersedes [ADR-024](024-session-read-scope.md) (its default-workgroup addendum was
+
+- KONZEPT: [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [Idee 43](../KONZEPT.md#k-idee-43), [E-11](../KONZEPT.md#e-11), [A11](../KONZEPT.md#a-11)
+- Deviates from DESIGN.md: no
+- Summary: Sessions read like their human: owner ∩ the person whose instruction the session works on, across the workgroups the device serves (keys by assignment only), the instructing person captured when a read arrives, cross-workgroup reads audited with the workgroup and the person
+
 already superseded by interpretation [A13](../KONZEPT.md#a-13)); amends [ADR-058](058-admins-read-every-workgroup.md)
 §1 ("platform sessions do not inherit") for reads.
 

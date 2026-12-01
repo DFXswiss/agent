@@ -2,6 +2,10 @@
 
 Status: Proposed (2026-11-27)
 
+- KONZEPT: [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31)
+- Deviates from DESIGN.md: no
+- Summary: Sessions query the DFX production database through the debug endpoint: the owner's debug sign-in as the credential `dfx_debug` (the signature only on stdin, sealed under the owner's `CK`), released to workgroups, used by the device itself with the read-only operation `dfx.debug` (and the tool `dfx_debug`, the DTO of the dfx-debug CLI) only for the owner's own instructions; the JWT only in memory, no write (`poll` does not exist); the endpoint's refusals (allowlist, daily limit of persons read, kill switch `SupportDebug`) in plain words; audit `dfx.read` with table, filter shape and row count, never a value
+
 ## Context
 - The client (2026-11-27, DBG-01): "ich will eine agent session die zugriff auf debug hat". A person investigates DFX
   production data today with the skill `dfx-debug`: a CLI signs in with a wallet that has the Debug
