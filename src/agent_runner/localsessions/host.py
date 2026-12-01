@@ -1,4 +1,4 @@
-"""The private tmux server of local sessions on the own Mac (ADR-114 section 4), shared by the agent tool
+"""The private tmux server of local sessions on the own Mac (ADR-308 section 4), shared by the agent tool
 (`agent_platform/local.py`, which creates the tmux sessions) and the runner (`localsessions.adopt`, which adopts,
 records and types into them). Both run as the Mac's owner account (ADR-074), so both reach the same server.
 

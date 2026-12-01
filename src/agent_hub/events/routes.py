@@ -55,7 +55,7 @@ class EventsRequest(BaseModel):
 def _append(context: HubContext, author: str, body: EventsRequest) -> list[StoredEvent]:
     """Store in one transaction, then announce after the commit (in the worker thread: subscribers may do I/O). The
     keys of a local session come only through `POST /v1/sessions/{session}/input`, which checks their starter
-    (ADR-114)."""
+    (ADR-308)."""
     for index, item in enumerate(body.events):
         header = item.event.get("header")
         if isinstance(header, dict) and header.get("kind") == ROUTED_ONLY:

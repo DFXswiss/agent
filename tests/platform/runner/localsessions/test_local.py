@@ -1,4 +1,4 @@
-"""U-RUN-local (ADR-114, 05-runner.md section 18): the private tmux server, the section `local_sessions`, adopting,
+"""U-RUN-local (ADR-308, 05-runner.md section 18): the private tmux server, the section `local_sessions`, adopting,
 recording, typing and controlling the local sessions of the own Mac. tmux is a fake of the `run` seam of
 `agent_guest.tmux.Tmux` that keeps sessions and their options; the outbox records what it gets."""
 

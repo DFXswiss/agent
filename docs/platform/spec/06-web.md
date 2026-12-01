@@ -610,7 +610,7 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 
 ### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
-**Local sessions ([E-46](../KONZEPT.md#e-46), [ADR-114](../adr/114-local-agent-desktop-launcher.md) §8).** When the
+**Local sessions ([E-46](../KONZEPT.md#e-46), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
 main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
 ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
 front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events

@@ -1,6 +1,10 @@
-# ADR-114: Local agent from a desktop icon, one tmux session operated locally and in the browser
+# ADR-308: Local agent from a desktop icon, one tmux session operated locally and in the browser
 
 Status: Accepted (2026-11-30)
+
+- KONZEPT: [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-43](../KONZEPT.md#e-43), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
+- Deviates from DESIGN.md: no
+- Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop; each double click creates a task with a local main session on the own Mac (ADR-074) and a new tmux session running the user's Claude Code, opens Terminal and attaches; the runner adopts the tmux session, records it as `session.terminal` and types the starter's signed `session.input` events from the browser; supersedes the read-only terminal of ADR-016 and ADR-105 for local sessions only
 
 Decision for [E-46](../KONZEPT.md#e-46) (package LCL-01). For **local sessions only** it supersedes the read-only rule
 of [§6 Punkt 7](../KONZEPT.md#k-6-b7) and [E-43](../KONZEPT.md#e-43) as decided in
@@ -9,7 +13,7 @@ of [§6 Punkt 7](../KONZEPT.md#k-6-b7) and [E-43](../KONZEPT.md#e-43) as decided
 session that runs on the user's own Mac outside a Lima VM next to [§3 Punkt 5](../KONZEPT.md#k-3-b5), and it is not
 a platform session in the sense of [§10](../KONZEPT.md#k-10): following [A3](../KONZEPT.md#a-3) the execution ban
 covers platform sessions, not the user's computer. Sessions in platform VMs keep §6 Punkt 7, E-43, ADR-016, ADR-105
-and §10 unchanged. (First drafted as ADR-110; that number and ADR-112 went to other decisions on `develop`.)
+and §10 unchanged. (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 - The client wants an icon on the macOS desktop: every double click starts Claude Code in a new, independent tmux

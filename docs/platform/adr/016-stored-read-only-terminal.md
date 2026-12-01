@@ -1,7 +1,7 @@
 # ADR-016: Stored, read-only terminal view
 
 Status: Accepted (2026-11-21); for local sessions on the user's own Mac superseded by
-[ADR-114](114-local-agent-desktop-launcher.md) (2026-11-30): there the session's starter types into the terminal.
+[ADR-308](308-local-agent-desktop-launcher.md) (2026-11-30): there the session's starter types into the terminal.
 
 - KONZEPT: §6, §13
 - Deviates from DESIGN.md: yes (§17, §19.4, §23, §25.9, §25.10)

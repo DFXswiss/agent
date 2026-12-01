@@ -1,4 +1,4 @@
-"""Adopting, recording and typing into the local sessions of this Mac (ADR-114 section 7; 05-runner.md section 18).
+"""Adopting, recording and typing into the local sessions of this Mac (ADR-308 section 7; 05-runner.md section 18).
 
 `LocalSessions` (one per daemon context, `manager_for`) works on the private tmux server of the Mac's owner
 (`host.py`); it never creates a tmux session - only the owner's own `agent-platform local start` does (B2: a hostile hub

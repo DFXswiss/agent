@@ -1,4 +1,4 @@
-"""U-HUB-tasks (local sessions, E-46, ADR-114): `POST /v1/tasks` with `local: true` on the caller's own Mac, the
+"""U-HUB-tasks (local sessions, E-46, ADR-308): `POST /v1/tasks` with `local: true` on the caller's own Mac, the
 device-state section `local_sessions`, `POST /v1/sessions/{session}/input` with the event kind `session.input`, and the
 prompts a live local session refuses."""
 

@@ -756,7 +756,7 @@
         403
       ],
       "origin": "hub",
-      "source": "ADR-114"
+      "source": "ADR-308"
     },
     {
       "code": "input_forbidden",
@@ -764,7 +764,7 @@
         403
       ],
       "origin": "hub",
-      "source": "ADR-114"
+      "source": "ADR-308"
     },
     {
       "code": "session_ended",
@@ -772,7 +772,7 @@
         409
       ],
       "origin": "hub",
-      "source": "ADR-114"
+      "source": "ADR-308"
     },
     {
       "code": "session_local",
@@ -780,7 +780,7 @@
         409
       ],
       "origin": "hub",
-      "source": "ADR-114"
+      "source": "ADR-308"
     },
     {
       "code": "identity_forbidden",

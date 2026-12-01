@@ -2136,7 +2136,7 @@ when the runner ends it). The runner deletes the row once the session ended, tog
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 
-## 18. Local sessions on the own Mac (LCL-01, ADR-114, KONZEPT E-46)
+## 18. Local sessions on the own Mac (LCL-01, ADR-308, KONZEPT E-46)
 
 A local session runs Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
 started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:

@@ -1,4 +1,4 @@
-"""Local sessions of the agent tool (ADR-114, 11-agent-access.md section 8.4): `local install|start|list|open` with a
+"""Local sessions of the agent tool (ADR-308, 11-agent-access.md section 8.4): `local install|start|list|open` with a
 `Local` whose programs, paths, terminal and clock are fakes and an account whose hub answers are scripted (the hub is
 mocked; `POST /v1/tasks` is checked for the local body)."""
 

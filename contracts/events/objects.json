@@ -724,7 +724,7 @@
     },
     "body_session_input": {
       "type": "object",
-      "description": "keys the starter of a local session typed into its terminal (ADR-114): the text a terminal emulator produces for them, typed into the tmux session by the runner of the starter's Mac",
+      "description": "keys the starter of a local session typed into its terminal (ADR-308): the text a terminal emulator produces for them, typed into the tmux session by the runner of the starter's Mac",
       "properties": {
         "data": {
           "type": "string",

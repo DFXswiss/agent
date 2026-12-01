@@ -1,4 +1,4 @@
-"""Daemon task `local-sessions` (ADR-114 section 7): every `PUMP_S` the terminal output recorded from the adopted local
+"""Daemon task `local-sessions` (ADR-308 section 7): every `PUMP_S` the terminal output recorded from the adopted local
 sessions becomes `session.terminal` events (`LocalSessions.pump`) until the daemon stops; at the end the recordings
 stop and their last output is sent. The task ends at once on a device that is not enrolled."""
 

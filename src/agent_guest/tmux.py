@@ -122,7 +122,7 @@ class Tmux:
         return self._call(self.argv("capture-pane", "-p", "-t", f"={name}:")).stdout
 
     def command(self, *args: str) -> subprocess.CompletedProcess[str]:
-        """Any other tmux command on this server; its result, also for a failed status (local sessions, ADR-114)."""
+        """Any other tmux command on this server; its result, also for a failed status (local sessions, ADR-308)."""
         return self._call(self.argv(*args), check=False)
 
 

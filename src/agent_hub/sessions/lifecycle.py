@@ -70,7 +70,7 @@ def create_main_session(
     """A new main session of the task, placed by `decision` (module docstring); `reason` is the reason of its first
     transition (`capacity_exhausted` for the hub's attempt after a refusal, `agent_hub.sessions.retry`),
     `triggered_by` the author of the first prompt it is created for, `local` a local session on its starter's own Mac
-    (ADR-114, placed on that Mac without the scheduler)."""
+    (ADR-308, placed on that Mac without the scheduler)."""
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, agent_kind, created_at,"
         " triggered_by, local_session) VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s, %s, %s, %s)",

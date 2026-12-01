@@ -153,11 +153,11 @@ class Given:
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
     ticket: Ticket = field(default_factory=Ticket)
     local_session: bool = False
-    """A local session on the caller's own Mac (ADR-114): a repetition names it as well."""
+    """A local session on the caller's own Mac (ADR-308): a repetition names it as well."""
 
 
 def _first_local(connection: Connection, task_id: UUID) -> UUID | None:
-    """The device of the task's first main session when it is local (ADR-114), else None."""
+    """The device of the task's first main session when it is local (ADR-308), else None."""
     row = connection.execute(
         "SELECT device_id FROM hub.session WHERE task_id = %s AND depth = 0 AND local_session"
         " ORDER BY created_at, id LIMIT 1",
@@ -219,7 +219,7 @@ def _replayed_create(
 def _check_local(
     local: bool, events: Sequence[Any], requested: tuple[UUID, str | None] | None, analysis: object
 ) -> None:
-    """A local task (ADR-114) names only its `task.meta` and a device without a VM, and is no analysis."""
+    """A local task (ADR-308) names only its `task.meta` and a device without a VM, and is no analysis."""
     if local and (len(events) != 1 or requested is None or requested[1] is not None or analysis is not None):
         raise HubError("request_invalid", detail={"pointers": ["/local"]})
 
@@ -236,7 +236,7 @@ def _placed(
     captured: bool,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session: a local session goes to the
-    caller's own Mac without the scheduler and stores no placement (ADR-114), a captured task has none (ADR-107)."""
+    caller's own Mac without the scheduler and stores no placement (ADR-308), a captured task has none (ADR-107)."""
     if local:
         device = cast(tuple[UUID, str | None], requested)[0]
         local_sessions.require_own_device(connection, user, wg_id, device)
@@ -265,7 +265,7 @@ def create_task(
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
     analysis (ADR-097), `ticket` its ticket fields (ADR-107). `events` holds the `task.meta` and the `prompt`, or
     only the `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`.
-    `local` (ADR-114): only the `task.meta` and a device without a VM; the main session is local and placed on that
+    `local` (ADR-308): only the `task.meta` and a device without a VM; the main session is local and placed on that
     device, which the caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
     now = context.clock()
     fields_given = ticket or Ticket()
@@ -447,7 +447,7 @@ def add_prompt(
         rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True, support_write=True)
         check_event(event, "/event", "prompt", task_id, found[0])
         if local_sessions.live_local(connection, task_id):
-            # a local session takes keys, not prompts (ADR-114 section 6)
+            # a local session takes keys, not prompts (ADR-308 section 6)
             raise HubError("session_local")
         now = _prompt_time(connection, context, task_id)
         stored = append_events(

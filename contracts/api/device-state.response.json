@@ -774,7 +774,7 @@
         },
         "local_sessions": {
           "type": "array",
-          "description": "ADR-114: the local sessions on the device owner's Mac that have not ended, oldest first; the runner adopts each once its tmux session exists (never part of sessions)",
+          "description": "ADR-308: the local sessions on the device owner's Mac that have not ended, oldest first; the runner adopts each once its tmux session exists (never part of sessions)",
           "items": {
             "type": "object",
             "properties": {

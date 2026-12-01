@@ -1,4 +1,4 @@
-"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-114 section 6; 03-api.md sections 4.6.1, 4.6.5).
+"""Local sessions on their starter's own Mac (KONZEPT E-46, ADR-308 section 6; 03-api.md sections 4.6.1, 4.6.5).
 
 - `require_own_device(connection, user, wg_id, device_id)`: a local session runs only on an active device of the
   workgroup's organization, assigned to the workgroup, that the caller enrolled (the creator of its enrollment

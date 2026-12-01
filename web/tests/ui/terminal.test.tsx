@@ -103,7 +103,7 @@ const xterm = vi.hoisted(() => {
       this.scrolls.push(listener);
       return { dispose: () => this.scrolls.splice(this.scrolls.indexOf(listener), 1) };
     }
-    /** What a local session's screen hands on as typed (ADR-114); read-only screens register nothing. */
+    /** What a local session's screen hands on as typed (ADR-308); read-only screens register nothing. */
     readonly typed: ((data: string) => void)[] = [];
     focused = false;
     onData(listener: (data: string) => void) {
@@ -235,7 +235,7 @@ describe('xterm screen', () => {
     expect(fake.writes).toEqual([HIDE]);
   });
 
-  it('takes the keyboard only with an input handler (a local session, ADR-114)', () => {
+  it('takes the keyboard only with an input handler (a local session, ADR-308)', () => {
     const typed: string[] = [];
     const screen = openScreen(document.createElement('div'), 80, 24, true, (data) => typed.push(data));
     const fake = screen.terminal as unknown as InstanceType<typeof xterm.FakeTerminal>;
@@ -725,7 +725,7 @@ describe('task tab "Claude Code" (KONZEPT E-43, ADR-105)', () => {
     expect(screen.getByTestId('terminal.unverifiable')).toHaveClass('text-gray-400');
   });
 
-  describe('a local session (KONZEPT E-46, ADR-114)', () => {
+  describe('a local session (KONZEPT E-46, ADR-308)', () => {
     const localRow = (t: TaskWorld, extra: Record<string, unknown> = {}) => ({
       session: { local_session: true, triggered_by: t.me.id, ...extra },
     });

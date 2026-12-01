@@ -71,7 +71,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "community_no_key": (409,),
     "placement_invalid": (409,),
     "placement_forbidden": (403,),
-    "local_device_forbidden": (403,),  # ADR-114
+    "local_device_forbidden": (403,),  # ADR-308
     "input_forbidden": (403,),
     "session_ended": (409,),
     "session_local": (409,),

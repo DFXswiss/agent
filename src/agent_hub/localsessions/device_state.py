@@ -1,4 +1,4 @@
-"""The section `local_sessions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-114 section 6, ADR-027 section 4).
+"""The section `local_sessions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-308 section 6, ADR-027 section 4).
 
 Every local session placed on the device that has not ended, in a workgroup the device still reads, oldest first, as
 `{session_id, task_id, org_id, wg_id, state, owner_id}`; the runner adopts each once its tmux session exists on the Mac

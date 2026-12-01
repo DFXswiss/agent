@@ -1,4 +1,4 @@
-// Keys typed into a local session (ADR-114 sections 6 and 8): pieces, who may type, the sealed `session.input` event
+// Keys typed into a local session (ADR-308 sections 6 and 8): pieces, who may type, the sealed `session.input` event
 // and the queue that sends typed keys in order.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';

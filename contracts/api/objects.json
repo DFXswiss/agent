@@ -586,7 +586,7 @@
         },
         "local_session": {
           "type": "boolean",
-          "description": "a local session on its starter's own Mac (ADR-114): its starter types into its terminal; absent from an older hub: false"
+          "description": "a local session on its starter's own Mac (ADR-308): its starter types into its terminal; absent from an older hub: false"
         }
       },
       "required": [

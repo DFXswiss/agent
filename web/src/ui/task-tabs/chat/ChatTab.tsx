@@ -2,7 +2,7 @@
 // countdowns), the queue of waiting instructions (ADR-083, `PromptQueue.tsx`) and – for writers – the composer with the
 // session controls; readers see "You have read access" and no controls (section 1: controls the rights do not allow
 // are not rendered). A main session that failed for want of model access shows the card that starts the connection
-// (`ModelAccessCard`, ADR-079). While the main session is a live local session (ADR-114) there is no composer: it
+// (`ModelAccessCard`, ADR-079). While the main session is a live local session (ADR-308) there is no composer: it
 // takes keys in the tab "Claude Code", not prompts.
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';

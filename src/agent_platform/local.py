@@ -1,4 +1,4 @@
-"""Local sessions on the own Mac (KONZEPT E-46, ADR-114; 11-agent-access.md section 8.4).
+"""Local sessions on the own Mac (KONZEPT E-46, ADR-308; 11-agent-access.md section 8.4).
 
 - `local install`: puts `DFX Agent.command` on the desktop - a double click opens Terminal, which runs
   `agent-platform local start --attach`. What is missing is triggered, not explained (E-05): without tmux it runs
@@ -201,7 +201,7 @@ def _brew(local: Local) -> str | None:
 
 
 COMMAND_TEXT = (
-    "#!/bin/sh\n# DFX Agent: every double click starts a new local session (agent.dfx.swiss, ADR-114)\n"
+    "#!/bin/sh\n# DFX Agent: every double click starts a new local session (agent.dfx.swiss, ADR-308)\n"
     "exec {program} local start --attach\n"
 )
 
@@ -252,7 +252,7 @@ WORDS = "lokal lokaler agent desktop icon symbol tmux terminal session mac local
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("local", "local sessions on this Mac (ADR-114)")
+    group = tree.group("local", "local sessions on this Mac (ADR-308)")
     tree.command(
         group,
         "install",
