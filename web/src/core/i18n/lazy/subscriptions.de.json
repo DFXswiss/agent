@@ -59,7 +59,7 @@
   "by.file": "Token-Datei",
   "by.device": "Plattformgerät",
   "old": "alt ({age})",
-  "limited": "{n} am Limit",
+  "unusable": "{n} nicht nutzbar",
   "now.usable": "nutzbar · engstes Fenster: {window}",
   "now.release-unknown": "Freigabe unbekannt",
   "now.stale": "veraltet · aktueller Stand unbekannt",

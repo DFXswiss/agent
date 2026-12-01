@@ -704,6 +704,36 @@ describe('providers', () => {
       });
     });
 
+    it('holds an operator subscription the runner does not use for another reason, whatever its reading shows', () => {
+      const inState = (state: string, windows: QuotaWindow[] | null): SubscriptionRow => ({
+        ...rowOf('o', 'claude', windows),
+        state,
+      });
+      const fullest = at(FULLEST, 20, hours(2));
+      for (const state of ['blocked', 'deferred', 'ignored', 'paused'])
+        expect(availabilityOf(inState(state, [fullest]), now)).toEqual({
+          state: 'held',
+          reason: state,
+          window: fullest,
+        });
+      // a used-up window does not turn it into a lock with a release: the runner refuses the file anyway
+      const used = at(FULLEST, 100, hours(2));
+      expect(availabilityOf(inState('blocked', [used]), now)).toEqual({
+        state: 'held',
+        reason: 'blocked',
+        window: used,
+      });
+      // an old reading, a reading without a quota value, a window that has reset since, or no reading at all
+      expect(availabilityOf(inState('blocked', [fullest]), now + STALE_MS + 1)?.state).toBe('held');
+      expect(availabilityOf(inState('deferred', []), now)).toEqual({ state: 'held', reason: 'deferred', window: null });
+      expect(availabilityOf(inState('deferred', [at(FULLEST, 20, hours(-1))]), now)).toEqual({
+        state: 'held',
+        reason: 'deferred',
+        window: null,
+      });
+      expect(availabilityOf(inState('ignored', null), now)).toEqual({ state: 'held', reason: 'ignored', window: null });
+    });
+
     it('locks an exhausted operator subscription until the release the hub sends, with or without a reading', () => {
       const fullest = at(FULLEST, 80, hours(2));
       const exhausted = (windows: QuotaWindow[] | null, release: number | null = hours(5)): SubscriptionRow => ({

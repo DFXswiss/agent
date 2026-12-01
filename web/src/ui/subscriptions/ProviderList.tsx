@@ -2,11 +2,12 @@
 // a line with the time to the reset, a bar and the used share of the week as the total of all its accounts ("all 9",
 // `totalWindows`: the mean of the accounts that measured it, the next reset of them – never the fullest account);
 // opened, the 5-hour window, the week and the week per model as such totals, then every account with what it offers
-// now (`availabilityOf`: usable, used up until its release – in the words of the model texts –, or stale), its own
-// bar of the tightest active window and the age of its measurement, and the age of the provider's newest read. The
-// closed line counts the accounts whose limit is reached. Nothing missing is shown as 0 %. Used by the card of the home
-// page and by the full page.
+// now (`availabilityOf`: usable, used up until its release, held by the runner – both in the words of the model texts
+// –, or stale), its own bar of the tightest active window and the age of its measurement, and the age of the
+// provider's newest read. The closed line counts the accounts that are not usable now (used up or held). Nothing
+// missing is shown as 0 %. Used by the card of the home page and by the full page.
 import { useState } from 'react';
+import { SUBSCRIPTION_STATES } from '../../core/credentials/orgQuotas';
 import {
   ageParts,
   type Availability,
@@ -72,13 +73,13 @@ export function Bar({
   used,
   label,
   testId,
-  stale = false,
+  muted = false,
 }: {
   readonly used: number;
   readonly label: string;
   readonly testId: string;
-  /** A reading too old to tell what is free now: the bar is grey, never green. */
-  readonly stale?: boolean;
+  /** A reading too old to tell what is free now, or an account the runner holds back: the bar is grey, never green. */
+  readonly muted?: boolean;
 }) {
   const level = usedLevel(used);
   return (
@@ -91,10 +92,10 @@ export function Bar({
       className="order-last col-span-3 block h-2.5 w-full overflow-hidden rounded bg-gray-200 sm:order-none sm:col-span-1"
       data-testid={testId}
       data-level={level}
-      data-stale={stale ? 'yes' : 'no'}
+      data-muted={muted ? 'yes' : 'no'}
     >
       <span
-        className={`block h-full ${stale ? 'bg-gray-400' : LEVEL_CLASS[level]}`}
+        className={`block h-full ${muted ? 'bg-gray-400' : LEVEL_CLASS[level]}`}
         style={{ width: `${Math.min(used, 100)}%` }}
       />
     </span>
@@ -104,17 +105,25 @@ export function Bar({
 const NOW_CLASS = {
   usable: 'text-gray-600',
   limited: 'font-semibold text-red-800',
+  held: 'font-semibold text-red-800',
   stale: 'font-semibold text-amber-800',
 } as const;
 
 /** The line under an account's name that says what it offers now. A used-up account says it in the words of the
- *  model texts ("used up", "used up until 14:05"), followed by the used-up window when one locks it. */
+ *  model texts ("used up", "used up until 14:05"), followed by the used-up window when one locks it; a held one with
+ *  the state text of the section "Model access and quotas" ("blocked", "briefly deferred", "not used"). */
 function NowLine({ head }: { readonly head: Availability }) {
   const { t, windowName } = useTexts();
   const clock = useClock();
   let text: string;
   if (head.state === 'usable') text = t('subscriptions.now.usable', { window: windowName(head.window.window) });
   else if (head.state === 'stale') text = t('subscriptions.now.stale');
+  else if (head.state === 'held')
+    text = t(
+      (SUBSCRIPTION_STATES as readonly string[]).includes(head.reason)
+        ? `model.org.state.${head.reason}`
+        : 'model.org.state.unknown',
+    );
   else {
     text =
       head.release === null
@@ -175,7 +184,8 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
         )}
         {head !== null && <NowLine head={head} />}
       </span>
-      {head === null ? (
+      {/* a held account without an active window shows only its status, like an account without a state */}
+      {head === null || (head.state === 'held' && shown === null) ? (
         <span className={NONE} data-testid="subscriptions.account.none">
           {row.status === 'logged_in' || row.status === 'measured'
             ? t('subscriptions.not-measured')
@@ -199,7 +209,7 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
             used={shown.usedPercent}
             label={name}
             testId="subscriptions.account.bar"
-            stale={head.state === 'stale'}
+            muted={head.state === 'stale' || head.state === 'held'}
           />
           <span className={USED} data-testid="subscriptions.account.used">
             {percent(shown.usedPercent)}
@@ -223,8 +233,11 @@ function Provider({
   const [open, setOpen] = useState(false);
   const shown = detailed || open;
   const measured = group.rows.some((row) => row.reading !== null);
-  // the total is a mean: a used-up account would hide in it, so the line says how many have reached a limit
-  const limited = group.rows.filter((row) => availabilityOf(row, now)?.state === 'limited').length;
+  // the total is a mean: a used-up or held account would hide in it, so the line says how many are not usable now
+  const unusable = group.rows.filter((row) => {
+    const state = availabilityOf(row, now)?.state;
+    return state === 'limited' || state === 'held';
+  }).length;
   // the line stands for every account of the provider, never for one of them (an account may carry its name)
   const total =
     group.rows.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: group.rows.length });
@@ -251,9 +264,9 @@ function Provider({
           <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.total">
             {total}
           </span>
-          {limited > 0 && (
-            <span className="shrink-0 text-xs font-semibold text-red-800" data-testid="subscriptions.provider.limited">
-              {t('subscriptions.limited', { n: limited })}
+          {unusable > 0 && (
+            <span className="shrink-0 text-xs font-semibold text-red-800" data-testid="subscriptions.provider.unusable">
+              {t('subscriptions.unusable', { n: unusable })}
             </span>
           )}
           {group.headlineAt !== null && now - group.headlineAt > OLD_MS && (

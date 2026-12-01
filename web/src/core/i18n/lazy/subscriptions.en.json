@@ -59,7 +59,7 @@
   "by.file": "token file",
   "by.device": "platform device",
   "old": "old ({age})",
-  "limited": "{n} at limit",
+  "unusable": "{n} not usable",
   "now.usable": "usable · tightest window: {window}",
   "now.release-unknown": "release unknown",
   "now.stale": "stale · current state unknown",

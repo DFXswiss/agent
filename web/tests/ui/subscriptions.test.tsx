@@ -320,6 +320,10 @@ describe('what an account offers now', () => {
       operatorSub('file', null, FRESH, 'exhausted', NOW + 2 * HOUR),
       operatorSub('file-b', 80, FRESH, 'exhausted', NOW + 5 * HOUR),
       operatorSub('file-c', null, null, 'exhausted'),
+      // not used by the runner for another reason, whatever the last reading shows
+      operatorSub('file-d', 100, FRESH, 'blocked'),
+      operatorSub('file-e', null, FRESH, 'deferred'),
+      operatorSub('file-f', null, null, 'paused'),
     ]);
     return t;
   }
@@ -328,9 +332,9 @@ describe('what an account offers now', () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
-    // the closed line says how many accounts have reached a limit: the 5 hours, the week, the token files (the used-up
-    // week of a model does not count)
-    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('5 at limit');
+    // the closed line says how many accounts are not usable now: the 5 hours, the week, the exhausted and the held token
+    // files (the used-up week of a model does not count)
+    expect(within(provider).getByTestId('subscriptions.provider.unusable')).toHaveTextContent('8 not usable');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     const one = account(id(1));
@@ -341,7 +345,7 @@ describe('what an account offers now', () => {
     expect(within(one).getByTestId('subscriptions.account.reset')).toHaveTextContent('3 h 50 min');
     expect(within(one).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
     expect(within(one).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'low');
-    expect(within(one).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-stale', 'no');
+    expect(within(one).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-muted', 'no');
     expect(one).not.toHaveTextContent('6 d 20 h');
   });
 
@@ -359,7 +363,7 @@ describe('what an account offers now', () => {
     const three = account(id(3));
     expect(within(three).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'stale');
     expect(within(three).getByTestId('subscriptions.account.now')).toHaveTextContent('stale · current state unknown');
-    expect(within(three).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-stale', 'yes');
+    expect(within(three).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-muted', 'yes');
     expect(within(three).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');
     const four = account(id(4));
     expect(within(four).getByTestId('subscriptions.account.now')).toHaveAttribute('data-state', 'stale');
@@ -398,11 +402,35 @@ describe('what an account offers now', () => {
     );
   });
 
+  it('never shows a token file the runner holds back as usable, in the state texts of the model section', async () => {
+    const t = await nowWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    toggle(await screen.findByTestId('subscriptions.provider'), true);
+    await screen.findByTestId('subscriptions.provider.details');
+    const nowOf = (key: string) => within(account(key)).getByTestId('subscriptions.account.now');
+    // refused: held even with a fresh reading, and its used-up window does not promise a release
+    const blocked = account('operator:file-d');
+    expect(nowOf('operator:file-d')).toHaveAttribute('data-state', 'held');
+    expect(nowOf('operator:file-d').textContent).toBe('blocked');
+    expect(within(blocked).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
+    expect(within(blocked).getByTestId('subscriptions.account.reset')).toHaveTextContent('3 h 0 min');
+    expect(within(blocked).getByTestId('subscriptions.account.bar')).toHaveAttribute('data-muted', 'yes');
+    // a reading without a quota value: only the status
+    expect(nowOf('operator:file-e').textContent).toBe('briefly deferred');
+    expect(within(account('operator:file-e')).getByTestId('subscriptions.account.none')).toHaveTextContent(
+      'not measured yet',
+    );
+    expect(within(account('operator:file-e')).queryByTestId('subscriptions.account.bar')).toBeNull();
+    // a state of a newer hub, never read
+    expect(nowOf('operator:file-f')).toHaveAttribute('data-state', 'held');
+    expect(nowOf('operator:file-f').textContent).toBe('state unknown');
+  });
+
   it('says it in German', async () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/', 'de');
     const provider = await screen.findByTestId('subscriptions.provider');
-    expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('5 am Limit');
+    expect(within(provider).getByTestId('subscriptions.provider.unusable')).toHaveTextContent('8 nicht nutzbar');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     expect(within(account(id(1))).getByTestId('subscriptions.account.now')).toHaveTextContent(
@@ -411,6 +439,7 @@ describe('what an account offers now', () => {
     const file = account('operator:file-c');
     expect(within(file).getByTestId('subscriptions.account.now').textContent).toBe('erschöpft');
     expect(within(file).getByTestId('subscriptions.account.none')).toHaveTextContent('Freigabe unbekannt');
+    expect(within(account('operator:file-d')).getByTestId('subscriptions.account.now').textContent).toBe('gesperrt');
     expect(within(account(id(2))).getByTestId('subscriptions.account.now')).toHaveTextContent(
       'nutzbar · engstes Fenster: 5 h',
     );
