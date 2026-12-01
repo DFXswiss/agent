@@ -31,7 +31,7 @@ from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
 from agent_runner.contexts import gittree
-from agent_runner.github import access, gitobj, merge_prep, ops, snapshot, tarsafe
+from agent_runner.github import access, gitobj, heavy, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import (
@@ -134,16 +134,8 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     snapshot.sweep(ctx.context)
     scratch = snapshot.fresh(ctx.context, ctx.operation.id)
     try:
-        with (scratch / "archive.tar.gz").open("wb") as out:
-            bounded = snapshot.Bounded(out, ARCHIVE_LIMIT)
-            await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
-        stats = await asyncio.to_thread(_repack, scratch)
-        packed = scratch / "import.tar"
-        if packed.stat().st_size > ARCHIVE_LIMIT:
-            raise snapshot.TooLarge
-        target = directory(repo)
-        imported = await import_tar(ctx, target, packed)
-        files = await asyncio.to_thread(listed, packed)
+        async with heavy.slot(ctx.context, "checkout", ctx.env.log):
+            imported, files, stats = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
@@ -151,6 +143,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         raise OperationFailed(code, message="The repository archive was refused.") from None
     finally:
         snapshot.remove(ctx.context, ctx.operation.id)
+    target = directory(repo)
     ref = ctx.params.get("ref")
     branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
     async with store_session(ctx.context.pool) as conn:
@@ -160,6 +153,22 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(f"runner.github checkout operation_id={ctx.operation.id} files={stats.files} skipped={stats.skipped}")
     return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
+
+
+async def _fetch_and_import(
+    ctx: OperationContext, github: GitHubClient, repo: str, sha: str, scratch: Path
+) -> tuple[dict[str, Any], dict[str, str], tarsafe.Stats]:
+    """The tarball of `sha`, rewritten and imported (module docstring); the guest's counts, the files, the stats."""
+    with (scratch / "archive.tar.gz").open("wb") as out:
+        bounded = snapshot.Bounded(out, ARCHIVE_LIMIT)
+        await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
+    stats = await asyncio.to_thread(_repack, scratch)
+    packed = scratch / "import.tar"
+    if packed.stat().st_size > ARCHIVE_LIMIT:
+        raise snapshot.TooLarge
+    imported = await import_tar(ctx, directory(repo), packed)
+    files = await asyncio.to_thread(listed, packed)
+    return imported, files, stats
 
 
 execute = ops.executor(checkout)
