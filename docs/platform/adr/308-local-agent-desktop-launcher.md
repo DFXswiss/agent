@@ -1,156 +1,199 @@
 # ADR-308: Local agent from a desktop icon, one tmux session operated locally and in the browser
 
-Status: Accepted (2026-11-30); revised 2026-12-01 for [E-46](../KONZEPT.md#e-46) (text only): the browser shows the session's text log and sends text messages, the session is never recorded as a terminal
+Status: Accepted (2026-11-30); revised 2026-12-01 for [E-46](../KONZEPT.md#e-46) (text only); **revised 2026-12-01
+(second revision): a local session needs no execution device** – the user's computer is no device of the organization,
+runs no runner, no service as root, builds no image and keeps no VM
 
 - [KONZEPT](../KONZEPT.md): [E-47](../KONZEPT.md#e-47), [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
-- Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop; each double click creates a task with a local main session on the own Mac (ADR-074) and a new tmux session running the user's Claude Code, opens Terminal and attaches; the runner adopts the tmux session, sends Claude Code's transcript as text (`session.output`, `session.tool`; never `session.terminal`, E-46) and writes the starter's signed text messages (`session.input`) into the session with Enter
+- Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop;
+  each double click creates a task with a local main session and a new tmux session running the user's Claude Code,
+  opens Terminal and attaches. A small bridge process of the agent tool, running as the user only while local sessions
+  run, sends Claude Code's transcript as text (`session.output`, `session.tool`; never `session.terminal`, E-46),
+  signed by the user's own paired agent (ADR-082), and writes the starter's signed text messages (`session.input`) into
+  the session with Enter. No execution device, no runner, no image, no VM.
 
 Decision for [E-47](../KONZEPT.md#e-47) (packages LCL-01 and LCL-02), within [E-46](../KONZEPT.md#e-46): on
 agent.dfx.swiss a local session is text – its text log and a text input –, never a terminal recording or a keystroke
 path, so [§6 Punkt 7](../KONZEPT.md#k-6-b7) holds for local sessions as well. It adds a session that runs on the
-user's own Mac outside a Lima VM next to [§3 Punkt 5](../KONZEPT.md#k-3-b5), and it is not a platform session in the
-sense of [§10](../KONZEPT.md#k-10): following [A3](../KONZEPT.md#a-3) the execution ban covers platform sessions, not
-the user's computer. Sessions in platform VMs keep §6 Punkt 7 and §10 unchanged. (Numbered after its pull request,
+user's own computer outside a Lima VM next to [§3 Punkt 5](../KONZEPT.md#k-3-b5), and it is not a platform session in
+the sense of [§10](../KONZEPT.md#k-10): following [A3](../KONZEPT.md#a-3) the execution ban covers platform sessions,
+not the user's computer. Sessions in platform VMs keep §6 Punkt 7 and §10 unchanged. (Numbered after its pull request,
 `adr/README.md`.)
+
+## Why the second revision
+The first two versions required the Mac to be an execution device of the organization (ADR-074, decision 1): the
+desktop icon ran `device add --this-computer`, which installed the runner as a LaunchDaemon, built a golden image and
+kept a warm VM. On the first real setup the owner's MacBook Air then showed on the organization's devices page as
+"Eigenes Gerät · 1 von 3 VM-Plätzen belegt". The owner, 2026-12-01:
+
+> „MacBook Air M5 gehört sofort entfernt, das hat hier nichts verloren“
+
+and, on what the icon was always meant to be: a symbol on the desktop that starts Claude Code in a tmux session on the
+own computer and makes the session visible and operable on agent.dfx.swiss – nothing more. The device was removed
+(`device remove --this-computer`). This revision drops the device from the local session entirely.
 
 ## Context
 - The client wants an icon on the macOS desktop: every double click starts Claude Code in a new, independent tmux
   session on the local computer, opens the local terminal and registers the session at agent.dfx.swiss, where it is
-  visible and can be watched **and operated interactively**; both surfaces work on the same tmux session. Closing the
-  terminal window leaves Claude Code running, sessions can be reopened, several run in parallel; choosing an existing
-  session at start is not part of V1.
-- [E-46](../KONZEPT.md#e-46): the platform stores and transfers text only; screen, terminal and video recordings are
-  forbidden; Claude Code is logged as text (prompts, output, tool calls with their results). The first version of this
-  decision recorded the local session as `session.terminal` and made the browser's terminal interactive; this revision
-  replaces both.
-- Pieces that exist: the own Mac as an execution device of the organization, installed by `agent-platform device
-  add --this-computer`, whose runner runs as the Mac's owner account ([ADR-074](074-own-device-without-terminal.md),
-  [Idee 35](../KONZEPT.md#k-idee-35)); the tmux wrapper of the guest (`agent_guest/tmux.py`); the guest's transcript
-  parser (`agent_guest/transcript.py`, [ADR-025](025-interactive-tui-with-gateway-metrics.md)), which turns Claude Code's JSONL transcript
-  into `session.output` and `session.tool` records; the chat of a task with its composer; the runner's extension points
-  for reconcile steps, daemon tasks, inbox consumers and the hub's device-state sections
-  ([ADR-027](027-work-package-conventions.md), [ADR-039](039-runner-inbox-consumers.md)); `POST /v1/tasks` with a
-  placement ([ADR-075](075-resource-choice.md)); the agent tool's task commands ([E-04](../KONZEPT.md#e-04)).
-- Only a device may author the `session.*` records of a session ([04-crypto.md](../spec/04-crypto.md) §4.3), and an
-  input path into a session needs an author the device can verify. Claude Code on macOS keeps its login in the user's
-  login keychain, which a LaunchDaemon cannot reach; a process started from the user's terminal can.
+  visible and can be watched **and operated**; both surfaces work on the same tmux session. Closing the terminal window
+  leaves Claude Code running, sessions can be reopened, several run in parallel; choosing an existing session at start
+  is not part of V1.
+- [E-46](../KONZEPT.md#e-46): the platform stores and transfers text only; Claude Code is logged as text (prompts,
+  output, tool calls with their results).
+- The person's computer must not appear in the organization's device list, offer VM slots, build an image, keep a VM
+  or run a service as root (the owner's rule above).
+- Only a device may author the `session.*` records of a session ([04-crypto.md](../spec/04-crypto.md) §4.3) – the rule
+  that made the device necessary. But the agent tool already acts with a principal of its own in every organization of
+  its user: the **paired agent** ([ADR-082](082-agent-own-identity.md)), added to the org log with `agent_add`, certified
+  under the user's key (L5), with exactly the rights of its user (`acting`) and no role, access or assignment of its
+  own. It is listed only among the person's own agents, never on the devices page. It signs `task.meta` of a local
+  session today.
+- Claude Code on macOS keeps its login in the user's login keychain; a process started from the user's terminal
+  reaches it, a LaunchDaemon does not.
 
 ## Decision
-1. **Where it runs.** A local session runs Claude Code directly on the user's Mac, as the user, in a tmux session of a
-   private tmux server of that account – no Lima VM, no sandbox, no platform harness, no hooks, no model gateway. It
-   uses the user's own Claude Code and its own login (the `claude` on the user's `PATH`, else the host Claude Code of
-   the device installation). The Mac must be an own device of the organization (ADR-074) assigned to the workgroup;
-   its runner runs as the same account and therefore reaches the same tmux server. Billing: own hardware and own model
-   access, no DFX charge ([Idee 45](../KONZEPT.md#k-idee-45)); local sessions take no VM slot and no capacity.
-2. **The desktop icon.** `agent-platform local install` writes `~/Desktop/DFX Agent.command` (0755), a short shell
-   script that runs `agent-platform local start --attach` by its absolute path. macOS opens a double-clicked `.command`
-   file in a new Terminal window, so the local terminal opens by itself. What is missing is triggered, not explained
-   ([E-05](../KONZEPT.md#e-05)): without tmux the command installs it with Homebrew; when this Mac is no device yet
-   it runs `device add --this-computer` (one macOS dialog, ADR-074).
-3. **A double click** (`agent-platform local start`) always creates a new task and session, never offers existing ones:
-   1. the device of this Mac from the installation's public state (`state.json`), the workgroup (`--wg`; default: the
-      organization's default workgroup when the device is assigned to it, else the only workgroup it is assigned to);
-   2. `POST /v1/tasks` with only the sealed `task.meta` (title `Local session <local time>`), `placement:{device_id}`
-      and `local_session: true`; the hub answers task and main session;
-   3. one tmux call on the private socket creates the detached session `s-<session_id>` running
-      `claude --session-id <session_id>` in the current directory and sets the session options `@dfx_task` (task ID)
-      and `@dfx_user` (the signed-in user); the session ID names Claude Code's transcript file;
+1. **Where it runs.** A local session runs Claude Code directly on the user's computer, as the user, in a tmux session
+   of a private tmux server of that account – no Lima VM, no sandbox, no platform harness, no hooks, no model gateway,
+   no runner. It uses the user's own Claude Code and its own login (the `claude` on the user's `PATH`). Billing: own
+   hardware and own model access, no DFX charge ([Idee 45](../KONZEPT.md#k-idee-45)); local sessions take no VM slot
+   and no capacity of any device. **The computer is no execution device**: it is not enrolled, not listed on the
+   devices page, offers no VM slots, builds no image, keeps no VM, and nothing runs as root.
+2. **Who signs.** The `session.*` records of a local session are authored by the **paired agent of its starter** (the
+   agent tool on that computer, ADR-082) – the principal that already exists for the person, visible only among the
+   person's agents. Rule change in [04-crypto.md](../spec/04-crypto.md) §4.3, kinds `session.output`, `session.tool`,
+   `session.status`: author *device* (assigned to the workgroup, the session runs on this device) **or**, for a session
+   with `local_session`, a *user or agent* with `acting(author) == triggered_by` of the session and wg write at `lh`.
+   The hub refuses every other author; readers apply the same rule with the session's `local_session` and
+   `triggered_by` from the hub, the same trust they give today to the hub's binding of a session to its device. No new
+   principal, no device row, nothing in the organization's device list.
+3. **The desktop icon.** `agent-platform local install [--org ORG] [--wg WG]` writes `~/Desktop/DFX Agent.command`
+   (0755), a short shell script that runs `agent-platform local start --attach --wg <wg>` by its absolute path; macOS
+   opens it in a new Terminal window. The workgroup is chosen once at the install: `--wg`, else the default workgroup of
+   `--org`, else the default workgroup of the only organization of the account; with several, a numbered list in the
+   terminal, else `org_ambiguous` naming them (`orgs`). Without tmux it runs `brew install tmux` (no Homebrew:
+   `tmux_missing`). **It sets up nothing else**: no `device add`, no LaunchAgent, no LaunchDaemon, no file outside the
+   icon. Removing the icon leaves nothing of the platform on the computer (tmux stays a Homebrew package of the user;
+   `brew uninstall tmux` removes it).
+4. **A double click** (`agent-platform local start [--wg WG] [--attach]`) always creates a new task and session:
+   1. `POST /v1/tasks` with only the sealed `task.meta` (title `Local session <local time>`) and `local_session: true`,
+      no placement; the hub answers task and main session (`requested`, no device);
+   2. one tmux call on the private socket creates the detached session `s-<session_id>` running
+      `claude --session-id <session_id>` in the current directory and sets the session options `@dfx_task`, `@dfx_user`
+      and the status line (`status-right`: `agent.dfx.swiss: connecting ...`);
+   3. it makes sure the **bridge** runs (item 6) and waits until the bridge reports the session `working` (at most
+      10 s); otherwise the terminal says so before it attaches;
    4. with `--attach` the process becomes `tmux attach-session` to it. Closing the Terminal window only ends this
-      client; the tmux server and Claude Code keep running.
-4. **The private tmux server.** Socket `/tmp/dfx-agent-<uid>/tmux` in a directory of mode 0700 owned by the account
+      client; the tmux server, Claude Code and the bridge keep running.
+5. **The private tmux server.** Socket `/tmp/dfx-agent-<uid>/tmux` in a directory of mode 0700 owned by the account
    (refused when it is a link, owned by anybody else or open to others); the tmux binary is the first of the Homebrew
-   and system paths that exists (the runner's LaunchDaemon has no Homebrew on its `PATH`). Both live in one module,
-   `agent_runner/localsessions/host.py`, which the agent tool and the runner import; every tmux call goes through the
-   guest's `Tmux`.
-5. **Reopen, list, parallel.** `agent-platform local list` lists the local sessions of this Mac (session, task,
-   attached terminals); `agent-platform local open <session>` attaches the current terminal, or – without one – opens a
-   Terminal window that attaches. Every session is its own tmux session, so any number run side by side, and one tmux
-   session may have several clients. The task page names the reopen command.
-6. **Hub.**
-   - `POST /v1/tasks` with `local_session: true` needs exactly the `task.meta` event and `placement.device_id` without a
-     VM (`400 request_invalid`, pointer `/local`). The device must pass the placement check of every task
-     (`agent_hub.placement.service.check`: a candidate of the workgroup), be an org device and have been enrolled by
-     the caller (the creator of its enrollment invitation) – else the same `403 placement_forbidden`. The task's main
-     session is created `requested`, placed on that device without the scheduler, `local_session = true` (new column of
-     `hub.session`), `triggered_by` the caller; no placement is stored on the task; audit `task.create` with
-     `local: true`; the device gets `session.start`. A replay must repeat `local_session` and the device.
-   - Local sessions are not part of the device state's `sessions` (a runner without this package never starts a VM for
-     one); the new section `local_sessions` lists the device's live local sessions
-     `{session_id, task_id, org_id, wg_id, state, owner_id}`. The session JSON carries `local_session`.
-   - Event kind **`session.input`** (scope wg, author user, header `task` and `session` set like the device's
-     `session.*` kinds, `ref` empty; body `{text}` with 1–4096 characters: a text message, no keystrokes).
-     `POST /v1/sessions/{session}/input {event}` (`task:write`) stores it when the session is local, on a device and not
-     ended (`409 session_ended`) and the author is the session's `triggered_by` (`403 input_forbidden`); every other
-     reader of the workgroup only reads. The device learns of it with the usual `events` hint and pulls it like every
-     event; the hub never sees the text in plaintext ([ADR-003](003-zero-knowledge-hub.md)).
-   - `POST /v1/sessions/{session}/control`: `interrupt` presses Escape in the pane, `stop` ends the tmux session.
-   - A prompt (`POST /v1/tasks/{task}/prompts`) to a task whose local main session has not ended is refused
-     (`409 session_local`): a local session takes the starter's text messages, not prompts (a prompt is delivered by
-     the platform harness, which a local session does not have). After it ended, a prompt starts a platform session as
-     for every task.
-7. **Runner** (area `agent_runner/localsessions/`; the VM session service never sees a local session):
-   - Reconcile step (order 55): a desired local session is **adopted** once its tmux session exists on the private
-     socket with `@dfx_task` = its task and `@dfx_user` = its owner – then its text log is followed and a `requested`
-     one reports `working`. One that does not appear within 60 s fails (`agent_start_failed`). `stopping` ends the tmux
-     session and reports `stopped`; a tmux session that ended (Claude Code exited, the user ended it, the Mac
-     restarted) reports `stopped`; a local session the hub no longer lists is no longer followed, its tmux session
-     stays (it belongs to the user). The runner never creates a tmux session: only the account at the Mac does (B2: a
-     hostile hub cannot start anything on the Mac).
-   - **Text log, no recording** (E-46). The runner reads Claude Code's transcript of the session,
-     `<config dir>/projects/<cwd key>/<session_id>.jsonl` (the config dir is `CLAUDE_CONFIG_DIR` of the session's
-     environment, else `~/.claude`; the working directory is the tmux session's `session_path`), through the guest's
-     `LineReader` and `TranscriptParser` (`localsessions/transcript.py`): no symlinks, only a regular file of the Mac's
-     owner, bounded work per poll. The daemon task `local-sessions` turns the records into `session.output` and
-     `session.tool` events through the runner's `session_event`, clipped like the guest's records (`sessions.clip`),
-     every 0.5 s; the keys of the records in the outbox are kept in `<runner home>/local/<session>/transcript-keys`, so
-     a restarted runner sends nothing twice. Nothing of the screen is read: no `pipe-pane`, no `capture-pane`, no
-     `session.terminal`.
-   - Inbox consumer `session.input`: only a verified event (E1–E5, wg write at `lh`) whose author is the session's
-     owner checked at the adoption, for an adopted session, whose signed time is at most 60 s from the device clock and
-     whose event ID was not handled before (kept in memory; the time window covers a restart) is written into the
-     session: one bracketed paste of the text (`tmux set-buffer` and `paste-buffer -p`, so line breaks stay inside the
-     message), then Enter. Everything else is dropped with a fact line.
+   and system paths that exists. Targets: `=<name>` only for `has-session`, `kill-session`, `attach-session`; every
+   command that takes a pane or window (`show-options`, `set-option`, `show-environment`, `display-message`,
+   `paste-buffer`, `send-keys`) takes `=<name>:` (tmux 3.7b refuses `show-options -t =<name>`; tested against a real
+   tmux). Module `agent_platform/localhost.py` (moved from the runner).
+6. **The bridge** (`agent-platform local bridge`, module `agent_platform/localbridge.py`): one process per account, as
+   the user, started detached by `local start` and `local open` when it does not run (lock
+   `/tmp/dfx-agent-<uid>/bridge.lock`), with the agent tool's own sign-in. It **ends by itself** 60 s after the last
+   `s-*` tmux session of the private server is gone, and the tmux server ends with its last session – so nothing runs
+   while no local session runs, and a restart of the computer leaves nothing running. Its state lives next to the
+   socket, `/tmp/dfx-agent-<uid>/<session>/transcript-keys` (0600), and goes with the reboot. It
+   - **adopts** every session `s-<id>` whose `@dfx_user` is the signed-in user and reports it `working`
+     (`POST /v1/sessions/{session}/local {state}`, item 7); one that does not take within 60 s fails with
+     `agent_start_failed` and `details {local: "not_adopted", cause}` – in the task and in the tmux session's status
+     line (`agent.dfx.swiss: NOT connected (<cause>) ...`), never silently;
+   - follows Claude Code's transcript `<config dir>/projects/<cwd key>/<session_id>.jsonl` through the guest's
+     `LineReader` and `TranscriptParser` (no symlinks, a regular file of the user; one read of at most 8 MiB per poll,
+     the guest's `QUIET_SECONDS`), seals the records as `session.output` and `session.tool` under the workgroup key the
+     agent holds and posts them (`POST /v1/events`); a lock per session serialises the poll and the end of the
+     session; only a session that really ended (its tmux session is gone or stopped) closes an open tool call as
+     `interrupted` – a bridge that only restarts leaves it open;
+   - pulls the session's `session.input` events with the agent tool's event reads, verifies them (E1–E5, author =
+     the signed-in user or one of its agents, signed time at most 60 s from the clock, event ID not handled before,
+     text without control characters but line break and tab) and writes the text as one bracketed paste followed by
+     Enter; everything else is dropped with a line in the bridge log;
+   - sends a heartbeat every 30 s (`POST /v1/sessions/{session}/local`); its answer carries a pending control:
+     `interrupt` presses Escape, `stop` ends the tmux session; a tmux session that ended is reported `stopped`.
+   The bridge never creates a tmux session (B2: a hostile hub cannot start anything on the computer) and never reads
+   the screen (no `pipe-pane`, no `capture-pane`, no `session.terminal`).
+7. **Hub.**
+   - `POST /v1/tasks` with `local_session: true` needs exactly the `task.meta` event and **no placement**
+     (`400 request_invalid`, pointer `/local`); the caller needs wg write. The main session is created `requested`
+     with `local_session = true`, **no device**, `triggered_by` the caller (for an agent: its user); audit
+     `task.create` with `local: true`. No scheduler, no `session.start` hint, no device state.
+   - `POST /v1/sessions/{session}/local {state, reason?, details?}` (`task:write`), only by the session's
+     `triggered_by` or an agent of it and only for a local session: the transitions `requested → working`,
+     `working → stopped`, `requested → failed`, and the heartbeat (same state). The answer names the pending control
+     (`interrupt`, `stop` or none). A local session without a heartbeat for 10 minutes ends `failed` with reason
+     `local_unreachable` (the computer slept or was switched off; the tmux session may still be there and is shown as
+     such by `local list`).
+   - Event kinds: `session.output`, `session.tool`, `session.status` of a local session from its starter or the
+     starter's agent (decision 2); `session.input` (author user, `task` and `session` set, body `{text}`, 1–4096
+     characters, no control characters but line break and tab) only by `triggered_by`, while the session is live
+     (`409 session_ended`, `403 input_forbidden`). The hub never sees a text in plaintext (ADR-003).
+   - `POST /v1/sessions/{session}/control` for a local session stores the control for the next heartbeat answer.
+   - A prompt to a task whose local main session has not ended is refused (`409 session_local`).
+   - Migration: local sessions of the first version that are still live (placed on a device) end `stopped`; the
+     device-state section `local_sessions` and its runner area `agent_runner/localsessions/` are removed.
 8. **Web.** A local session has no terminal view (E-46): the Claude Code tab shows a line that leads to the chat and,
-   for the starter, names the reopen command. The chat tab is the session's text log (`session.output`,
-   `session.tool`, and the starter's messages as `session.input` items shown like prompts). For the starter of a live
-   local session the chat composer sends text messages (`session.input`, no files, no prompt); every other reader sees
-   a line that only the starter writes. Stop and End session work as for every session.
+   for the starter, names the reopen command. The chat tab is the session's text log; the starter of a live local
+   session writes text messages in the composer, every other reader reads. A failed local session that was not taken
+   over says so in its own text ("not taken over", with the cause). No device is shown for a local session.
 
 ## What stays different from a platform session
 - The text log holds Claude Code's output and tool calls and the messages written in the browser; what the user types
-  directly in the local terminal is not shown as its own item (Claude Code's answer to it is). Showing those prompts as
-  text needs a user role in `session.output` (guest contract) and is left to a later package.
+  directly in the local terminal is not shown as its own item (Claude Code's answer to it is).
 - After `/clear` Claude Code continues in a new transcript file; V1 follows the file of the session ID only.
 - No platform tools inside the session (it is the user's own Claude Code; the agent tool works there as everywhere).
-- No context checkpoint, no resume on another device ([Idee 44](../KONZEPT.md#k-idee-44) covers cloud sessions), no
-  idle suspend; the session lives as long as its tmux session.
-- Messages written in the browser are stored as sealed events like prompts (audit, [§6 Punkt 4](../KONZEPT.md#k-6-b4)):
-  every reader of the workgroup can read them, so a secret written there is as visible as one in a prompt.
+- No context checkpoint, no resume elsewhere, no idle suspend; the session lives as long as its tmux session, and is
+  visible on agent.dfx.swiss while the computer is awake (the bridge needs the network).
+- Messages written in the browser are sealed events like prompts: every reader of the workgroup reads them.
+
+## Plan
+1. **This pull request:** this revision only, so the owner sees the construction before code is written.
+2. **Code (one draft pull request after the owner agreed):**
+   - agent tool: `local install` without `device add` and with `--org`/`--wg`; `local start` without placement;
+     `local bridge`; `localhost.py` (the tmux module, `=<name>:` targets); `localbridge.py` (adoption, transcript,
+     input, heartbeat, control, status line). The review findings of #353 on `localsessions/` carry over to the
+     bridge: one bounded read per poll, the guest's `QUIET_SECONDS`, `interrupted` only when a session ended, one
+     lock per session, no control characters in a text message.
+   - hub: the `local_session` task without placement, the route `.../local`, the author rule of decision 2 for local
+     sessions, the heartbeat timeout, the control for the heartbeat, the migration that ends the old live local
+     sessions; the removal of the device-state section and of `require_own_device`.
+   - runner: remove `agent_runner/localsessions/`.
+   - contracts: `tasks-create.request` (`local_session` without placement), `session-local.{request,response}`,
+     author tables, `session.input` text pattern, failure reason `local_unreachable`; change note.
+   - tests: the bridge against a real tmux (system tmux and a build of 3.7b), the hub's author rule and transitions,
+     the web text.
+3. **Fixes of own devices that stay valid without local sessions** (same code pull request, separate commits):
+   `device add --this-computer` writes `hub.device_enrollment` for org enrollments, with a migration for the devices
+   enrolled before; the runner's store is never stopped by a command beside the daemon and comes back by itself when
+   it is gone; an own device builds its golden and keeps a pool VM only when a VM session needs one (rule of HOT-50,
+   agreed with #364); the guest's `set-option -t =<name>:`.
 
 ## Consequences
-- Contracts: `session.input` (event schema, kinds and author tables of hub, runner and web), `local_session` in
-  `tasks-create.request` and the session row, `local_sessions` in `device-state.response`, the input route, three
-  error codes; change note `contracts/changes/E-47.md`.
-- Hub migration `hub.session.local_session`.
-- Specification: [03-api.md](../spec/03-api.md), [04-crypto.md](../spec/04-crypto.md),
-  [05-runner.md](../spec/05-runner.md) §18, [06-web.md](../spec/06-web.md) §5.2a,
-  [11-agent-access.md](../spec/11-agent-access.md).
+- The computer of a person who only uses local sessions carries no platform service and no platform data beyond the
+  agent tool's own sign-in and the files in `/tmp/dfx-agent-<uid>/`.
+- One more author rule in 04-crypto.md §4.3: the starter's agent writes the text log of its local sessions. A
+  workgroup reader can tell such a log from a device's by its author.
+- Contracts, hub migration and specification ([03-api.md](../spec/03-api.md), [04-crypto.md](../spec/04-crypto.md),
+  [05-runner.md](../spec/05-runner.md) §18 removed, [06-web.md](../spec/06-web.md) §5.2a,
+  [11-agent-access.md](../spec/11-agent-access.md)) change with the code pull request.
 
 ## Alternatives considered
-- **The session in a Lima VM of the Mac** (like a cloud session): the local terminal would need a shell into the VM,
-  and Claude Code there has neither the user's files nor the user's login; "vollständig auf dem lokalen Rechner"
-  means the user's environment.
-- **The runner starts the tmux session**: its LaunchDaemon cannot reach the login keychain, and a hub could make the
-  Mac start sessions; only the user's own click does.
-- **Recording the tmux pane and an interactive terminal in the browser** (the first version of this decision): forbidden
-  by E-46.
-- **Reading the screen as text (`capture-pane`)**: still a recording of terminal content; the transcript is Claude
-  Code's own text log.
-- **Sending prompts through the platform's prompt path**: needs the platform harness in the session; the local session
-  is the user's own Claude Code, the text message goes into its input like typed text.
-- **Anyone with workgroup write may write:** a message to a local session runs commands on somebody's own Mac with
-  their rights; only its starter may.
+- **The computer as an execution device (the first two versions):** puts a runner, an image and a VM on a computer
+  whose owner wanted an icon, and shows it on the organization's devices page – refused by the owner.
+- **A device of its own, hidden from the devices page** (a new device kind "personal"): a second device model with
+  enrollment, keys, assignment and a filter in every device list, for something the paired agent already is.
+- **A LaunchAgent of the user for the bridge:** survives without a local session and stays installed after the icon is
+  removed; the bridge started by `local start` ends with the last session.
+- **The bridge inside the tmux server** (a hidden tmux session): it would show in tmux and end with `kill-server`, but
+  `local list` and the user's own tmux habits would see it; a detached process with a lock is invisible and ends by
+  itself.
+- **The browser types into the session through the hub without the bridge:** there is no path from the hub to the
+  computer without a process there; the bridge is that process, and only while sessions run.
+- **Recording the tmux pane or reading the screen (`capture-pane`)**: forbidden by E-46.
+- **Anyone with workgroup write may write:** a message to a local session runs commands on somebody's own computer
+  with their rights; only its starter may.
 
 ## Deviation from DESIGN.md
 None.
