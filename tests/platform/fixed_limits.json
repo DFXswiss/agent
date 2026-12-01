@@ -702,6 +702,9 @@
    "MAX_COUNT": "integer",
    "MAX_LABELS": "answer"
   },
+  "src/agent_runner/github/keeper.py": {
+   "NAMED_MAX": "size"
+  },
   "src/agent_runner/github/listing.py": {
    "MAX_ENTRIES": "page"
   },
@@ -709,6 +712,7 @@
    "TEXT_LIMIT": "size"
   },
   "src/agent_runner/github/merge_base.py": {
+   "LIMIT_S": "time",
    "MAX_BLOB_READS": "answer",
    "MAX_CONFLICTS_LISTED": "page",
    "MAX_PATHS_NAMED": "size"

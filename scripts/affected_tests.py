@@ -119,5 +119,5 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     return 0
 
 
-if __name__ == "__main__":  # pragma: no cover - the command line
+if __name__ == "__main__":
     sys.exit(main())

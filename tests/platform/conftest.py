@@ -109,6 +109,19 @@ def pytest_exception_interact(node: pytest.Item | pytest.Collector) -> None:
     arm_backstop(node.config)
 
 
+GITHUB_WORKERS = "agent_runner.github.workers"
+
+
+@pytest.fixture(autouse=True)
+def _github_workers() -> Iterator[None]:
+    """The worker processes of the GitHub operations' repository walks (HOT-43) end with the test that started them,
+    in every suite that runs those operations (runner, ATK, E2E); nothing is imported when no test used them."""
+    yield
+    workers = sys.modules.get(GITHUB_WORKERS)
+    if workers is not None:
+        workers.shutdown()
+
+
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
     """The checkout root of this repository."""
