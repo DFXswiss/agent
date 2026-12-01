@@ -54,8 +54,10 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.extensions import first_prompt_provider, request_amenders, state_observers
+from agent_runner.sessions.gate import QueueState
 from agent_runner.sessions.start import Starter, StartReport
 from agent_runner.sessions.stop import stop_guest, stop_session
+from agent_runner.store.pool import Lent
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
@@ -74,6 +76,8 @@ STRANDED = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 STRANDED_START = frozenset({"agent_starting", "prompt_delivering"})
 """Of those, the start states: the hub's state machine leads them only forward (`agent_hub.sessions.derive.step`)."""
 DEVICE_RESTART = "device_restart"
+VM_LOST = "vm_lost"
+"""Reason of a session suspended because the instance of its VM is gone (HOT-38, `vm_lost`)."""
 NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 """Desired states for which a missing local session is expected: not started yet (`requested`, started by
 `schedule_start`) or ended."""
@@ -238,6 +242,31 @@ class SessionService:
             for session in await records.listed(conn, vm_id=row.id):
                 await fail(conn, self.env.outbox, session.id, "guest_unreachable", at=self.env.at())
 
+    async def vm_lost(self, row: VmRow) -> int:
+        """The VM's instance is gone (HOT-38; `VmManager` rebuilds the VM): its sessions continue from their
+        checkpoints on another VM of the workgroup. A suspended session, one being resumed right now (it moves) and a
+        resting child are left as they are; a
+        working or idle main session is suspended like in a stopped VM (`vms_stopped`, reason `vm_lost`); only a
+        session still starting, or a child that was not resting (it lives in its parent's VM and never moves), fails
+        `guest_unreachable`. Returns the number of sessions changed."""
+        env = self.env
+        ended: list[tuple[str, str]] = []
+        async with env.transaction() as conn:
+            for session in await records.listed(conn, vm_id=row.id):
+                if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
+                    continue  # resting, or being resumed right now (on another VM: `prompts.resume`)
+                if session.depth == 0 and session.state in ("working", "idle"):
+                    if session.state == "working":
+                        await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
+                    await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=VM_LOST)
+                    ended.append((session.id, f"suspended reason={VM_LOST}"))
+                else:
+                    await fail(conn, env.outbox, session.id, "guest_unreachable", at=env.at())
+                    ended.append((session.id, "failed reason=guest_unreachable"))
+        for session_id, outcome in ended:
+            env.line(f"vm_lost session_id={session_id} state={outcome}")
+        return len(ended)
+
     async def vms_lost(self) -> int:
         """Fail the sessions whose VM is gone after the startup VM reconciliation (module docstring); their number."""
         env = self.env
@@ -246,7 +275,7 @@ class SessionService:
             for session in await records.listed(conn):
                 if session.vm_id is None or session.state in RESTING:
                     continue
-                row = await vm_records.get(env.db, session.vm_id)
+                row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
                 if (row is None or row.state == "deleted") and await fail(
                     conn, env.outbox, session.id, "guest_unreachable", at=env.at()
                 ):
@@ -266,7 +295,7 @@ class SessionService:
                     continue
                 if session.id in self.tasks:
                     continue
-                row = await vm_records.get(env.db, session.vm_id)
+                row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
                 if row is None or row.state != "stopped":
                     continue
                 if session.state in STRANDED_START:
@@ -294,7 +323,12 @@ class SessionService:
 
     def journal(self, row: VmRow) -> VmJournal:
         return VmJournal(
-            self.env, row, handlers=self.handlers, observers=self.observers, reached=self.starter.observe_journal
+            self.env,
+            row,
+            handlers=self.handlers,
+            observers=self.observers,
+            reached=self.starter.observe_journal,
+            lookahead=True,  # the calls a session waits for never queue behind the journal (HOT-46)
         )
 
     async def _read(self, row: VmRow, stopping: asyncio.Event) -> None:
@@ -395,6 +429,12 @@ def build_env(context: Any) -> SessionEnv | None:
     )
 
 
+def start_queue(context: Any) -> QueueState | None:
+    """The queue of starts and resumes of the daemon's session service (`sessions.gate`); None before it exists."""
+    found = getattr(context, ATTRIBUTE, None)
+    return found.env.gate.state() if isinstance(found, SessionService) else None
+
+
 def service_for(context: Any) -> SessionService | None:
     found = getattr(context, ATTRIBUTE, None)
     if isinstance(found, SessionService):
@@ -411,5 +451,6 @@ def service_for(context: Any) -> SessionService | None:
     )
     vms = cast(Any, env.vms)
     vms.on_unreachable = service.vm_unreachable
+    vms.on_lost = service.vm_lost
     setattr(context, ATTRIBUTE, service)
     return service

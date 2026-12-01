@@ -356,11 +356,12 @@ commands and options as `agent-platform <group> --help` lists them):
 | `vnc (--login R \| --session S \| --task T) [--wait S]` | ADR-106: the user takes over the screen of a check for humans (a login's sandbox) or of an open platform browser: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool (Screen Sharing on macOS with `open vnc://`, else `vncviewer`), the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`). Only the user's own identity (`invalid_argument` `human_only` otherwise); no link to click |
 | `settings set [--model-access] [--model] [--locale] [--fallback on\|off] [--fallback-platform on\|off]` | `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them) |
 | `api <METHOD> <path> [--body …]` | the generic signed call |
-| `org list|create|show|leave|rotate|catch-up`, `org invite --org [--role admin|member] [--wg …] [--expires-hours] [--message <text>|-] [--name]`, `org invite-revoke --org --invite`, `org join`, `org admit --org --user <id|account code> --name [--role admin|member] [--wg …]`, `org member-name --org --user <id|account code|invite id> --name`, `org invitees [--org]` | organizations and invitations of every role (`show` gives an admin the state of each user invitation: open, opened, registered, accepted, KOR-36), joining with an invitation (the result carries the inviter's request message as `message` when the package has one; a log with an `admit` is verified with the platform log; an `accept` the hub stored although its answer got lost counts as joined once the membership and the verified log show it), admitting an existing account directly and the accounts of the user's own platform invitations (ADR-060; every identity verified against the platform log like in the web client), leaving, owed key rotations and catch-up wraps; names of people (ADR-073: `org show` lists `name_source` per member and writes the user's own name into an org opened without one) |
+| `org list|create|show|leave|rotate|catch-up`, `org rename --org --name`, `org invite --org [--role admin|member] [--wg …] [--expires-hours] [--message <text>|-] [--name]`, `org invite-revoke --org --invite`, `org join`, `org admit --org --user <id|account code> --name [--role admin|member] [--wg …]`, `org member-name --org --user <id|account code|invite id> --name`, `org invitees [--org]` | organizations and invitations of every role (`show` gives an admin the state of each user invitation: open, opened, registered, accepted, KOR-36), joining with an invitation (the result carries the inviter's request message as `message` when the package has one; a log with an `admit` is verified with the platform log; an `accept` the hub stored although its answer got lost counts as joined once the membership and the verified log show it), admitting an existing account directly and the accounts of the user's own platform invitations (ADR-060; every identity verified against the platform log like in the web client), leaving, owed key rotations and catch-up wraps; names of people (ADR-073: `org show` lists `name_source` per member and writes the user's own name into an org opened without one). Names of the organization (`agent_platform/orgname.py`, twin of `web/src/core/org/orgname.ts`): `create` names the default workgroup like the organization, the private organization of `register` and its default workgroup are "Privat <display name>"; `rename` (admins) writes a new `org.profile` and, in the same request, a `wg.profile` naming the default workgroup alike while its name still follows the organization's (the old org name, "Default" or "Standard"; a name chosen on purpose stays); `org show` by an admin writes the names of the default workgroup and the private organization once (a default workgroup still called "Default"/"Standard" is named like the organization; for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view never fails on it) |
 | `member list|role|remove --org` | the members with their role and access (explicit, or `inherited` as an admin, ADR-058); role changes and removal with the key rotation that follows |
 | `wg list|create|rename|grant|ungrant|archive|settings`, `wg placement [--device <id> [--vm <id>]|--auto]`, `repos list|allow|disallow --wg` | workgroups (`my_access`, `my_access_inherited`) and their default device (ADR-075), grants (`ungrant` acts on the explicit access only), the workgroup settings and allowed repositories |
 | `device list|assign|unassign|rename|invite`, `device assign --wg <id>|--org <id>`, `device unassign --org <id> --device <id>` | execution devices: the platform device from the verified platform log, an own computer through a device invitation; with their VMs and load, assigned to a workgroup or to the whole organization (ADR-075) |
 | `device add|remove --this-computer` | the computer the agent runs on as an own execution device (ADR-074): checks of the Mac (fixable ones opened, E-05), the release of the hub's download area verified with the release keys of this installation (`latest.json` signature and expiry, package digest), a device invitation (`--wg`, else the default workgroup), the code in a 0600 request file, **one** administrator dialog (`osascript`, the root script of `agent_runner.install.admin`; none when the caller already has the rights, E-27: as root the same script runs directly, after a successful `sudo -n true` under `sudo -n`; `admin` in the result names the way: `dialog`, `sudo`, `root`), then the public state `state.json` until the enrollment; `remove` unpairs (`remove` with rotations) and runs the helper's removal the same way (one dialog or none), printing `removed` and `leftovers`. `add` is run as the account that is to own the device (`invalid_argument` `owner_root`, `owner_not_regular` below user ID 501). Errors `mac_unsupported`, `release_unavailable`, `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` |
+| `local install|start|list|open` (LCL-01, ADR-308, E-47) | local sessions on this Mac: `install` puts `DFX Agent.command` on the desktop (a double click opens Terminal with `local start --attach`), installing tmux with Homebrew and making the Mac a device (`device add`) when needed; `start [--wg <id>] [--attach]` creates a task with a local main session on this Mac (`POST /v1/tasks` with `local_session: true`) and the tmux session `s-<session>` running `claude --session-id <session>` on the private server `/tmp/dfx-agent-<uid>/tmux` (its transcript is the session's text log on agent.dfx.swiss, E-46), `--attach` attaches this terminal (closing it leaves Claude Code running); `list` names the local sessions (session, task, attached terminals); `open <session>` attaches this terminal or opens a Terminal window that does. Errors `tmux_missing`, `device_missing`, `local_unavailable` |
 | `credentials list|set-api-key|set-mailbox|check|delete|rotate`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set` | credentials sealed under `CK` on this computer, checks and logins through a device request, the `CK` rotation the web client's job runs; `github connect --token -` (ADR-065) reads an existing GitHub token from stdin only and sends it only inside the `github.connect` request sealed to the device, which checks and stores it; `github connect --from-gh` (KOR-65) does the same with the token of this computer's GitHub CLI login (`gh auth token --hostname github.com`; none: `github_login_missing`), so an agent connects GitHub without a browser in one command; `github connect --app oauth_app\|github_app` names the device flow (default: the device's preferred one, the OAuth App when set up); `github status` names login, scopes, source and whether the platform minted the token, `disconnect` whether the devices revoke it at GitHub |
 | `github accounts`, `github connect --org|--identity|--signing-key`, `github primary|remove --identity`, `github default set --org|--wg`, `task create --github-identity`, `task github-identity` (KOR-47, ADR-078) | the GitHub identities like the web client: own accounts opened and checked on this computer, company accounts by metadata only (no client opens them, KM-35); a company connection's answered body is sealed under a fresh epoch of the organization's credential key for its devices and stored; defaults and the task's account; `task operations` names the account and the triggering human |
 | `diagnose [--task <id>]` | why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists |
@@ -415,7 +416,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `last_admin`, `not_found`, `credentials_blocked`,
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
-`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57).
+`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `claude_account_unreadable`,
+`subscription_duplicate_account` (HOT-39), `tmux_missing`, `device_missing`, `local_unavailable` (LCL-01, ADR-308).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 
@@ -429,6 +431,17 @@ stored, sent, logged or printed; a parse failure reports `claude_login_missing` 
 `claude_login_expired` (next step: use Claude Code once, or `claude setup-token`). The login token carries the scopes
 of the Claude Code login (broader than the inference-only scope of a setup token); the guide recommends the setup
 token as the lasting way.
+
+Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's profile endpoint with it (`GET
+https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
+usage endpoint) and sends the account as `account_ref` (hex SHA-256 of `claude-account:` and the lower-case account
+UUID, never the address) beside the sealed record. `401`/`403` stores the token without it; any other failure is
+`claude_account_unreadable` and nothing is stored. A setup token has no profile scope and the usage endpoint refuses it
+too, so its account is never named: a setup-token copy of an organization's account (`claude setup-token`, or a device
+`claude.login` without `subscription_id`) is neither refused nor recognised - an accepted residual risk (ADR-081 §8). `409 subscription_duplicate_account` (the account is already a
+subscription of one of the user's organizations) ends as `subscription_duplicate_account`, nothing is stored; `claude
+watch` reports it once on stderr and then sends neither that token nor that account again until Claude Code is signed
+in with another one; `claude service install` syncs once first and installs nothing for such an account.
 
 ## 9. Threats
 
@@ -569,7 +582,7 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
 | A session outside the private organization or on an org device | refused by the hub and not offered by the page | – |
 | Handover withheld or replayed | pairing single-use, claim deadline 120 s, claim bound to the agent key | denial only |
 
-## 11a. The hosted orchestrator (ADR-111)
+## 11a. The hosted orchestrator (ADR-320)
 
 The menu entry **Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar)
 opens `/orchestrator`. The page shows only the progress ("Orchestrator wird gestartet …" and the step) and runs in the
@@ -589,14 +602,20 @@ background (`core/agents/hosted.ts`):
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
    the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session
-   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-111 §2); every other
+   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-320 §2); every other
    check of §11 stays. An expired sign-in is the normal sign-in (the route needs the unlocked identity).
 5. The page opens the task (`/o/{org}/t/{task}`, the Claude Code view).
 
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
-forbidden`, reason `orchestrator`); its subagents keep the name. The guest withholds `Edit`, `Write`, `NotebookEdit`
-and denies `Write`/`Edit` (`write_orchestrator`) of a session with that profile; the harness block "Hosted
-orchestrator" names the fixed instructions.
+forbidden`, reason `orchestrator`). By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
+manages other sessions (ADR-320 §3): its profile allows no operation type; the guest offers it no file tool, no
+`AskUserQuestion`, no web search and of the platform tools only `get_context`, `list_tasks`, `get_task`,
+`get_task_messages`, `get_notifications`, and its hook refuses every withheld tool; its agent tool runs only `task
+create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
+agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
+`POST /v1/tasks/{task}/close` and `POST /v1/sessions/{session}/control`, and the runner's relay the same; the profile
+is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
+instructions.
 
 **Lifetime.** A suspend of the hosted orchestrator's main session does not revoke its agent (the keys stay on the
 stopped VM's disk; the guest serves the tool again once the session runs). The runner keeps the claimed orchestrator's

@@ -1,4 +1,4 @@
-"""The claimed main orchestrator moves with its session to another VM (ADR-111 section 4; 05-runner.md section 17.7).
+"""The claimed main orchestrator moves with its session to another VM (ADR-320 section 4; 05-runner.md section 17.7).
 
 A session keeps its main orchestrator across a pause: the VM is stopped and kept, the keys stay on its disk and the
 guest serves the tool again once the session runs. A VM switch (ADR-093) gives the session another VM; for that the

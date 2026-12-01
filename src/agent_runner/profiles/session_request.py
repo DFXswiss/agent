@@ -8,7 +8,7 @@ section 3): every session start carries the session's effective rights profile.
   looking for another way. Without a profile nothing is added.
 - the amender runs for every start of the agent, also for a resume on the session's own VM (`on_resume`, E-48):
   before, such a resume sent no profile and the guest forgot it - the hosted orchestrator, kept across every pause
-  (ADR-111 section 4), then wrote files again after its first pause.
+  (ADR-320 section 4), then wrote files again after its first pause.
 """
 
 from __future__ import annotations

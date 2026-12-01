@@ -30,10 +30,10 @@ session users (and Claude Code) can neither read the key nor start the tool.
   a suspended session's orchestrator, and the runner never suspends it when idle), when the runner ends it
   (``end_pairing``, ``POST /v1/sessions/{id}/orchestrator/end``: revoked at the hub, or the session ended while it was
   suspended), and when a control process starts while the recorded session no longer runs.
-* a pause (ADR-111 section 4): a control process that starts while the claimed orchestrator's session is
+* a pause (ADR-320 section 4): a control process that starts while the claimed orchestrator's session is
   ``suspended`` or ``resuming`` (the VM was stopped and started again, its disk kept) keeps it and serves the tool
   again once the session runs (``check``); the hub keeps the hosted orchestrator of a suspended session.
-* the move to another VM (ADR-111 section 4): ``export(session_id)`` (``POST /v1/sessions/{id}/orchestrator/export``)
+* the move to another VM (ADR-320 section 4): ``export(session_id)`` (``POST /v1/sessions/{id}/orchestrator/export``)
   gives the runner the claimed orchestrator's state directory as ``{pairing_id, files}`` (``state_conflict`` unless
   claimed for that session); ``import_state(session_id, data)``
   (``POST /v1/sessions/{id}/orchestrator/import``) writes it into this VM's state directory for the running main
@@ -73,7 +73,7 @@ META_KEY = "orchestrator"
 RUNNING_STATES = frozenset({"working", "idle"})
 ENDING_STATES = frozenset({"stopping", "stopped", "failed"})
 PAUSED_STATES = frozenset({"suspended", "resuming"})
-"""States of a paused session whose claimed orchestrator stays (ADR-111 section 4)."""
+"""States of a paused session whose claimed orchestrator stays (ADR-320 section 4)."""
 PHASES = ("keys", "handover", "claimed", "failed")
 RELAY_PHASES = frozenset({"handover", "claimed"})
 RELAY_ERRORS = frozenset({"refused", "hub_unreachable", "too_large"})
@@ -505,7 +505,7 @@ class Orchestrator:
     def check(self) -> None:
         """At the start of the control process: an orchestrator whose session ended (or is unknown) ends; a claimed one
         whose session is paused (``suspended``, ``resuming``: the VM was stopped and started again) is kept and serves
-        again once its session runs (ADR-111 section 4); any other one whose session does not run ends."""
+        again once its session runs (ADR-320 section 4); any other one whose session does not run ends."""
         with self._lock:
             record = self.record()
             if record is None:
@@ -539,7 +539,7 @@ class Orchestrator:
             return
         self._reload_when_idle(record)
 
-    # -- the move to another VM (runner, ADR-111 section 4) ---------------------------------------------------------
+    # -- the move to another VM (runner, ADR-320 section 4) ---------------------------------------------------------
 
     def export(self, session_id: str) -> dict[str, Any]:
         """``{pairing_id, files}`` of the claimed orchestrator of ``session_id`` (``state_conflict`` otherwise)."""

@@ -21,7 +21,7 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    record carries the wait);
 5. records the `session` frame (row + transition), the `task` frame and the signal `task.state` in `Applied.effects`;
    a session that ends (`stopped`, `failed`) or is suspended revokes its main orchestrator (`session_ended`) in the
-   same transaction - a suspend of a hosted orchestrator's main session does not (ADR-111 section 4) -
+   same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
    6.6);
 6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
@@ -89,6 +89,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "hook_unavailable",
         "model_quota_exhausted",
         "device_failed",
+        "vm_set_aside",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""
@@ -225,7 +226,7 @@ def record(
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session.id))
     if ends or (state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
-        # the hosted orchestrator keeps its keys across a pause (ADR-111 section 4)
+        # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4)
         for user, agent in orchestrator.end_session(connection, session.id, received_at):
             effects.close_keys(user, [key_id_of(agent)])
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an

@@ -37,6 +37,7 @@ import { InviteSection } from './InviteSection';
 import { NameDialog } from './NameDialog';
 import { givenBy } from '../../names/names';
 import { MAX_ROWS, PAGE, sameValue } from './lists';
+import '../../../core/i18n/lazy/names';
 
 /** The dialog that is open, with what it acts on. */
 export type Open =

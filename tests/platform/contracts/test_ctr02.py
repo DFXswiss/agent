@@ -96,7 +96,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/keys"): ("hub_url hub_key platform_root_key", "pairing_id pub pop fp"),
     ("POST", "/v1/sessions/{id}/orchestrator/handover"): ("pairing_id ct user_id user_pub", ""),
     ("POST", "/v1/sessions/{id}/orchestrator/end"): ("pairing_id", ""),
-    # the hosted orchestrator moves with its session: contracts/changes/ADR-111.md (05-runner.md section 17.7)
+    # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
@@ -173,7 +173,6 @@ SPEC_JOURNAL = {
     "session.tool": "tool_use_id name input_summary input result_summary is_error duration_ms",
     "session.hook": "event tool decision reason path",
     "session.file": "path op sha256 size patch",
-    "session.terminal": "offset_ms_start frames cols rows",
     "session.tools_ready": "tools at",
     "usage": "request_id model provider input_tokens output_tokens cache_read_tokens cache_write_tokens"
     " thinking_tokens cost_usd context_window_tokens request_bytes response_bytes status",

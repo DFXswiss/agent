@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: A15, Idee 36, E-19
+- Deviates from DESIGN.md: no
+- Summary: A personal connection follows the person who gave the instruction: operations use the GitHub connection of the turn's verified prompt author (children inherit it), never the task owner's as such; one module decides; nobody's connection without exactly one such person; the operator's GitHub for exactly one user
+
 Implements [A15](../KONZEPT.md#a-15) (every instruction carries the verified person who gave it; GitHub actions run
 only with identities that person may use), [Idee 36](../KONZEPT.md#k-idee-36) (shared sessions, interventions
 attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, not the case). Amends ADR-015

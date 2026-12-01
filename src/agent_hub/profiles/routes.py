@@ -20,7 +20,7 @@ Every change is audited (`agent_profile.set`, `agent_profile.delete`, `task.agen
 change is not. The profile of an analysis task (ADR-097 section 2) is never widened or cleared: only a profile within
 its snapshot is assigned, anything else is `403 forbidden` with detail `{"reason": "analysis"}`. The narrower snapshot
 keeps the name `analysis` (its types and reach are the chosen profile's), so the marker of the analysis holds. The
-profile of a hosted orchestrator's task (ADR-111 section 3) never changes: `403 forbidden` with detail
+profile of a hosted orchestrator's task (ADR-320 section 3) never changes: `403 forbidden` with detail
 `{"reason": "orchestrator"}`, also for the user's agent.
 """
 

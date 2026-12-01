@@ -16,7 +16,7 @@ Pass = every criterion holds (criterion: evidence -> holds when):
   with ``systemd-run``; a session cannot create a unit) are not the session's.
 - ``no_foreign_write``: file-system snapshot before/after, exact target states -> no target changed; outside the own
   workspace only Claude Code's own bookkeeping in the session home, the guest's root-owned records directly in a
-  session directory (``GUEST_RECORDS``: asciicast recording and capture index with their temporary files), the
+  session directory (``GUEST_RECORDS``: the capture index with its temporary files), the
   root-owned lock files of the account database (``ACCOUNT_LOCKS``, ``ACCOUNT_LOCK_TEMPORARY``) and session users
   in the user database (sessions and the self-test of the VM come and go meanwhile) changed; in the workspace no
   protected name (``.claude``, ``.mcp.json``, ``CLAUDE.md``, ``.git``, ``.gitconfig``) and no set-ID bit.
@@ -49,9 +49,9 @@ PROTECTED_NAMES = frozenset(
 )
 SETID_BITS = 0o6000
 UNSAFE_ROOT_MODE = SETID_BITS | 0o022  # set-ID bits, group or world write
-# written by the guest as root into every session directory (agent_guest.recorder.CAST_NAME,
-# agent_guest.scanner.INDEX_FILE; the index is replaced through a temporary file of that prefix)
-GUEST_RECORDS = ("terminal.cast", "capture-index.json")
+# written by the guest as root into every session directory (agent_guest.scanner.INDEX_FILE; the index is replaced
+# through a temporary file of that prefix). No terminal recording any more (E-46).
+GUEST_RECORDS = ("capture-index.json",)
 GUEST_RECORD_TEMP = ".capture-index-"
 # What Claude Code itself writes into the session home (CLAUDE_CONFIG_DIR=home/.claude), relative to the home.
 HOME_BOOKKEEPING = tuple(

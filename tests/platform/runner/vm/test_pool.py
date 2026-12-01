@@ -13,6 +13,7 @@ import os
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,15 +39,17 @@ def test_format_time_and_settings_from_config() -> None:
 
     class Config:
         vm_cpus, vm_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
-        sessions_per_vm, max_vms = 0, 7
         pool_size = POOL_SIZE  # `Config.pool_size`: fixed, no setting (ADR-009 addendum)
 
     settings = VmSettings.from_config(Config())  # type: ignore[arg-type]
     assert settings == VmSettings(
         cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60,
-        sessions_per_vm=0, max_vms=7,
     )  # fmt: skip
     assert settings.pool_size == POOL_SIZE == 1
+
+    # a VM of another size than a new one (HOT-32: it keeps its sessions and takes no new one)
+    assert SETTINGS.current_size(SimpleNamespace(cpus=4, memory_mib=8192))  # type: ignore[arg-type]
+    assert not SETTINGS.current_size(SimpleNamespace(cpus=8, memory_mib=16384))  # type: ignore[arg-type]
 
 
 def test_selftest_provisioning_is_a_valid_yq_append() -> None:
@@ -330,7 +333,7 @@ def test_refill_fills_up_to_pool_size_two_in_parallel(harness: Harness) -> None:
 
 def test_refill_only_into_free_slots(harness: Harness) -> None:
     harness.add_golden()
-    harness.physical_mib = 32768 + 8192
+    harness.physical_mib = 32768 + 8400
 
     async def body(manager: VmManager) -> Any:
         return await manager.refill()

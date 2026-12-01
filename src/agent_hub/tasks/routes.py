@@ -62,7 +62,8 @@ class CreateTaskRequest(BaseModel):
     assignee_id: str | None = None
     topic_id: str | None = None
     orchestrator: StrictBool = False
-    """The user's hosted orchestrator (ADR-111 section 1)."""
+    """The user's hosted orchestrator (ADR-320 section 1)."""
+    local_session: bool = False
 
 
 class FieldsRequest(BaseModel):
@@ -137,6 +138,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         analysis=body.analysis,
         ticket=ticket,
         orchestrator=body.orchestrator,
+        local=body.local_session,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 

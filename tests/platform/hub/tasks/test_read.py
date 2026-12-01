@@ -174,6 +174,22 @@ def test_task_detail_has_the_session_tree_usage_and_transitions(desk: Desk) -> N
     assert [item["seq"] for item in detail["transitions"]] == [1, 2, 3, 4, 5]
 
 
+def test_task_detail_has_the_attention_record_of_the_task(desk: Desk) -> None:
+    # the web client's tab "Details" names the state of the task's agent from this record
+    task, main = desk.started()
+    desk.walk(main, "vm_assigning", "vm_ready", "prompt_delivering", "working")
+    client = desk.scene.reader.browser
+    record = client.get(f"/v1/tasks/{task}").json()["attention"]
+    query = "SELECT category, reason, seq FROM hub.task_attention WHERE task_id = %s"
+    [(category, reason, seq)] = desk.rows(query, task)
+    assert (record["task_id"], record["category"], record["reason"], record["seq"]) == (task, category, reason, seq)
+    assert record["category"] == "working"
+    assert "wait_until" not in record
+    # a task whose record the backfill has not derived yet answers null
+    desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", task)
+    assert client.get(f"/v1/tasks/{task}").json()["attention"] is None
+
+
 def test_session_detail_has_its_vm(desk: Desk) -> None:
     _, session = desk.started()
     vm = desk.vm(desk.scene.device, "running")

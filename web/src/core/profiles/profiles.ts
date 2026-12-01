@@ -15,7 +15,7 @@ export const NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 export const REACHES = ['task', 'workgroup', 'all'] as const;
 export type Reach = (typeof REACHES)[number];
 /** The built-in roles (derived from the operation classes by the hub; `analysis`: ADR-097 section 2; `orchestrator`:
- *  the hosted orchestrator, ADR-111 section 3). */
+ *  the hosted orchestrator, ADR-320 section 3). */
 export const ROLES = ['read_only', 'development', 'security', 'review', 'merge', 'analysis', 'orchestrator'] as const;
 
 export interface AgentProfile {

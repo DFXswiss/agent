@@ -1,4 +1,4 @@
-"""The user's hosted orchestrator (ADR-111; 11-agent-access.md section 11a).
+"""The user's hosted orchestrator (ADR-320; 11-agent-access.md section 11a).
 
 The hosted orchestrator is a task of the user in the user's private organization whose main session is the user's
 main orchestrator on a platform device (ADR-082 sections 6 and 9.6). It is the same session orchestrator as the one a
@@ -11,11 +11,11 @@ user makes by hand; what is new here:
   `not_private`), never together with an analysis or as a captured task (`400 request_invalid` `/orchestrator`).
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
   never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent).
-- **No extra gesture** (decision of the owner, ADR-111 section 2): the confirmation of a pairing of this task's session
+- **No extra gesture** (decision of the owner, ADR-320 section 2): the confirmation of a pairing of this task's session
   needs the browser session of the user, not the pairing-tagged login (`skip_gesture`); the hub still checks
   everything else of ADR-082 (the person's browser session, the task owner, the private organization, the platform
   device, the device's signature over the keys, the user's signature over the handover).
-- **Kept across a pause** (ADR-111 section 4): a suspend of its session does not revoke its orchestrator
+- **Kept across a pause** (ADR-320 section 4): a suspend of its session does not revoke its orchestrator
   (`keeps_on_suspend`); the keys stay in the VM, which is stopped and kept, or move with the session sealed under the
   user's credential key. Stopped and failed still revoke.
 - **`view`** (`GET /v1/me/orchestrator`): the task, its newest main session and the orchestrator agent of that

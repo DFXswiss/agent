@@ -49,10 +49,20 @@ def store(config: Path, oauth: Any = None, *, account: Any = None, raw: bytes | 
         (config / full_login.ACCOUNT_FILE).write_text(json.dumps(account))
 
 
-def test_the_refusing_security_comes_first_and_refuses(tmp_path: Path) -> None:
+def test_the_private_security_comes_first_and_reports_not_found_or_refuses(tmp_path: Path) -> None:
     script = write_security(tmp_path)
     assert script.stat().st_mode & 0o777 == 0o700
-    assert subprocess.run([str(script), "add-generic-password", "-s", "x"], check=False).returncode == 1
+    for arguments, expected in (
+        (["find-generic-password", "-s", "x", "-w"], 44),
+        (["delete-generic-password", "-s", "x"], 44),
+        (["add-generic-password", "-s", "x", "-X", "00"], 1),
+        (["-i"], 1),
+        ([], 1),
+    ):
+        done = subprocess.run([str(script), *arguments], input=b"placeholder\n", capture_output=True, check=False)
+        assert done.returncode == expected
+        assert done.stdout == done.stderr == b""
+    assert list(tmp_path.iterdir()) == [script]
     env = login_env(tmp_path, "/opt/claude/bin/claude", tmp_path)
     assert env["PATH"].split(os.pathsep)[:2] == [str(tmp_path), "/opt/claude/bin"]
     assert login_env(tmp_path, "/opt/claude/bin/claude")["PATH"].split(os.pathsep)[0] == "/opt/claude/bin"

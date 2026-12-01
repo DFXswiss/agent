@@ -5,13 +5,14 @@
 
 1. `resuming` (transition);
 2. a VM of the workgroup is made ready again (`VmManager.ensure_vm` preferring the session's own VM, then the task's
-   chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; a new VM only while the hub allows one,
-   `vm_new_allowed`). On a VM other than the session's (deleted, replaced by a new golden, another VM of the workgroup)
-   the session's directories and transcript are not there: the session moves to that VM and is restored there from its
-   newest context checkpoint by the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not
-   possible - takes the reported emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes
-   only once the guest accepted that `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore
-   sees the move again and restores again instead of sending `--resume` to a VM that never had the transcript;
+   chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; its own VM without room is left when
+   its checkpoint is complete, `Bond`, HOT-48; else a new VM). On a VM other than
+   the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
+   transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
+   the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
+   emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes only once the guest accepted that
+   `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
+   again instead of sending `--resume` to a VM that never had the transcript;
 3. guest health assigned to the workgroup, model access and credential as for a start (the owner's preference from
    the desired state - for a session not listed yet that of an entry of the same task and owner, HOT-31 -, else the
    session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; a child that
@@ -21,6 +22,10 @@
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
    request (the rights profile, E-48: before, a resumed session's guest lost its profile, and with it the tool lock
    of the orchestrator after every pause).
+
+A resume waits for its turn in the daemon's queue of starts and resumes (`sessions.gate`, at most `STARTS_AT_ONCE` at
+once). A store that gives no connection in time (`PoolTimeout`, a peak) fails nothing: the resume answers `retry`
+(`resume_deferred ... reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
 
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the
@@ -51,12 +56,14 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
+from psycopg_pool import PoolTimeout
+
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions
+from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import LocalSession
@@ -64,6 +71,7 @@ from agent_runner.sessions.start import Starter, StartFailed
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.lifecycle import Bond
 
 Amend = Callable[[LocalSession, dict[str, Any]], Awaitable[None]]
 """Completes the `POST /v1/sessions` request of a resumed child session (module docstring)."""
@@ -74,7 +82,7 @@ MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
 the session fails with that reason."""
 UNEXPECTED = "agent_start_failed"
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted"})
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
@@ -125,8 +133,18 @@ class Resumer:
         self.attempts: dict[str, int] = {}
 
     async def resume(self, session: LocalSession, amend: Amend | None = None) -> str:
-        """`resumed`, `retry` (guest or VM not reachable now) or the failure reason the session ended with; `amend`
-        completes the request of a child session (module docstring)."""
+        """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
+        ended with; `amend` completes the request of a child session (module docstring). It runs in its turn of the
+        daemon's queue of starts and resumes (`sessions.gate`, HOT-42)."""
+        async with self.env.turn("resume", session.id):
+            try:
+                return await self._resume_once(session, amend)
+            except PoolTimeout:
+                # the store gave no connection in time (a peak): nothing failed, the resume is tried again
+                self.env.line(f"resume_deferred session_id={session.id} reason=store_busy")
+                return RETRY
+
+    async def _resume_once(self, session: LocalSession, amend: Amend | None) -> str:
         env = self.env
         sid = session.id
         async with env.transaction() as conn:
@@ -147,6 +165,8 @@ class Resumer:
                 return RETRY
             self.attempts.pop(sid, None)
             return await self._fail(sid, exc.reason)
+        except PoolTimeout:
+            raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
             env.line(f"resume_error session_id={sid} error={type(exc).__name__}")
             return await self._fail(sid, UNEXPECTED)
@@ -167,9 +187,8 @@ class Resumer:
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
-            row = await env.vms.ensure_vm(
-                session.org_id, session.wg_id, prefer=prefer, new_allowed=desired.vm_new_allowed
-            )
+            bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
+            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, bond=bond, **vm_choice(desired))
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id

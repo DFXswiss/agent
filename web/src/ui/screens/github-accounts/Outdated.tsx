@@ -23,7 +23,7 @@ export function ChangeFailed({
   let text: string;
   if (code !== 'peer_outdated') text = t('identities.failed', { reason: reason(code) });
   else if (devices === null) text = t('identities.outdated');
-  else text = t('identities.outdated.devices', { devices: devices.map(deviceName).join(', ') });
+  else text = t('identities.outdated.devices', { devices: devices.map((device) => deviceName(device)).join(', ') });
   return (
     <p role="alert" className="text-sm text-red-800" data-testid={testId} data-code={code}>
       {text}

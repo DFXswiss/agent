@@ -48,26 +48,6 @@
       ],
       "additionalProperties": false
     },
-    "data_terminal": {
-      "type": "object",
-      "properties": {
-        "scope_id": {
-          "$ref": "../../common.json#/$defs/uuid"
-        },
-        "scope_seq": {
-          "$ref": "../../common.json#/$defs/positive"
-        },
-        "event": {
-          "$ref": "../../events/objects.json#/$defs/event_terminal"
-        }
-      },
-      "required": [
-        "scope_id",
-        "scope_seq",
-        "event"
-      ],
-      "additionalProperties": false
-    },
     "data_task": {
       "$ref": "../../api/objects.json#/$defs/task_row"
     },
@@ -242,23 +222,6 @@
         },
         "data": {
           "$ref": "#/$defs/data_event"
-        }
-      },
-      "required": [
-        "event",
-        "data"
-      ],
-      "additionalProperties": false
-    },
-    "frame_terminal": {
-      "type": "object",
-      "properties": {
-        "event": {
-          "type": "string",
-          "const": "terminal"
-        },
-        "data": {
-          "$ref": "#/$defs/data_terminal"
         }
       },
       "required": [
@@ -445,9 +408,6 @@
         },
         {
           "$ref": "#/$defs/frame_event"
-        },
-        {
-          "$ref": "#/$defs/frame_terminal"
         },
         {
           "$ref": "#/$defs/frame_task"

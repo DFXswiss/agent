@@ -66,15 +66,18 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import (
     access,
+    artefacts,
     checkout,
     fork,
     gitobj,
+    heavy,
     identity,
     merge3,
     merge_base,
@@ -144,7 +147,8 @@ def new_tree(
 ) -> dict[str, tuple[str, str]]:
     """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3). Linear in the
     number of files (each path is compared with its ancestors only)."""
-    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path)}
+    left_out = artefacts.untracked(snap.files, base)
+    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path) and path not in left_out}
     present = set(files)
     skipped = {item["path"] for item in snap.skipped}
     new: dict[str, tuple[str, str]] = {}
@@ -249,7 +253,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest:
+        async with guest, heavy.slot(request.context, "commit_export"):
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -389,7 +393,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 merged = await asyncio.to_thread(merge_commit.plan, base, theirs, snap, prep, decisions)
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
-                upload = sorted({merged.new[path][1] for path in merged.counted})
+                upload = sorted({merged.new[path][1] for path in merged.upload})
             if found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
@@ -457,10 +461,21 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if merge is not None:
             await merge_prep.committed(conn, str(data["prep_id"]), commit)
         digest = data.get("workspace_digest")
+        directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
             known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
-            directory = checkout.directory(str(ctx.params["repo"]))
             await merge_prep.remember(conn, ctx.session.id, directory, known)
+        # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
+        await gittree.record_commit(
+            conn,
+            ctx.session.id,
+            directory=directory,
+            repo=repo,
+            branch=str(ctx.params["branch"]),
+            parent=parent,
+            commit=commit,
+            entries=entries,
+        )
     if merge is not None:
         result["merge_parent"] = merge
     if forked is not None:

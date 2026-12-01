@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25)
 
+- KONZEPT: [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
+- Deviates from DESIGN.md: no
+- Summary: Further Claude subscriptions sign in with the full login (`claude auth login`, access and refresh token, the plaintext store in the login's own directory, never the keychain) instead of a setup token, so their quota is readable; renewal by the device that measures the owner, stored sealed before it is written; `invalid_grant` → log in again
+
 ## Context
 - Rules [E-30](../KONZEPT.md#e-30) (an overview of the quota of every subscription) and [E-31](../KONZEPT.md#e-31)
   (every subscription logged in centrally, nothing on the user's computer). [ADR-090](090-every-subscription-logged-in-centrally.md)
@@ -36,8 +40,11 @@ Status: Accepted (2026-11-25)
   `If the browser didn't open, visit:` (rows joined, checked like every authorize URL), not the captured one. The
   automation (§11.3) opens the same link.
 - **Keychain never written:** the login's `PATH` begins with a private directory holding `security`, a script that
-  always exits 1 (and writes nothing). Every keychain access of the program goes through `security` in `PATH`; a
-  refused keychain leaves the plaintext store as the only way. When `.credentials.json` is missing after the program
+  answers lookups and deletes with 44 (not found), refuses everything else with 1 and writes nothing.
+  Every keychain access of the program goes through `security` in `PATH`.
+  Measured with 2.1.330 on 2026-11-30 past the code input: a failed lookup stops the program
+  ("Couldn't save your login …", exit 1); not found (44) for lookup and delete plus a refused write keeps the
+  plaintext store. When `.credentials.json` is missing after the program
   ended, the login fails (`token_invalid`); nothing is read from anywhere else.
 - After the code the program must **end** with status 0 within `token_wait`; the runner then reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`O_NOFOLLOW`, regular file, at most 64 KiB) and, when present, the

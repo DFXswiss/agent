@@ -244,6 +244,11 @@
     "body": "There is no account with this code or ID that can be admitted directly.",
     "action": "Check the code, or send an invitation link instead."
   },
+  "input_forbidden": {
+    "title": "Only the starter writes here",
+    "body": "Only the person who started this local session can write to it.",
+    "action": "Watch the session, or start your own local agent on your Mac."
+  },
   "invite_code_invalid": {
     "title": "Invalid invitation code",
     "body": "The invitation code is not valid.",
@@ -634,10 +639,20 @@
     "body": "Someone else changed the membership meanwhile.",
     "action": "Try again; the latest state will be loaded."
   },
+  "session_ended": {
+    "title": "Session ended",
+    "body": "This session has ended and takes no more input.",
+    "action": "Start a new local session with the desktop icon."
+  },
   "session_expired": {
     "title": "Session expired",
     "body": "Your session has expired.",
     "action": "Sign in again."
+  },
+  "session_local": {
+    "title": "Local session",
+    "body": "This task runs as a local session that takes text messages of its starter, not prompts.",
+    "action": "Write your message in the chat as the starter, or in the local terminal."
   },
   "signature_invalid": {
     "title": "Invalid signature",
@@ -658,6 +673,11 @@
     "title": "Sign-in statement invalid",
     "body": "The sign-in statement could not be verified.",
     "action": "Start the sign-in again."
+  },
+  "subscription_duplicate_account": {
+    "title": "Already an organization subscription",
+    "body": "This Claude account is already a subscription of one of your organizations. As your own subscription it would use the same quota twice.",
+    "action": "Nothing to do: your sessions use the organization's subscription. Log in with another account to store an own subscription."
   },
   "time_skew": {
     "title": "Clock out of sync",
@@ -713,6 +733,11 @@
     "title": "Changed meanwhile",
     "body": "This item was changed meanwhile.",
     "action": "Reload and apply your change again."
+  },
+  "vm_set_aside": {
+    "title": "Workgroup VM set aside",
+    "body": "The virtual machine of this workgroup would not start again and was set aside for the operator; a new one could not be made yet.",
+    "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
   },
   "vm_start_failed": {
     "title": "VM did not start",

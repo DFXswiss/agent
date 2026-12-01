@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §11, §14.7
+- Deviates from DESIGN.md: no
+- Summary: Pull-request data model deferred
+
 ## Context
 KONZEPT §11 states that a detailed relational model for pull requests and their links was deliberately postponed; §14.7 lists it as "later". PR identifiers, titles and URLs are confidential under ADR-003.
 

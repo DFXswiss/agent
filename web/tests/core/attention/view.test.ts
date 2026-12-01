@@ -22,7 +22,7 @@ import {
 } from '../../../src/core/attention/view';
 import { reasonText } from '../../../src/core/attention/reason-text';
 import { createStore } from '../../../src/core/store';
-import { CATEGORIES, groupPage } from '../../../src/core/store/slices/attention';
+import { CATEGORIES, putSummary } from '../../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { putOperations } from '../../../src/core/store/slices/operations';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
@@ -247,20 +247,25 @@ describe('selectors', () => {
     expect(select(store.getState())).toBe(rows);
   });
 
-  it('know an org without any entry once every group answered', () => {
+  it('know an org without any task once its counters count none open and none finished today', () => {
     const store = createStore();
     const empty = selectNoTask('o');
     expect(empty(store.getState())).toBe(false);
-    for (const category of CATEGORIES)
-      groupPage(store, { org: 'o', category, rows: [], nextBefore: null, first: true });
+    const none = {
+      needs_decision: 0,
+      needs_decision_mine: 0,
+      blocked: 0,
+      working: 0,
+      done_since: 0,
+      open_working: 0,
+      open_waiting: 0,
+      open_no_agent: 0,
+    };
+    putSummary(store, 'o', none);
     expect(empty(store.getState())).toBe(true);
-    groupPage(store, {
-      org: 'o',
-      category: 'done',
-      rows: [record('a', { category: 'done' })],
-      nextBefore: null,
-      first: true,
-    });
-    expect(empty(store.getState())).toBe(false);
+    for (const field of ['open_working', 'open_waiting', 'open_no_agent', 'done_since'] as const) {
+      putSummary(store, 'o', { ...none, [field]: 1 });
+      expect(empty(store.getState())).toBe(false);
+    }
   });
 });

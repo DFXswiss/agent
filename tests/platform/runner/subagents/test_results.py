@@ -278,7 +278,9 @@ def test_answers_are_retried_and_a_refusal_ends_the_attempts(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_a_read_that_cannot_be_recorded_is_not_answered(rig: Rig) -> None:
+def test_a_read_that_cannot_be_recorded_is_answered_all_the_same(rig: Rig) -> None:
+    """HOT-40: a failed audit write never drops the answer of a read."""
+
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child = await working_child(found)
@@ -287,15 +289,16 @@ def test_a_read_that_cannot_be_recorded_is_not_answered(rig: Rig) -> None:
             raise RuntimeError("store down")
 
         found.controller._record = broken  # type: ignore[method-assign,assignment]
-        before = found.guest_answers()
+        before = len(found.guest_answers())
         await found.emit(
             parent,
             "platform.query",
             {"pending_id": uuid7(), "tool": "get_subagent_result", "arguments": {"session_id": child}},
         )
         await found.settle_queries()
-        assert found.guest_answers() == before
-        assert "runner.subagents query_unanswered tool=get_subagent_result error=RuntimeError" in found.lines
+        assert len(found.guest_answers()) == before + 1
+        assert "runner.subagents query_audit_failed tool=get_subagent_result error=RuntimeError" in found.lines
+        assert not any("query_unanswered" in line for line in found.lines)
 
     run(rig, body)
 

@@ -11,10 +11,14 @@ only the runner's own processes); the probes then answer None and the entry stil
 disk sizes, the state and the runtime since the VM was created (`uptime_seconds`, KONZEPT idea 46). A slot whose
 listing fails is left out of the host values (`runner.metrics workvm_list_failed slot=<n> code=<code>`).
 
+`slots` is the state of the work VM slots for the device metrics (`agent_runner_workvm_slots{state}`,
+`agent_runner_workvm_requests_waiting`, `agent_runner_workvm_stopped`; ADR-059 addendum 4).
+
 Start phases (device counters of 08-monitoring.md section 3, read from `WorkVms.start_times`): the number of VM starts
 (`agent_runner_workvm_starts_total`), of those cloned on demand (`agent_runner_workvm_cold_starts_total`), and the
 summed seconds of each phase (`agent_runner_workvm_start_<phase>_seconds_total`, phases `queue`, `clone`, `boot`,
-`ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean). Without the
+`ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean), and the
+starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs). Without the
 daemon's work VMs every value is 0.
 """
 
@@ -30,7 +34,7 @@ from agent_runner.metrics import vm
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
-from agent_runner.workvm.manager import StartTimes
+from agent_runner.workvm.manager import SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -54,6 +58,12 @@ class WorkvmEntry:
     net_tx_bytes: int | None
 
 
+async def slots(context: Any) -> SlotState | None:
+    """The work VM slots held, free and waited for now (ADR-059 addendum 4); None without the daemon's work VMs."""
+    workvms = existing(context)
+    return None if workvms is None else await workvms.slot_state()
+
+
 def _start_times(context: Any) -> StartTimes:
     workvms = existing(context)
     return StartTimes() if workvms is None else workvms.start_times
@@ -67,6 +77,11 @@ def starts(context: Any, _dropped: int) -> int:
 def cold_starts(context: Any, _dropped: int) -> int:
     """`agent_runner_workvm_cold_starts_total` (module docstring)."""
     return _start_times(context).cold
+
+
+def start_failures(context: Any, _dropped: int) -> int:
+    """`agent_runner_workvm_start_failures_total` (module docstring)."""
+    return _start_times(context).failures
 
 
 def start_seconds(phase: str) -> Callable[[Any, int], float]:

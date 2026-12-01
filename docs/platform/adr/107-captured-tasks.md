@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-26)
 
+- KONZEPT: [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
+- Deviates from DESIGN.md: no
+- Summary: Captured tasks: a task is captured like a ticket without starting an agent (`task.meta` alone, state `idle`, status `todo`), assigned to a member and a sealed topic (`topic.profile`), prioritised, its status `todo`/`inProgress`/`completed` with closed ⇔ completed; the hub filters IDs and codes, GitHub organisation and repository stay sealed; the agent starts with the first prompt
+
 Implements [E-41](../KONZEPT.md#e-41) with its interpretation [A22](../KONZEPT.md#a-22) ("ich will tasks erfassen
 können, analog jira …"), under [E-04](../KONZEPT.md#e-04)/[E-26](../KONZEPT.md#e-26) (the agent tool and its MCP
 server can do the same), [E-21](../KONZEPT.md#e-21) (the task overview) and [E-25](../KONZEPT.md#e-25) (exactly what

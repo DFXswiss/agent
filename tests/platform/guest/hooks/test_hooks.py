@@ -892,7 +892,9 @@ def test_control_ops_refuse_unknown_sessions(
     assert error.value.code == "not_found"
 
 
-def test_control_ops_report_an_unavailable_journal(guest_config: GuestConfig) -> None:
+def test_control_ops_report_an_unavailable_journal(guest_config: GuestConfig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(control_hooks, "session_profile", lambda context, session_id: None)
+
     def append(kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
         raise JournalError("unavailable")
 

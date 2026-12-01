@@ -1,4 +1,4 @@
-"""U-RUN-orchestrator (the move to another VM, ADR-111 section 4; 05-runner.md section 17.7): the runner reads the
+"""U-RUN-orchestrator (the move to another VM, ADR-320 section 4; 05-runner.md section 17.7): the runner reads the
 claimed orchestrator's state from the guest, seals it under the task owner's newest credential key and keeps it only
 in its store; when the session runs on another VM, the new guest gets it back. A state copied to another session, a
 missing credential key or a refusing guest never reaches a VM; the golden switch moves a paused orchestrator session

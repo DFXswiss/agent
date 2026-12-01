@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §12
+- Deviates from DESIGN.md: no
+- Summary: In-app notifications and content-free session pings
+
 ## Context
 KONZEPT §12: when creating a whiteboard entry the author may notify the entitled participants of that level; active cloud sessions only receive a content-free ping that a new entry is available; the session decides itself whether to fetch it; no automatic interruption or content transfer. Legacy "knock" types a line into the TUI (would interrupt and act as a prompt).
 

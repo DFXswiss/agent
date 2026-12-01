@@ -191,6 +191,10 @@
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
               },
+              "vm_dedicated": {
+                "type": "boolean",
+                "description": "the session's workgroup is a test workgroup: its task runs in a fresh VM of its own on the current golden, shared with no other task and deleted after the task (ADR-112); absent means false"
+              },
               "fallback": {
                 "type": "object",
                 "description": "the fallback settings of the session's owner (ADR-081 section 1; KOR-50, absent from an older hub: the defaults own_to_dfx false, operator_to_platform true apply)",
@@ -520,7 +524,16 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103)"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8)"
+            },
+            "duplicates": {
+              "type": "array",
+              "description": "HOT-39, ADR-081 section 8: owners this device may serve whose own subscription (the primary record) is an account that already is a subscription of one of their organizations; the runner skips that own subscription in the selection",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 10000
             },
             "shared": {
               "type": "array",
@@ -758,6 +771,42 @@
             "subagent_max_runtime_seconds"
           ],
           "additionalProperties": false
+        },
+        "local_sessions": {
+          "type": "array",
+          "description": "ADR-308: the local sessions on the device owner's Mac that have not ended, oldest first; the runner adopts each once its tmux session exists (never part of sessions)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/session_state"
+              },
+              "owner_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "state",
+              "owner_id"
+            ],
+            "additionalProperties": false
+          }
         },
         "orchestrators": {
           "type": "array",

@@ -19,7 +19,7 @@ made here:
   (``session_access``, recorded in the session's meta file) is in ``WEB_SEARCH_ACCESS`` and the rights profile of that
   start (``session_profile``) does not withhold it (``profiles.disallowed_tools``: the profile ``analysis``, ADR-097
   section 2); else it is denied by rule 2 (``tool_forbidden``), journaled and audited like every denial.
-  Withheld tools (E-48, ADR-111 section 3): a tool other than ``Write``/``Edit`` that the rights profile of the
+  Withheld tools (E-48, ADR-320 section 3): a tool other than ``Write``/``Edit`` that the rights profile of the
   session's current start withholds (``profiles.disallowed_tools``: the work VM, browser and debug tools without their
   type, ``WebSearch`` of the profiles ``analysis`` and ``orchestrator``, ``NotebookEdit`` of ``orchestrator``) is
   denied by rule 2 (``tool_forbidden``) before every other rule, not only left out of the offer; ``Write``/``Edit`` of
@@ -166,7 +166,7 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         raise StateError("request_invalid")
     question = _question(args, tool_name)
     session = _session(context, args["session_id"])
-    profile = session_profile(context, session.id) if profiles.withholdable(tool_name) else None
+    profile = session_profile(context, session.id)
     if tool_name not in WRITE_TOOLS and tool_name in profiles.disallowed_tools(profile):
         # withheld by the profile (E-48): denied here as well, not only left out of the offer; rule 2
         ask, decision = False, Decision("deny", 2, deny_reason("tool_forbidden", tool_name))

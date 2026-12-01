@@ -7,8 +7,9 @@ export const COVERS = ['route:/o/:org'];
 test('route:/o/:org', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org',
-    path: orgPath(volume.data),
-    // the situation view: its groups (running, recently finished …) hold the volume tasks
+    // the tile "No agent" of the one overview: the volume tasks lie idle, so its list holds the most of them (the
+    // first tile, "Needs a decision", holds none)
+    path: orgPath(volume.data, '?show=no_agent'),
     ready: (page) => page.getByTestId('attention.item').first(),
     primary: (page) => page.getByTestId('composer.prompt'),
   });

@@ -32,7 +32,14 @@
       "enum": [
         true
       ],
-      "description": "the user's hosted orchestrator (ADR-111 section 1); absent for every other task"
+      "description": "the user's hosted orchestrator (ADR-320 section 1); absent for every other task"
+    },
+    "local": {
+      "type": "boolean",
+      "enum": [
+        true
+      ],
+      "description": "a task whose main session is local on the caller's own Mac (ADR-308); absent for every other task"
     }
   },
   "required": [

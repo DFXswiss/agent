@@ -10,7 +10,10 @@ from datetime import datetime
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
+from agent_runner.sessions.gate import QueueState
+from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
+from agent_runner.workvm.manager import SlotState
 
 # VM states (02-data-model.md section 2.4 without `deleted`) and the ones in which the VM must answer its guest probe.
 VM_STATES = ("pool", "assigning", "running", "stopping", "stopped")
@@ -44,6 +47,8 @@ class DeviceEntry:
     """Items in the scope queues of the outbox (KOR-08), outside the backlog (KOR-10, AUD-02 NB-09)."""
     held_scopes: int = 0
     """Scopes whose queue waits (for a key of the needed epoch or a verified log head)."""
+    vms_broken: int = 0
+    """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
 
 
 @dataclass(frozen=True)
@@ -72,3 +77,9 @@ class Snapshot:
     sessions: tuple[SessionEntry, ...]
     workvms: tuple[WorkvmEntry, ...] = ()
     """The work VMs of the device (KOR-29, `agent_runner.metrics.workvm`)."""
+    workvm_slots: SlotState | None = None
+    """The work VM slots (ADR-059 addendum 4); None on a device without work VMs."""
+    store: tuple[PoolStats, ...] = ()
+    """The daemon's store connections per pool (HOT-40, `store.pool.stats`)."""
+    starts: QueueState | None = None
+    """The queue of session starts and resumes (HOT-42, `sessions.gate`); None before the session service exists."""

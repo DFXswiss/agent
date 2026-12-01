@@ -2,7 +2,8 @@
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
-  stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
+  stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first - except the
+  local sessions on the owner's Mac (ADR-308, section `local_sessions` of `agent_hub.localsessions`) -, with the
   owner's model preference (`user_settings`, default `auto`). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
@@ -14,9 +15,11 @@
     on whatever VM or device it starts the session (03-api.md section 4.6.3, ADR-072 sections 5 and 7). Old runners
     ignore the field; without it a new runner reports the emergency path.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
-  workgroup on this device; a subagent has none) and `vm_new_allowed: false` while the workgroup has reached
-  `AGENT_HUB_VMS_PER_WG` live VMs on all devices (the runner then takes no new VM for it; absent means true) and
-  `task_closed: true` while its task is closed (the runner deletes the task's work VMs at once, ADR-080 section 5);
+  workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
+  the task's work VMs at once, ADR-080 section 5). `vm_new_allowed` is no longer sent: no fixed number of VMs per
+  workgroup exists (ADR-075 addendum 2; absent means true). `vm_dedicated: true` for every session of a test
+  workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the runner runs the task in a fresh VM of its own and deletes it
+  after the task) - such a session gets no `vm_id_pref` (a chosen VM would be shared);
 - per session, always: `github_identity` / `task_github_identity`, the GitHub identities chosen for the session and its
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
@@ -37,7 +40,6 @@ from typing import Any
 
 from agent_hub.contexts import store as contexts
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.scheduler import load
 from agent_hub.sessions import prompts
 from agent_hub.sessions.derive import STOPPING
 
@@ -61,14 +63,6 @@ def _pinned(request: StateRequest, task_id: str, object_id: object) -> dict[str,
     return contexts.complete_checkpoint(request.connection, task_id, str(object_id))
 
 
-def _new_vm_allowed(request: StateRequest, wg_id: str, known: dict[str, bool]) -> bool:
-    """`vm_new_allowed` of the workgroup (module docstring), once per workgroup."""
-    if wg_id not in known:
-        left = load.allowance(request.connection, wg_id)
-        known[wg_id] = left is None or left > 0
-    return known[wg_id]
-
-
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The four fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
@@ -77,14 +71,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
-        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed') ORDER BY s.created_at, s.id",
+        " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
+        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed') AND NOT s.local_session"
+        " ORDER BY s.created_at, s.id",
         (request.device_id,),
     ).fetchall()
     sessions: list[dict[str, Any]] = []
-    allowed: dict[str, bool] = {}
     for row in rows:
         if not request.view.reads_wg(row[3]):
             continue
@@ -104,10 +99,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
             "model_consent": row[16],
         }
-        if row[10] is not None:
+        if row[18]:
+            # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
+            item["vm_dedicated"] = True
+        elif row[10] is not None:
             item["vm_id_pref"] = row[10]
-        if not _new_vm_allowed(request, str(row[3]), allowed):
-            item["vm_new_allowed"] = False
         if row[13]:
             item["task_closed"] = True
         if row[6] == 0:

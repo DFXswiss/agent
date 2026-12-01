@@ -99,7 +99,7 @@ def effective(connection: Connection, session_id: UUID | str) -> Profile | None:
 
 def for_task(connection: Connection, task_id: UUID | str, profile: Profile) -> Profile:
     """The snapshot of `profile` for a child of the task: on an analysis task (ADR-097 section 2) it keeps the name
-    `analysis`, on the task of a hosted orchestrator (ADR-111 section 3) the name `orchestrator`, each with the
+    `analysis`, on the task of a hosted orchestrator (ADR-320 section 3) the name `orchestrator`, each with the
     profile's types and reach, so the marker holds along the whole chain of sessions (the guest withholds the file
     tools of every session named `orchestrator`)."""
     marked = cast(
