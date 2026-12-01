@@ -15,6 +15,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
   them; a pull request's ``head`` may name a branch of another account's fork (``<owner>:<branch>``).
+- Renamed repositories (HOT-56): every repository route answers a former name with ``301``/``307`` and ``Location``
+  (`agent_doubles.github.repos`, ``former_names``).
 - Git Data commits (KOR-47, ADR-078 "Pre-study"): ``POST …/git/commits`` takes ``author`` and ``committer``
   (``{name, email, date?}``; ``date`` in ISO 8601, stored in UTC with ``+0000``; the author defaults to the
   authenticated user with its ``email``, else its ``<id>+<login>@users.noreply.github.com`` address, at the double's
@@ -871,6 +873,8 @@ class _Handler(DoubleHandler):
             sso = f"required; url={self.double.served_url}/orgs/{owner}/sso?authorization_request=x"
             raise Reply(403, render.error_body(403, SAML_MESSAGE, docs=SAML_DOCS), (("x-github-sso", sso),))
         call.repo = repo = world.repo(owner, call.params["repo"])
+        if repo is None:
+            self._check_moved(call)
         needed = WRITE_PERMISSIONS.get(call.route.name)
         self._check_policies(token, owner, repo, needed is not None)
         read_only = repo is not None and needed == "contents" and repo.key in call.the_user.readonly
@@ -885,6 +889,20 @@ class _Handler(DoubleHandler):
             raise not_found()
         if read_only or (needed is not None and inst.permissions.get(needed) != "write"):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
+
+    def _check_moved(self, call: Call) -> None:
+        """The redirect of a former name of a repository the token reaches (HOT-56, `repos` module docstring)."""
+        world = self.double.world
+        moved = world.moved_to(call.params["owner"], call.params["repo"])
+        if moved is None:
+            return
+        token = call.the_token
+        reached = token.reaches(moved) if token.kind != "app" else world.installation_for(call.the_user, moved)
+        if not reached:
+            return
+        url = f"{self.double.urls.api}/repositories/{moved.id}"
+        status = 301 if call.route.method == "GET" else 307
+        raise Reply(status, render.error_body(status, "Moved Permanently", url=url), (("location", url),))
 
     def _check_policies(self, token: Token, owner: str, repo: Repo | None, write: bool) -> None:
         """An organisation's restriction of OAuth Apps and of classic tokens (KOR-65), as GitHub answers it."""
