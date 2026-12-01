@@ -740,8 +740,12 @@ async def guest_import(ctx: RunContext, directory: str, data: bytes) -> str:
 
 async def guest_export(ctx: RunContext, directory: str, paths: Sequence[str] | None = None) -> tuple[str, bytes]:
     chunks: list[bytes] = []
+
+    async def write(chunk: bytes) -> None:  # the guest link's `write` is awaited (HOT-49)
+        chunks.append(chunk)
+
     try:
-        await ctx.host.link.export_files(ctx.session_id, directory, chunks.append, paths=paths)
+        await ctx.host.link.export_files(ctx.session_id, directory, write, paths=paths)
     except Exception as exc:
         return str(getattr(exc, "error", type(exc).__name__)), b""
     return "ok", b"".join(chunks)

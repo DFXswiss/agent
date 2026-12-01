@@ -17,14 +17,18 @@ from psycopg_pool import PoolTimeout
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
 from agent_runner.metrics import textfile
+from agent_runner.sessions.gate import QueueState
 from agent_runner.store import pool as store_pool
 from agent_runner.store.pool import (
     LOCK_WAITS_WARN,
     NAME,
     READ_CONNECTIONS,
     READ_NAME,
+    READ_WAIT_S,
     SESSION_CONNECTIONS,
     SIZE_KEY,
+    WARM_CONNECTIONS,
+    WRITE_WAIT_S,
     PoolStats,
     open_pool,
     open_store,
@@ -49,6 +53,8 @@ def test_the_daemon_pools_have_a_read_lane_and_tell_doctor_their_size(store_dsn:
         pool = await open_store(store_dsn, 20, log=log)
         reads = reader(pool)
         assert (pool.max_size, reads.max_size, reads.name) == (20 - READ_CONNECTIONS, READ_CONNECTIONS, READ_NAME)
+        # HOT-42: warm connections, and a peak waits in the pool's queue instead of failing after the default 30 s
+        assert (pool.min_size, pool.timeout, reads.timeout) == (WARM_CONNECTIONS, WRITE_WAIT_S, READ_WAIT_S)
         assert log.getvalue() == f"runner.store pool write={20 - READ_CONNECTIONS} read={READ_CONNECTIONS}\n"
         async with pool.connection() as conn:
             row = await (
@@ -60,7 +66,13 @@ def test_the_daemon_pools_have_a_read_lane_and_tell_doctor_their_size(store_dsn:
             )
             assert await cur.fetchone() == (NAME,)
             [main, lane] = stats(pool)
-            assert (main.name, main.in_use, main.size, lane.name, lane.in_use) == (NAME, 1, 16, READ_NAME, 0)
+            assert (main.name, main.in_use, main.size, lane.name, lane.in_use) == (
+                NAME,
+                1,
+                20 - READ_CONNECTIONS,
+                READ_NAME,
+                0,
+            )
         await pool.close()
         assert pool.closed
         assert reads.closed
@@ -157,6 +169,15 @@ def test_the_textfile_names_the_store_connections() -> None:
     assert 'agent_runner_store_connection_requests_waiting{pool="agent-runner"} 3' in text
     assert 'agent_runner_store_connection_timeouts_total{pool="agent-runner"} 1' in text
     assert "agent_runner_store_connections" not in textfile.render(textfile.metrics_of(snapshot()))
+
+
+def test_the_textfile_shows_the_queue_of_session_starts() -> None:
+    queue = QueueState(running=4, waiting=7, longest_wait_s=12.5)
+    text = textfile.render(textfile.metrics_of(snapshot(starts=queue)))
+    assert 'agent_runner_session_starts{state="running"} 4' in text
+    assert 'agent_runner_session_starts{state="waiting"} 7' in text
+    assert "agent_runner_session_start_wait_seconds_max 12.5" in text
+    assert "agent_runner_session_starts" not in textfile.render(textfile.metrics_of(snapshot()))
 
 
 def facts(**overrides: Any) -> checks.StoreFacts:

@@ -114,6 +114,9 @@ describe('dynamic imports', () => {
       '/assets/index-a.js: an import() that does not go through the integrity check',
       '/assets/index-a.js: an import() that does not go through the integrity check',
     ]);
+    // the shape of `import(x).then(({ name }) => …)`: the bundler moves the import() into an async function (HOT-47)
+    const wrapped = `${MAP}${HELPER};f(async()=>{let{y:e}=await import(\`./Lazy-b.js\`).then(e=>e.b);return{y:e}},__vite__mapDeps([0,1,2]))`;
+    expect(problems(wrapped)).toEqual(['/assets/index-a.js: an import() that does not go through the integrity check']);
     expect(problems(`${HELPER};f(()=>import("./gone.js"),[])`)).toEqual([
       '/assets/index-a.js: import() of /assets/gone.js, which the build did not write',
     ]);

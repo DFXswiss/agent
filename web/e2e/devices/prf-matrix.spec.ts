@@ -3,7 +3,7 @@
 // CDP virtual authenticator as platform passkey with PRF, as platform passkey without PRF, and as a roaming security
 // key (`transport: "usb"`) with PRF. Per row one test walks the matrix columns against the real hub with the device
 // double: registration, login, PRF (unlock without the recovery code, or the `prf_missing` path), recovery after losing
-// the passkey, countdown to "working" and the read-only terminal. Without PRF (KOR-22) a new account and the new
+// the passkey, countdown to "working" and the text protocol of the session. Without PRF (KOR-22) a new account and the new
 // passkey of a recovery are refused and made again with a PRF passkey; the row then signs in to the existing account
 // from an authenticator without PRF (`withoutPrf`) and takes the `prf_missing` path. Real platforms (iCloud Keychain, Google Password
 // Manager, Windows Hello, password managers, hardware keys) need a human; their rows stay open in the checklist.
@@ -17,7 +17,7 @@ import {
 } from '../helpers/authenticator.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { onboard, type Onboarded } from '../helpers/onboard.ts';
-import { sessionEvents, terminalChunk } from '../helpers/sessions.ts';
+import { outputEvent, sessionEvents } from '../helpers/sessions.ts';
 import { sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { navigateInApp } from '../helpers/whiteboard.ts';
 
@@ -97,18 +97,17 @@ async function recover(
 }
 
 /** First task from the org home (signed in): the countdown runs through the start steps to "Ready in", then the
- *  terminal of the session shows a chunk (in-app navigation: a reload would need the unlock again). */
-async function countdownAndTerminal(page: Page): Promise<void> {
+ *  session detail shows its text protocol (in-app navigation: a reload would need the unlock again). */
+async function countdownAndProtocol(page: Page): Promise<void> {
   const task = await sendPrompt(page, 'What is 2+2?');
   await expect(page.getByTestId('countdown.digits')).toBeVisible();
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 50 });
   await expect(page.getByTestId('countdown.summary')).toHaveText(/^Ready in \d+\.\d s$/);
-  await sessionEvents(session.session_id, [terminalChunk([[0, 'matrix row']])]);
+  await sessionEvents(session.session_id, [outputEvent('matrix row')]);
   await navigateInApp(page, `${new URL(page.url()).pathname.replace(/\/t\/.*$/, '')}/s/${session.session_id}`);
-  await expect(page.getByTestId('terminal.label')).toHaveText('Read-only view – prompts are entered in the chat');
-  await expect(page.getByTestId('terminal')).toHaveAttribute('data-chunks', '1');
-  await expect(page.getByTestId('terminal.screen.a')).toHaveAttribute('data-chars', String('matrix row'.length));
+  await expect(page.getByTestId('session.tabs.chat')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('chat.output')).toContainText('matrix row');
 }
 
 for (const profile of PROFILES) {
@@ -116,7 +115,7 @@ for (const profile of PROFILES) {
     test.use(profile.use);
     for (const authenticator of AUTHENTICATORS) {
       const prf = authenticator.options.hasPrf !== false;
-      test(`${authenticator.name}: registration, login, PRF, recovery, countdown, terminal`, async ({
+      test(`${authenticator.name}: registration, login, PRF, recovery, countdown, protocol`, async ({
         page,
         baseURL,
       }) => {
@@ -138,8 +137,8 @@ for (const profile of PROFILES) {
         // login
         await signOut(page);
         await login(page, done, prf);
-        // countdown and terminal
-        await countdownAndTerminal(page);
+        // countdown and the text protocol of the session
+        await countdownAndProtocol(page);
         // recovery
         await recover(page, first, done, authenticator.options);
       });

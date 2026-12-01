@@ -118,7 +118,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      (decision of 2026-11-30); the 5 hours count because they block Fable too. Usable or not and when come from the
      hub's second state `fable_state` of `GET /v1/me/subscriptions`: a subscription is exhausted for Fable while its
      5 hours, its week of all models or its week of Fable is at 100 % or more with a reset in the future – or without a
-     known reset (then "not known when usable again") – or by its latest observed limit, released when the last of
+     known reset (then "not known when usable again", also when another used-up window has a known reset) – or by its
+     latest observed limit, released when the last of
      them resets. So the week of all models is no factor, but when it is used up it blocks Fable: the figure is 0 %,
      "not usable", and the third level shows that week beside the 5 hours and the week of Fable as the reason – also
      when the 5 hours are used up and fuller and the release is the week's. Level 3 otherwise shows the 5 hours and the

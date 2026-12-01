@@ -331,12 +331,14 @@ def test_adr_problems_by_era(tmp_path: Path) -> None:
     (tmp_path / "057-new.md").write_text("See [E-01](../KONZEPT.md#e-01) and [KONZEPT §3](../KONZEPT.md#k-3).\n")
     (tmp_path / "058-new.md").write_text("KONZEPT §3 says so.\n")
     (tmp_path / "059-index.md").write_text("Status: Accepted\n\n- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3)\n")
+    (tmp_path / "060-index.md").write_text("Status: Accepted\n\n- [KONZEPT](../KONZEPT.md): see KONZEPT E-01\n")
     (tmp_path / "1000-four-digits.md").write_text("KONZEPT §7 too.\n")
     (tmp_path / "notes.md").write_text("KONZEPT §99\n")
     assert adr_problems(tmp_path, offered) == [
         "017-old.md: ../KONZEPT.md#k-99 names no anchor of KONZEPT.md",
         "017-old.md: KONZEPT §16 (#k-kurzfassung-16) is no anchor of KONZEPT.md",
         "058-new.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
+        "060-index.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
         "1000-four-digits.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
     ]
 

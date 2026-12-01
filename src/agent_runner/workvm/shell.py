@@ -12,7 +12,7 @@ HOT-25) has no Lima home, so no instance can exist there: `sync_runner` answers 
 with no instance, `delete` like `limactl` for a missing instance (so a deletion counts as done and the work VM task
 never fails on it again and again), everything else as a failure (`slot home missing`). `VmShell` runs a command
 inside a work VM (`limactl shell`) with bounded output, optional stdin (bytes or a file) and optional output into a
-file.
+file; the file is read and written in the threads of `bulkio` (HOT-49), never in the event loop's thread.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_runner import bulkio
 from agent_runner.vm.lima import EXIT_NOT_FOUND, EXIT_TIMEOUT, LimactlRun
 from agent_runner.workvm.accounts import HOME_ROOT
 from agent_runner.workvm.jobs import ShellResult
@@ -124,8 +125,8 @@ class VmShell:
         assert process.stdout is not None
         kept = bytearray()
         size, truncated = 0, False
-        sink = open(out, "wb") if out is not None else None  # noqa: SIM115 - closed below
-        try:
+        async with contextlib.AsyncExitStack() as stack:
+            sink = None if out is None else await stack.enter_async_context(bulkio.FileSink(out))
             while chunk := await process.stdout.read(CHUNK):
                 size += len(chunk)
                 if size > limit:
@@ -134,12 +135,9 @@ class VmShell:
                         process.kill()
                     break
                 if sink is not None:
-                    sink.write(chunk)
+                    await sink.write(chunk)
                 else:
                     kept += chunk
-        finally:
-            if sink is not None:
-                sink.close()
         returncode = await process.wait()
         await feeder
         return ShellResult(returncode, bytes(kept), truncated)
@@ -150,8 +148,8 @@ async def _feed(process: asyncio.subprocess.Process, stdin: bytes | Path | None)
         return
     try:
         if isinstance(stdin, Path):
-            with open(stdin, "rb") as source:
-                while chunk := source.read(CHUNK):
+            async with contextlib.aclosing(bulkio.read_chunks(stdin, CHUNK)) as chunks:
+                async for chunk in chunks:
                     process.stdin.write(chunk)
                     await process.stdin.drain()
         else:

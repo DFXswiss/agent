@@ -459,63 +459,6 @@
         }
       ]
     },
-    "body_session_terminal": {
-      "type": "object",
-      "description": "terminal chunk; at most 16384 characters of data per event, the body JSON of a record at most 64 KiB - 16 bytes (checked by the producer; the guest writes at most 60 KiB, KOR-35)",
-      "properties": {
-        "offset_ms_start": {
-          "$ref": "../../common.json#/$defs/count"
-        },
-        "frames": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "o",
-                    "m"
-                  ]
-                },
-                {
-                  "type": "string",
-                  "maxLength": 16384
-                }
-              ]
-            },
-            "minItems": 3,
-            "maxItems": 3,
-            "description": "[t_ms, code, data]: asciicast v2 event (code 'o' output, 'm' marker after a recorder restart)"
-          },
-          "minItems": 1,
-          "maxItems": 4096
-        },
-        "cols": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000
-        },
-        "rows": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000
-        }
-      },
-      "required": [
-        "offset_ms_start",
-        "frames",
-        "cols",
-        "rows"
-      ],
-      "additionalProperties": false
-    },
     "body_usage": {
       "type": "object",
       "properties": {
@@ -1345,35 +1288,6 @@
             },
             "body": {
               "$ref": "#/$defs/body_session_file"
-            }
-          },
-          "required": [
-            "seq",
-            "ts",
-            "session_id",
-            "kind",
-            "body"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "seq": {
-              "$ref": "../../common.json#/$defs/positive"
-            },
-            "ts": {
-              "$ref": "../../common.json#/$defs/time"
-            },
-            "session_id": {
-              "$ref": "../../common.json#/$defs/uuid"
-            },
-            "kind": {
-              "type": "string",
-              "const": "session.terminal"
-            },
-            "body": {
-              "$ref": "#/$defs/body_session_terminal"
             }
           },
           "required": [

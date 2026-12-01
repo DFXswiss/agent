@@ -1,12 +1,18 @@
 # ADR-016: Stored, read-only terminal view
 
-Status: Accepted (2026-11-21)
+Status: Superseded by [E-46](../KONZEPT.md#e-46) (2026-12-01; accepted 2026-11-21)
 
-- [KONZEPT](../KONZEPT.md): §6, §13
+- [KONZEPT](../KONZEPT.md): §6, §13, [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: yes (§17, §19.4, §23, §25.9, §25.10)
 
-For local sessions on the user's own Mac superseded by [ADR-308](308-local-agent-desktop-launcher.md) (2026-11-30):
-there the session's starter types into the terminal.
+> **Superseded (E-46, 2026-12-01).** The platform stores and transmits text only. The terminal recording of this ADR
+> (tmux `pipe-pane`, asciicast `terminal.cast`, the event kind `session.terminal`, the xterm.js view and its history)
+> is removed in guest, runner, hub and web, and the stored recordings are deleted
+> (`contracts/changes/E-46.md`). The view of a session shows its **text protocol**
+> (prompts, outputs, tool calls with their results, hook decisions, file changes). What stays of this ADR: there is no
+> terminal input path - no hub endpoint, frame or guest endpoint accepts keystrokes; prompts are signed `prompt` events
+> delivered by the runner, and a local session takes text messages (`session.input`,
+> [ADR-308](308-local-agent-desktop-launcher.md)); the platform controls are `interrupt` and `stop`. The text below is the original decision.
 
 ## Context
 - KONZEPT §6: an additional native Claude Code session view with complete live terminal output **and history**, explicitly read-only; prompts only via the chat view. §13: same for subagent sessions.

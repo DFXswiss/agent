@@ -8,9 +8,17 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 1. `contexts`: checkpoints the commit rule supersedes (`agent_hub.storage.contexts.superseded`: those of a task beyond
    `AGENT_HUB_CONTEXT_KEEP`) and those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago - or
    `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
+2. `terminal`: every stored terminal event (`agent_hub.storage.terminal`, rule E-46: the hub refuses the kind, so
+   one run removes them all), `--batch` events per transaction.
+3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
+4. `samples`: raw metric samples older than the raw retention (7 h; `agent_hub.monitoring.rollup`), whose rollups
+   stay. Both `--batch` rows per transaction; the jobs do the same from then on.
+5. `browser` - only when named with `--phase browser`, never in a default run: every stored `browser.action` event,
+   the platform browser's record with a JPEG of the page per action (ADR-085), the same way as `terminal`. Prepared;
+   the owner has not decided on these pictures.
 
 It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
-bytes of the removed checkpoints) - framed by a `before` and an `after` line with the size of the database and of
+bytes removed) - framed by a `before` and an `after` line with the size of the database and of
 every table (`agent_hub.storage.sizes`), and with `--kinds` the events and sealed bytes per event kind. Deleted rows
 free space inside the tables for new rows at once (autovacuum); giving the space back to the file system is the
 separate step `agent-hub storage-reclaim` (`agent_hub.storage.reclaim`).
@@ -28,11 +36,15 @@ from typing import Any, TextIO
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.storage import contexts, sizes
+from agent_hub.monitoring import rollup
+from agent_hub.outbox import jobs as outbox_jobs
+from agent_hub.storage import contexts, sizes, terminal
 from agent_hub.storage.counts import Pruned
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-PHASES = ("contexts",)
+PHASES = ("contexts", "terminal", "receipts", "samples", "browser")
+DEFAULT_PHASES = ("contexts", "terminal", "receipts", "samples")
+"""The phases of a run without `--phase`: all but `browser`."""
 DEFAULT_BATCH = 2000
 DEFAULT_PAUSE_MS = 50
 
@@ -82,7 +94,42 @@ def _contexts(run: Run) -> Pruned:
     return total
 
 
-STEPS: dict[str, Callable[[Run], Pruned]] = {"contexts": _contexts}
+def _terminal(run: Run) -> Pruned:
+    return terminal.prune_all(run.pool, run.now, run.settings.batch, pause=run.pause)
+
+
+def _rows(run: Run, prune: Callable[[psycopg.Connection[Any], int], int]) -> Pruned:
+    total = 0
+    while True:
+        with run.pool.connection() as connection, connection.transaction():
+            deleted = prune(connection, run.settings.batch)
+        total += deleted
+        if deleted < run.settings.batch:
+            return Pruned(total, 0)
+        run.pause()
+
+
+def _receipts(run: Run) -> Pruned:
+    cutoff = run.now - outbox_jobs.RECEIPT_RETENTION
+    return _rows(run, lambda connection, batch: outbox_jobs.prune_batch(connection, cutoff, batch))
+
+
+def _samples(run: Run) -> Pruned:
+    cutoff = run.now - rollup.RAW_RETENTION
+    return _rows(run, lambda connection, batch: rollup.prune_samples(connection, cutoff, batch))
+
+
+def _browser(run: Run) -> Pruned:
+    return terminal.prune_all(run.pool, run.now, run.settings.batch, terminal.BROWSER, pause=run.pause)
+
+
+STEPS: dict[str, Callable[[Run], Pruned]] = {
+    "contexts": _contexts,
+    "terminal": _terminal,
+    "receipts": _receipts,
+    "samples": _samples,
+    "browser": _browser,
+}
 
 
 def _sizes(run: Run, label: str, kinds: bool) -> None:
@@ -94,7 +141,7 @@ def _sizes(run: Run, label: str, kinds: bool) -> None:
     run.emit(record)
 
 
-def cleanup(run: Run, phases: tuple[str, ...] = PHASES, *, kinds: bool = False) -> dict[str, Pruned]:
+def cleanup(run: Run, phases: tuple[str, ...] = DEFAULT_PHASES, *, kinds: bool = False) -> dict[str, Pruned]:
     """Run the phases in their order (module docstring); what each removed."""
     _sizes(run, "before", kinds)
     done: dict[str, Pruned] = {}
