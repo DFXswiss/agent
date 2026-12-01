@@ -88,8 +88,8 @@ agent-platform guide --topic connect        # one section of this guide (`topics
 agent-platform task create --help           # the options of one command, its purpose and an example
 ```
 
-Commands whose output grows (lists, `task show`, `task follow`, `session terminal`, `audit`, `notifications list`)
-take `--limit N` (at most N items; for a chat or terminal the newest) and `--fields a,b` (only these keys of each
+Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
+take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
 the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
@@ -298,6 +298,8 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # of model access goes on by itself once `claude connect` stored the subscription
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
+agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf   # save an attached file
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, next_after
@@ -380,7 +382,6 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session terminal --session <session_id> [--after <next_after>]   # the terminal output as text
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
@@ -395,6 +396,22 @@ agent-platform browser show --session <session_id> [--browser <browser_id>] [--l
 agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
+
+**Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
+way of working to a task (for example `a38`). None is ever on by itself; choose one only when your user asks for it.
+
+```sh
+agent-platform modes list                                         # the catalogue: one line per mode, what it needs
+agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
+agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
+```
+
+`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
+that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
+first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
+the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
 When an operation of a session needs GitHub and your user has no usable GitHub connection, or the connection does not
 reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a

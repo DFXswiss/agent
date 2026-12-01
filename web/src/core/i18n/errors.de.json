@@ -245,8 +245,8 @@
     "action": "Prüfe die Kennung oder sende stattdessen einen Einladungslink."
   },
   "input_forbidden": {
-    "title": "Nur wer sie gestartet hat, tippt hier",
-    "body": "In das Terminal dieser lokalen Session kann nur die Person tippen, die sie gestartet hat.",
+    "title": "Nur wer sie gestartet hat, schreibt hier",
+    "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
     "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
   },
   "invite_code_invalid": {
@@ -403,6 +403,21 @@
     "title": "Nicht möglich",
     "body": "Geschlossen, gemergt oder Fork.",
     "action": "Bei GitHub öffnen."
+  },
+  "mode_needs": {
+    "title": "Diese Arbeitsweise braucht eine andere",
+    "body": "Eine Arbeitsweise, die eine andere braucht, kann nur zusammen mit ihr eingeschaltet werden.",
+    "action": "Schalte die benötigten Arbeitsweisen mit ein."
+  },
+  "mode_needs_instruction": {
+    "title": "Nur eine Anweisung kann das einschalten",
+    "body": "Ein Agent, der in einer Session arbeitet, schaltet eine Arbeitsweise nur ein, wenn die Anweisung einer Person das verlangt.",
+    "action": "Verlange die Arbeitsweise in deiner Anweisung an die Aufgabe."
+  },
+  "mode_not_instructed": {
+    "title": "Von keiner Person verlangt",
+    "body": "Nur die Anweisung einer Person kann eine Arbeitsweise einschalten; die Session hat keine zitiert.",
+    "action": "Nenne die Arbeitsweise in deiner Anweisung oder schalte sie auf der Aufgabenseite ein."
   },
   "model_access_unavailable": {
     "title": "Kein Modellzugang",
@@ -651,8 +666,8 @@
   },
   "session_local": {
     "title": "Lokale Session",
-    "body": "Dieser Task läuft als lokale Session, die Tasten statt Prompts annimmt.",
-    "action": "Tippe im Tab Claude Code."
+    "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
+    "action": "Schreib als Starter im Chat oder im lokalen Terminal."
   },
   "signature_invalid": {
     "title": "Ungültige Signatur",

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -149,6 +149,9 @@ describe('layout', () => {
     await screen.findByTestId('login.page');
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
+    const brand = screen.getByTestId('shell.brand');
+    expect(within(brand).getByRole('img', { name: 'DFX' })).toBeInTheDocument();
+    expect(brand).toHaveTextContent('Agent');
     expect(screen.queryByTestId('shell.connection.live')).toBeNull();
   });
 

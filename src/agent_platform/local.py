@@ -7,13 +7,19 @@
 - `local start [--wg WG] [--attach]`: a new task with a local main session on this Mac (`POST /v1/tasks` with the
   sealed `task.meta`, `placement {device_id}` and `local: true`), then one tmux call on the private server
   (`agent_runner.localsessions.host`) creates the detached session `s-<session>` running Claude Code (the `claude` on
-  `PATH`, else the host Claude Code of the device installation) in the current directory, with the options
-  `@dfx_task` and `@dfx_user`; the runner adopts it and the session is visible on agent.dfx.swiss. `--attach` then
+  `PATH`, else the host Claude Code of the device installation) with `--session-id <session>` in the current
+  directory, with the options `@dfx_task` and `@dfx_user`; the runner adopts it, and agent.dfx.swiss shows the
+  session's text log (Claude Code's transcript, never a terminal recording: E-46). `--attach` then
   becomes `tmux attach-session` to it: closing the Terminal window ends only that client, Claude Code keeps running.
   Every call starts a new session; it never offers an existing one (V1).
 - `local list`: the local sessions on this Mac's tmux server (session, task, attached terminals).
 - `local open SESSION`: attaches this terminal to the session, or - without a terminal - opens a Terminal window that
   does.
+- `local input SESSION TEXT` (`-` reads the text from stdin): a text message to a live local session, as its starter
+  writes it in the browser (`POST /v1/sessions/{session}/input` with a sealed `session.input` event naming the
+  session's workgroup, task and session; the org from the verified log). It works from anywhere, not only on the
+  session's Mac: the starter's own agent writes to the session as the starter does (an agent is never more and never
+  less than its user, 11-agent-access.md section 6); the runner of the Mac writes the text into the tmux session.
 
 The tmux server inherits the environment of the first `local start` (the user's `PATH`, `HOME` and login keychain),
 so Claude Code runs as the user would start it.
@@ -32,20 +38,28 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agent_guest import tmux
 from agent_platform import ownmac
-from agent_platform.account import Account
-from agent_platform.commands import Context, Tree
+from agent_platform.account import Account, unverified
+from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.errors import PlatformError
+from agent_platform.eventio import seal
+from agent_platform.hub import segment
+from agent_platform.orgs import find_org
+from agent_platform.sessions import session_row
 from agent_platform.tasks import _seal
 from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.crypto.log.state import WG
 from agent_runner.localsessions import host
 
 BREW_CANDIDATES = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
 OSASCRIPT = "/usr/bin/osascript"
 TITLE = "Local session {time}"
+INPUT_KIND = "session.input"
+INPUT_MAX = 4096
+"""At most this many characters per text message (`contracts/events/session.input.json`)."""
 
 
 @dataclass
@@ -140,7 +154,9 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     if not is_uuid7(session_id):
         raise PlatformError("hub_refused", reason="response_invalid")
     name = tmux.session_name(session_id)
+    # the session ID names Claude Code's transcript, the text log the runner reads (E-46: never a terminal recording)
     argv = [binary, "-S", str(socket), "new-session", "-d", "-s", name, "-c", local.cwd(), "--", _claude(local)]
+    argv += ["--session-id", session_id]
     argv += [";", "set-option", "-t", name, host.TASK_OPTION, task]
     argv += [";", "set-option", "-t", name, host.USER_OPTION, account.user_id]
     done = local.run(argv, capture_output=True, text=True, check=False, env=dict(local.environ))
@@ -191,6 +207,26 @@ def local_open(local: Local, session: str) -> dict[str, Any]:
     script = f'tell application "Terminal" to do script {json.dumps(command)}'
     local.run([OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
     return {"session_id": session, "opened": "terminal"}
+
+
+def local_input(account: Account, session: str, text: str) -> dict[str, Any]:
+    """A text message to a live local session (module docstring); `invalid_argument` for a blank or too long text."""
+    if not is_uuid7(session):
+        raise PlatformError("invalid_argument")
+    if not text.strip() or len(text) > INPUT_MAX:
+        raise PlatformError("invalid_argument", reason="text")
+    row = session_row(account, session)["session"]
+    wg, task = str(row["wg_id"]), str(row.get("task_id", ""))
+    if not is_uuid7(wg) or not is_uuid7(task):
+        raise unverified("response_invalid")
+    org = find_org(account, wg)
+    event = seal(account, org, (WG, wg), INPUT_KIND, {"text": text}, wg=wg, task=task, session=session)
+    answer = account.call("POST", f"/v1/sessions/{segment(session)}/input", {"event": event})
+    seq = answer.get("scope_seq")
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        raise unverified("response_invalid")
+    header = cast(dict[str, Any], event["header"])
+    return {"session_id": session, "task_id": task, "event_id": header["id"], "scope_seq": seq}
 
 
 def _brew(local: Local) -> str | None:
@@ -248,6 +284,10 @@ def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[
     return local_open(local_for(context.environ), args.session)
 
 
+def _input(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return local_input(account, args.session, text_argument(args, context))
+
+
 WORDS = "lokal lokaler agent desktop icon symbol tmux terminal session mac local agent desktop launcher"
 
 
@@ -291,3 +331,14 @@ def register(tree: Tree) -> None:
         words=WORDS + " öffnen open wieder reopen",
     )
     sub.add_argument("session", help="the session ID")
+    sub = tree.command(
+        group,
+        "input",
+        _input,
+        "write a text message to a live local session, as its starter does in the browser (also as its agent)",
+        writes=True,
+        example='agent-platform local input <session_id> "Run the tests again."',
+        words=WORDS + " eingabe input nachricht message schreiben write text",
+    )
+    sub.add_argument("session", help="the session ID")
+    sub.add_argument("text", help=f"the message (at most {INPUT_MAX} characters; - reads it from stdin)")

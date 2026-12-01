@@ -1,12 +1,11 @@
 # ADR-086: Volume resilience – every list is windowed, every read is bounded, a volume gate proves it
 
 Status: Accepted (2026-11-24, after an independent design review; findings and their handling in
+`decisions/KOR-35.md`)
 
-- KONZEPT: [E-19](../KONZEPT.md#e-19), [E-02](../KONZEPT.md#e-02), [A5](../KONZEPT.md#a-5); 03 §1, §12; 06 §5, §12; 07 §3
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-02](../KONZEPT.md#e-02), [A5](../KONZEPT.md#a-5); 03 §1, §12; 06 §5, §12; 07 §3
 - Deviates from DESIGN.md: no
 - Summary: Volume resilience: every list of the web client is windowed, every list read of the hub is paged or bounded, sources bundle display events, a volume gate with a completeness check
-
-`decisions/KOR-35.md`)
 
 ## Context
 - In production a task with a checked-out repository delivered thousands of file events; the task page built all of

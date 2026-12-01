@@ -11,13 +11,6 @@
       "minLength": 22,
       "maxLength": 349526
     },
-    "ct_terminal": {
-      "type": "string",
-      "description": "AES-256-GCM ciphertext of a terminal chunk, at most 64 KiB decoded (04-crypto.md E8)",
-      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
-      "minLength": 22,
-      "maxLength": 87382
-    },
     "attachment_ref": {
       "type": "object",
       "description": "one file attached to a prompt (ADR-109, 04-crypto.md section 4.14): the sealed object at the hub, its file name and media type (only here, inside the prompt's ciphertext), its length in bytes, the workgroup epoch of its key, the salt of its key and the digest over the SHA-256 of its sealed chunks in index order",
@@ -28,7 +21,7 @@
         "name": {
           "type": "string",
           "description": "file name: no control character, no / or \\, not . or ..",
-          "pattern": "^(?:[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.\\.[^\u0000-\u001f\u007f/\\\\]+)$",
+          "pattern": "^(?:[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.\\.[^\u0000-\u001f/\\\\]+)$",
           "minLength": 1,
           "maxLength": 255
         },
@@ -66,7 +59,7 @@
     },
     "header_device": {
       "type": "object",
-      "description": "event header, exact key set (04-crypto.md section 4.3); the device-authored kinds except session.terminal, all workgroup-scoped (scope wg, wg set)",
+      "description": "event header, exact key set (04-crypto.md section 4.3); the device-authored kinds, all workgroup-scoped (scope wg, wg set)",
       "properties": {
         "v": {
           "type": "integer",
@@ -121,7 +114,8 @@
             "workvm.state",
             "test.run",
             "browser.action",
-            "browser.state"
+            "browser.state",
+            "mac.state"
           ]
         },
         "ref": {
@@ -244,34 +238,13 @@
     },
     "event_other": {
       "type": "object",
-      "description": "event of any kind except session.terminal",
+      "description": "event of any kind",
       "properties": {
         "header": {
           "$ref": "../common.json#/$defs/event_header_other"
         },
         "ct": {
           "$ref": "#/$defs/ct"
-        },
-        "sig": {
-          "$ref": "../common.json#/$defs/b64u_64"
-        }
-      },
-      "required": [
-        "header",
-        "ct",
-        "sig"
-      ],
-      "additionalProperties": false
-    },
-    "event_terminal": {
-      "type": "object",
-      "description": "event of kind session.terminal (at most 64 KiB ciphertext)",
-      "properties": {
-        "header": {
-          "$ref": "../common.json#/$defs/event_header_terminal"
-        },
-        "ct": {
-          "$ref": "#/$defs/ct_terminal"
         },
         "sig": {
           "$ref": "../common.json#/$defs/b64u_64"
@@ -408,9 +381,6 @@
             "sig"
           ],
           "additionalProperties": false
-        },
-        {
-          "$ref": "#/$defs/event_terminal"
         }
       ]
     },
@@ -719,21 +689,18 @@
     "body_session_file": {
       "$ref": "../guest/journal/record.json#/$defs/body_session_file"
     },
-    "body_session_terminal": {
-      "$ref": "../guest/journal/record.json#/$defs/body_session_terminal"
-    },
     "body_session_input": {
       "type": "object",
-      "description": "keys the starter of a local session typed into its terminal (ADR-308): the text a terminal emulator produces for them, typed into the tmux session by the runner of the starter's Mac",
+      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter",
       "properties": {
-        "data": {
+        "text": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
         }
       },
       "required": [
-        "data"
+        "text"
       ],
       "additionalProperties": false
     },
@@ -1345,6 +1312,30 @@
             },
             "type": {
               "type": "string",
+              "const": "task.mode"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_mode"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "workvm.request"
             },
             "params": {
@@ -1493,6 +1484,30 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_human_approval"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "person.request"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_person_request"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -1709,6 +1724,78 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_dfx_debug"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mac.request"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mac_request"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mac.release"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mac_release"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "github.rebase"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_github_rebase"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2105,10 +2192,17 @@
     },
     "body_workvm_run": {
       "type": "object",
-      "description": "a job of a work VM, written when it starts and when it ends (13-work-vm.md section 8)",
+      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3)",
       "properties": {
         "workvm_id": {
-          "$ref": "../ops/objects.json#/$defs/workvm_id"
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/workvm_id"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/mac_id"
+            }
+          ]
         },
         "job_id": {
           "$ref": "../mcp/objects.json#/$defs/workvm_job_id"
@@ -2185,6 +2279,143 @@
         "duration_ms",
         "output",
         "output_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "body_mac_state": {
+      "type": "object",
+      "description": "a dedicated Mac: the request waits for a box, a box was assigned, or the Mac was released with its runtime (17-dedicated-mac.md section 8)",
+      "properties": {
+        "mac_id": {
+          "$ref": "../ops/objects.json#/$defs/mac_id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "assigned",
+            "released"
+          ]
+        },
+        "scope": {
+          "$ref": "../ops/objects.json#/$defs/workvm_scope"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "box": {
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/mac_box"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "description": "waiting: the place in the queue of the device (1 = next)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "all_assigned",
+                "erasing",
+                "no_stock",
+                "released",
+                "idle",
+                "expired",
+                "session_ended",
+                "task_closed",
+                "credit_exhausted",
+                "failed",
+                "timeout"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runtime_ms": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "mac_id",
+        "state",
+        "scope",
+        "purpose",
+        "box",
+        "model",
+        "chip",
+        "position",
+        "reason",
+        "until",
+        "started_at",
+        "ended_at",
+        "runtime_ms"
       ],
       "additionalProperties": false
     },

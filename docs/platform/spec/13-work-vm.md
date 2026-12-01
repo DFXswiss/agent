@@ -1,5 +1,9 @@
 # 11 Work VM on request (ADR-059)
 
+> A whole physical Mac instead of a VM: **dedicated Mac**, `docs/platform/spec/17-dedicated-mac.md` (ADR-325). It
+> uses the tools of section 3 with `target: "mac"`, the job protocol of section 5, the records of section 8 and the
+> billing of section 7; everything else is in that chapter.
+
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
@@ -99,7 +103,8 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   (FIX-02): the export names the keys of the last mirror's files (`known`), and the guest sends their content only
   when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
   so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
-  checks run outside the runner's event loop. Each mirror logs `runner.workvm push` with the files, bytes, the bytes
+  checks and every file step - writing the export, reading the archive fed to the VM, removing the scratch files -
+  run outside the runner's event loop, in the bounded thread pool `agent_runner.bulkio` (HOT-49). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
   that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
   `/workspace/<path>` in the VM – without `.git` directories, git-ignored files (`.gitignore` rules, also without a
   repository), links, special files and the protected names of 05 §5.3 – are merged into the workspace's `path`:
@@ -287,7 +292,8 @@ machine-id at first boot (cloud-init new instance-id).
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
-  `restart` (the runner started and found it: no resume, KONZEPT idea 44), `run_ended` (the VM of one test run, §12),
+  `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
+  without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `WORKVM_IDLE_SECONDS` or gave its
   slot to a waiting request; no longer written). Runs still `running` at teardown are recorded with
@@ -301,7 +307,12 @@ machine-id at first boot (cloud-init new instance-id).
   `credit_exhausted`). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
-  new one obtained. It is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped.
+  new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
+  ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
+  call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
+  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. Every start of the runner (workgroup and work VMs) waits
+  for its turn: at most three `limactl start` run at once; a failed start counts in
+  `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).

@@ -60,6 +60,46 @@
 # new VM by themselves; the VM keeps its disk for the analysis until the
 # operator deletes its instance (runner log line runner.alert vm_broken names
 # it).
+#
+# agent-hub-database-per-task (warning, 30m). The hub database is larger than
+# 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
+# own textfile agent_hub.prom, HOT-37). What a task really needs - its
+# conversation, one small checkpoint, its audit rows - is far below that, so a
+# table without a working bound shows up here before the disk fills.
+#
+# agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
+# no connection of its own store within the pool's waiting time (PoolTimeout):
+# agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
+# Peaks are queued (session starts, pool waiting time), so this is no longer
+# expected under load.
+#
+# agent-runner-vm-start-failed (warning, 0m). A workgroup VM or a work VM did
+# not start although Lima's starts are queued and retried (HOT-42): the start
+# failure counters rose within 15 minutes. The runner log names the reason.
+#
+# agent-runner-reads-slow (critical, 0m). A platform call of a session (a read,
+# a work VM or browser call, an operation request) was taken or answered more
+# than 30 s after the session made it (HOT-46): the session has already seen a
+# timeout or a pending that is no longer true. One call is enough; the runner
+# log line runner.alert read_slow names the session, the kind and the stage
+# (pickup: the runner took it late; answer: the answer came late), and the
+# audit runner.alert read_slow names the session in the hub.
+#
+# agent-runner-outbox-rejected (warning, 0m). The hub refused outbox items of
+# the device within the last 15 minutes: increase of
+# agent_runner_device_outbox_rejected_total > 0 (HOT-44). A refused item never
+# reaches the hub; a refused session transition leaves the hub with a wrong
+# session state until the runner's full-state report (resync) is taken. The
+# runner log lines runner.sync item_rejected and runner.alert
+# session_transition_rejected name kind, code and for sessions both states.
+#
+# agent-runner-subscription-unmeasurable (warning, 0m). A subscription the
+# device measures could not be measured for more than 30 minutes
+# (agent_runner_subscription_unmeasurable_seconds over 1800): its token ended,
+# was refused or its renewal failed. The labels name the record ID, the cause
+# and what stops the platform (blocker none: the platform logs it in again by
+# itself; human_check, mailbox_missing, login_failed, manual: its owner was
+# asked under "Needs your decision"). The gauge is an age, so no for is needed.
 
 apiVersion: 1
 
@@ -443,6 +483,58 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
+      - uid: agent-hub-database-per-task
+        title: Agent hub database grows beyond its tasks
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 30m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub database is larger than 50 MiB per active task
+          description: >-
+            agent_hub_database_bytes_per_active_task is above 50 MiB for 30
+            minutes. A table without a working bound grows (HOT-37): look at
+            agent_hub_table_bytes and run agent-hub storage-cleanup.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_database_bytes_per_active_task)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [52428800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
       - uid: agent-runner-vm-broken
         title: Agent runner VM set aside after a failed restart
         condition: C
@@ -493,6 +585,172 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-reads-slow
+        title: Agent session platform calls answered late
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: Platform calls of agent sessions waited more than 30 s for the runner
+          description: >-
+            agent_runner_device_reads_slow_total increased within 5 minutes: a
+            read, work VM call or operation request of a session was taken or
+            answered more than 30 s after the session made it, so the session saw
+            a timeout or a stale pending. The runner log line runner.alert
+            read_slow names the session, the kind and the stage.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_reads_slow_total[5m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-outbox-rejected
+        title: Agent runner outbox items refused by the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub refused outbox items of a runner device
+          description: >-
+            agent_runner_device_outbox_rejected_total increased within 15
+            minutes: the hub acknowledged items of this device as rejected, so
+            they never took effect. A refused session transition leaves a wrong
+            session state at the hub until the runner's full-state report is
+            taken. The runner log lines runner.sync item_rejected and
+            runner.alert session_transition_rejected name kind, code and for
+            sessions the hub's and the reported state.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_outbox_rejected_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-subscription-unmeasurable
+        title: Agent subscription not measurable
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A subscription has not been measurable for more than 30 minutes
+          description: >-
+            agent_runner_subscription_unmeasurable_seconds is over 1800: the
+            device that measures the subscription could not read its quota for
+            30 minutes. The label cause says why (token_expired, token_refused,
+            renewal_failed), blocker what stops the platform (none: it logs the
+            subscription in again by itself; human_check, mailbox_missing,
+            login_failed, manual: its owner was asked under "Needs your
+            decision"). The label subscription is the record ID.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [1800] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

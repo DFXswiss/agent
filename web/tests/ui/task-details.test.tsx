@@ -15,6 +15,7 @@ import { type AttentionRow, putAttention } from '../../src/core/store/slices/att
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
+import { useDraft } from '../../src/ui/screens/task/TaskFields';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
@@ -28,6 +29,9 @@ import { names } from './org-world';
 afterEach(() => vi.useRealTimers());
 
 const PAGE = '/o/:org/t/:task';
+/** The agent's states are the start page's words (`attention.overview.*`): the tests read them from the catalog, so
+ * a new wording of the start page needs no change here. */
+const EN = createI18n('en');
 /** The org's job queue after a finished catch-up: a missing key is then "being unlocked" (ADR-058 section 2). */
 const SETTLED = { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: T0 } };
 const PR = { repo: 'Org/App', number: 7 };
@@ -155,7 +159,7 @@ describe('the tab Details', () => {
     expect(within(field('changed')).getByText(/\d/)).toHaveAttribute('dateTime', '2026-11-21T10:30:00.000Z');
     // the agent's state comes with the task's read (`attention`)
     await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
-    expect(field('agent')).toHaveTextContent('Running');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.overview.working'));
     // the charges total links the tab Costs
     const charges = await screen.findByTestId('task.details.charges.link');
     expect(charges).toHaveTextContent('$1.23');
@@ -208,26 +212,36 @@ describe('the tab Details', () => {
     // a resync of the live channel (frames may have been lost) reads again
     act(() => applyFrame(t.store, 'resync', {}, 0, frameHandlers()));
     await waitFor(() => expect(reads()).toBe(3));
+    // a failed re-read keeps the total shown: no alert over a correct figure
+    t.client.on(`GET /v1/tasks/${TASK}/charges`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => applyFrame(t.store, 'resync', {}, 0, frameHandlers()));
+    await waitFor(() => expect(reads()).toBe(4));
+    await act(async () => undefined);
+    expect(field('charges')).toHaveAttribute('data-state', 'ready');
+    expect(screen.getByTestId('task.details.charges.link')).toHaveTextContent('$3.00');
+    expect(within(field('charges')).queryByRole('alert')).toBeNull();
   });
 
   it('shows the tab with the "being unlocked" line above it while the key of the workgroup is missing', async () => {
     const { t, router, unlock } = await detailsPage({ locked: true });
     const links = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
-    // the line above the tab (the dead-end variant: in this world nobody else holds the key) and in place of the
-    // sealed pull requests, which are not read yet
-    const [page, pulls] = screen.getAllByTestId('unlocking');
-    expect(page).toHaveAttribute('data-status', 'lost');
-    expect(page!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(screen.getByTestId('task.details.pulls')).toContainElement(pulls!);
-    expect(screen.queryByTestId('pulls.list')).toBeNull();
+    // one status line above the tab (the dead-end variant: in this world nobody else holds the key); the sealed pull
+    // requests are not shown and not read yet
+    const lines = screen.getAllByRole('status').filter((node) => node.dataset.testid === 'unlocking');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toHaveAttribute('data-status', 'lost');
+    expect(lines[0]!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(screen.queryByTestId('task.details.pulls')).toBeNull();
     expect(links()).toBe(0);
     // the metadata stays: number, agent, fields of the hub
     expect(field('number')).toHaveTextContent('#42');
     expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
-    // the key arrives: the pull requests are read now and verified
+    // the key arrives: the section appears and the pull requests are read now and verified
     unlock();
     expect(screen.queryByTestId('unlocking')).toBeNull();
-    const item = await screen.findByTestId('pulls.item');
+    const item = await within(screen.getByTestId('task.details.pulls')).findByTestId('pulls.item');
     expect(item).toHaveAttribute('data-pull', 'Org/App#7');
     expect(links()).toBe(1);
     // another tab waits for the key instead of its content
@@ -268,6 +282,57 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
   });
 
+  it('keeps an open edit form and a typed "Start agent" prompt when the panel moves between the tabs', async () => {
+    const { t, router } = await detailsPage({ search: '?tab=chat', task: { main_session_id: null, state: 'idle' } });
+    // below the header on Chat: open the edit form and type
+    fireEvent.click(screen.getByTestId('task.fields.edit'));
+    fireEvent.change(screen.getByTestId('task.fields.form.title'), { target: { value: 'Review all invoices' } });
+    fireEvent.click(screen.getByTestId('task.start.open'));
+    fireEvent.change(screen.getByTestId('task.start.prompt'), { target: { value: 'Start with October' } });
+    // inside the tab Details: the same form with the typed values
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    await screen.findByTestId('task.details');
+    expect(within(screen.getByTestId('task.details')).getByTestId('task.fields.form.title')).toHaveValue(
+      'Review all invoices',
+    );
+    expect(screen.getByTestId('task.start.prompt')).toHaveValue('Start with October');
+    // closed forms stay closed on the way back
+    fireEvent.click(screen.getByTestId('task.fields.cancel'));
+    fireEvent.click(screen.getByTestId('task.start.cancel'));
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=chat`));
+    expect(screen.queryByTestId('task.fields.form')).toBeNull();
+    expect(screen.queryByTestId('task.start.prompt')).toBeNull();
+  });
+
+  it('keeps a draft across a remount, never across a sign-out', async () => {
+    const t = await taskWorld();
+    const Draft = () => {
+      const [value, set] = useDraft<string>(t.store, 'task-x edit');
+      return (
+        <button type="button" data-testid="draft" onClick={() => set(value === null ? 'typed' : null)}>
+          {value ?? 'none'}
+        </button>
+      );
+    };
+    mount(t, [{ path: '/', element: <Draft /> }], '/');
+    fireEvent.click(screen.getByTestId('draft'));
+    expect(screen.getByTestId('draft')).toHaveTextContent('typed');
+    cleanup();
+    mount(t, [{ path: '/', element: <Draft /> }], '/');
+    expect(screen.getByTestId('draft')).toHaveTextContent('typed');
+    cleanup();
+    // a sign-out starts a new store generation: the next user finds nothing
+    t.store.reset();
+    mount(t, [{ path: '/', element: <Draft /> }], '/');
+    expect(screen.getByTestId('draft')).toHaveTextContent('none');
+    // a closed draft is gone after a remount too
+    fireEvent.click(screen.getByTestId('draft'));
+    fireEvent.click(screen.getByTestId('draft'));
+    cleanup();
+    mount(t, [{ path: '/', element: <Draft /> }], '/');
+    expect(screen.getByTestId('draft')).toHaveTextContent('none');
+  });
+
   it('shows the fields panel below the header on the other tabs, and the tab is one click from there', async () => {
     const { router } = await detailsPage({ search: '?tab=chat' });
     expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
@@ -284,7 +349,7 @@ describe('the tab Details', () => {
 
   it('names the state of the agent from the record, its frames and the task row', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
-    await waitFor(() => expect(field('agent')).toHaveTextContent('Needs a decision'));
+    await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.overview.waiting')));
     // a newer record (a live frame) moves it; an older one is ignored
     act(() =>
       putAttention(
@@ -294,7 +359,7 @@ describe('the tab Details', () => {
       ),
     );
     expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
-    expect(field('agent')).toHaveTextContent('No agent');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.overview.no_agent'));
     act(() => putAttention(t.store, t.org, record({ seq: 2, updated_at: '2026-11-21T12:00:02.000Z' })));
     expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
     act(() =>
@@ -304,7 +369,9 @@ describe('the tab Details', () => {
         record({ category: 'done', reason: 'closed', seq: 4, updated_at: '2026-11-21T12:00:04.000Z' }),
       ),
     );
-    expect(field('agent')).toHaveTextContent('Task closed');
+    // the row (still open, e.g. just reopened) overtakes a done/closed record: not "closed" above an open task
+    expect(field('agent')).toHaveAttribute('data-state', 'unknown');
+    expect(field('agent')).toHaveTextContent('Not known yet');
     // a closed task has no agent, whatever its record says
     act(() => putAttention(t.store, t.org, record({ seq: 5, updated_at: '2026-11-21T12:00:05.000Z' })));
     expect(field('agent')).toHaveAttribute('data-state', 'working');
@@ -458,7 +525,7 @@ describe('the tab Details', () => {
       'Letzte Änderung',
       'Kosten',
     ]);
-    await waitFor(() => expect(field('agent')).toHaveTextContent('Braucht eine Entscheidung'));
+    await waitFor(() => expect(field('agent')).toHaveTextContent(createI18n('de').t('attention.overview.waiting')));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
     cleanup();
     await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });

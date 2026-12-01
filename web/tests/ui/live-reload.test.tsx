@@ -23,14 +23,7 @@ const empty = { events: [], next_after: null, head: 0 };
 function mount(t: TaskWorld, element: ReactNode, path: string, pattern: string) {
   const router = createMemoryRouter([{ path: pattern, element }], { initialEntries: [path] });
   const loadMe = vi.fn(async () => ({}));
-  const terminal = {
-    store: t.store,
-    client: t.client,
-    now: () => t.clock.now,
-    read: vi.fn(async () => []),
-    watch: vi.fn(() => () => undefined),
-  };
-  const app = { store: t.store, tasks: t.context, terminal, loadMe } as never;
+  const app = { store: t.store, tasks: t.context, loadMe } as never;
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>

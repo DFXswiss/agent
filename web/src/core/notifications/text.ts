@@ -7,7 +7,10 @@
 // | `task.idle` | "Task Y is waiting for you" | the task |
 // | `task.failed` | "Task Y failed" | the task |
 // | `task.attention` | "Task Y needs your decision: <reason>" / "Task Y is stuck: <reason>" (`ref` =
-//   `<category>:<reason>:<seq>` or `<category>:<reason>:wg`, KOR-39) | the situation view (the org's home) |
+//   `<category>:<reason>:<seq>` or `<category>:<reason>:wg`, KOR-39); `needs_decision:assigned:…`: "Task Y was
+//   assigned to you and waits for your answer" (ADR-351) | the situation view (the org's home); assigned: the task |
+// | `task.reply` | "New message in task Y" (`ref` = a whiteboard entry) / "Task Y was completed" (`ref` =
+//   `completed`), on a task captured for another person (ADR-351) | the task's whiteboard / the task |
 // | `prompt.waiting_for_device` | "Your instruction in task Y waits for the device of its session" (`ref` = the
 //   prompt event, ADR-083 section 3) | the task |
 // | `invite.accepted` | "Z accepted the invitation to X" | the org's members |
@@ -29,6 +32,8 @@
 //   `GET /v1/orgs/{org}/support`) | the workgroup's settings |
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" (`ref` = `joined:<user>` or
 //   `left:<user>`) | the org's workgroups |
+// | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
+//   now" (no org, `ref` = `<blocker>:<subscription id>:<cause>`, 2026-12-01) | its login on "My subscriptions" |
 //
 // The level of a whiteboard notification follows from the row: a task → task level, else a workgroup → workgroup
 // level, else the org level. Names that are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of
@@ -39,7 +44,8 @@ import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
 import { agentName } from '../store/slices/agents';
-import { ACCOUNT_KIND, OPERATOR_KIND, type NotificationRow } from '../store/slices/notifications';
+import { ACCOUNT_KIND, OPERATOR_KIND, type NotificationRow, SUBSCRIPTION_KIND } from '../store/slices/notifications';
+import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { boardPath, orgBoard, taskBoard, wgBoard } from '../whiteboards/location';
 
@@ -119,6 +125,17 @@ export function peopleChange(row: Pick<NotificationRow, 'ref'>): 'joined' | 'lef
   return change === 'joined' || change === 'left' ? change : null;
 }
 
+/** Blocker and subscription of a `subscription.attention` row (`ref` = `<blocker>:<subscription id>:<cause>`). */
+export function subscriptionNeedOf(row: Pick<NotificationRow, 'ref'>): { blocker: string; subscription: string } {
+  const [blocker = '', subscription = ''] = (row.ref ?? '').split(':');
+  return { blocker, subscription };
+}
+
+/** An answer or follow-up question on a task captured for another person; `ref` = the whiteboard entry, or
+ *  `completed` when the task was completed (ADR-351). */
+export const REPLY_KIND = 'task.reply';
+export const COMPLETED_REF = 'completed';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -155,6 +172,7 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     case 'task.attention': {
       const attention = attentionOf(row);
       if (attention === null) return { key: 'notifications.text.task.attention', params: { task, org } };
+      if (attention.reason === ASSIGNED) return { key: 'notifications.text.task.assigned', params: { task, org } };
       return {
         key: `notifications.text.task.attention.${attention.category}`,
         params: { task, org },
@@ -163,6 +181,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'prompt.waiting_for_device':
       return { key: 'notifications.text.prompt.waiting_for_device', params: { task, org } };
+    case REPLY_KIND:
+      return {
+        key: row.ref === COMPLETED_REF ? 'notifications.text.task.reply.completed' : 'notifications.text.task.reply',
+        params: { task, org },
+      };
     case 'invite.accepted':
       return { key: 'notifications.text.invite.accepted', params: { subject, org } };
     case 'rotation.required':
@@ -185,6 +208,10 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       return { key: 'notifications.text.support.access', params: { subject, wg, org } };
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
+    case SUBSCRIPTION_KIND: {
+      const { blocker } = subscriptionNeedOf(row);
+      return { key: `notifications.text.subscription.${blocker === 'human_check' ? 'check' : 'login'}`, params: {} };
+    }
     case 'model.switched': {
       const switched = switchedOf(row);
       if (switched === null) return { key: 'notifications.text.model.switched', params: { task, org } };
@@ -202,6 +229,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
  * row's organization (a support person is told of releases of organizations it does not belong to).
  */
 export function notificationTarget(row: NotificationRow, member = true): string {
+  if (row.kind === SUBSCRIPTION_KIND) {
+    const { subscription } = subscriptionNeedOf(row);
+    // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
+    return subscription === '' ? '/subscriptions' : `/subscriptions?login=${encodeURIComponent(subscription)}`;
+  }
   if (row.org_id === null) return '/settings';
   if (!member && row.kind.startsWith('support.')) return '/support';
   const org = `/o/${encodeURIComponent(row.org_id)}`;
@@ -215,6 +247,18 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       if (row.task_id !== null && row.wg_id !== null) return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));
       if (row.wg_id !== null) return boardPath(wgBoard(row.org_id, row.wg_id));
       return boardPath(orgBoard(row.org_id));
+    case REPLY_KIND:
+      // the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
+      if (row.task_id === null) return org;
+      if (row.ref !== COMPLETED_REF && row.wg_id !== null) {
+        return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));
+      }
+      return `${org}/t/${encodeURIComponent(row.task_id)}`;
+    case 'task.attention':
+      // a task assigned to the user opens at the task, where it is answered; every other occasion at the situation view
+      if (row.task_id !== null && attentionOf(row)?.reason === ASSIGNED)
+        return `${org}/t/${encodeURIComponent(row.task_id)}`;
+      return org;
     case 'task.idle':
     case 'task.failed':
     case 'model.switched':

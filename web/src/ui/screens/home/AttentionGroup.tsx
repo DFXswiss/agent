@@ -4,7 +4,8 @@
 // entries" (also when the end of the list becomes visible) moves the window by `STEP`, loading the hub's next page when
 // the loaded entries run out, and "Show earlier entries" moves it back. An empty group shows one short line. The titles
 // of the shown entries are pulled once the window rests for `TITLES_MS` (during a live burst the streamed `task.meta`
-// events bring them; a pull per new entry would cost a request each).
+// events bring them; a pull per new entry would cost a request each). Entries that are no task come first (`lead`:
+// the subscriptions that need their owner in the list of the tile "Needs a decision").
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { loadGroup, loadGroupMore } from '../../../core/attention/load';
 import { earlierFrom, groupWindow, laterFrom, selectTaskRows, STEP, windowAt } from '../../../core/attention/view';
@@ -40,6 +41,10 @@ export interface AttentionGroupProps {
   readonly empty: string;
   /** Right below the heading: how the list's tasks relate to the tile's number (the start page, 06-web.md §4.0). */
   readonly scope?: string | undefined;
+  /** Entries before the tasks (the subscriptions that need their owner in "Needs a decision"). */
+  readonly lead?: ReactNode;
+  /** How many entries `lead` shows: the list is not empty while it shows any. */
+  readonly leading?: number;
 }
 
 export function AttentionGroup({
@@ -54,6 +59,8 @@ export function AttentionGroup({
   title,
   empty,
   scope,
+  lead,
+  leading = 0,
 }: AttentionGroupProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -134,12 +141,13 @@ export function AttentionGroup({
           </button>
         </div>
       )}
+      {lead}
       {(group.status === 'idle' || (group.status === 'loading' && group.ids.length === 0)) && (
         <p className="text-sm text-gray-600" data-testid="attention.loading">
           {t('attention.loading')}
         </p>
       )}
-      {group.status === 'ready' && group.ids.length === 0 && (
+      {group.status === 'ready' && group.ids.length === 0 && leading === 0 && (
         <p className="text-sm text-gray-600" data-testid="attention.empty">
           {empty}
         </p>

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §9
+- [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9)
 - Deviates from DESIGN.md: yes (as ADR-015)
 - Summary: Connect GitHub with an existing token (GitHub CLI login, personal access token) checked by the execution device; second way beside ADR-015
 

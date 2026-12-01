@@ -150,10 +150,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
-| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`) |
+| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
-| `session.input` (`task` and `session` set, `ref` empty; the keys the starter typed into a local session, ADR-308; the hub also requires the author to be the session's `triggered_by`) | wg | user | wg write |
+| `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; the hub also requires the author to be the session's `triggered_by`) | wg | user | wg write |
 | `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status` | wg | device | assigned to wg, and the session runs on this device |
 | `operation.params`, `operation.result` (`ref` = operation) | wg | device | assigned to wg |
 | `platform.read` (`ref` = read target) | wg | device | assigned to wg |
@@ -166,10 +166,12 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`}. Bodies (`contracts/credentials/`):
-`github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`, `claude_subscription {token,
-email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from the user's local Claude Code
-login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user, imap_password, email}`. Authors: the
+`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `personal_rules`}. Bodies
+(`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+`claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
+the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
+imap_password, email}`, `personal_rules {text}` (the user's personal harness rules, at most 20 000 characters, loaded
+into every new session of the user; ADR-344 – no secret, but user content the hub must not read). Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 
@@ -723,6 +725,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Session reads (ADR-089 §4): which session read which workgroup, task or level, when, with which result, on the instruction of which person (`read.session.<tool>` audit with `read_wg_id`, `triggered_by`; IDs only); the subagent limits of the hub (operator settings, ADR-088) | audit of reads ([§8 point 6](../KONZEPT.md#k-8-b6)), check H4 |
 | Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end | routing of device requests |
 | Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`) | checks H2b of the hub, the device state, the session tree |
+| Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times). The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`) | the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access |
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
 

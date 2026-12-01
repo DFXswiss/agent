@@ -1,8 +1,9 @@
 // The task page (06-web.md sections 2.4 and 5, route `/o/:org/t/:task`, right `task:read`): title and state, the task
 // menu with "Close task" for writers, "Renamed by session" after a `task.set_title` (WEB-09), and the tab frame. Tabs are discovered at `ui/task-tabs/<area>/index.tsx`
 // (ADR-027 section 4): Claude Code (default, KONZEPT E-43, ADR-105), Chat and Sessions here; Operations, Whiteboard and
-// Audit join from their packages. While "Claude Code" is open the page is the terminal over the whole window with one
-// slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on every other tab.
+// Audit join from their packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
+// the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
+// every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
 // interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), and the newest switch
 // of the model access (ModelSwitchLine, ADR-081 section 5).
@@ -10,13 +11,13 @@
 // names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6).
 // The task's GitHub identity is shown below it; writers change it (`TaskIdentity.tsx`, ADR-078). Below the title the
 // name and handle of the task's main agent, with "Rename" for writers (`TaskAgent.tsx`, ADR-095).
-// An analysis task carries the badge "Analysis" next to its state (ADR-097 section 6).
+// An analysis task carries the badge "Analysis" next to its state (ADR-097 section 6). Below identity and profile the
+// task's working modes as chips with "Switch off" and the notice line of the newest choice (`TaskModes.tsx`, ADR-098).
 // Below the header the ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start
 // agent" (`TaskFields.tsx`, E-41, ADR-107 section 7) – on every tab but "Details", which shows them itself (06-web.md
 // section 5.2b).
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { THEME } from '../../../core/terminal/screen';
 import { closeTask, loadChat } from '../../../core/chat/actions';
 import { formatDuration } from '../../../core/monitoring/units';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
@@ -30,6 +31,7 @@ import { useI18n } from '../../i18n';
 import { taskTabs } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
+import { THEME } from '../../task-tabs/terminal/theme';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { ContextNotice } from './ContextNotice';
@@ -39,6 +41,7 @@ import { TaskAgent } from './TaskAgent';
 import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
 import { TaskIdentity } from './TaskIdentity';
+import { TaskModes } from './TaskModes';
 import { TaskProfile } from './TaskProfile';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import { Unlocking } from '../../unlock/Unlocking';
@@ -160,8 +163,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     </>
   );
   if (active.id === 'terminal') {
-    // "Claude Code" (KONZEPT E-43): the terminal over the whole window, above it one slim bar – back to the tasks, the
-    // title and the tabs; the details of the task are on the other tabs
+    // "Claude Code" (KONZEPT E-43, E-46): the text protocol over the whole window, above it one slim bar – back to the
+    // tasks, the title and the tabs; the details of the task are on the other tabs
     return (
       <main
         className="fixed inset-0 z-50 flex flex-col"
@@ -215,6 +218,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
             <TaskIdentity row={row} writer={writer && row.state !== 'closed'} orgName={directory.orgName} />
             <TaskProfile row={row} writer={writer && row.state !== 'closed'} />
           </div>
+          <TaskModes row={row} writer={writer && row.state !== 'closed'} directory={directory} />
         </div>
         {writer && <TaskMenu task={row} />}
       </header>

@@ -25,5 +25,7 @@ TOOL = _forward.workvm_tool(
     "the job with the tail of its output (stdout and stderr together); if it is still running after wait_seconds "
     "(default and at most 30), continue with workvm_output. Use wait_seconds 0 for long or background work; files "
     "the command creates come back with workvm_sync direction from_vm. For another size or an own VM of a subagent "
-    "use request_operation type workvm.request.",
+    "use request_operation type workvm.request. "
+    'With target "mac" the command runs on your dedicated Mac instead (a whole Mac mini with Xcode, ordered with '
+    "request_operation type mac.request; the workvm_* tools take the same target).",
 )

@@ -74,6 +74,11 @@ def test_work_vm_and_browser_tools(store_dsn: str) -> None:
         await _store(pool, RUNNER)
         async with pool.connection() as conn:
             assert await check.tool(conn, local(), "workvm_exec") is None
+            assert await check.tool(conn, local(), "workvm_exec", "vm") is None
+            # a work VM tool with target mac stands for mac.request (ADR-325 section 3)
+            refused = await check.tool(conn, local(), "workvm_exec", "mac")
+            assert refused is not None
+            assert "workvm_exec (it needs mac.request)" in refused
         assert await check.reach(pool, MAIN, None) == "workgroup"
 
     with_pool(store_dsn, body)

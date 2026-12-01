@@ -68,7 +68,7 @@ NOTIFY_ALLOWED = ("whiteboard.entry",)
 SUPPORT_KINDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "whiteboard.delete"})
 """What a support person writes with a `write` release (ADR-096 section 4): prompts into existing tasks and the
 workgroup whiteboard - no task, no workgroup settings."""
-SIZE_LIMITS = {"default_ct_bytes": event_format.MAX_CT_BYTES, "session.terminal": event_format.MAX_TERMINAL_CT_BYTES}
+SIZE_LIMITS = {"default_ct_bytes": event_format.MAX_CT_BYTES}
 _EVENT_KEYS = frozenset({"header", "ct", "sig"})
 
 
@@ -124,7 +124,12 @@ KIND_RULES: tuple[KindRule, ...] = (
     ),
     KindRule("task.meta", "wg", (USER,), WG_WRITE, _WG_TASK),
     KindRule(
-        "task.meta", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, _WG_TASK, "only as result of the operation task.set_title"
+        "task.meta",
+        "wg",
+        (DEVICE,),
+        DEVICE_ASSIGNED_WG,
+        _WG_TASK,
+        "only as result of the operation task.set_title or person.request",
     ),
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
@@ -133,7 +138,7 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),
     *(
         KindRule(f"session.{name}", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION)
-        for name in ("output", "tool", "hook", "file", "terminal", "status", "error")
+        for name in ("output", "tool", "hook", "file", "status", "error")
     ),
     KindRule("operation.params", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
     KindRule("operation.result", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
@@ -145,6 +150,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     # Platform browser (ADR-085, 13-work-vm.md section 13.5): every action of a session's browser and its lifecycle
     KindRule("browser.action", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
     KindRule("browser.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
+    # Dedicated Macs (ADR-325, 17-dedicated-mac.md section 8): waiting, assigned, released
+    KindRule("mac.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
 )
 _BY_KEY = {(rule.kind, rule.scope, author): rule for rule in KIND_RULES for author in rule.authors}
 

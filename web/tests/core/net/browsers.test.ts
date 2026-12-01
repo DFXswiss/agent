@@ -9,7 +9,7 @@ import { FakeLiveClient, ManualTimers, settle } from './stream';
 
 const ORG = '01930000-0000-7000-8000-0000000000aa';
 
-function setup(options: { browsers?: string[]; browserKbps?: number; terminals?: string[] } = {}) {
+function setup(options: { browsers?: string[]; browserKbps?: number } = {}) {
   const client = new FakeLiveClient();
   const timers = new ManualTimers();
   const frames: [string, unknown][] = [];
@@ -75,15 +75,47 @@ describe('watched browsers', () => {
     expect(t.client.connections).toHaveLength(4);
   });
 
-  it('drops the newest watched browser of a refused stream before any terminal', async () => {
-    const t = setup({ browsers: ['ok', 'gone'], terminals: ['term'] });
+  it('only stores the list while the channel is not running', async () => {
+    const t = setup();
+    t.channel.start();
+    await settle();
+    t.channel.setBrowsers(['s1'], 1000);
+    await settle();
+    expect(t.client.connections).toHaveLength(2);
+    expect(t.client.connections[0]!.signal.aborted).toBe(true);
+    t.channel.stop();
+    t.channel.setBrowsers(['s2'], 1000);
+    await settle();
+    expect(t.client.connections).toHaveLength(2);
+  });
+
+  it('drops the newest watched browser of a refused stream, one at a time, then gives up', async () => {
+    const t = setup({ browsers: ['ok', 'gone'] });
     t.client.refuse = new HubError('not_found', 404);
     t.channel.start();
     await settle();
     expect(t.frames).toEqual([['browsers_refused', { sessions: ['gone'] }]]);
     expect(t.channel.browsers).toEqual(['ok']);
-    expect(t.channel.terminals).toEqual(['term']);
+    expect(t.client.connections).toHaveLength(1);
     expect(t.query().getAll('browser')).toEqual(['ok']);
+    expect(t.channel.state.status).toBe('connecting');
+    // refused again (the org itself, say): the last browser goes, then the refusal is fatal
+    const s = setup({ browsers: ['only'] });
+    s.client.refuse = new HubError('not_found', 404);
+    s.channel.start();
+    await settle();
+    s.client.last.end();
+    await settle();
+    expect(s.frames).toEqual([['browsers_refused', { sessions: ['only'] }]]);
+  });
+
+  it('treats not_found without a watched browser as fatal', async () => {
+    const t = setup();
+    t.client.refuse = new HubError('not_found', 404);
+    t.channel.start();
+    await settle();
+    expect(t.frames).toEqual([]);
+    expect(t.channel.state).toMatchObject({ status: 'stopped', error: 'not_found' });
   });
 
   it('hands browser frames to the frame handler, never to the events', async () => {

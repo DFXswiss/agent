@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/mac.release.params.json",
+  "title": "operation mac.release params",
+  "description": "Parameters of the operation type mac.release (03-api.md section 9, 17-dedicated-mac.md section 5); additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_mac_release"
+}

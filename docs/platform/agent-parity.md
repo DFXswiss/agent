@@ -5,6 +5,12 @@ and every view of the web client (`web/src/ui/`) has its own command of `agent-p
 runs the same client-side checks, including the client's crypto. `agent-platform api <METHOD> <path>` (the generic
 signed call) stays as a fallback, but it is the only way for no action.
 
+Rule [E-49](KONZEPT.md#e-49) (2026-12-01) widens this from functions to standing: an agent acting for a user has the
+same rights, checks and attribution (audit, consumption, GitHub) as that user, also under an own identity of the agent
+(ADR-082). A difference is allowed only where a written exception names the case and the reason – the `n/a` rows
+below and the `person` row of [Without a person](#without-a-person) are such exceptions; any other difference is a
+defect. The known open ones are listed in [KONZEPT part D](KONZEPT.md#d-offen).
+
 The two tables are data for one test, `tests/platform/test_agent_parity.py`, which reads the three sources of this
 checkout: the web client (`web/src`), the hub's registered routes (`agent_hub`, with their authentication class) and
 the argparse tree of the tool. It requires: every directory under `web/src/ui/screens/` is named as
@@ -68,6 +74,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | mailboxes-release | settings/mailboxes (release a mailbox to workgroups whose sessions read it with `mail.find`, ADR-099 §3) | `mailbox release --id --wg --none` | done |
 | mailboxes-check | settings/mailboxes (check a mailbox on a device, `mailbox.check` with the mailbox) | `mailbox check --id --device --wait` | done |
 | mailboxes-delete | settings/mailboxes (delete a mailbox) | `mailbox delete --id` | done |
+| rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
+| rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
+| rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
 | model-quotas | settings/model-quotas (model access and quotas of the active organization: own subscription, operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, summary; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |
@@ -155,6 +164,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
 | task-view | screens/task (chat) | `task show` | done |
 | task-prompt | screens/task (composer) | `task prompt` | done |
+| prompt-attachments | screens/task (files and images of a prompt: attach in the composer, open or save in the chat; ADR-109) | `task prompt --task --text --file`, `task attachment --task --object --output` | done |
 | task-queue | screens/task (chat: the instructions waiting with sender and state, ADR-083) | `task queue --task` | done |
 | task-prompt-withdraw | screens/task (queue: "Withdraw" of one's own waiting instruction and the marks of withdrawn prompts, ADR-083) | `task prompt --cancel --task`, `task queue --task` | done |
 | triggered-by | screens/task (operation cards, operation drawer and tab "Sessions": "Triggered by" and the name, ADR-083) | `task operations --task --operation`, `session show --session` | done |
@@ -169,8 +179,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-waiting | screens/task (held operations: the waiting card that asks the person who gave the instruction to connect GitHub, ADR-066, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
-| session-terminal | screens/session (terminal) | `session terminal --session --after` | done |
+| session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
+| local-session-input | screens/task (Claude Code of a local session: its starter's keys and paste into the screen, E-47, ADR-308 §8) | `local input` (a text message from anywhere, as the starter's agent too: 11-agent-access.md §6), `local open` (on the session's Mac the keys go straight into its terminal, as the line below the web's screen says) | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
@@ -199,6 +210,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | credit-balance | shell (header item "Credit": the balance, "Credit used up") | `billing --org` | done |
 | diagnose | – (agent only) | `diagnose` | done |
 | session-orchestrator | screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6) | (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4) | n/a |
+| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the user's hosted orchestrator, its task, session and agent; ADR-320) | `api GET /v1/me/orchestrator` | done |
+| hosted-orchestrator-start | screens/orchestrator (creates the hosted orchestrator's task in the private organization and approves its session in the background with the unlocked identity of the browser; ADR-320 §2) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
 | error-pages | screens/errors, screens/notfound | (no action: every failure of the tool is one JSON object with error and next) | n/a |
 | ui-health-report | shell (the browser's automatic, anonymous UI health report, ADR-086 section 5) | (no action: a browser measures its own main-thread blocks; nothing a person does or reads) | n/a |
 | agent-profiles | screens/wg-settings (rights profiles of the workgroup and the organization, ADR-094) | `profile list --wg`, `profile set --wg\|--org --name --operation --reads`, `profile delete --wg\|--org --name` | done |
@@ -208,6 +221,11 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | session-role | screens/home, task-tabs/sessions (the role of every session in the session tree) | `task show --task` (the session rows carry their rights profile) | done |
 | process-analysis | screens/home, screens/tasks (button "Prozesse optimieren" and its dialog: workgroup, period, the sentence on who reads the report; an analysis task, ADR-097) | `optimize --org\|--wg --in --days --since --until --language` | done |
 | analysis-adopt | screens/task, chat-items/session.output (chat output of an analysis task: "Übernehmen" onto the whiteboard of the workgroup or the organization, ADR-097 §5) | `optimize adopt --task --level --notify` | done |
+| modes-catalogue | screens/home, screens/tasks, screens/task (the working modes offered in the task form field "Arbeitsweisen" and on the task page, with title and what each needs; listing chooses nothing, ADR-098 §1) | `modes list` | done |
+| task-modes-choose | screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3) | `task create --mode` | done |
+| task-mode-on | screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3) | `task mode on --task --mode` | done |
+| task-mode-off | screens/task (the chip of an active mode with "Ausschalten", ADR-098 §3) | `task mode off --task --mode` | done |
+| task-modes-view | screens/task (the chips of the active modes with who chose them and how, ADR-098 §3) | `task show --task` | done |
 | task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
 | task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-107 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
 | task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-107 §5) | `task start --task --text` | done |
@@ -233,6 +251,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
 | `GET /v1/me/agents` | agents-list |
+| `GET /v1/me/orchestrator` | hosted-orchestrator-open, hosted-orchestrator-start |
 | `POST /v1/me/agents` | agents-pair, agents-confirm |
 | `DELETE /v1/me/agents` | agents-revoke |
 | `DELETE /v1/me/agents/{agent}` | agents-revoke |
@@ -316,13 +335,14 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/session/renew` | stay-signed-in |
 | `GET /v1/sessions/{session}` | session-view, monitoring, session-workvm, task-runtime, triggered-by |
 | `POST /v1/sessions/{session}/control` | session-control |
+| `POST /v1/sessions/{session}/input` | local-session-input |
 | `GET /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
-| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture |
+| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose |
 | `PUT /v1/tasks/{task}/fields` | task-fields |
-| `GET /v1/tasks/{task}` | task-view, task-runtime, task-details |
-| `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person |
+| `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details |
+| `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
 | `POST /v1/tasks/{task}/close` | task-close |
 | `GET /v1/tasks/{task}/logs/{object}` | test-runs |
 | `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` | test-runs |
@@ -341,9 +361,12 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/workgroups/{wg}` | task-create |
 | `GET /v1/workgroups/{wg}/device-candidates` | devices-assign, task-create |
 | `PUT /v1/workgroups/{wg}/placement` | wg-placement |
+| `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
+| `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
+| `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/vms/{vm}/switch` | wg-vm-switch |
 | `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard |
-| `GET /v1/workgroups/{wg}/pr-links` | pr-view |
+| `GET /v1/workgroups/{wg}/pr-links` | pr-view, task-details |
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |
@@ -356,6 +379,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `PUT /v1/orgs/{org}/agent-profiles/{name}` | agent-profiles |
 | `DELETE /v1/orgs/{org}/agent-profiles/{name}` | agent-profiles |
 | `PUT /v1/tasks/{task}/agent-profile` | task-agent-profile |
+| `GET /v1/modes` | modes-catalogue, task-modes-choose, task-mode-on |
+| `PUT /v1/tasks/{task}/modes/{mode}` | task-mode-on |
+| `DELETE /v1/tasks/{task}/modes/{mode}` | task-mode-off |
 
 ## Without a person
 
@@ -382,6 +408,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | action:github-token | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token) | built |
 | action:github-connect | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token; the device page needs a person at GitHub) | outside |
 | next:human_only | `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) | outside |
+| next:vnc_target | `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay` | outside |
 | action:github-accounts | `github connect --from-gh`, `github connect --token` (a further own account through an existing token; the device page needs a person at GitHub) | outside |
 | action:github-company-accounts | `github connect --org --token` (a company account through an existing token, e.g. the operator's or a dedicated account's; the device page needs a person at GitHub) | outside |
 | next:not_paired | `register --own-account`, `recover --hub` | built |
@@ -408,3 +435,4 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:claude_unreadable | `claude connect` | outside |
 | next:mac_unsupported | `device assign` (a DFX execution device needs no Mac; fixing the Mac itself – macOS update, free space – is the Mac's, not the platform's) | outside |
 | next:admin_cancelled | `device assign` (a DFX execution device; the administrator dialog of an own Mac belongs to macOS, ADR-074) | outside |
+| next:mode_needs_instruction | `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3) | built |

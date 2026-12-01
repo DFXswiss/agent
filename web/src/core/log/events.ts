@@ -60,10 +60,8 @@ export const SUPPORT_KINDS: ReadonlySet<string> = new Set([
   'whiteboard.edit',
   'whiteboard.delete',
 ]);
-export const SIZE_LIMITS: Readonly<Record<string, number>> = {
-  default_ct_bytes: eventFormat.MAX_CT_BYTES,
-  'session.terminal': eventFormat.MAX_TERMINAL_CT_BYTES,
-};
+/** E8: one limit for every kind (KONZEPT E-46: no terminal recording, so no kind of its own). */
+export const SIZE_LIMITS: Readonly<Record<string, number>> = { default_ct_bytes: eventFormat.MAX_CT_BYTES };
 const EVENT_KEYS = ['header', 'ct', 'sig'];
 
 /**
@@ -121,13 +119,20 @@ export const KIND_RULES: readonly KindRule[] = [
     'written by the releasing client with a support release',
   ),
   rule('task.meta', 'wg', [USER], WG_WRITE, WG_TASK),
-  rule('task.meta', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, WG_TASK, 'only as result of the operation task.set_title'),
+  rule(
+    'task.meta',
+    'wg',
+    [DEVICE],
+    DEVICE_ASSIGNED_WG,
+    WG_TASK,
+    'only as result of the operation task.set_title or person.request',
+  ),
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),
-  // keys the starter types into a local session (ADR-308 section 6)
+  // a text message of the starter of a local session (ADR-308 section 6)
   rule('session.input', 'wg', [USER], WG_WRITE, { wg: 'scope_id', task: 'set', session: 'set', ref: 'empty' }),
-  ...['output', 'tool', 'hook', 'file', 'terminal', 'status', 'error'].map((name) =>
+  ...['output', 'tool', 'hook', 'file', 'status', 'error'].map((name) =>
     rule(`session.${name}`, 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   ),
   rule('operation.params', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, { wg: 'scope_id', ref: 'operation' }),
@@ -138,6 +143,7 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('test.run', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.action', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
+  rule('mac.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
 ];
 const BY_KEY = new Map(KIND_RULES.flatMap((r) => r.authors.map((author) => [`${r.kind} ${r.scope} ${author}`, r])));
 

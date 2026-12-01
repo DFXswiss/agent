@@ -245,8 +245,8 @@
     "action": "Check the code, or send an invitation link instead."
   },
   "input_forbidden": {
-    "title": "Only the starter types here",
-    "body": "Only the person who started this local session can type into its terminal.",
+    "title": "Only the starter writes here",
+    "body": "Only the person who started this local session can write to it.",
     "action": "Watch the session, or start your own local agent on your Mac."
   },
   "invite_code_invalid": {
@@ -403,6 +403,21 @@
     "title": "Not possible",
     "body": "Closed, merged or a fork.",
     "action": "Open it at GitHub."
+  },
+  "mode_needs": {
+    "title": "This working mode needs another one",
+    "body": "A working mode that needs another one can only be switched on together with it.",
+    "action": "Switch on the needed working modes as well."
+  },
+  "mode_needs_instruction": {
+    "title": "Only an instruction can switch this on",
+    "body": "An agent that works in a session switches on a working mode only when a person's instruction asks for it.",
+    "action": "Ask for the working mode in your instruction to the task."
+  },
+  "mode_not_instructed": {
+    "title": "Not asked for by a person",
+    "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
+    "action": "Name the working mode in your instruction, or switch it on on the task page."
   },
   "model_access_unavailable": {
     "title": "No model access",
@@ -651,8 +666,8 @@
   },
   "session_local": {
     "title": "Local session",
-    "body": "This task runs as a local session that takes keys, not prompts.",
-    "action": "Type in the tab Claude Code."
+    "body": "This task runs as a local session that takes text messages of its starter, not prompts.",
+    "action": "Write your message in the chat as the starter, or in the local terminal."
   },
   "signature_invalid": {
     "title": "Invalid signature",

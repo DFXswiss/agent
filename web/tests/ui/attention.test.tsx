@@ -1,12 +1,12 @@
 // U-WEB-ui-attention (the start page, KOR-39): the home of an organization in jsdom against the core test world – the
 // one overview of all tasks at the top (one set of tiles over every org, every open task in exactly one, their sum,
-// "Finished today", the list of exactly a tile's tasks right below, the other orgs), the entries of a list (reason in
-// plain words, owner, agent state, time in the list, helpers), the actions without opening the task (answer, approve /
-// decline with the exact prompt, try again, continue, connect, model settings, assign a computer or who can), read-only
-// users without controls, entries of unknown or unreadable tasks, the agent tree, the window of a long list, live
-// frames, reconnects, errors, the suggestions, the Home badge and the notification text. The Playwright specs run the
-// same page against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// "Finished today", the list of exactly a tile's tasks right below, the other orgs), the subscriptions that need their
+// owner first in "Needs a decision", the entries of a list (reason in plain words, owner, agent state, time in the
+// list, helpers), the actions without opening the task (answer, approve / decline with the exact prompt, try again,
+// continue, connect, model settings, assign a computer or who can), read-only users without controls, entries of
+// unknown or unreadable tasks, the agent tree, the window of a long list, live frames, reconnects, errors, the
+// suggestions, the Home badge and the notification text. The Playwright specs run the same page against the hub.
+import { act, cleanup as cleanupAll, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -242,6 +242,78 @@ describe('situation view', () => {
       'No agent is running.',
       'Nothing has finished today yet.',
     ]);
+  });
+
+  it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {
+    const SUB = '0190f000-0000-7000-8000-0000000006a1';
+    const at = '2026-11-21T00:00:00.000Z';
+    const need = { cause: 'token_expired', blocker: 'human_check', since: at };
+    const listed = (needs: boolean) => ({
+      subscriptions: [
+        {
+          id: SUB,
+          owner_id: 'x',
+          primary: false,
+          version: 1,
+          epoch: 1,
+          created_at: at,
+          updated_at: at,
+          reading: { fetched_at: at, device_id: null, unreadable: true, windows: [] },
+          need: needs ? need : null,
+        },
+      ],
+    });
+    const tile = () => screen.getByTestId('overview.count.waiting');
+    // only the subscription asks: the list is not empty, the tile counts it (2 tasks of the summary + 1), the sum of the
+    // open tasks does not (it is no task)
+    const t = await world();
+    t.client.on('GET /v1/me/subscriptions', () => listed(true));
+    t.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const router = mount(t);
+    const group = screen.getByTestId('attention.group.needs_decision');
+    const entry = await within(group).findByTestId('attention.subscription');
+    expect(entry).toHaveAttribute('data-key', SUB);
+    expect(entry).toHaveTextContent('Check needed – pass the check now');
+    expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
+      'href',
+      `/subscriptions?login=${SUB}`,
+    );
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
+    expect(within(group).queryByTestId('attention.empty')).toBeNull();
+    // the list of another tile shows no subscription; the first tile shows it again
+    fireEvent.click(screen.getByTestId('overview.count.working'));
+    expect(router.state.location.search).toBe('?show=working');
+    expect(await screen.findByTestId('attention.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention.subscription')).toBeNull();
+    fireEvent.click(tile());
+    expect(await screen.findByTestId('attention.subscription')).toBeInTheDocument();
+    // with a task as well: the subscription stands first
+    const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'question' })] }));
+    both.client.on('GET /v1/me/subscriptions', () => listed(true));
+    both.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    cleanupAll();
+    mount(both);
+    const second = screen.getByTestId('attention.group.needs_decision');
+    const lead = await within(second).findByTestId('attention.subscriptions');
+    const list = await within(second).findByTestId('attention.list');
+    expect(lead.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // a subscription that needs nothing asks nobody: the empty list says so
+    const none = await world();
+    none.client.on('GET /v1/me/subscriptions', () => listed(false));
+    none.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    cleanupAll();
+    mount(none);
+    const third = screen.getByTestId('attention.group.needs_decision');
+    expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('Nothing waits for a decision.');
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '2'));
+    expect(within(third).queryByTestId('attention.subscription')).toBeNull();
   });
 
   it('answers a question from the view and reports a failed send', async () => {

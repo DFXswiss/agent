@@ -9,7 +9,9 @@ session start (step results) and the journal loop (guest `session.state` records
 twice (for example `sandbox_ready` by the start and by the guest journal) becomes one transition, and a late report
 never moves a session backwards.
 
-Transition rules (`allowed(current, new)`):
+Transition rules (`allowed(current, new)`; the same table as the hub's `agent_hub.sessions.derive.TRANSITIONS` and
+`contracts/enums/session-states.json`, HOT-44 - `tests/platform/contracts/test_session_transitions.py` compares them
+for every pair, since a transition the hub refuses leaves it with a wrong state):
 - nothing leaves `stopped` or `failed`; a repeated state is no transition;
 - the start states `requested` -> `vm_assigning` -> `vm_ready` -> `sandbox_ready` -> `agent_starting` ->
   `prompt_delivering` only move forward, and only while the session is still in that chain (a resumed session's

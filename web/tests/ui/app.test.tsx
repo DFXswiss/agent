@@ -70,6 +70,27 @@ describe('boot', () => {
     await waitFor(() => expect(container.textContent).toContain('Seite nicht gefunden'));
   });
 
+  it('shows the boot loader until the first application page renders', async () => {
+    window.history.replaceState(null, '', '/nowhere');
+    const container = document.createElement('div');
+    let respond!: (response: Response) => void;
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const running = boot({
+      container,
+      fetch,
+      rootKey: config.platform_root_key,
+      origin,
+      languages: ['en'],
+      ...platform,
+      indexedDB: new IDBFactory(),
+    });
+    await waitFor(() => expect(container.querySelector('[data-testid="boot.loader"]')).not.toBeNull());
+    respond(Response.json(config));
+    await running;
+    await waitFor(() => expect(container.textContent).toContain('Page not found'));
+    expect(container.querySelector('[data-testid="boot.loader"]')).toBeNull();
+  });
+
   it('renders the blocking error page on a root key mismatch', async () => {
     const container = document.createElement('div');
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(config));
@@ -87,5 +108,6 @@ describe('boot', () => {
     expect(longTasks).not.toHaveBeenCalled();
     expect(document.documentElement.lang).toBe('en');
     await waitFor(() => expect(container.textContent).toContain('Untrusted server'));
+    expect(container.querySelector('[data-testid="boot.loader"]')).toBeNull();
   });
 });

@@ -1,0 +1,121 @@
+"""HOT-42: `Lima.start` under load - one gate for every start of the runner, another try after Lima's host agent came
+up too late or ended, and the reason of a start that failed in the end."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+import time
+from collections.abc import Sequence
+
+import pytest
+
+from agent_runner.vm import lima
+from agent_runner.vm.lima import Lima, LimaError
+
+PREFIX = "wp-test-"
+SLOW = 'time="2026-12-01T11:31:02+01:00" level=fatal msg="hostagent (\\"/var/lima/a/ha.pid\\") did not start up in 5s"'
+KILLED = 'level=fatal msg="host agent process has exited: signal: killed"'
+
+
+class Answers:
+    """`limactl` that knows instance `wp-test-a` and answers the starts from `starts` in order."""
+
+    def __init__(self, *starts: tuple[int, str]) -> None:
+        self.starts = list(starts)
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(argv))
+        if argv[0] == "list":
+            item = {"name": "wp-test-a", "status": "Stopped", "dir": "/l/a", "cpus": 4, "memory": 0, "disk": 0}
+            return subprocess.CompletedProcess(list(argv), 0, json.dumps(item) + "\n", "")
+        if argv[0] == "start":
+            code, err = self.starts.pop(0)
+            return subprocess.CompletedProcess(list(argv), code, "", err)
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    def ops(self) -> list[str]:
+        return [" ".join(argv[:2]) for argv in self.calls if argv[0] != "list"]
+
+
+def made(answers: Answers, pauses: list[float]) -> Lima:
+    return Lima(answers, prefix=PREFIX, start_gate=threading.BoundedSemaphore(1), pause=pauses.append)
+
+
+def test_a_start_whose_host_agent_came_up_too_late_is_stopped_and_tried_again() -> None:
+    pauses: list[float] = []
+    answers = Answers((1, SLOW + "\n"), (1, KILLED), (0, ""))
+    made(answers, pauses).start("wp-test-a")
+    assert answers.ops() == ["start -y", "stop -f", "start -y", "stop -f", "start -y"]
+    assert pauses == [lima.START_PAUSE_S, 2 * lima.START_PAUSE_S]
+
+
+def test_the_last_failed_start_keeps_its_reason_and_attempts() -> None:
+    pauses: list[float] = []
+    answers = Answers(*[(1, SLOW)] * lima.START_ATTEMPTS)
+    with pytest.raises(LimaError) as caught:
+        made(answers, pauses).start("wp-test-a")
+    assert (caught.value.reason, caught.value.attempts) == ("hostagent_slow", lima.START_ATTEMPTS)
+    assert answers.ops().count("start -y") == lima.START_ATTEMPTS
+    assert len(pauses) == lima.START_ATTEMPTS - 1
+
+
+def test_any_other_failure_is_not_tried_again() -> None:
+    pauses: list[float] = []
+    answers = Answers((1, 'level=fatal msg="disk locked"'))
+    with pytest.raises(LimaError) as caught:
+        made(answers, pauses).start("wp-test-a")
+    assert (caught.value.reason, caught.value.attempts) == (None, 1)
+    assert answers.ops() == ["start -y"]
+    assert pauses == []
+
+
+def test_a_failed_stop_before_the_next_try_does_not_end_the_start() -> None:
+    class StopFails(Answers):
+        def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            if argv[0] == "stop":
+                self.calls.append(list(argv))
+                return subprocess.CompletedProcess(list(argv), 1, "", "stop refused")
+            return super().__call__(argv, timeout)
+
+    answers = StopFails((1, KILLED), (0, ""))
+    made(answers, []).start("wp-test-a")
+    assert answers.ops() == ["start -y", "stop -f", "start -y"]
+
+
+def test_reasons_are_closed_values_without_paths() -> None:
+    assert lima.start_reason(SLOW) == "hostagent_slow"
+    assert lima.start_reason(KILLED) == "hostagent_exited"
+    assert lima.start_reason("anything else") is None
+    assert LimaError("lima_timeout", "start", detail="limactl: timed out").reason == "lima_timeout"
+
+
+def test_the_runner_starts_at_most_starts_at_once_instances_at_a_time() -> None:
+    running, peak = [0], [0]
+    lock = threading.Lock()
+
+    def slow(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "list":
+            item = {"name": argv[-1], "status": "Stopped", "dir": "/l", "cpus": 4, "memory": 0, "disk": 0}
+            return subprocess.CompletedProcess(list(argv), 0, json.dumps(item) + "\n", "")
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        time.sleep(0.05)
+        with lock:
+            running[0] -= 1
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    homes = [Lima(slow, prefix=PREFIX), Lima(slow, prefix="wp-other-")]  # every Lima home shares the one gate
+    threads = [
+        threading.Thread(target=home.start, args=(f"{home.prefix}i{n}",))
+        for n in range(3 * lima.STARTS_AT_ONCE)
+        for home in [homes[n % 2]]
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert 1 < peak[0] <= lima.STARTS_AT_ONCE

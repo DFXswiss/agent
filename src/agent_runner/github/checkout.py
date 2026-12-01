@@ -5,15 +5,17 @@ Pre-check (before the dedupe tag): `GET /repos/{r}` (access, and the default bra
 ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`). The
 resolved SHA is the dedupe field `ref` and the executor's commit.
 
-Executor: `GET /repos/{r}/tarball/{sha}` (one redirect to the codeload host, without the token) streamed into
-`tmp/op-<id>/archive.tar.gz`, at most `ARCHIVE_LIMIT` (512 MiB, `size_exceeded`, counted by the writer so the
-client's own bound never hides the code); `tarsafe.repack` reads it as an
-untrusted archive (regular files and directories only - links and devices are skipped, absolute, `..` and `.git`
+Executor: the plain tar of the commit from `archives.plain` (HOT-52: downloaded once per token, repository and commit
+and kept on the runner's disk; a checkout of a commit read before costs no request): `GET /repos/{r}/tarball/{sha}`
+(one redirect to the codeload host, without the token) streamed to disk, at most `ARCHIVE_LIMIT` (512 MiB,
+`size_exceeded`, counted by the writer so the client's own bound never hides the code); `tarsafe.repack` reads it as
+an untrusted archive (regular files and directories only - links and devices are skipped, absolute, `..` and `.git`
 paths refuse the archive with `path_invalid`, at most 100 000 members and 512 MiB of content) and writes a plain tar
 without the top directory; `files/import?dir=repos/<owner>/<name>&replace=true` puts it into the workspace (the guest
 checks everything again, ATK-40). The plain tar is streamed from its scratch file in `CHUNK` pieces, so a checkout
 never holds the archive in the runner's memory (decisions KOR-03, AUD-01 A-27). The directory uses the repository
-name in lower case, as the allow-list does, so `github.commit` finds it whatever case the session writes.
+name in lower case, as the allow-list does, so `github.commit` finds it whatever case the session writes. The scratch
+directory is made and removed outside the event loop's thread (HOT-52, `bulkio`).
 
 Result `{repo, commit_sha, dir, files, bytes}` (the guest's counts). The base SHA per (session, repository) that
 `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it survives restarts
@@ -24,14 +26,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, gitobj, merge_prep, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, gitobj, heavy, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import (
@@ -41,11 +43,11 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
-from agent_runner.operations.rules import CHECKOUT_LIMITS, branch_valid
+from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session as store_session
 
-ARCHIVE_LIMIT = CHECKOUT_LIMITS["archive_bytes"]
-CONTENT_LIMITS = tarsafe.Limits(max_bytes=ARCHIVE_LIMIT, max_entries=100_000)
+ARCHIVE_LIMIT = archives.ARCHIVE_LIMIT
+CONTENT_LIMITS = archives.CONTENT_LIMITS
 TOO_LARGE = "The repository archive is larger than 512 MiB."
 CHUNK = 1024 * 1024
 
@@ -97,11 +99,6 @@ def listed(plain: Path) -> dict[str, str]:
         }
 
 
-def _repack(scratch: Any) -> tarsafe.Stats:
-    with (scratch / "archive.tar.gz").open("rb") as source, (scratch / "import.tar").open("wb") as target:
-        return tarsafe.repack(source, target, limits=CONTENT_LIMITS)
-
-
 async def chunks(path: Path) -> AsyncGenerator[bytes]:
     """The file's bytes in pieces of at most `CHUNK`, read in a worker thread."""
     with path.open("rb") as source:
@@ -131,26 +128,19 @@ async def import_tar(ctx: OperationContext, target: str, packed: Path) -> dict[s
 async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo = str(ctx.params["repo"])
     sha = ops.text(ctx.data.get("commit_sha"), ops.SHA_RE)
-    snapshot.sweep(ctx.context)
-    scratch = snapshot.fresh(ctx.context, ctx.operation.id)
+    await bulkio.run(snapshot.sweep, ctx.context)
+    scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
-        with (scratch / "archive.tar.gz").open("wb") as out:
-            bounded = snapshot.Bounded(out, ARCHIVE_LIMIT)
-            await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
-        stats = await asyncio.to_thread(_repack, scratch)
-        packed = scratch / "import.tar"
-        if packed.stat().st_size > ARCHIVE_LIMIT:
-            raise snapshot.TooLarge
-        target = directory(repo)
-        imported = await import_tar(ctx, target, packed)
-        files = await asyncio.to_thread(listed, packed)
+        async with heavy.slot(ctx.context, "checkout", ctx.env.log):
+            imported, files, found = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code
         raise OperationFailed(code, message="The repository archive was refused.") from None
     finally:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
+    target = directory(repo)
     ref = ctx.params.get("ref")
     branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
     async with store_session(ctx.context.pool) as conn:
@@ -158,8 +148,22 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         await merge_prep.remember(conn, ctx.session.id, target, merge_prep.Known(merge_prep.digest(files.items())))
         # what git holds of the directory now: checkpoints leave it out (HOT-37)
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
-    ctx.env.log(f"runner.github checkout operation_id={ctx.operation.id} files={stats.files} skipped={stats.skipped}")
+    ctx.env.log(
+        f"runner.github checkout operation_id={ctx.operation.id} files={found.stats.files}"
+        f" skipped={found.stats.skipped} cached={int(found.cached)}"
+    )
     return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
+
+
+async def _fetch_and_import(
+    ctx: OperationContext, github: GitHubClient, repo: str, sha: str, scratch: Path
+) -> tuple[dict[str, Any], dict[str, str], archives.Archive]:
+    """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files, the
+    stats."""
+    found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
+    imported = await import_tar(ctx, directory(repo), found.path)
+    files = await asyncio.to_thread(listed, found.path)
+    return imported, files, found
 
 
 execute = ops.executor(checkout)

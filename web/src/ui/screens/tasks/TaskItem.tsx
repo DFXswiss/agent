@@ -3,8 +3,9 @@
 // several workgroups (KOR-32), the state badge, the owner's display name (the signed author of the task's first
 // user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with a
 // relative label as secondary text. An analysis task carries the badge
-// "Analysis" (ADR-097 section 6). Below the title the ticket fields of ADR-107: status, urgency, the person and the
-// topic when set (their names come in the item).
+// "Analysis" (ADR-097 section 6). The working modes of a task follow the agent label as small chips, only when it has
+// any (`ModeChips`, ADR-098 section 3) – in the task lists and the situation view alike. Below the title the ticket
+// fields of ADR-107: status, urgency, the person and the topic when set (their names come in the item).
 //
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
 // reads titles and owners with one selector), it is memoized with `sameTaskItem`, and the time formats are created
@@ -23,6 +24,7 @@ import { AgentName, type AgentNameIds } from '../../agents/AgentName';
 import { useI18n } from '../../i18n';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
+import { ModeChips } from '../../modes/ModeChips';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
@@ -140,6 +142,7 @@ function Columns({
           )}
         </span>
         <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
+        <ModeChips row={row} testId="tasks.row.modes" />
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
           {!card && <StatusBadge row={row} testId="tasks.row.status" />}
           <UrgencyBadge row={row} testId="tasks.row.urgency" />

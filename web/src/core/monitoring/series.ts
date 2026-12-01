@@ -1,5 +1,5 @@
-// Time series of the monitoring charts (03-api.md section 4.11, 08-monitoring.md section 6): ranges 15 min, 1 h, 6 h,
-// 24 h from the raw samples (48 h retention, `step` >= 15 s) and 7, 30, 90 days from the 5-minute rollups
+// Time series of the monitoring charts (03-api.md section 4.11, 08-monitoring.md section 6): ranges 15 min, 1 h, 6 h
+// from the raw samples (7 h retention since HOT-37: an hour of margin for clocks and latency, `step` >= 15 s) and 24 h, 7, 30, 90 days from the 5-minute rollups
 // (`step` >= 300 s). Each range has a fixed step (at most a few hundred points per series); the window is aligned to
 // the step so that repeated requests ask for the same buckets. A chart shows one or two metrics of one entity, each
 // read with its own request; the network counters are shown as rates (bytes per second between buckets).
@@ -21,7 +21,7 @@ export const RANGES: readonly Range[] = [
   { id: '15m', seconds: 900, step: 15, rollup: false },
   { id: '1h', seconds: 3600, step: 15, rollup: false },
   { id: '6h', seconds: 21_600, step: 60, rollup: false },
-  { id: '24h', seconds: 86_400, step: 300, rollup: false },
+  { id: '24h', seconds: 86_400, step: 300, rollup: true },
   { id: '7d', seconds: 604_800, step: 1800, rollup: true },
   { id: '30d', seconds: 2_592_000, step: 7200, rollup: true },
   { id: '90d', seconds: 7_776_000, step: 21_600, rollup: true },

@@ -35,8 +35,12 @@ with a valid `login` and `user_id` is `identity_unavailable`, and so is a token 
 (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
 each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when the
-committer identity holds a signing key, else `none`; `key` without one is `identity_unavailable`. The data keeps author
+(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when a
+signing key of the committer's GitHub account is usable: the committer identity's own, or else (FIX-02,
+`account_signer`) the key of another record of the **same account** the acting user may use - the acting user's
+primary record or a cached own or company record - whose key is registered at that account, so GitHub verifies the
+commit; only without any such key it is `none`. `key` without one is `identity_unavailable`; `none` turns signing off.
+The signer is the record whose key signs. The data keeps author
 and committer as `{name: login, email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing
 choice and the committer identity (`signer`, to open its key at execution); never a token or key.
 
@@ -73,9 +77,11 @@ from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import (
     access,
+    artefacts,
     checkout,
     fork,
     gitobj,
+    heavy,
     identity,
     merge3,
     merge_base,
@@ -109,6 +115,7 @@ UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
 NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
 NO_KEY = "The committer identity holds no signing key."
+OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
     " it, or check the repository out again to drop it."
@@ -145,7 +152,8 @@ def new_tree(
 ) -> dict[str, tuple[str, str]]:
     """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3). Linear in the
     number of files (each path is compared with its ancestors only)."""
-    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path)}
+    left_out = artefacts.untracked(snap.files, base)
+    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path) and path not in left_out}
     present = set(files)
     skipped = {item["path"] for item in snap.skipped}
     new: dict[str, tuple[str, str]] = {}
@@ -250,7 +258,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest:
+        async with guest, heavy.slot(request.context, "commit_export"):
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -299,7 +307,72 @@ async def _person(
         raise _unavailable()
     # the account behind the token (the acting identity was checked by the resolution, remembered per version)
     await identity.check_account(request.context, request.operation, data, version)
-    return {"name": named[1], "email": signing.noreply(*named), "signing": key, "data": data}
+    return {
+        "name": named[1],
+        "email": signing.noreply(*named),
+        "signing": key,
+        "data": data,
+        "account": named[0],
+    }
+
+
+async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int, version: int) -> bool:
+    """The record of `data` opens, names GitHub account `account`, holds a signing key, and its token is that
+    account's at GitHub (`identity.check_account`, as for the committer itself)."""
+    try:
+        async with ops.identity_body(request.context, request.operation, data) as body:
+            named = people.login_of(body)
+            if named is None or named[0] != account or not isinstance(body.get("signing_key"), dict):
+                return False
+        await identity.check_account(request.context, request.operation, data, version)
+    except (ops.NotConnected, CheckFailed):
+        return False
+    return True
+
+
+async def account_signer(
+    request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
+) -> dict[str, Any] | None:
+    """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
+    the acting user's primary record, then the records of the user, the task organization and the operator
+    organization - the cached ones first (listed at the hub when none of an owner is cached), and only when none of
+    them holds a key the owners' lists read again at the hub (a key added since the last listing). Its key is
+    registered at that account, so GitHub verifies the commit as that account's. None when there is none."""
+    context, user, org = request.context, resolved.acting_user, request.session.org_id
+    own = await identity.primary(context, request.operation)
+    if own is not None and await _keyed(request, own.data(), account, own.version):
+        return own.data()
+    companies = dict.fromkeys(owner for owner in (org, identity.operator_org(context)) if owner is not None)
+    owners = [user]
+    owners += [
+        owner
+        for owner in companies
+        if identity.usable(context, book, owner, identities.ORG, user=user, org_id=org) is not None
+    ]
+
+    async def cached_signer() -> dict[str, Any] | None:
+        async with store_session(context.pool) as conn:
+            records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
+        for found in records:  # every record of an owner the user may use (`identity.usable`)
+            data = {
+                **resolved.data(),
+                "github_identity": found.id,
+                "identity_owner": found.owner,
+                "identity_kind": found.owner_kind,
+                "identity_primary": False,
+            }
+            if await _keyed(request, data, account, found.version):
+                return data
+        return None
+
+    for owner in owners:
+        await identities.known(context, owner)  # a failing list is logged; the cached records are still looked at
+    signer = await cached_signer()
+    if signer is None:
+        for owner in owners:
+            await identities.sync_owner(context, owner)
+        signer = await cached_signer()
+    return signer
 
 
 async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
@@ -318,15 +391,22 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         if found is None:
             raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
-    choice = params.get("signing", "key" if committer["signing"] else "none")
-    if choice == "key" and not committer["signing"]:
+    signer: dict[str, Any] | None = committer["data"]
+    if not committer["signing"] and params.get("signing") != "none":
+        # the committer's own record holds no key: a record of the same account that does signs (FIX-02)
+        signer = await account_signer(request, book, resolved, committer["account"])
+    elif not committer["signing"]:
+        signer = None
+    choice = params.get("signing", "key" if signer is not None else "none")
+    if choice == "key" and signer is None:
         raise _unavailable(NO_KEY)
     return {
         "author": {"name": author["name"], "email": author["email"]},
         "committer": {"name": committer["name"], "email": committer["email"]},
         "co_authors": co_authors,
         "signing": choice,
-        "signer": committer["data"],
+        "signer": committer["data"] if signer is None else signer,
+        "account": committer["account"],  # the signer's key must belong to it, also at execution (`signing_seed`)
     }
 
 
@@ -390,7 +470,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 merged = await asyncio.to_thread(merge_commit.plan, base, theirs, snap, prep, decisions)
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
-                upload = sorted({merged.new[path][1] for path in merged.counted})
+                upload = sorted({merged.new[path][1] for path in merged.upload})
             if found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
@@ -488,10 +568,15 @@ def full_message(message: str, co_authors: Sequence[Mapping[str, str]]) -> str:
     return message + ("\n" if message.endswith("\n") else "\n\n") + lines
 
 
-async def _seed(ctx: OperationContext, signer: Mapping[str, Any]) -> bytes:
-    """The committer identity's signing seed (`identity_unavailable` when it is gone or not valid)."""
+async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any], account: object) -> bytes:
+    """The signing seed of the signer record (`identity_unavailable` when it is gone or not valid, or when the record
+    opened now names another GitHub account than `account`, the committer's: a newer version of a cached record never
+    lends its key to another account); also used by `github.rebase`."""
     try:
         async with ops.identity_body(ctx.context, ctx.operation, signer) as body:
+            named = people.login_of(body)
+            if named is None or not identity.same_account(named[0], account):
+                raise OperationFailed("identity_unavailable", message=OTHER_SIGNER)
             key = body.get("signing_key")
             return b64u_decode(key.get("seed") if isinstance(key, dict) else None, signing.SEED_BYTES)
     except (ops.NotConnected, CryptoError):
@@ -508,7 +593,7 @@ async def _attributed(
     message = full_message(body["message"], found["co_authors"])
     out = {**body, "message": message, "author": author.api(), "committer": committer.api()}
     if found["signing"] == "key":
-        seed = await _seed(ctx, found["signer"])
+        seed = await signing_seed(ctx, found["signer"], found.get("account"))
         text = signing.commit_text(body["tree"], list(body["parents"]), author, committer, message)
         out["signature"] = signing.sign(seed, text)
     return out

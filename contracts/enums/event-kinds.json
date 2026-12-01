@@ -13,8 +13,7 @@
     "whiteboard.entry"
   ],
   "size_limits": {
-    "default_ct_bytes": 262144,
-    "session.terminal": 65536
+    "default_ct_bytes": 262144
   },
   "kinds": [
     {
@@ -222,7 +221,7 @@
         "session": "empty",
         "ref": "empty"
       },
-      "note": "only as result of the operation task.set_title"
+      "note": "only as result of the operation task.set_title or person.request"
     },
     {
       "kind": "task.agent_name",
@@ -307,19 +306,6 @@
     },
     {
       "kind": "session.file",
-      "scope": "wg",
-      "authors": [
-        "device"
-      ],
-      "right": "device_assigned_wg_session",
-      "header": {
-        "wg": "scope_id",
-        "task": "set",
-        "session": "set"
-      }
-    },
-    {
-      "kind": "session.terminal",
       "scope": "wg",
       "authors": [
         "device"
@@ -447,6 +433,19 @@
     },
     {
       "kind": "browser.state",
+      "scope": "wg",
+      "authors": [
+        "device"
+      ],
+      "right": "device_assigned_wg_session",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      }
+    },
+    {
+      "kind": "mac.state",
       "scope": "wg",
       "authors": [
         "device"

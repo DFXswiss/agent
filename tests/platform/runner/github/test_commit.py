@@ -290,6 +290,8 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         await checked_out(r, sid)
         github.faults({"route": "GET /repos/{owner}/{repo}/git/trees/{tree}", "kind": "truncated", "limit": 1})
         assert refused(await r.run(sid, "github.commit", params)) == "size_exceeded"
+        # GitHub truncates a tree every time, the double only once: the runner keeps a tree by its SHA (HOT-52)
+        r.ok.env.context.github_settings.cache.clear()
         monkeypatch.setattr(snapshot, "MAX_EXPORT_BYTES", 100)
         assert refused(await r.run(sid, "github.commit", params)) == "size_exceeded"
         monkeypatch.undo()

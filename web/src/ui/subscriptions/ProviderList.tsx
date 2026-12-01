@@ -15,14 +15,17 @@
 //    its measurement.
 // Nothing missing is shown as 0 %. Used by the card of the home page and by the full page.
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { freePercent } from '../../core/credentials/quotas';
 import {
   accountFree,
   type AccountFree,
   ageParts,
+  asksOwner,
   countedWindows,
   freeLevel,
   FULLEST,
+  loginPath,
   type ProviderGroup,
   type QuotaWindow,
   type SubscriptionRow,
@@ -55,8 +58,7 @@ export function useTexts() {
   const { t, locale } = useI18n();
   // the release time as the counter and the section "Model access and quotas" write it (ADR-081 section 6)
   const clock = useClock();
-  const until = (at: number | null, now: number): string => {
-    if (at === null) return '';
+  const until = (at: number, now: number): string => {
     const parts = untilParts(at, now);
     return t(`subscriptions.until.${parts.kind}`, { a: parts.a, b: parts.b });
   };
@@ -78,7 +80,82 @@ export function useTexts() {
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
   const netText = (free: number): string => t('subscriptions.net', { p: percent(free) });
-  return { t, locale, until, release, age, windowName, rowName, freeText, netText };
+  /** How long something has lasted: "for 13 h". */
+  const since = (at: number, now: number): string => {
+    const parts = ageParts(at, now);
+    return t(`subscriptions.since.${parts.unit}`, { n: parts.value });
+  };
+  return { t, locale, until, release, age, windowName, rowName, freeText, netText, since };
+}
+
+/** Opens the login of a subscription where it is shown (the full page); without it the line links to it. */
+export type OnLogin = (row: SubscriptionRow) => void;
+
+/**
+ * What a subscription that needs something shows instead of "not readable" (2026-12-01): what is to be done, the button
+ * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
+ * The platform at work (`renewing`) has no button. Used by the provider list (card and page), the table and the home
+ * page's "Needs your decision".
+ */
+export function NeedLine({
+  row,
+  now,
+  onLogin,
+}: {
+  readonly row: SubscriptionRow;
+  readonly now: number;
+  readonly onLogin?: OnLogin;
+}) {
+  const { t, since } = useTexts();
+  const need = row.need;
+  if (need === null) return null;
+  const action = row.status === 'check_needed' ? 'check' : 'login';
+  const label = t(`subscriptions.action.${action}`);
+  // a token file is replaced by the operator on the device: no login here
+  const asking = asksOwner(row.status) && row.source === 'record';
+  return (
+    <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
+      <span>
+        <span className="font-semibold text-red-800" data-testid="subscriptions.need.status">
+          {t(`subscriptions.status.${row.status}`)}
+        </span>
+        {asking && (
+          <>
+            {' – '}
+            {onLogin === undefined ? (
+              <Link
+                to={loginPath(row)}
+                className="font-semibold text-blue-800 underline"
+                data-testid="subscriptions.need.action"
+              >
+                {label}
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="font-semibold text-blue-800 underline"
+                onClick={(event) => {
+                  // inside a <summary>: the click logs in, it does not open or close the details
+                  event.preventDefault();
+                  onLogin(row);
+                }}
+                data-testid="subscriptions.need.action"
+              >
+                {label}
+              </button>
+            )}
+          </>
+        )}
+        <span className="text-gray-700" data-testid="subscriptions.need.since">
+          {' · '}
+          {since(need.since, now)}
+        </span>
+      </span>
+      <span className="text-xs text-gray-700" data-testid="subscriptions.need.why">
+        {t(`subscriptions.cause.${need.cause}`)} · {t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}
+      </span>
+    </span>
+  );
 }
 
 export const percent = (share: number): string => `${Math.round(share * 10) / 10}%`;
@@ -176,7 +253,15 @@ function AccountWindow({
 }
 
 /** Level 2: one subscription – its line, and opened (level 3) its windows and its measurement. */
-function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: number }) {
+function Account({
+  row,
+  now,
+  onLogin,
+}: {
+  readonly row: SubscriptionRow;
+  readonly now: number;
+  readonly onLogin?: OnLogin;
+}) {
   const { t, age, rowName, netText } = useTexts();
   const when = useWhen();
   const [open, setOpen] = useState(false);
@@ -184,7 +269,8 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
   const windows = countedWindows(row.reading?.windows ?? []);
   const read = row.reading?.fetchedAt ?? null;
   const name = rowName(row);
-  const old = read !== null && now - read > OLD_MS;
+  // a subscription that needs something says since when itself (`NeedLine`), never "old"
+  const old = read !== null && now - read > OLD_MS && row.need === null;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets
   const only = viewOnly(row);
   return (
@@ -247,11 +333,12 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
                   </span>
                 </span>
               )}
+              <NeedLine row={row} now={now} {...(onLogin !== undefined && { onLogin })} />
             </span>
           </span>
           {figure === null ? (
             <span className={NONE} data-testid="subscriptions.account.none">
-              {windows.length > 0
+              {windows.length > 0 || row.need !== null
                 ? t('subscriptions.no-data')
                 : row.status === 'logged_in' || row.status === 'measured'
                   ? t('subscriptions.not-measured')
@@ -289,7 +376,15 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
 }
 
 /** Level 1: one provider – its line, and opened (level 2) the list of its subscriptions. */
-function Provider({ group, now }: { readonly group: ProviderGroup; readonly now: number }) {
+function Provider({
+  group,
+  now,
+  onLogin,
+}: {
+  readonly group: ProviderGroup;
+  readonly now: number;
+  readonly onLogin?: OnLogin;
+}) {
   const { t, age, release, netText } = useTexts();
   const [open, setOpen] = useState(false);
   const measured = group.rows.some((row) => row.reading !== null);
@@ -327,9 +422,9 @@ function Provider({ group, now }: { readonly group: ProviderGroup; readonly now:
               {t('subscriptions.view-only.count', { n: group.viewOnly })}
             </span>
           )}
-          {group.unreadable > 0 && (
-            <span className="shrink-0 text-xs text-gray-600" data-testid="subscriptions.provider.unreadable">
-              {t('subscriptions.unreadable', { n: group.unreadable })}
+          {group.asking > 0 && (
+            <span className="shrink-0 text-xs font-semibold text-red-800" data-testid="subscriptions.provider.asking">
+              {t('subscriptions.asking', { n: group.asking })}
             </span>
           )}
           {group.nextRelease !== null && (
@@ -367,7 +462,7 @@ function Provider({ group, now }: { readonly group: ProviderGroup; readonly now:
       {open && (
         <ul className="flex flex-col divide-y divide-gray-100 pb-2" data-testid="subscriptions.provider.details">
           {group.rows.map((row) => (
-            <Account key={row.key} row={row} now={now} />
+            <Account key={row.key} row={row} now={now} {...(onLogin !== undefined && { onLogin })} />
           ))}
         </ul>
       )}
@@ -375,14 +470,23 @@ function Provider({ group, now }: { readonly group: ProviderGroup; readonly now:
   );
 }
 
-export function ProviderList({ groups, now }: { readonly groups: readonly ProviderGroup[]; readonly now: number }) {
+export function ProviderList({
+  groups,
+  now,
+  onLogin,
+}: {
+  readonly groups: readonly ProviderGroup[];
+  readonly now: number;
+  /** The page opens a login where it is; without it (the card) a login links to it (`NeedLine`). */
+  readonly onLogin?: OnLogin;
+}) {
   return (
     <div
       className="flex min-w-0 flex-col rounded border border-gray-200 bg-white px-2 sm:px-3"
       data-testid="subscriptions.providers"
     >
       {groups.map((group) => (
-        <Provider key={group.provider} group={group} now={now} />
+        <Provider key={group.provider} group={group} now={now} {...(onLogin !== undefined && { onLogin })} />
       ))}
     </div>
   );

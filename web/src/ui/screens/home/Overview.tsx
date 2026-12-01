@@ -3,7 +3,8 @@
 // decision", "No agent" (of which stuck), "Running", their sum "open", and beside them "Finished today". A tile is a
 // switch: the list right below shows exactly its tasks of this org (`?show=`), and the other organizations whose tasks
 // it counts are named, each a link to the same tile there. In the head the link to the dashboard of all tasks and the
-// switch "By situation | By person" (section 4.0a) of the same overview.
+// switch "By situation | By person" (section 4.0a) of the same overview. "Needs a decision" also counts the user's
+// subscriptions that need their owner (`requests`, 2026-12-01); the sum "open" counts only tasks.
 //
 // The counters of the shown org follow its live channel (`useSummary`, after every batch of `attention` frames and
 // every reconnect); those of the other orgs are loaded when shown, after every reconnect and every `OTHER_ORGS_MS`
@@ -117,9 +118,11 @@ export interface OverviewProps {
   readonly onShow: (show: Tile) => void;
   readonly by: GroupBy;
   readonly onBy: (by: GroupBy) => void;
+  /** The user's subscriptions that need their owner: counted in "Needs a decision", not in the sum of the open tasks. */
+  readonly requests?: number;
 }
 
-export function Overview({ org, show, onShow, by, onBy }: OverviewProps) {
+export function Overview({ org, show, onShow, by, onBy, requests = 0 }: OverviewProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const orgs = useOrgs(org);
@@ -183,7 +186,7 @@ export function Overview({ org, show, onShow, by, onBy }: OverviewProps) {
             <li key={name} className="flex">
               <TileButton
                 name={name}
-                count={counts?.[name] ?? null}
+                count={counts === null ? null : counts[name] + (name === 'waiting' ? requests : 0)}
                 pressed={pressed(name)}
                 onShow={onShow}
                 note={name === 'no_agent' ? stuck : undefined}

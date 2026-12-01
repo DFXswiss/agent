@@ -1,0 +1,6 @@
+{
+  "repo": "example-user/example-repo",
+  "branch": "feat/x",
+  "onto": "develop",
+  "force": true
+}

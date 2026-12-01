@@ -8,7 +8,7 @@ import hashlib
 import io
 import json
 import tarfile
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -326,7 +326,7 @@ class FakeGuest:
         self,
         session_id: str,
         directory: str,
-        write: Callable[[bytes], object],
+        write: Callable[[bytes], Awaitable[object]],
         *,
         known: Sequence[str] | None = None,
     ) -> str:
@@ -347,7 +347,7 @@ class FakeGuest:
         )
         transferred = export_tar(files, known, self.world.also_omit)
         self.world.transferred.append(len(transferred))
-        write(transferred)
+        await write(transferred)
         return "sha"
 
     async def import_files(

@@ -5,10 +5,11 @@ cleanup the tables stop growing at once; the files keep their size until a table
 
 - **`VACUUM (FULL, ANALYZE)`, one table at a time** (the default). It rewrites only the live rows into a new file
   (the disk needs room for that copy) and needs an `ACCESS EXCLUSIVE` lock on that one table for the time of the
-  copy - about a minute per GB of checkpoints that remain. Every statement runs with a `lock_timeout`
-  (`--lock-timeout-ms`, default 5 s): a table the live hub holds busy is skipped and reported, never waited for in a
-  queue that would block the hub's own statements behind the vacuum; run it again later for the skipped ones.
-  Writers of a locked table wait: device pushes and checkpoint uploads are retried by the runner, so nothing is lost.
+  copy - about a minute per GB that remains (for `event` the rows kept after the terminal recordings went). Every
+  statement runs with a `lock_timeout` (`--lock-timeout-ms`, default 5 s): a table the live hub holds busy is
+  skipped and reported, never waited for in a queue that would block the hub's own statements behind the vacuum;
+  run it again later for the skipped ones. Writers of a locked table wait: device pushes and checkpoint uploads are
+  retried by the runner, so nothing is lost.
 - **`pg_repack`** would rewrite without the long lock, but it needs a server extension installed by a superuser and
   a client of the server's exact version on the host; for tables that are small after the cleanup this buys seconds
   at the price of a new privileged component. Not used.
@@ -29,8 +30,8 @@ from typing import Any, TextIO
 import psycopg
 from psycopg import sql
 
-TABLES = ("context_object", "context_chunk")
-"""The tables the cleanup removes rows from, small to large."""
+TABLES = ("outbox_receipt", "metric_sample", "context_object", "context_chunk", "event")
+"""The tables the cleanup and the retention jobs remove many rows from, roughly small to large after the cleanup."""
 DEFAULT_LOCK_TIMEOUT_MS = 5000
 
 
