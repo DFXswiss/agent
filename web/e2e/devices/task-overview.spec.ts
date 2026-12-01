@@ -49,7 +49,7 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
-  await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Default']);
+  await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace']);
   // the overview is a link of its own: a reload unlocks again and shows it after the log is verified
   await visit(page, `/o/${user.org}/tasks`);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
@@ -161,6 +161,6 @@ test('the overview loads the next page across workgroups when the end of the lis
   await page.getByTestId('tasks.more').click();
   await expect(rows).toHaveCount(56);
   await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('Task 0');
-  await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Default');
+  await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('tasks.more')).toHaveCount(0);
 });

@@ -31,6 +31,7 @@ from agent_platform import (
     membership,
     modelaccess,
     names,
+    orgname,
     orgs,
     registry,
     relay,
@@ -319,7 +320,18 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
         own_name = names.ensure_own_name(account, args.org)
     except PlatformError:
         own_name = "failed"
-    return {**orgs.org_show(account, args.org), "own_name": own_name}
+    # an admin's opening names a default workgroup still called "Default" like the org, and a private org still called
+    # "Private" (or after a new own name) "Privat <own name>", once (orgname.py)
+    try:
+        org_names = orgname.ensure_names(account, args.org)
+    except PlatformError:
+        org_names = "failed"
+    shown = orgs.org_show(account, args.org)
+    return {**shown, "own_name": own_name, "org_names": org_names}
+
+
+def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return orgname.org_rename(account, args.org, args.name)
 
 
 def cmd_org_invite(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -925,6 +937,16 @@ def _org_commands(tree: Tree) -> None:
         trim="first",
     )
     sub.add_argument("--org", required=True)
+    sub = tree.add(
+        group,
+        "rename",
+        writing(cmd_org_rename),
+        "rename an organization (admins); its default workgroup follows unless it was named otherwise",
+        example='agent-platform org rename --org <org_id> --name "Acme Labs"',
+        words="umbenennen organisation firma name rename organization company",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True)
     sub = tree.add(
         group,
         "invite",

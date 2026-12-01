@@ -240,6 +240,14 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   hint and every 30 s.
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+- Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
+  `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
+  word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables
+  `/sys/class/dmi/id/sys_vendor` and `product_name` (maker and model, placeholders such as "To Be Filled By O.E.M."
+  count as unset), else `/proc/device-tree/model`; without either, the first label of the host name (never
+  `localhost`). The result – one line, at most 100 code points – goes with every upgrade request as the header
+  `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known), `03-api.md` §6.2. It is the proposal
+  for the device's label; the hub sees it in plaintext like `os` and `arch` (`04-crypto.md` §7).
 - Every hub response is verified against the pinned hub key (`agent-response-v1`); verification failure =
   transport error (retry), never acted upon.
 

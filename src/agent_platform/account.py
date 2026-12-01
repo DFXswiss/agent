@@ -94,6 +94,8 @@ class Names:
     workgroups: dict[str, str] = field(default_factory=dict)
     members: dict[str, str] = field(default_factory=dict)
     own: dict[str, str] = field(default_factory=dict)
+    # every own name a member gave itself in this org, oldest first (the newest is `own`)
+    own_history: dict[str, list[str]] = field(default_factory=dict, repr=False)
     sources: dict[str, dict[str, str | None]] = field(default_factory=dict)
     invitations: dict[str, dict[str, str]] = field(default_factory=dict)
     given: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict, repr=False)
@@ -548,6 +550,7 @@ def _apply_profile(names: Names, log: VerifiedLog, ring: KeyRing, event: object)
         return
     if kind == "member.profile":
         names.own[author.id] = name
+        names.own_history.setdefault(author.id, []).append(name)
     elif kind == MEMBER_NAME:
         names.given.setdefault(str(header["ref"]), []).append((name, author.id, lh))
     elif kind == "org.profile":

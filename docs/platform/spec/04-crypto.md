@@ -509,7 +509,7 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
 
 1. `invite_id` resolves to a platform invitation (no package). After registration the browser creates org
    `O`, default workgroup `W`, `OK_1`, `WK_1`, appends `genesis{private:true}` (`POST /v1/orgs` with
-   `platform_invite_id`) with self-wraps for `OK_1` and `WK_1` (its `CK_1` exists since registration), and sends `org.profile` (name: "Private"), `wg.profile` (name: "Default") and
+   `platform_invite_id`) with self-wraps for `OK_1` and `WK_1` (its `CK_1` exists since registration), and sends `org.profile` (name: "Privat <display name>"), `wg.profile` (name: the org's name) and
    `member.profile` (display name entered during onboarding) events.
 2. The hub marks the platform invitation used and sets `org.platform_access = true` (ADR-026). Without a platform
    invitation bound to the user, `genesis{private:true}` is refused (`platform_invite_required`); any user may
