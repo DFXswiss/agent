@@ -132,7 +132,11 @@ export function OrgSwitcher() {
                   data-org={org.org_id}
                 >
                   <OrgName org={org.org_id} fallback={t('orgs.unnamed')} />
-                  {org.private && <span className="ml-2 text-sm text-[var(--text-tertiary)]">{t('orgs.private')}</span>}
+                  {org.private && (
+                    <span className="ml-2 text-sm text-[var(--text-secondary)]" data-testid="org-switcher.private">
+                      {t('orgs.private')}
+                    </span>
+                  )}
                 </Link>
               </li>
             ))}

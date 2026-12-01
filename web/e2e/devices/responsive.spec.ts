@@ -83,6 +83,31 @@ test('page titles keep their responsive inset and align with the desktop Start c
   }
 });
 
+test('tablet navigation opens the real Settings route without desktop or phone navigation', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await freshUser(page, baseURL!);
+
+  const nav = page.getByTestId('shell.nav');
+  const settings = nav.getByTestId('shell.settings');
+  const settingsLabel = nav.getByTestId('shell.nav.settings');
+  await expect(nav).toBeVisible();
+  await expect(settingsLabel).toBeVisible();
+  await expect(settingsLabel).toHaveText('Settings');
+  await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('shell.bottom')).toHaveCount(1);
+  await expect(page.getByTestId('shell.bottom')).toBeHidden();
+  await expect(page.getByTestId('shell.settings')).toHaveCount(1);
+
+  await settingsLabel.click();
+
+  await expect(page).toHaveURL(new URL('/settings', baseURL!).toString());
+  await expect(page.getByTestId('settings.page')).toBeVisible();
+  await expect(settings).toHaveAttribute('aria-current', 'page');
+});
+
 test('every signed-in route passes the layout, touch-target and accessibility checks', async ({ page, baseURL }) => {
   test.setTimeout(300_000);
   const user = await freshUser(page, baseURL!, { poolReady: 2 });

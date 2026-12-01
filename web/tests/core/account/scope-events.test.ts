@@ -108,6 +108,10 @@ describe('GET /v1/scopes/{scope}/events', () => {
       const tail = await app.client.request('GET', `/v1/scopes/${org}/events?after=3&kinds=session.terminal`);
       expect(tail).toMatchObject({ events: [{ scope_seq: 4 }], next_after: null, head: 4 });
       expect(tail).not.toHaveProperty('next_before');
+      const maxBefore = await app.client.request('GET', `/v1/scopes/${org}/events?before=9999999999999999&limit=1`);
+      expect(maxBefore).toMatchObject({ events: [{ scope_seq: 3 }], next_before: 3, head: 4 });
+      const maxAfter = await app.client.request('GET', `/v1/scopes/${org}/events?after=9999999999999999`);
+      expect(maxAfter).toMatchObject({ events: [], next_after: null, head: 4 });
 
       hub.orgs.set(EMPTY, {
         id: EMPTY,
@@ -148,8 +152,10 @@ describe('GET /v1/scopes/{scope}/events', () => {
       await reject('limit=0');
       await reject('limit=1001');
       await reject('before=01');
-      await reject('after=9999999999999999');
+      await reject('before=10000000000000000');
+      await reject('after=10000000000000000');
       await reject('kinds=Bad');
+      await reject('kinds=unknown.kind');
       await reject(`kinds=${'a'.repeat(1025)}`);
       await reject('task=nope');
       await reject('session=nope');
