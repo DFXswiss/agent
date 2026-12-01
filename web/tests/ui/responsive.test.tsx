@@ -247,7 +247,8 @@ describe('bottom navigation', () => {
     const desktop = new ControlledMediaQuery('(min-width: 1024px)', false);
     const other = new ControlledMediaQuery('', false);
     window.matchMedia = vi.fn(
-      (query: string) => (query === medium.media ? medium : query === desktop.media ? desktop : other) as MediaQueryList,
+      (query: string) =>
+        (query === medium.media ? medium : query === desktop.media ? desktop : other) as MediaQueryList,
     );
     try {
       let ids = { org: '', wg: '' };

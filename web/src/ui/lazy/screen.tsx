@@ -65,12 +65,7 @@ function ReloadStatus({
   return (
     <div className={className} role="status" data-testid={statusTestId}>
       <span>{message}</span>
-      <button
-        type="button"
-        className="min-h-11 min-w-11 underline"
-        onClick={onReload}
-        data-testid={reloadTestId}
-      >
+      <button type="button" className="min-h-11 min-w-11 underline" onClick={onReload} data-testid={reloadTestId}>
         {t('app.error.reload')}
       </button>
     </div>
