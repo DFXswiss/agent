@@ -771,8 +771,8 @@ are paused until credit is added, then paused tasks continue; own devices with o
 A used-up subscription is passed over: the next operator subscription, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
-`quotas --org` shows the subscriptions with their state, the next release (`summary.next_release`) and, where a quota
-cannot be read, the last time a limit was observed (`limited_at`). Change `--fallback` only on your user's word.
+`quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
+the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:

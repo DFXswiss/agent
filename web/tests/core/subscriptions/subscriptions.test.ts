@@ -407,7 +407,6 @@ describe('loadSubscriptions', () => {
       own: { windows: [], unreadable: null, limited: null },
       operator: { granted: true, subscriptions },
       platform: { available: true },
-      summary: { usable: 0, exhausted: 0, next_release: null },
     });
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () =>
       quotas([sub('d', AT, 10), sub('a', AT, 40), sub('b', null, null, false), sub('c', LATER, null)]),
@@ -524,7 +523,6 @@ describe('loadSubscriptions (review KOR-68)', () => {
         ],
       },
       platform: { available: true },
-      summary: { usable: 1, exhausted: 0, next_release: null },
     }));
     expect((await loadSubscriptions(t.context)).map((row) => row.key)).toEqual(['operator:a']);
   });
@@ -569,7 +567,6 @@ describe('token files named like an own record', () => {
         ],
       },
       platform: { available: true },
-      summary: { usable: 3, exhausted: 0, next_release: null },
     }));
     const rows = await loadSubscriptions(t.context);
     expect(rows.map((row) => [row.key, row.source, row.reading?.windows[0]?.usedPercent ?? null])).toEqual([

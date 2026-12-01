@@ -29,7 +29,6 @@ import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { HomeScreen, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
-import { REFRESH_MS as QUOTA_REFRESH_MS } from '../../src/ui/screens/home/QuotaCounter';
 import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -569,40 +568,15 @@ describe('model quota (ADR-081)', () => {
     expect(within(entry(E)).queryByTestId('attention.actions')).toBeNull();
   });
 
-  it('counts the subscriptions in the head of the view and hides the counter without any', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const t = await world();
-    let answer: () => unknown = () => QUOTAS;
-    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
+  it('shows no second count of the subscriptions above "My subscriptions" (ADR-091 section 3b)', async () => {
+    const t = await world((w) => ({ needs_decision: [item(w, Q)] }));
+    // a hub of an older release still answers with its count of the own subscription and the token files
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => QUOTAS);
     mount(t);
-    const counter = await screen.findByTestId('attention.quotas');
-    expect(counter).toHaveTextContent(`Subscriptions: 2 available · 1 used up – next release ${clock(UNTIL)}`);
-    expect(counter).toHaveAttribute('href', '/settings#model-quotas');
-    answer = () => ({ ...QUOTAS, summary: { usable: 0, exhausted: 3, next_release: null } });
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId('attention.quotas')).toHaveTextContent('Subscriptions: 0 available · 3 used up'),
-    );
-    expect(screen.getByTestId('attention.quotas').className).toContain('text-red-800');
-    answer = () => ({ ...QUOTAS, summary: { usable: 0, exhausted: 0, next_release: null } });
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() => expect(screen.queryByTestId('attention.quotas')).toBeNull());
-    answer = () => QUOTAS;
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await screen.findByTestId('attention.quotas');
-    answer = () => {
-      throw new HubError('not_found', 404);
-    };
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() => expect(screen.queryByTestId('attention.quotas')).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(screen.queryByTestId('attention.quotas')).toBeNull();
+    expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
   });
 });
 
