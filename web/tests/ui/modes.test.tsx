@@ -74,16 +74,18 @@ describe('the working modes of a new task', () => {
       events: [],
     }));
     const element = start ? (
-      <Composer
-        org={t.org}
-        wg={t.wg}
-        context={(placement) => <div data-testid="home.context">{placement}</div>}
-        bar={
-          <button type="button" data-testid="analysis.open">
-            Optimieren
-          </button>
-        }
-      />
+      <div className="dw-start-composer">
+        <Composer
+          org={t.org}
+          wg={t.wg}
+          context={(placement) => <div data-testid="home.context">{placement}</div>}
+          bar={
+            <button type="button" data-testid="analysis.open">
+              Optimieren
+            </button>
+          }
+        />
+      </div>
     ) : (
       <Composer org={t.org} wg={t.wg} />
     );
@@ -120,7 +122,7 @@ describe('the working modes of a new task', () => {
     expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ modes: ['merge_lane', 'a38'] });
   });
 
-  it('prepares the task again when the choice changed after a failed send', async () => {
+  it('reuses the prepared task when a nonempty choice is unchanged after a failed send', async () => {
     const t = await composer(CATALOGUE);
     let posts = 0;
     t.client.on('POST /v1/tasks', (body) => {
@@ -133,14 +135,41 @@ describe('the working modes of a new task', () => {
       };
     });
     const checks = await screen.findAllByTestId('composer.mode.check');
+    fireEvent.click(checks[0]!);
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue' } });
     fireEvent.click(screen.getByTestId('composer.send'));
     await screen.findByTestId('composer.error');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    const [first, second] = t.client.of('POST /v1/tasks').map((call) => call.body as Record<string, unknown>);
+    expect(first!.modes).toEqual(['a38']);
+    expect(second!.modes).toEqual(['a38']);
+    expect(second!.task_id).toBe(first!.task_id);
+  });
+
+  it('prepares a new task when an equal-length mode choice changed after a failed send', async () => {
+    const t = await composer(CATALOGUE);
+    let posts = 0;
+    t.client.on('POST /v1/tasks', (body) => {
+      posts += 1;
+      if (posts === 1) throw new HubError('unavailable', 503);
+      return {
+        task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+        session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
+        events: [],
+      };
+    });
+    const checks = await screen.findAllByTestId('composer.mode.check');
+    fireEvent.click(checks[0]!);
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('composer.error');
+    fireEvent.click(checks[0]!);
     fireEvent.click(checks[2]!);
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
     const [first, second] = t.client.of('POST /v1/tasks').map((call) => call.body as Record<string, unknown>);
-    expect(first).not.toHaveProperty('modes');
+    expect(first!.modes).toEqual(['a38']);
     expect(second!.modes).toEqual(['test']);
     expect(second!.task_id).not.toBe(first!.task_id);
   });
@@ -161,10 +190,10 @@ describe('the working modes of a new task', () => {
     expect(screen.getAllByTestId('composer.modes')).toHaveLength(1);
     expect(screen.getAllByTestId('composer.prompt')).toHaveLength(1);
     expect(screen.getAllByTestId('composer.send')).toHaveLength(1);
-    expect(
-      screen.getByTestId('composer.identity').compareDocumentPosition(modes) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
+    const context = screen.getByTestId('home.context');
     const bar = screen.getByTestId('composer.bar');
+    expect(context.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(bar.compareDocumentPosition(modes) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(bar).toContainElement(screen.getByTestId('analysis.open'));
     expect(bar).toContainElement(screen.getByTestId('composer.send'));
     fireEvent.click(screen.getAllByTestId('composer.mode.check')[0]!);

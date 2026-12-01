@@ -1036,6 +1036,10 @@
   margin-top: var(--sp-4);
 }
 
+.dw-start-composer [data-testid='composer.modes'] {
+  margin-top: var(--sp-4);
+}
+
 .dw-start-composer [data-testid^='composer.chip.'] {
   min-height: 44px;
 }

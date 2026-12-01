@@ -134,6 +134,36 @@ afterEach(() => {
 });
 
 describe('layout deferred naming imports', () => {
+  it('drops successful naming module arrivals after leaving the organization scope', async () => {
+    const graph = await loadGraph();
+    const modules = mockNamingModules();
+    const { harness, org } = await renderOnboarded(graph);
+    await screen.findByTestId('settings.page');
+    await act(async () => harness.router.navigate(`/o/${org}`));
+    await Promise.all([
+      modules.ownName.requested.promise,
+      modules.devices.requested.promise,
+      modules.orgNames.requested.promise,
+    ]);
+    await act(async () => harness.router.navigate('/settings'));
+    await screen.findByTestId('settings.page');
+    await act(async () => {
+      modules.ownName.release.resolve(undefined);
+      modules.devices.release.resolve(undefined);
+      modules.orgNames.release.resolve(undefined);
+      await Promise.all([
+        modules.ownName.finished.promise,
+        modules.devices.finished.promise,
+        modules.orgNames.finished.promise,
+      ]);
+      await vi.dynamicImportSettled();
+    });
+    expect(modules.ensureOwnName).not.toHaveBeenCalled();
+    expect(modules.labelDevices).not.toHaveBeenCalled();
+    expect(modules.ensureNames).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('shell.naming.failed')).toBeNull();
+  });
+
   it.each(['own name', 'device', 'organization'] as const)(
     'drops deferred naming success and failure callbacks after leaving the organization scope (%s rejects)',
     async (failed) => {

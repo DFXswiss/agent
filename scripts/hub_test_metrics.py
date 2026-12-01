@@ -122,7 +122,7 @@ class MetricsDouble:
                     "SELECT wg_id FROM hub.session WHERE id = %s", (body["session_id"],)
                 ).fetchone()
             wg_id = None if row is None else str(row[0])
-        at = format_time(now())
+        at = format_time(now() - timedelta(milliseconds=40))
         state = {
             "vm_id": vm_id,
             "wg_id": wg_id,
