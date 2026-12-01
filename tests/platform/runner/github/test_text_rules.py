@@ -13,7 +13,7 @@ from agent_cli.local_ci import BEGIN_MARK, END_MARK
 from agent_runner.github import text_rules
 from agent_runner.github.text_rules import TEAM, Rule, kind, message, repo_rule, shape, summary, visible
 
-from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, ONE_SENTENCE, ROUNDS_COMMENT, SECOND_RUN, example
+from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, LONG_NOTE, ONE_SENTENCE, ROUNDS_COMMENT, SECOND_RUN, example
 
 ROOT = Path(__file__).resolve().parents[4]
 REPO_RULE = Rule(en=4, de=4, labels=True, source="CONTRIBUTING.md of o/r at develop")
@@ -24,10 +24,17 @@ def codes(text: str, rule: Rule = TEAM) -> list[str]:
     return [item.code for item in summary(text, rule)]
 
 
-def report(payload: object) -> str:
+GENERATED = (
+    "EN:\nLocal CI report\nThe A38 report below records the checks, results and durations.\n\n"
+    "DE:\nLokaler CI-Bericht\nDer A38-Bericht unten dokumentiert die Prüfungen, Ergebnisse und Laufzeiten.\n\n"
+)
+"""The visible part `agent a38 run` writes (`agent_cli.a38._write_report`)."""
+
+
+def report(payload: object, visible_part: str = GENERATED) -> str:
     return (
-        "EN:\nLocal CI report\nAll jobs passed.\n\nDE:\nLokaler CI-Bericht\nAlle Jobs bestanden.\n\n<details>\n"
-        f"<summary>Details</summary>\n\n{BEGIN_MARK}\n```json\n{json.dumps(payload)}\n```\n{END_MARK}\n\n</details>\n"
+        f"{visible_part}<details>\n<summary>Details</summary>\n\n"
+        f"{BEGIN_MARK}\n```json\n{json.dumps(payload)}\n```\n{END_MARK}\n\n</details>\n"
     )
 
 
@@ -297,6 +304,20 @@ def test_a_local_ci_report_keeps_its_own_format_check() -> None:
     assert broken[0].text.startswith("The local CI report does not parse (schema must be dfx-local-ci/v1 or")
     half = shape(f"Report follows.\n{END_MARK}", a38_review=False)
     assert [item.code for item in half] == ["local_ci_report_invalid"]
+
+
+def test_a_local_ci_report_carries_no_review_results_and_keeps_its_visible_shape() -> None:
+    # the guard reads only the report's block: what is around it is judged here
+    rounds = shape(report(REPORT_PAYLOAD, ROUNDS_COMMENT + "\n" + GENERATED), a38_review=False)
+    assert [item.code for item in rounds] == ["review_unmarked"]
+    assert "review runs must be separate comments" in rounds[0].text
+    extra = GENERATED.replace("durations.\n", "durations.\nAnd more.\n")
+    longer = shape(report(REPORT_PAYLOAD, extra), a38_review=False)
+    assert [item.code for item in longer] == ["summary_too_long"]
+    assert "3 English sentences or lines are visible" in longer[0].text
+    assert "the local CI report as `agent a38 run` writes it" in longer[0].text
+    note = shape(report(REPORT_PAYLOAD, LONG_NOTE), a38_review=False)
+    assert [item.code for item in note] == ["summary_labels", "summary_too_long"]
 
 
 def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None:

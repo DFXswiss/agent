@@ -16,8 +16,9 @@ repository's rule of the pull request text), for a comment from the second sente
 
 **Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
 by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
-the existing parser of its machine block (`agent_cli.local_ci.parse_comment`); a text carrying both is refused with
-the guard's reason. Without the review marker, a text that has the shape of an A38 review comment (its titles, status
+the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
+block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carrying both is refused with the guard's
+reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment (its titles, status
 line or lane lines) or that reports a review result (a clause - a sentence or a part of it up to `;` - naming a
 review run - `Review 1`, `second review`, `Zweiter Review` - together with a result - `no defects`, `3 findings`,
 `approved`, `keine Mängel` -, also inside `<details>`, not inside code) is refused with the guard's reason for a
@@ -103,6 +104,11 @@ class Rule:
 
 
 TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentence visible)")
+REPORT_RULE = Rule(
+    en=2, de=2, labels=True, source="the local CI report as `agent a38 run` writes it (a title and one sentence)"
+)
+"""The visible part of a local CI report (`agent_cli.a38._write_report`: `EN:`, title, sentence, `DE:`, title,
+sentence; everything else in `<details>`)."""
 
 
 @dataclass(frozen=True)
@@ -234,6 +240,8 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
     if mixes_report_and_review(body):
         return [Broken("review_mixed", f"The guard says: {GUARD_MIXED}; post the report and the review apart.")]
     found = kind(body, a38_review=a38_review)
+    if found == REVIEW:
+        return []
     if found == REPORT:
         try:
             parse_comment(body)
@@ -244,13 +252,11 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
                     f"The local CI report does not parse ({error}); post the generated report.md unchanged.",
                 )
             ]
-        return []
-    if found != TEXT:
-        return []
     runs = reports_review(body)
     shaped = any(_REVIEW_SHAPE.match(line.strip()) for line in body.splitlines())
     if not shaped and not runs:
-        return []
+        # the guard reads only a report's block: its visible text keeps the shape `a38 run` writes
+        return summary(body, REPORT_RULE) if found == REPORT else []
     what = "has the shape of an A38 review comment" if shaped else "reports review results"
     both = f"; it names both review runs, and the guard says: {GUARD_BOTH_RUNS}" if len(runs) > 1 else ""
     return [

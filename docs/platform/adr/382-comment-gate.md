@@ -70,7 +70,10 @@ The **kind** of a comment comes first:
   alone now starts that check as well, so a review comment without the flag is no longer posted unchecked. Both runs
   in one comment fail with the guard's reason `review runs must be separate comments`.
 - A local CI report: the marker `DFX-LOCAL-CI:v1`. Its block must pass the existing parser
-  (`agent_cli.local_ci.parse_comment`); the guard judges the rest when it reads the comment, as before.
+  (`agent_cli.local_ci.parse_comment`); the guard judges the block when it reads the comment, as before. The guard
+  reads nothing around the block, so the gate keeps that text in the shape `agent a38 run` writes - `EN:`, title,
+  one sentence, `DE:`, title, one sentence, everything else in `<details>` - and refuses review results in it like
+  in any text: a report block does not carry a comment past the rules.
 - A text that is shaped like an A38 review comment (its titles `First review with <model>` / `Second review with
   <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
   reports a review result, without the machine block. A review result is a clause - a sentence or a part of it up to
