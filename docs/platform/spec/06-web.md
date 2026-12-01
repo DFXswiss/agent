@@ -1280,7 +1280,10 @@ operating system, the checkout directory and the time: the rules that assign mod
 relative to `web/`, never at absolute module ids (HOT-18), and `make platform-ci-linux` builds on the runner device and in the Linux VM below another
 directory and fails unless the build hashes are equal. The
 `build-manifest.json` lists `{version, commit, files:[{path, sha256, size}], root_key_fingerprint}`; its sha256 is the
-**build hash**, published with each release.
+**build hash**, published with each release. A release build (`npm run build -- --release`) refuses the test key
+and a dirty tree and then runs `npm run build:check` itself, so the check of a pull request (`make platform-web`) runs
+exactly the checks of a release: reproducibility, the CSP/SRI rules with every lazily loaded chunk, the budget of
+section 12.2 and the manifest (HOT-47).
 
 ### 10.4 Compiled configuration
 
