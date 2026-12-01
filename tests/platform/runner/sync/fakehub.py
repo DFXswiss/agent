@@ -84,6 +84,8 @@ class FakeHub:
     stored: dict[int, bytes] = field(default_factory=dict)
     epochs: dict[str, int] = field(default_factory=dict)
     reject: Callable[[dict[str, Any]], str | None] = lambda item: None
+    # the hub's session state named in the result of a rejected item (HOT-44), None: not named
+    hub_state: Callable[[dict[str, Any]], str | None] = lambda item: None
     device_state: dict[str, Any] | None = None
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
@@ -269,7 +271,11 @@ class FakeHub:
             if error is None:
                 results.append({"origin_seq": seq, "status": "ok"})
             else:
-                results.append({"origin_seq": seq, "status": "rejected", "error": error})
+                result = {"origin_seq": seq, "status": "rejected", "error": error}
+                state = self.hub_state(item)
+                if state is not None:
+                    result["state"] = state
+                results.append(result)
             staged[seq] = raw
             last = seq
         self.stored.update(staged)

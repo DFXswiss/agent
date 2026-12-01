@@ -85,6 +85,11 @@
             "dfx_choice": {
               "type": "boolean",
               "description": "KOR-50, ADR-081 section 3: with reason model_quota_exhausted, DFX access would be available but the owner's setting does not allow it (the task may ask for consent)"
+            },
+            "resync": {
+              "type": "boolean",
+              "const": true,
+              "description": "HOT-44: the runner's full current state of the session after the hub refused one of its transitions; the hub takes it from every state that has not begun to end (not stopping, stopped or failed)"
             }
           },
           "required": [
@@ -125,6 +130,11 @@
             },
             "vm_id": {
               "$ref": "../common.json#/$defs/vm_id"
+            },
+            "resync": {
+              "type": "boolean",
+              "const": true,
+              "description": "HOT-44: the runner's full current state of the session after the hub refused one of its transitions"
             }
           },
           "required": [

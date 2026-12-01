@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §15 ideas 45–47, §16
+- [KONZEPT](../KONZEPT.md): [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
 - Summary: Usage billing with prepaid credit: DFX tokens and DFX VM runtime charged by a versioned price list in USD, credit per organization set by the operator, controlled stop by suspend, CHF equivalent of every booking for the books (owner's decisions 15, 18, 19)
 
