@@ -257,6 +257,29 @@ describe('timeline', () => {
     expect(buildTimeline({ ...input, session: MAIN }).map((item) => item.key)).toEqual(['e2', 'e3']);
   });
 
+  it('keeps every hook decision in the full view of the tab "Claude Code" (ADR-105 addendum)', () => {
+    const store = createStore();
+    putTasks(store, [task()]);
+    putEvents(store, WG, [
+      event(1, 'session.hook', { session: MAIN, body: { decision: 'allow' } }),
+      event(2, 'session.hook', { session: MAIN, body: { event: 'summary', decision: 'allow' } }),
+      event(3, 'session.hook', { session: MAIN, body: { decision: 'deny', tool: 'Bash' } }),
+    ]);
+    expect(selectTimeline(WG, TASK)(store.getState()).map((item) => item.key)).toEqual(['e3']);
+    const full = selectTimeline(WG, TASK, undefined, true);
+    expect(full(store.getState()).map((item) => item.key)).toEqual(['e1', 'e2', 'e3']);
+    expect(full(store.getState())).toBe(full(store.getState()));
+    // incremental: a new routine decision appears in the full view only
+    putEvents(store, WG, [event(4, 'session.hook', { session: MAIN, body: { decision: 'none' } })]);
+    expect(full(store.getState()).map((item) => item.key)).toEqual(['e1', 'e2', 'e3', 'e4']);
+    expect(selectTimeline(WG, TASK, MAIN, true)(store.getState()).map((item) => item.key)).toEqual([
+      'e1',
+      'e2',
+      'e3',
+      'e4',
+    ]);
+  });
+
   it('selects and memoizes the timeline of a task in the store', () => {
     const store = createStore();
     const select = selectTimeline(WG, TASK);
