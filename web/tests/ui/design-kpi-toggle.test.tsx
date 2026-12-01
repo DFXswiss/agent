@@ -23,4 +23,27 @@ describe('KpiToggle', () => {
     fireEvent.click(screen.getByTestId('design.kpi.waiting'));
     expect(change).toHaveBeenLastCalledWith('waiting');
   });
+
+  it('keeps the compact counter presentation and empty-count sentinel', () => {
+    const change = vi.fn();
+    render(
+      <KpiToggle
+        items={[
+          { key: 'todo', label: 'To do', count: '–', testId: 'counter.todo', dataCount: '' },
+          { key: 'done', label: 'Done', count: '2', testId: 'counter.done', dataCount: '2' },
+        ]}
+        active={null}
+        onChange={change}
+        label="Status"
+        testId="counter.group"
+        variant="counter"
+      />,
+    );
+    expect(screen.getByTestId('counter.group').className).toBe('flex flex-wrap gap-2');
+    expect(screen.getByTestId('counter.todo')).toHaveAttribute('data-count', '');
+    expect(screen.getByTestId('counter.todo')).toHaveTextContent('To do–');
+    expect(screen.getByTestId('counter.done')).toHaveTextContent('Done2');
+    fireEvent.click(screen.getByTestId('counter.todo'));
+    expect(change).toHaveBeenCalledWith('todo');
+  });
 });

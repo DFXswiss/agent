@@ -1,7 +1,6 @@
 // Desktop shell sidebar (06-web.md section 12.1): brand and bell, grouped navigation and workgroups, then the
 // remaining header controls, the signed-in person, organization switcher and live-channel state.
 import { Link, NavLink } from 'react-router-dom';
-import logo from '../../assets/dfx-logo.svg';
 import { selectOwnName } from '../../core/org/members';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { useStore } from '../hooks/useStore';
@@ -79,7 +78,7 @@ export function Sidebar({
     <aside className="dw-side" data-testid="shell.sidebar">
       <div className="dw-brand">
         <Link className="flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
-          <img src={logo} alt={t('shell.logo.alt')} />
+          <span className="dw-logo" role="img" aria-label={t('shell.logo.alt')} />
           <span>{t('shell.brand')}</span>
         </Link>
         <div className="ml-auto flex items-center">

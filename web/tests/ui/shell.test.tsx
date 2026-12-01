@@ -187,6 +187,23 @@ describe('layout', () => {
     await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
   });
 
+  it('loads the device and organization naming jobs only after an active membership is opened', async () => {
+    const deviceNames = await import('../../src/core/org/device-names');
+    const orgNames = await import('../../src/core/org/orgname');
+    const labelDevices = vi.spyOn(deviceNames, 'labelUnnamedDevicesOnce');
+    const ensureNames = vi.spyOn(orgNames, 'ensureNamesOnce');
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    expect(labelDevices).not.toHaveBeenCalled();
+    expect(ensureNames).not.toHaveBeenCalled();
+    await act(async () => harness.router.navigate(`/o/${org}`));
+    await waitFor(() => expect(labelDevices).toHaveBeenCalledWith(harness.app.tasks, org));
+    expect(ensureNames).toHaveBeenCalledWith(harness.app.tasks, org);
+  });
+
   it('asks to reload instead of showing evidence for an org written by a newer version (ADR-060)', async () => {
     let org = '';
     const harness = await renderApp('/settings', {}, async (made) => {
@@ -246,9 +263,10 @@ describe('layout', () => {
     const items = [
       { id: 'bell', order: 1, slot: 'brand' as const, Component: () => <span data-testid="bell">bell</span> },
       { id: 'credit', order: 2, slot: 'footer' as const, Component: () => <span data-testid="credit">credit</span> },
+      { id: 'joined', order: 3, slot: 'footer' as const, Component: () => <span data-testid="joined">joined</span> },
       {
         id: 'credentials',
-        order: 3,
+        order: 4,
         slot: 'footer' as const,
         Component: () => <span data-testid="credentials">credentials</span>,
       },
@@ -275,11 +293,13 @@ describe('layout', () => {
     });
     expect(page.getAllByTestId('bell')).toHaveLength(2);
     expect(page.getAllByTestId('credit')).toHaveLength(2);
+    expect(page.getAllByTestId('joined')).toHaveLength(2);
     expect(page.getAllByTestId('credentials')).toHaveLength(2);
     act(() => {
       harness.app.store.update('session', (session) => ({ ...session, activeOrg: 'o1' }));
     });
     expect(page.getAllByTestId('credit')).toHaveLength(1);
+    expect(page.getAllByTestId('joined')).toHaveLength(2);
     expect(page.getAllByTestId('credentials')).toHaveLength(2);
     expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
   });

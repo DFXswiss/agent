@@ -134,7 +134,7 @@
     color: var(--text);
   }
 
-  select {
+  .dw-start select {
     appearance: none;
     padding-right: 40px !important;
     cursor: pointer;

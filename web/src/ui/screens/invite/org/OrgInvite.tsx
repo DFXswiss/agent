@@ -24,6 +24,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import { displayName } from '../../../../core/account/genesis';
+import '../../../../core/i18n/lazy/invite';
 import {
   completeInvitation,
   type Joiner,
