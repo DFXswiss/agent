@@ -284,6 +284,23 @@ def test_tarball_redirects_to_codeload(github: Any) -> None:
     assert github.state()["ok"] is True
 
 
+def test_contents_serves_one_file_at_a_ref_or_the_default_branch(github: Any) -> None:
+    main = head(github)
+    first = github.get(f"{REPO}/commits/main")["parents"][0]["sha"]
+    for query in ("", "?ref=main", f"?ref={main}"):
+        found = github.get(f"{REPO}/contents/README.md{query}")
+        assert (found["type"], found["encoding"]) == ("file", "base64")
+        assert (found["name"], found["path"]) == ("README.md", "README.md")
+        assert found["size"] == len(b"hello\nworld\n")
+        assert base64.b64decode("".join(found["content"].split())) == b"hello\nworld\n"
+        assert all(len(line) <= 60 for line in found["content"].splitlines())
+    nested = github.get(f"{REPO}/contents/src/app.py?ref={first}")
+    assert (nested["name"], nested["path"]) == ("app.py", "src/app.py")
+    for path in ("contents/missing.md", "contents/src", "contents/README.md?ref=nope"):
+        assert github.api("GET", f"{REPO}/{path}").status == 404
+    assert github.state()["ok"] is True
+
+
 def test_public_tarball_needs_no_token_and_codeload_refuses_credentials(github: Any) -> None:
     redirect = github.api("GET", "/repos/octo-org/second/tarball/main")
     location = urlsplit(redirect.headers["location"])

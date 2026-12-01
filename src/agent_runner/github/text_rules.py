@@ -18,13 +18,13 @@ repository's rule of the pull request text), for a comment from the second sente
 by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
 the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
 block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carrying both is refused with the guard's
-reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment (its titles, status
-line or lane lines) or that reports a review result (a clause - a sentence or a part of it up to `;` - naming a
-review run - `Review 1`, `second review`, `Zweiter Review` - together with a result - `no defects`, `3 findings`,
-`approved`, `keine Mängel` -, also inside `<details>`, not inside code) is refused with the guard's reason for a
-missing marker, and with the reason for both runs in one comment when it names both runs (`reports_review`). A clause
-that says what was fixed is progress, not a result. Every
-other text follows the visible rule; the word "review" alone changes nothing.
+reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment
+(its titles, status line or lane lines) or that reports a review result (a clause - a sentence or a part of it up to
+`;` - naming a review run - `Review 1`, `second review`, `Zweiter Review` - together with a result - `no defects`,
+`3 findings`, `approved`, `keine Mängel` -, also inside `<details>`, not inside code) is refused with the guard's
+reason for a missing marker, and with the reason for both runs in one comment when it names both runs
+(`reports_review`). A clause that says what was fixed is progress, not a result. Every other text follows the visible
+rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations

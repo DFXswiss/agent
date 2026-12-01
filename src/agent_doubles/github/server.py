@@ -6,7 +6,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   parameters; JSON answers when ``Accept`` names ``application/json``, else form-encoded like GitHub) and
   ``GET /login/device`` (an informational page; the decision is made through ``POST /_double/device``).
 - REST on the API host: user, installations and ``GET /user/repos``, repositories, commits, tarball (``302`` to the
-  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), refs, the Git Data API, compare, pull
+  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), one file's contents
+  (``GET …/contents/{path}?ref=``, ADR-382), refs, the Git Data API, compare, pull
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
@@ -183,6 +184,7 @@ _PARAM_PATTERNS = {
     "tree": r".+",
     "ref": r".+",
     "basehead": r".+",
+    "path": r".+",
     "key_id": r"[0-9]+",
 }
 
@@ -227,6 +229,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/status", "api", "combined_status"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}", "api", "commit"),
     Route("GET", "/repos/{owner}/{repo}/tarball/{ref}", "api", "tarball"),
+    Route("GET", "/repos/{owner}/{repo}/contents/{path}", "api", "contents"),
     Route("GET", "/codeload/{owner}/{repo}/legacy.tar.gz/{ref}", "codeload", "codeload"),
     Route("GET", "/repos/{owner}/{repo}/git/ref/{ref}", "api", "get_ref"),
     Route("POST", "/repos/{owner}/{repo}/git/refs", "api", "create_ref"),
@@ -1129,6 +1132,29 @@ class _Handler(DoubleHandler):
         if repo.private:
             location += f"?token={self.double.download_token(repo, sha)}"
         return 302, b"", [("location", location)]
+
+    def _r_contents(self, call: Call) -> Result:
+        """``GET …/contents/{path}?ref=``: one file at a branch, tag or commit (the default branch without ``ref``),
+        its content base64 in lines of 60 characters as GitHub sends it; an unknown ref, a missing path or a
+        directory is ``404`` (the comment gate reads a repository's ``CONTRIBUTING.md`` this way, ADR-382)."""
+        repo = call.the_repo
+        sha = repo.resolve(call.query.get("ref") or repo.default_branch)
+        found = None if sha is None else repo.objects.files(repo.objects.commit(sha).tree).get(call.params["path"])
+        if found is None:
+            raise not_found()
+        data = repo.objects.blob(found.sha)
+        encoded = base64.b64encode(data).decode("ascii")
+        content = "".join(f"{encoded[start : start + 60]}\n" for start in range(0, len(encoded), 60))
+        payload = {
+            "type": "file",
+            "encoding": "base64",
+            "name": found.path.rsplit("/", 1)[-1],
+            "path": found.path,
+            "sha": found.sha,
+            "size": len(data),
+            "content": content,
+        }
+        return 200, payload, []
 
     def _r_codeload(self, call: Call) -> None:
         double = self.double
