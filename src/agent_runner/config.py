@@ -107,6 +107,8 @@ NAMES = (
     "BROWSER_IDLE_SECONDS",
     "BROWSER_LIVE_MAX_KBPS",
     "BROWSER_SEARCH_URL",
+    # The store connections of the daemon (HOT-40)
+    "STORE_CONNECTIONS",
 )
 REMOVED_CAPACITY_SETTINGS = frozenset(
     {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
@@ -156,6 +158,9 @@ _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
     # per core) is at most this; empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
     "CPU_LOAD_MAX_PERCENT": (10, 100),
+    # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
+    # the server's max_connections (`store.pool.open_store`)
+    "STORE_CONNECTIONS": (8, 1000),
 }
 WORKVM_SIZES = ("standard", "large", "xlarge")
 _URL_DEFAULTS = {
@@ -234,6 +239,8 @@ class Config:
     cpu_load_max_percent: int | None = None
     """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
     about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
+    store_connections: int | None = None
+    """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
     retired: tuple[str, ...] = ()
     """Names of `REMOVED_CAPACITY_SETTINGS` set in the environment: ignored, named once in the log at the start."""
     github_oauth_client_id: str | None = None
@@ -381,6 +388,7 @@ def load_config(
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
         cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
+        store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,
         session_idle_seconds=integers["SESSION_IDLE_SECONDS"],
         vm_idle_seconds=integers["VM_IDLE_SECONDS"],

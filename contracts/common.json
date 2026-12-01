@@ -245,7 +245,8 @@
         "session_local",
         "identity_forbidden",
         "not_watched",
-        "orchestrator_unavailable"
+        "orchestrator_unavailable",
+        "subscription_duplicate_account"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -309,7 +310,8 @@
         "unassigned",
         "hook_unavailable",
         "model_quota_exhausted",
-        "device_failed"
+        "device_failed",
+        "vm_set_aside"
       ],
       "description": "enums/session-failure-reasons.json"
     },

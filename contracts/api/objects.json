@@ -2305,6 +2305,10 @@
             }
           ]
         },
+        "duplicate": {
+          "type": "boolean",
+          "description": "HOT-39, ADR-081 section 8: the primary record's account is already a subscription of one of the caller's organizations (the selection skips it); false for every other record; absent from an older hub"
+        },
         "fable_state": {
           "anyOf": [
             {
@@ -2363,7 +2367,7 @@
         "release"
       ],
       "additionalProperties": false,
-      "description": "the state of a subscription for using Fable only (ADR-091 section 3a): the rule of subscription_state over the 5 hours, the week and the week of Fable (a week per model whose model names Fable), the week of Fable binding on a tie"
+      "description": "the state of a subscription for using Fable only (ADR-091 section 3a): the rule of subscription_state over the 5 hours, the week and the week of Fable (a week per model whose model names Fable), the week of Fable binding on a tie; a used-up window without a known reset blocks too (release null)"
     },
     "subscription_state": {
       "type": "object",

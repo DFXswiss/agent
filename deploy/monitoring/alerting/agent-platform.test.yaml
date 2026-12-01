@@ -164,6 +164,23 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
+  # VM set aside (HOT-34): no `for`, fires at the first evaluation after a VM was set aside; a device without one
+  # never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_vms_broken{server="test-device"}'
+        values: '0x8 1x20'
+      - series: 'agent_runner_device_vms_broken{server="ok-device"}'
+        values: '0x28'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-vm-broken
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-vm-broken
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
   # window.
   - interval: 15s

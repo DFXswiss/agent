@@ -56,6 +56,8 @@ SPEC_ERRORS: dict[int, str] = {
     " community_not_member community_epoch_exists community_no_key placement_invalid"
     # 13-work-vm.md section 13.6 (contracts/changes/KOR-44.md): no valid watch lease for live frames
     " not_watched"
+    # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
+    " subscription_duplicate_account"
     # ADR-114 (contracts/changes/E-46.md)
     " session_ended session_local",
     410: "invite_expired",
@@ -98,6 +100,8 @@ SPEC_SESSION_FAILURES = (
     " model_quota_exhausted"
     # ADR-087 section 3 (contracts/changes/KOR-58.md): the hub moved the session off a failed device
     " device_failed"
+    # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
+    " vm_set_aside"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -211,7 +215,8 @@ SPEC_ATTENTION = {
         "since_desc",
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
-        " limit_reached",  # ADR-088
+        " limit_reached"  # ADR-088
+        " vm_set_aside",  # HOT-34
     ),
     "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
     "done": ("since_desc", "idle closed"),

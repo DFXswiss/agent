@@ -1,5 +1,6 @@
 """Fixtures of the agent-tool suites: the hub fake, a tool environment with stand-ins for the browser and the
-`security` program (no real keychain, profile or browser is touched), and the browser side of a pairing."""
+`security` program (no real keychain, profile or browser is touched), the provider's profile endpoint (`profile`,
+HOT-39: by default it refuses every token, so nothing names an account) and the browser side of a pairing."""
 
 from __future__ import annotations
 
@@ -12,18 +13,45 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import httpx
 import pytest
 
-from agent_platform import cli
+from agent_platform import claude, cli
 from agent_runner.crypto.encoding import b64u_encode
 
 from .hubfake import HubFake, User
+
+
+def _refused(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(403, json={"error": {"type": "permission_error"}})
+
+
+@dataclass
+class Profile:
+    """The provider's profile endpoint as the tool reads it: `answer` gives the response, `requests` keeps every
+    request."""
+
+    answer: Callable[[httpx.Request], httpx.Response] = _refused
+    requests: list[httpx.Request] = field(default_factory=list)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self.answer(request)
+
+
+@pytest.fixture(autouse=True)
+def profile(monkeypatch: pytest.MonkeyPatch) -> Profile:
+    """No test reaches the provider (module docstring)."""
+    found = Profile()
+    monkeypatch.setattr(claude, "profile_client", lambda: httpx.Client(transport=httpx.MockTransport(found.handle)))
+    return found
+
 
 # `security` stand-in: a file per item in a directory; `-i` reads one command from stdin (as the tool writes it).
 SECURITY = """#!{python}

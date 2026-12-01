@@ -22,7 +22,7 @@ Below the one monitoring stack of the repository (`infrastructure/*/monitoring-s
 
 - `grafana/provisioning/dashboards/json/Agent platform/agent-platform-{devices,vms,sessions}.json` – new folder
   `Agent platform` (the provider uses `foldersFromFilesStructure`).
-- `grafana/provisioning/alerting/agent-platform.yaml` – the seven rules, the absence rule rendered with one zero
+- `grafana/provisioning/alerting/agent-platform.yaml` – the eight rules, the absence rule rendered with one zero
   fallback per runner device.
 - `grafana/provisioning/alerting/fleet-host-memory.yaml` – only for a device missing in `fleet-host-memory-absent`:
   the device in the selector and its own zero fallback (refused unless selector and fallbacks then name the same

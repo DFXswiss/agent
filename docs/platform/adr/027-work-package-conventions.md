@@ -16,6 +16,10 @@ integration branch (`ad5f2026-live` of `DFXswiss/agent`), one branch per package
 synchronisation (§3: the copy and its synchronised commits are gone; `VERSION` stays derived). The reference crypto
 of §2 stays in `src/agent_hub/` and the runner's copy is checked against it in the same tree.
 
+**Amendment (2026-12-01):** `contracts/VERSION` is no longer committed. `scripts/contracts_version.py` computes the
+value when it is needed, and a test fails while the file exists (`docs/platform/spec/07-testing.md` §4): a committed
+derived file conflicts with every other pull request that changes its inputs, like a shared list (§4).
+
 ## Decision
 
 ### 1. Branches, commits, pull requests

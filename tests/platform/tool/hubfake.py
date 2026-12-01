@@ -125,10 +125,16 @@ class HubFake:
         self.wraps: list[Json] = []
         self.events: dict[str, list[Json]] = {}
         self.credentials: dict[tuple[str, str], Json] = {}
+        self.org_accounts: set[str] = set()
+        """`account_ref`s that are subscriptions of an organization of every user (HOT-39)."""
+        self.account_refs: dict[tuple[str, str], str | None] = {}
+        """The `account_ref` the last write of a record named (HOT-39)."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
+        self.vm_per_task: set[str] = set()
+        """The test workgroups (ADR-112)."""
         self.no_device: set[str] = set()
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}
@@ -684,7 +690,10 @@ class HubFake:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:
             return 400, {"error": "request_invalid"}
+        if body.get("account_ref") in self.org_accounts:
+            return 409, {"error": "subscription_duplicate_account"}
         self.credentials[(user.id, kind)] = {"record": record, "version": header["version"]}
+        self.account_refs[(user.id, kind)] = body.get("account_ref")
         return 200, {"version": header["version"]}
 
     def r_devices(self, request: Request, body: Any) -> tuple[int, Any]:
@@ -875,13 +884,21 @@ class HubFake:
         return 200, {"candidates": self.candidates.get(wg, [])}
 
     def r_placement_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
-        return 200, {"placement": self.placements.get(wg)}
+        return 200, {"placement": self.placements.get(wg), "vm_per_task": wg in self.vm_per_task}
 
     def r_placement_put(self, request: Request, body: Json, wg: str) -> tuple[int, Any]:
-        if set(body) != {"device_id", "vm_id"} or (body["device_id"] is None and body["vm_id"] is not None):
+        per_task = body.get("vm_per_task")
+        if (
+            set(body) - {"vm_per_task"} != {"device_id", "vm_id"}
+            or (body["device_id"] is None and body["vm_id"] is not None)
+            or not isinstance(per_task, bool | None)
+        ):
             return 400, {"error": "request_invalid"}
-        self.placements[wg] = None if body["device_id"] is None else dict(body)
-        return 200, {"placement": self.placements[wg]}
+        chosen = {"device_id": body["device_id"], "vm_id": body["vm_id"]}
+        self.placements[wg] = None if body["device_id"] is None else chosen
+        if per_task is not None:  # ADR-112: a test workgroup; absent: unchanged
+            (self.vm_per_task.add if per_task else self.vm_per_task.discard)(wg)
+        return 200, {"placement": self.placements[wg], "vm_per_task": wg in self.vm_per_task}
 
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)

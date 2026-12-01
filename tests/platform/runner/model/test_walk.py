@@ -88,6 +88,36 @@ def test_a_used_up_own_subscription_waits_and_never_crosses_to_dfx_silently(stor
     run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 
 
+def test_an_own_subscription_the_hub_lists_as_a_duplicate_is_skipped(store_dsn: str, tmp_path: Path) -> None:
+    """HOT-39 (ADR-081 section 8): the account of the owner's own subscription is already a subscription of one of the
+    owner's organizations. The copy counts as missing, so the session takes the pool without any crossing consent; an
+    owner who is not listed keeps the own subscription first."""
+
+    async def body(found: FKit) -> None:
+        found.set_desired(state(entry(1), subscriptions={"api": 3, "duplicates": [ALICE]}))
+        assert (await found.start()).started, found.log()
+        assert access_of(found) == [f"Bearer {token(1)}"]
+        assert await found.pause_row(session_id()) is None
+        found.set_desired(state(entry(2), subscriptions={"api": 3, "duplicates": []}))
+        assert (await found.start(2)).started
+        assert access_of(found)[-1] == f"Bearer {TOKEN}"
+
+    run(store_dsn, tmp_path, body)
+
+
+def test_the_duplicates_of_the_desired_state() -> None:
+    assert access.duplicate({"subscriptions": {"duplicates": [ALICE]}}, ALICE) is True
+    states: tuple[dict[str, Any] | None, ...] = (
+        None,
+        {},
+        {"subscriptions": None},
+        {"subscriptions": {"duplicates": ALICE}},
+        {"subscriptions": {}},
+    )
+    for found in states:
+        assert access.duplicate(found, ALICE) is False
+
+
 def test_inside_the_own_class_the_api_key_follows_the_used_up_subscription(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         store_record(found.env, "anthropic_api_key", api_key_body())

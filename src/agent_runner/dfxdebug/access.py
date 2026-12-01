@@ -3,8 +3,10 @@
 The sign-in is a person's own access to production data, so it is used only where its owner switched it on:
 
 - the operation belongs to a task of the owner (`session.owner_id`, the task owner) and the person whose instruction
-  started the turn is that owner (`operation.actor_id`, `credentials.acting`: a shared session's other writers, a turn
-  of unknown origin and the platform's own continuation use nobody's sign-in) - `rights_denied`;
+  started the turn is that owner (`operation.actor_id`, `credentials.acting`: a shared session's other writers and a
+  turn of unknown origin use nobody's sign-in) - `rights_denied`. A continuation the platform writes itself for an
+  interrupted turn (HOT-28) acts for the person of the turn it continues, so a continuation of the owner's own turn
+  counts as the owner's instruction; one of another person's turn, or of a turn without a person, does not;
 - the owner holds a `dfx_debug` record that verifies and opens under the owner's `CK` on this device
   (`credentials.cache`) - `not_found` otherwise, with the remedy of the reason (E-05): no record (`MISSING`: store
   it), no `CK` of the record on this device (`KEY_MISSING`: the record exists, another device of the owner opens it),
