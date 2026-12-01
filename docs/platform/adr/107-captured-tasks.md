@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-26)
 
-- KONZEPT: [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
+- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
 - Summary: Captured tasks: a task is captured like a ticket without starting an agent (`task.meta` alone, state `idle`, status `todo`), assigned to a member and a sealed topic (`topic.profile`), prioritised, its status `todo`/`inProgress`/`completed` with closed ⇔ completed; the hub filters IDs and codes, GitHub organisation and repository stay sealed; the agent starts with the first prompt
 

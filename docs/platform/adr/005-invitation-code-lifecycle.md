@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §1 proposals
+- [KONZEPT](../KONZEPT.md): §1 proposals
 - Deviates from DESIGN.md: no
 - Summary: Invitation code lifecycle
 

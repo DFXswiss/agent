@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25)
 
-- KONZEPT: §6, Idee 31, E-02, E-04, E-19, A15
+- [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 31](../KONZEPT.md#k-idee-31), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19), [A15](../KONZEPT.md#a-15)
 - Deviates from DESIGN.md: no
 - Summary: Main agents with names: a per-organization number as handle (`#42`, subagents `#42.1`), a sealed name renamable by writers (automatic from the title), the session knows its name and its children's, audit actors `main_agent`/`subagent` on behalf of a person, a by-person grouping of the situation view with GitHub identities, paged for thousands of agents
 

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §12
+- [KONZEPT](../KONZEPT.md): §12
 - Deviates from DESIGN.md: no
 - Summary: In-app notifications and content-free session pings
 
