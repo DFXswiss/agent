@@ -1378,9 +1378,11 @@ of the start page and the situation view (#272, #283) and the Claude Code view (
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
 `connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
-default workgroup (#334) and the start page overview (#335) then took it to 227.1 KiB; the areas `countdown`,
-`guest-error`, `resume`, `testrun`, `names` and `agents`, which only lazily loaded parts use, are lazily added as
-well, which brings it to 222.2 KiB.
+default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
+(measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
+and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
+jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
