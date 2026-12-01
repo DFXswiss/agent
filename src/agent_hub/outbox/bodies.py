@@ -674,7 +674,8 @@ class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
     cause: Literal["credit", "model"]
-    prompt_id: Uuid7
+    continuation_id: Uuid7
+    """The continuation prompt's ID; a detail key never names a prompt (`agent_hub.audit.chain`, HOT-41)."""
     triggered_by: Uuid7 | None
 
 
@@ -729,6 +730,7 @@ class AuditBody(Strict):
         "runner.alert",
         "session.context_restored",
         "session.context_fallback",
+        "runner.operator_github_users",
         "session.model_switched",
         "mail.read",
         "dfx.read",

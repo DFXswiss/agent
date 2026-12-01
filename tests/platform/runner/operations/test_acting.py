@@ -343,7 +343,7 @@ def test_a_continuation_names_a_known_cause_and_its_audit_the_person() -> None:
         "session_id": session_id(1),
         "target_kind": "session",
         "target_id": session_id(1),
-        "detail": {"cause": "model", "prompt_id": "p", "triggered_by": BOB},
+        "detail": {"cause": "model", "continuation_id": "p", "triggered_by": BOB},
     }
 
 
