@@ -4,7 +4,8 @@
   (`subagents/journal.py`, ADR-038) records every outcome as `platform.read` event and `read.session.<tool>` audit.
 - `arguments(call, allowed, required)`: the guest checked the arguments against the tool schema, but the VM is not
   trusted by the host (00-overview.md section 3, B4), so every tool checks them again (`params_invalid`).
-- `store(context)`: a store session and the storage key for opening kept events.
+- `store(context)`: a store session of the read lane (`store.pool.reader`, HOT-40: a read never waits behind the
+  writers) and the storage key for opening kept events.
 - `display(name, fallback)`: a plaintext name as the contract allows it (1-256 characters); an object whose profile
   event the device does not hold (yet) is shown by its ID.
 - `scope_of(call)`: the read scope of the call (`rights.read_scope` with the instructing human captured on arrival).
@@ -31,6 +32,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.queries import device_api
 from agent_runner.queries.rights import NotServed, ReadRefused, ReadScope, read_scope
 from agent_runner.sessions import profiles
+from agent_runner.store.pool import reader
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome, failure
 from agent_runner.sync.runtime import runtime
 
@@ -95,7 +97,7 @@ async def store(context: Any) -> AsyncIterator[tuple[AsyncConnection[Any], bytes
     sync = runtime(context)
     if sync is None:
         raise NO_STORE
-    async with store_session(context.pool) as conn:
+    async with store_session(reader(context.pool)) as conn:
         yield conn, sync.storage_key
 
 

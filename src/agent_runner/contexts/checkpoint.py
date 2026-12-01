@@ -15,9 +15,11 @@ coalesced:
    unknown here, a subagent, or whose VM is deleted ends the request (`dropped`);
 2. the guest streams the archive (`POST /v1/sessions/{id}/context/export` with the workspace and transcript limits)
    into a scratch file of the runner's `tmp/` (0700, removed afterwards);
-3. `archive.inspect` checks it with the untrusted-archive rules - in a worker thread, like every CPU or disk bound
-   step here (review no. 8) - and its `context.json` must name this session and task; an archive whose transcript
-   and workspace are unchanged (`Context.content_sha256`, review no. 11) ends here (`identical`);
+3. `archive.inspect` checks it with the untrusted-archive rules - in a worker process (`offload`, HOT-40: in a thread
+   its pure-Python walk over tens of thousands of members held the interpreter lock the event loop needs), the other
+   CPU or disk bound steps in worker threads (review no. 8) - and its `context.json` must name this session and
+   task; an archive whose transcript and workspace are unchanged (`Context.content_sha256`, review no. 11) ends
+   here (`identical`);
 4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
    runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
    rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
@@ -72,7 +74,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.contexts import archive, gitpart, gittree, store
+from agent_runner.contexts import archive, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
 from agent_runner.crypto import context as crypto
@@ -110,11 +112,6 @@ async def current_key(conn: AsyncConnection[Any], storage_key: bytes, wg_id: str
         return None
     key = await load_scope_key(conn, storage_key, "wg", wg_id, int(epoch))
     return None if key is None else (int(epoch), key)
-
-
-def inspect_file(path: Path, limits: Any) -> archive.Context:
-    with path.open("rb") as source:
-        return archive.inspect(source, limits)
 
 
 class _Stop(Exception):
@@ -220,7 +217,7 @@ class Checkpointer:
             await self._export(due, vm, tar)
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
-                found = await asyncio.to_thread(inspect_file, tar, limits)
+                found = await offload.inspect(tar, limits)
             except archive.ArchiveInvalid as invalid:
                 why = f"archive_invalid code={invalid.code}"
                 first = await self._first(due)
@@ -247,7 +244,7 @@ class Checkpointer:
             sealed_tar, reduction = tar, None
             if bases:  # only what git does not hold (HOT-37)
                 sealed_tar = scratch / "reduced.tar"
-                reduction = await asyncio.to_thread(gitpart.reduce, tar, sealed_tar, bases, env.blobs, limits)
+                reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
             stored = await asyncio.to_thread(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
