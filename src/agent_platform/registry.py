@@ -31,6 +31,7 @@ from agent_platform import (
     ownmac,
     profiles,
     pulls,
+    rules,
     security,
     sessions,
     subscriptions,
@@ -75,4 +76,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     mainagents.register,
     support.register,
     optimize.register,
+    rules.register,
 )

@@ -41,7 +41,7 @@ The AI session talks **only** to the local database. Scripts perform every actio
 | Runtime | This public client. Team-specific rules live elsewhere and must not ship a second store binary. |
 | Session mail | Addressed to a **session id**. Delivery does not require a subscription. |
 | TUI knock | Script wakes the session with only `da ist Post id <uuid>`. The agent reads that row from local Postgres. |
-| Device daemon | Always-on user service on this device. `agent init` installs and starts it with knock (`LISTEN` plus usage / pending / github pending / mail pending / `pr.merged` polls, and token keep-alive (at most every 5 minutes, when `token_keepalive` is set; [docs/ai-accounts.md](docs/ai-accounts.md#token-keep-alive))), the local dashboard, and `cli-bridge`; daemon `sync --follow` starts only after `agent pair`, once `device.json` has token and hub URL. |
+| Device daemon | Always-on user service on this device. `agent init` installs and starts it with knock (`LISTEN` plus usage / pending / github pending / mail pending / `pr.merged` polls, and token keep-alive (at most every 5 minutes, when `token_keepalive` is set; [docs/ai-accounts.md](docs/ai-accounts.md#token-keep-alive))), and `cli-bridge`; daemon `sync --follow` starts only after `agent pair`, once `device.json` has token and hub URL. |
 | Outside facts | Scripts notice GitHub (and other outside) state. The agent is not told by a human and does not poll GitHub. Example: a recorded PR merges → script writes `pr.merged` on that session and knocks. |
 | AI vs scripts | The AI inserts local intent. Scripts perform every side effect that leaves the machine. Model text is never a state transition. |
 | Checks and gates | A **check** records a fact (`agent check record`). A **gate** is a policy verdict over evidence (`agent gate record`). A model claim is neither. Confidence is not proof. |
@@ -120,7 +120,7 @@ Outside facts enter as scripts writing catalog rows. Do not add a parallel `exte
 
 | Repo | Role |
 |---|---|
-| [DFXswiss/agent](https://github.com/DFXswiss/agent) | Client: CLI `agent`, local PostgreSQL store, local dashboard, pair / sync / restore, skills, TUI knock. |
+| [DFXswiss/agent](https://github.com/DFXswiss/agent) | Client: CLI `agent`, local PostgreSQL store, pair / sync / restore, skills, TUI knock. |
 | [DFXswiss/agent-core](https://github.com/DFXswiss/agent-core) | Hub: GitHub OAuth, pairing, team file, event store, website, person pings. |
 
 App code lives here. How a particular environment is deployed is out of scope for these public repos (no internal hostnames). Compose in `agent-core` is generic.
@@ -280,7 +280,6 @@ Ack of session mail is a **recipient-owned** `message.read` activity, not a muta
 
 | Place | Mechanism |
 |---|---|
-| Local dashboard | Materialized rows after each local write. A short UI refresh is display only. |
 | Website (browser cookie) | SSE (`/api/stream`): full replica **filtered by visibility** only. Not the laptop pull set. |
 | This device (token) | WebSocket (`/sync/ws?token=…`): own events, session-mail inbox, person-ping snapshots this login sent or received, and subscriptions. |
 | Local knock | `LISTEN` on channel `agent_inbox` after an activity insert that should wake a session (session-mail inbox, `pr.merged`, …), including replica apply. Payload = activity id (the uuid in `da ist Post id <uuid>`). |
@@ -343,7 +342,7 @@ v1 types (mechanism only):
 | `error.fix` | `error` | AI | script + spine implement (draft pull request) |
 | `supervise.event` | `supervise` | script | — (supervise follow bookkeeping / approve; optional closed-question path in tests; skip rows may carry a truncated pane excerpt; no TUI knock) |
 | `order.event` | `order` | script | — (written by the coordinator at order transitions; persists until acknowledged; `agent order ack` or an answering reply, override, cancel or done sets the acknowledgement; no `NOTIFY`, no TUI knock) |
-| `order.reply` | `order` | script (`agent order reply`, `agent order override`, `agent order cancel`, `agent order done`, or the same operations of the local dashboard) | script (consumed by the coordinator tick; a done mark of an order in state `failed` or `cancelled` is consumed by the operation itself when no tick of its worker runs) |
+| `order.reply` | `order` | script (`agent order reply`, `agent order override`, `agent order cancel`, `agent order done`) | script (consumed by the coordinator tick; a done mark of an order in state `failed` or `cancelled` is consumed by the operation itself when no tick of its worker runs) |
 
 Both order types are script-only like `pr.merged`; `agent activity add` refuses
 them and a model never writes them (§19.10).
@@ -478,18 +477,14 @@ agent order cancel --id UUID --reason TEXT
 agent order done --id UUID --reason TEXT
 agent order report --id UUID [--json]
 agent status
-agent dashboard [--port 7845]
 agent cli-bridge [--port 7846]
 ```
-
-Local dashboard binds `127.0.0.1` only.
-Its order routes are described in §17.
 
 The AI must not call hub HTTP, `gh`, or himalaya; scripts perform these operations. It inserts `activity` (and `query.request` / `subscription.set` / `mail.reply` / `mail.seen`). Scripts watch the store. `agent github pending` is the GitHub executor for owned pending `pr.open`, `comment.post`, `review.post`, and `issue.write` rows. `agent mail pending` is the mailbox executor for owned pending `mail.reply` and `mail.seen` rows. The knock poll (device daemon knock child) also runs `scan_github` and `scan_mail`. `agent run` git-pushes (no force) when `pushed` is open and measures GitHub mergeability and checks when `mergeable` is open.
 
 ## 17. Control
 
-One product with the hub. The team reads every visible session; **this device writes and controls only its own rows**. A foreign session on the local dashboard is watch-only.
+One product with the hub. The team reads every visible session; **this device writes and controls only its own rows**. A foreign session is watch-only.
 
 **Live terminal bytes are not store events.** They travel on the sync WebSocket as ephemeral `terminal` frames (base64 pane captures) while `agent sync --follow` is connected. They are never written into the event log.
 
@@ -516,7 +511,7 @@ Owned-row runtime fields (start/stop set control and tmux; `keep-working` may al
 
 Start sets `control=attached` and the tmux name. Stop sets `control=stopped` and keeps the name. `agent session keep-working` updates `runtime.keep_working.standing_sent` on idle ticks so the standing instruction is sent once. Session `status` (`active` / `closed`) is separate; `session close` stays as it is.
 
-**Interactive driver launch** (`--provider DRIVER` or control `{provider: "DRIVER"}`, or the dashboard's "Start AI session" with `{interactive: true}`) resolves
+**Interactive driver launch** (`--provider DRIVER` or control `{provider: "DRIVER"}`, or control `{interactive: true}`) resolves
 an explicit interactive role from `ai-accounts.json`; its driver must have an
 `interactive` section in `drivers.json`. The model and provider
 profile directory are required configuration; there is no built-in model.
@@ -545,10 +540,6 @@ the `models` and `lane_execution` checks pass.
 
 **Lane providers are the drivers with a `lane` section in `drivers.json`; `ai-accounts.json` supplies the default for the model slots `first` and `second` when the task is created, and the pin on the task governs and can be changed explicitly with `agent task models` (not for coordinator tasks).** A process running inside a tmux pane is not a store vendor. The interactive runtime is the driver's `interactive` section; a lane is the headless `lane` section of a driver, not this tmux pane. A driver with `lane.credential_file` reads its key only inside a generated shell wrapper; the key is not argv or lane evidence. There is no shell-string tmux driver: the runtime invokes `tmux` with argv lists only. `runtime.provider` is launch metadata, not a review-gate vendor.
 
-Local dashboard (`127.0.0.1`): the main page (`/`) keeps the orders and order-events sections — an order list and the selected order's conversation, with the order detail, events and report as tables — and links to the new-order form on its own page, `/orders/new`, and to one loopback subpage per remaining section (`/usage`, labelled Subscriptions, which joins the optional `ai-subscriptions.json` inventory with the newest usage snapshots and shows one compact line per provider, summarised on the main page, `/sessions`, `/tasks`, `/rounds`, `/agents`, `/checks`, `/gates`, `/work`, `/pings`). Sessions expose `can_control` when `_origin_device_id` is this device. `POST /api/sessions/{id}/control` applies the same actions locally and does not call the hub. Order reads use `GET /api/orders/<name>` and order writes use `POST /api/orders/<name>` with a JSON object. `GET /api/orders/schema` returns `enabled`, `skippable`, and `operations`. These routes call the same order operations as the command line. Every route below `/api/orders/` requires `Host` to be `127.0.0.1:<port>` or `localhost:<port>`, with any port. When `Origin` is present and nonempty, it must equal `http://` plus that `Host`; otherwise the route returns 403 with `cross-origin request refused`. The blocking `wait` operation has no dashboard route; the dashboard polls `events`.
-
-The pages change only the display; routes, lookups and stored data keep the full values. A UUID shows as its first 8 characters on a button that copies the full value and then shows `Copied` or `Copy failed` for 1.5 seconds; it never selects the row it sits in. A refresh rewrites a table or chip only when its content changed, and a keyboard focus on a replaced copy button moves to the same occurrence of that value without scrolling. Every state or status shows as a ring whose accessible name is the word. In the order list and the conversation head the word stands next to the ring; in table cells, the summary line and the provider lines on `/usage` the ring stands alone and the element around it carries the word as `title`. The open question's footer shows the wait ring as decoration, hidden from assistive technology, before the visible text `Waiting for you`. An unknown word shows as the idle ring. The order list shows the whole repository string and the time since `updated_at` (an ISO date-time without a zone designator counts as UTC, like the stored timestamps), with the timestamp as `title`, and nothing when the value is not a timestamp. In the order detail and the report a repository shows as `Organization` and `Repo`. In the order detail, the events and the report a pull request URL, with or without one trailing slash, shows as a `#NUMBER` link. The orders list leaves out `head`, which the order detail and report keep. The three pages carry an identical shared script block for this; each page keeps its own script inline and loads the shared design files (`/design/*.css`, `/design/work.js`) from the local server.
-
 The knock in §10 uses the **registered pane**, not `tmux_session` derived from the session id. `agent session input` remains argv-only (`send-keys -l` then a separate Enter).
 
 A human owner may issue work with `agent assign` from a device paired to that
@@ -573,7 +564,7 @@ These are not silent defaults in code; they are human steps after merge:
 2. Create a GitHub OAuth App whose callback is `{public-url}/auth/github/callback`.
 3. Deploy `agent-core` with every `AGENT_CORE_*` variable set.
 4. Add GitHub logins to `teams.yaml` via pull request.
-5. On each laptop: PostgreSQL 15+ (`initdb`/`pg_ctl` on `PATH`, or `AGENT_PG_BIN` / `AGENT_PG_DSN`), `pip install -e .`, `agent init` (installs and starts the user-service daemon for knock, usage, pending, github pending, mail pending, `pr.merged`, the local dashboard, and cli-bridge; daemon `sync --follow` starts only after pair, once `device.json` has token and hub URL), `agent pair --hub …`. Do not leave a separate `agent knock` or `agent sync --follow` as the always-on path; one-shot `agent sync` remains fine after pairing. On a headless host where the agent user never has a GUI login, use `agent init --no-service` and put the printed daemon argv and environment under an operator-provided system supervisor (for example a launchd LaunchDaemon with `UserName`).
+5. On each laptop: PostgreSQL 15+ (`initdb`/`pg_ctl` on `PATH`, or `AGENT_PG_BIN` / `AGENT_PG_DSN`), `pip install -e .`, `agent init` (installs and starts the user-service daemon for knock, usage, pending, github pending, mail pending, `pr.merged`, and cli-bridge; daemon `sync --follow` starts only after pair, once `device.json` has token and hub URL), `agent pair --hub …`. Do not leave a separate `agent knock` or `agent sync --follow` as the always-on path; one-shot `agent sync` remains fine after pairing. On a headless host where the agent user never has a GUI login, use `agent init --no-service` and put the printed daemon argv and environment under an operator-provided system supervisor (for example a launchd LaunchDaemon with `UserName`).
 
 Later product work (not required to operate v1 after merge):
 
@@ -796,7 +787,7 @@ the workflow is enabled on a deployment:
 - [`watch.py`](src/agent_cli/watch.py) implements assignment scanning, a queue,
   workspace files, and session dispatch. `dispatch_assigned` does not publish an
   acceptance comment before starting the session.
-- [`daemon.py`](src/agent_cli/daemon.py) starts knock, dashboard, CLI bridge, and
+- [`daemon.py`](src/agent_cli/daemon.py) starts knock, CLI bridge, and
   paired sync, plus each explicitly configured coordinator worker. Changes to
   the daemon's worker set require a daemon restart. A daemon or coordinator
   restart does not interrupt a running model lane whose process record is
@@ -864,9 +855,7 @@ the workflow is enabled on a deployment:
 
 - [`order_ops.py`](src/agent_cli/order_ops.py) is the shared table of order
   operations. [`orders.py`](src/agent_cli/orders.py) generates the command-line
-  interface from it, and
-  [`dashboard_orders.py`](src/agent_cli/dashboard_orders.py) exposes the same
-  operations locally. [`coordinator_orders.py`](src/agent_cli/coordinator_orders.py)
+  interface from it. [`coordinator_orders.py`](src/agent_cli/coordinator_orders.py)
   owns order creation, events and answers;
   [`order_report.py`](src/agent_cli/order_report.py) compiles the acceptance
   report. No worker accepts orders unless its configuration sets
@@ -968,11 +957,10 @@ report, relays questions, passes back replies, overrides, cancellation or the
 human's done mark, and returns a recommendation. It starts no lane, performs no
 review and does not wait with model turns.
 
-The command line, the orders view of the local dashboard and a concierge are
-interchangeable front ends of the operation table in `order_ops.py`. Everything
-the concierge can hand to the script or read from it, a human can do and read
-in the dashboard. The dashboard does not expose the blocking `wait` operation;
-it polls `events`. No front end is part of the coordinator flow. The device daemon runs `agent coordinate
+The command line and a concierge are interchangeable front ends of the
+operation table in `order_ops.py`. Everything the concierge can hand to the
+script or read from it, a human can do and read on the command line. No front
+end is part of the coordinator flow. The device daemon runs `agent coordinate
 --session ID --follow` for each configured worker.
 
 An order is a work request submitted on the execution device with `agent order
@@ -1031,7 +1019,7 @@ running, or while the next step of its current phase is runnable because none
 of that step's checks is recorded as `nein`. It shows `waiting` when that next
 step is held by a check recorded as `nein`, including while the stored phase
 is still the resumed phase and the question has not been raised again.
-`agent order list`, `agent order show`, and the dashboard then name that
+`agent order list` and `agent order show` then name that
 check, for example `waiting implement (round_budget)`. Phases `ask` and
 `blocked` also show `waiting`.
 
@@ -1045,7 +1033,7 @@ acknowledgement.
 `question`, `blocked`, `ready`, `failed`, and `cancelled` wake. `merged` and
 `done` never wake. A merge observed before Ready produces the `ready` and
 `merged` events together. Events persist until acknowledged. `--notify-session` only filters.
-Any later concierge session or the dashboard can list unacknowledged wake
+Any later concierge session or `agent order events` can list unacknowledged wake
 events and acknowledge them.
 
 `agent order reply`, `agent order override`, and `agent order cancel` write an
@@ -1077,8 +1065,7 @@ edits the pull request and never pushes or deletes a branch. The order records
 who marked it done and the reason; the `done` event's digest is `Order marked
 done by <who>: <reason>`. Like a cancel, it acknowledges the open question or
 blocker. `reply`, `override`, and `cancel` on a done order fail with `order
-UUID is already done`. The orders view of the dashboard offers the same
-operation as `Mark done` with a required reason.
+UUID is already done`.
 
 Events name accepted answers. `ready`, `failed`, and `cancelled` accept `ack`.
 A question or blocker accepts `reply` unless its failed check requires only an

@@ -1,8 +1,11 @@
 // Loads "My subscriptions" (`loadSubscriptions`) when shown and every `REFRESH_MS` (the devices read the quotas every
-// 15 minutes; a faster refresh shows nothing new), with the state of the load and a reload.
+// 15 minutes; a faster refresh shows nothing new), and at once when a `subscription.attention` notification arrives (a
+// subscription needs its owner: it shows in "Needs your decision" right away), with the state of the load and a reload.
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
+import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
 import { loadSubscriptions, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 
 export const REFRESH_MS = 60_000;
@@ -20,6 +23,7 @@ export function useSubscriptions(): SubscriptionsState {
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((value) => value + 1), []);
+  const signal = useStore(selectSubscriptionSignal, app.store);
   useEffect(() => {
     let live = true;
     const read = () =>
@@ -37,6 +41,6 @@ export function useSubscriptions(): SubscriptionsState {
       live = false;
       clearInterval(timer);
     };
-  }, [app, round]);
+  }, [app, round, signal]);
   return { rows, error, reload };
 }

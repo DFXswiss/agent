@@ -118,6 +118,7 @@ SPEC_OUTBOX_AUDIT = (
     " mail.read"  # ADR-099 section 7 (contracts/changes/KOR-74.md)
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
+    " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -205,12 +206,17 @@ KOR76_AUDIT = "auth.session_renew"
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+CI01_AUDIT = "ci.job"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
 SPEC_ATTENTION = {
-    "needs_decision": ("since_asc", "question approval connection_missing credit_empty device_missing quota_choice"),
+    "needs_decision": (
+        "since_asc",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned",  # ADR-351
+    ),
     "blocked": (
         "since_desc",
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"

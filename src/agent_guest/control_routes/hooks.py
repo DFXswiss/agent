@@ -19,6 +19,11 @@ made here:
   (``session_access``, recorded in the session's meta file) is in ``WEB_SEARCH_ACCESS`` and the rights profile of that
   start (``session_profile``) does not withhold it (``profiles.disallowed_tools``: the profile ``analysis``, ADR-097
   section 2); else it is denied by rule 2 (``tool_forbidden``), journaled and audited like every denial.
+  Withheld tools (E-48, ADR-320 section 3): a tool other than ``Write``/``Edit`` that the rights profile of the
+  session's current start withholds (``profiles.disallowed_tools``: the work VM, browser and debug tools without their
+  type, ``WebSearch`` of the profiles ``analysis`` and ``orchestrator``, ``NotebookEdit`` of ``orchestrator``) is
+  denied by rule 2 (``tool_forbidden``) before every other rule, not only left out of the offer; ``Write``/``Edit`` of
+  ``orchestrator`` keep their own sentence (rule 5).
 * op ``hook.post_tool_use {session_id, body}`` - journals ``session.tool`` for ``Write``/``Edit`` (05 section 5.5);
   other tools come from the transcript (GST-05)
 * op ``file.changed {session_id, path}`` - the file hint ``file_changed(session, path)`` of PostToolUse
@@ -47,7 +52,9 @@ from agent_guest.policy import (
     WEB_SEARCH_ACCESS,
     WEB_SEARCH_TOOL,
     WRITE_TOOLS,
+    Decision,
     Policy,
+    deny_reason,
     harness_path,
     lexical,
 )
@@ -159,11 +166,17 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         raise StateError("request_invalid")
     question = _question(args, tool_name)
     session = _session(context, args["session_id"])
-    ask = question is not None and session_depth(context, session.id) == 0
-    web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
-    decision = Policy(session.workspace, harness_path(session.id)).evaluate(
-        tool_name, tool_input, ask=ask, web_search=web_search
-    )
+    profile = session_profile(context, session.id)
+    if tool_name not in WRITE_TOOLS and tool_name in profiles.disallowed_tools(profile):
+        # withheld by the profile (E-48): denied here as well, not only left out of the offer; rule 2
+        ask, decision = False, Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
+    else:
+        ask = question is not None and session_depth(context, session.id) == 0
+        web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
+        writes = tool_name not in WRITE_TOOLS or profiles.writes_files(profile)
+        decision = Policy(session.workspace, harness_path(session.id), writes=writes).evaluate(
+            tool_name, tool_input, ask=ask, web_search=web_search
+        )
     if ask:
         assert question is not None
         _ask(context, session.id, question)

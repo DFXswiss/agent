@@ -285,6 +285,38 @@
       ],
       "additionalProperties": false
     },
+    "params_github_rebase": {
+      "type": "object",
+      "description": "github.rebase (FIX-02): the task's own branch of a fork (its head a commit of this task) replayed onto a branch of the repository the fork was made from, every new commit signed; moved with force only while the branch is still at the head read (lease; expected_sha pins it)",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "onto": {
+          "$ref": "#/$defs/branch"
+        },
+        "upstream": {
+          "$ref": "#/$defs/repo",
+          "description": "the repository the fork was made from (default: the fork's parent)"
+        },
+        "expected_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "onto"
+      ],
+      "additionalProperties": false
+    },
     "params_github_create_pull_request": {
       "type": "object",
       "properties": {
@@ -743,6 +775,53 @@
       "required": [
         "branch",
         "sha",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_rebase": {
+      "type": "object",
+      "description": "FIX-02: up_to_date true moves nothing (new_sha = old_sha); commits = the commits written again",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "onto": {
+          "$ref": "#/$defs/branch"
+        },
+        "upstream": {
+          "$ref": "#/$defs/repo"
+        },
+        "old_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "new_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "commits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "up_to_date": {
+          "type": "boolean"
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        }
+      },
+      "required": [
+        "branch",
+        "onto",
+        "upstream",
+        "old_sha",
+        "new_sha",
+        "base_sha",
+        "commits",
+        "up_to_date",
         "url"
       ],
       "additionalProperties": false
@@ -1584,6 +1663,9 @@
           "$ref": "#/$defs/result_human_approval"
         },
         {
+          "$ref": "#/$defs/result_person_request"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -1615,6 +1697,9 @@
         },
         {
           "$ref": "#/$defs/result_mac_release"
+        },
+        {
+          "$ref": "#/$defs/result_github_rebase"
         }
       ],
       "description": "result of any operation type"
@@ -2459,6 +2544,55 @@
       },
       "required": [
         "question"
+      ],
+      "additionalProperties": false
+    },
+    "params_person_request": {
+      "type": "object",
+      "description": "person.request (ADR-351): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
+      "properties": {
+        "person": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); not the task's own user (human.question asks that one)"
+        },
+        "title": {
+          "type": "string",
+          "description": "the task's title: 1-120 characters, single line (no control characters, no line or paragraph separator); sealed in operation.params and in the task.meta of the captured task",
+          "pattern": "^[^\u0000-\u001f  ]{1,120}$"
+        },
+        "text": {
+          "type": "string",
+          "description": "the request: question, context and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "urgency": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
+        }
+      },
+      "required": [
+        "person",
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_person_request": {
+      "type": "object",
+      "description": "the captured task of the request: read its answers with get_whiteboard (level task) and get_task",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
       ],
       "additionalProperties": false
     },

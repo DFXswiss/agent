@@ -96,6 +96,9 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/keys"): ("hub_url hub_key platform_root_key", "pairing_id pub pop fp"),
     ("POST", "/v1/sessions/{id}/orchestrator/handover"): ("pairing_id ct user_id user_pub", ""),
     ("POST", "/v1/sessions/{id}/orchestrator/end"): ("pairing_id", ""),
+    # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
+    ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
+    ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions"),
 }
@@ -103,7 +106,7 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown",
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
@@ -776,6 +779,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # KOR-39 (ADR-076 section 3)
     "human.question": ("question", "", "", None),
     "human.approval": ("question", "", "", None),
+    # ADR-351: another person, through a task the hub captures for that person
+    "person.request": ("person title text urgency", "task_id", "", None),
     # ADR-078 (contracts/changes/KOR-47.md)
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
@@ -822,6 +827,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "mac.release": ("scope", "released mac_id", "", None),
+    # contracts/changes/FIX-02.md: the task's own fork branch replayed onto its upstream, moved with a lease
+    "github.rebase": (
+        "repo branch onto upstream expected_sha github_identity",
+        "branch onto upstream old_sha new_sha base_sha commits up_to_date url",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -836,6 +848,8 @@ SPEC_TEXT_LIMITS = [
     ("task.set_title", "title", 120),
     ("human.question", "question", 4000),
     ("human.approval", "question", 4000),
+    ("person.request", "text", 4000),
+    ("person.request", "title", 120),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),

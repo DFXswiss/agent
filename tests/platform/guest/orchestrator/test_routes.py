@@ -76,6 +76,26 @@ def test_route_refusals(control_client: ControlClient, tool: FakeTool) -> None:
 
 
 @pytest.mark.usefixtures("orch", "session")
+def test_export_and_import_over_the_control_socket(
+    control_client: ControlClient, context: ControlContext, tool: FakeTool
+) -> None:
+    """ADR-320 section 4: the runner reads the claimed orchestrator's state and puts it into another VM's guest."""
+    export_path = f"/v1/sessions/{SESSION_ID}/orchestrator/export"
+    import_path = f"/v1/sessions/{SESSION_ID}/orchestrator/import"
+    assert control_client.request("POST", export_path, {}).json() == {"error": "state_conflict"}
+    claim(control_client, context)
+    reply = control_client.request("POST", export_path, {})
+    exported = {"pairing_id": HANDOVER["pairing_id"], "files": {"state.json": "e30"}}
+    assert (reply.status, reply.json()) == (200, exported)
+    assert control_client.request("POST", export_path, {"x": 1}).status == 400
+    assert control_client.request("POST", import_path, {**exported, "files": {"../x": "e30"}}).status == 400
+    reply = control_client.request("POST", f"/v1/sessions/{OTHER_ID}/orchestrator/import", exported)
+    assert (reply.status, reply.json()) == (404, {"error": "not_found"})
+    reply = control_client.request("POST", import_path, exported)
+    assert (reply.status, reply.json()) == (200, {})
+
+
+@pytest.mark.usefixtures("orch", "session")
 def test_the_runner_answers_relay_calls_only(
     control_client: ControlClient, context: ControlContext, api_client: ApiClient
 ) -> None:

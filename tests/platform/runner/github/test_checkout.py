@@ -20,7 +20,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import checkout, snapshot
+from agent_runner.github import archives, checkout, snapshot
 from agent_runner.github.client import GitHubOptions
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -80,7 +80,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert stat.S_IMODE((root / "src").stat().st_mode) == 0o700
         assert r.guest.imports == [(sid, "repos/octo-org/hello", True)]
         assert r.scratch() == []
-        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1" in r.ok.lines
+        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1 cached=0" in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -184,7 +184,7 @@ def test_checkout_size_limit_and_retryable_guest(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 100)
+        monkeypatch.setattr(archives, "ARCHIVE_LIMIT", 100)
         small = await r.run(sid, "github.checkout", {"repo": REPO})
         assert (small.state, small.error_code) == ("failed", "size_exceeded")
         monkeypatch.undo()
@@ -211,7 +211,7 @@ def test_a_packed_archive_over_the_limit_is_size_exceeded(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 2000)  # the gzip archive fits, the plain tar does not
+        monkeypatch.setattr(archives, "ARCHIVE_LIMIT", 2000)  # the gzip archive fits, the plain tar does not
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
 

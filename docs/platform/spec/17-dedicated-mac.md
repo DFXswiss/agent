@@ -139,7 +139,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
   erase is a row of `runner.mac_erase` (method, start, end, outcome).
 
-## 7. Data (runner migration 0051)
+## 7. Data (runner migration 0052)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
 = `released_at − created_at`.
 
