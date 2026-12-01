@@ -1,14 +1,12 @@
-// Shared setup of the chat, sessions and terminal screen tests: the core task world (verified org, keys, scriptable
+// Shared setup of the chat, sessions and Claude Code screen tests: the core task world (verified org, keys, scriptable
 // client) mounted in a memory router with the app environment, and builders for verified `events` entries.
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import type { EventEntry } from '../../src/core/store/slices/events';
 import { Prefs } from '../../src/core/account/prefs';
 import type { BrowserContext } from '../../src/core/browser/watch';
-import type { TerminalContext } from '../../src/core/terminal/watch';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import type { TaskWorld } from '../core/tasks/world';
@@ -18,10 +16,6 @@ export const MAIN = '0190f000-0000-7000-8000-0000000000a1';
 
 export interface Mounted {
   readonly router: ReturnType<typeof createMemoryRouter>;
-  readonly terminal: Omit<TerminalContext, 'watch' | 'read'> & {
-    watch: ReturnType<typeof vi.fn>;
-    read: ReturnType<typeof vi.fn<TerminalContext['read']>>;
-  };
   readonly browser: BrowserContext;
   readonly prefs: Prefs;
 }
@@ -48,14 +42,7 @@ export function mount(
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere">elsewhere</p> }], {
     initialEntries: [path],
   });
-  const terminal = {
-    store: t.store,
-    client: t.client,
-    now: () => t.clock.now,
-    read: vi.fn<TerminalContext['read']>(async () => []),
-    watch: vi.fn(() => () => undefined),
-  };
-  const app = { store: t.store, tasks: t.context, terminal, browser, prefs } as never;
+  const app = { store: t.store, tasks: t.context, browser, prefs } as never;
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
@@ -63,7 +50,7 @@ export function mount(
       </I18nProvider>
     </AppEnvProvider>,
   );
-  return { router, terminal, browser, prefs };
+  return { router, browser, prefs };
 }
 
 let next = 100;

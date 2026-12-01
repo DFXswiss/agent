@@ -1,5 +1,6 @@
-// The terminal side of the signed-in browser (06-web.md section 5.5): the watch list that the live channel of the
-// active org follows (`terminal=`), refused sessions, and reading pulled chunks with the event reader without storing.
+// The live side of the signed-in browser (06-web.md sections 5.4b and 5.5): the channel of the active org watches no
+// terminal (KONZEPT E-46), the mounted views read their newest page after `resync`, and the Browser tab's context reads
+// pulled events with the event reader without storing them.
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../../src/core/account/genesis';
@@ -32,11 +33,10 @@ async function setup() {
   const auth = new FakeAuthenticator();
   const store = createStore();
   const persist = await Persist.open(new IDBFactory());
-  const lists: string[][] = [];
   const wirings: LiveWiring[] = [];
   const live = vi.fn(async (wiring: LiveWiring): Promise<LiveConnection> => {
     wirings.push(wiring);
-    return { channel: { setTerminals: (list: string[]) => lists.push(list) } as never, stop: () => undefined };
+    return { channel: {} as never, stop: () => undefined };
   });
   const app = new AppSession({
     store,
@@ -62,45 +62,16 @@ async function setup() {
   });
   await app.client.request('POST', '/v1/orgs', { body: prepared.body });
   await app.installOrg(prepared);
-  return { hub, app, store, lists, wirings, org: prepared.org };
+  return { hub, app, store, wirings, org: prepared.org };
 }
 
-describe('watched terminals of the app session', () => {
-  it('passes the watched sessions of the active org to its channel, newest last, until released', async () => {
-    const { app, lists, wirings, org } = await setup();
-    const releaseA = app.watchTerminal(org, 'a');
-    app.watchTerminal('other-org', 'x');
-    expect(lists).toEqual([]);
+describe('live wiring of the app session', () => {
+  it('watches no terminal and keeps no terminal context (KONZEPT E-46)', async () => {
+    const { app, wirings, org } = await setup();
     app.activate(org);
-    expect(wirings[0]!.terminals).toEqual(['a']);
-    const releaseB = app.watchTerminal(org, 'b');
-    const releaseA2 = app.terminal.watch(org, 'a');
-    await vi.waitFor(() => expect(lists.at(-1)).toEqual(['b', 'a']));
-    // one of two views of `a` closes (twice): still watched
-    releaseA();
-    releaseA();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(lists).toHaveLength(2);
-    releaseA2();
-    await vi.waitFor(() => expect(lists.at(-1)).toEqual(['b']));
-    releaseB();
-    await vi.waitFor(() => expect(lists.at(-1)).toEqual([]));
-  });
-
-  it('drops sessions the hub refused and applies the frame to the store', async () => {
-    const { app, store, wirings, lists, org } = await setup();
-    const release = app.watchTerminal(org, 'gone');
-    app.watchTerminal(org, 'kept');
-    app.activate(org);
-    store.update('terminal', () => ({
-      sessions: { gone: { session: 'gone', status: 'loading', code: null } as never },
-    }));
-    wirings[0]!.onFrame!('terminals_refused', { sessions: ['gone', 7] });
-    wirings[0]!.onFrame!('terminals_refused', null);
-    expect(store.getState().terminal.sessions.gone).toMatchObject({ status: 'error', code: 'not_found' });
-    release();
-    app.watchTerminal(org, 'new');
-    await vi.waitFor(() => expect(lists.at(-1)).toEqual(['kept', 'new']));
+    expect(Object.keys(wirings[0]!)).not.toContain('terminals');
+    expect('terminal' in app).toBe(false);
+    expect('watchTerminal' in app).toBe(false);
   });
 
   it('makes the mounted views read their newest page after resync', async () => {
@@ -119,11 +90,13 @@ describe('watched terminals of the app session', () => {
     const { app, hub, store, org } = await setup();
     const event = hub.orgs.get(org)!.events[0];
     const before = store.getState().events;
-    const entries = await app.terminal.read(org, org, [{ scope_seq: 1, received_at: null, event }]);
+    const context = app.browser;
+    expect(context.store).toBe(store);
+    expect(context.client).toBe(app.client);
+    const entries = await context.read(org, org, [{ scope_seq: 1, received_at: null, event }]);
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ org, scopeId: org, scopeSeq: 1, status: 'verified' });
     expect(store.getState().events).toBe(before);
-    expect(app.terminal.now()).toBe(T0);
     await app.signOut();
   });
 });

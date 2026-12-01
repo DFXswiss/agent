@@ -1,7 +1,7 @@
 // Performance budget (06-web.md section 12.2): the JavaScript a first visit loads before any lazy chunk – the entry
 // scripts of index.html (`<script src>`, `<link rel="modulepreload">`) and every module they import statically,
 // followed transitively – after gzip (level 6, what servers and proxies use by default). Lazily loaded chunks
-// (`import("…")`: screens, terminal, charts, Markdown) do not count.
+// (`import("…")`: screens, charts, Markdown) do not count.
 import { readFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { gzipSync } from 'node:zlib';

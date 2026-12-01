@@ -1,7 +1,7 @@
 // Chunk groups of the production build (06-web.md sections 10.3 and 12.2; decisions WEB-13, HOT-16 and HOT-18). Few,
 // larger chunks for the first load: the framework and the app modules of the first load (`$initial`: imported
 // statically from the entry) each go into one chunk, so a phone on a slow network does not wait for a cascade of small
-// requests. Screens, terminal, charts and Markdown are lazy chunks; what only they share stays out of the first load.
+// requests. Screens, charts and Markdown are lazy chunks; what only they share stays out of the first load.
 //
 // The bundler hands the groups absolute module ids. Every rule therefore looks at the path relative to web/: a rule
 // on the absolute id (`/src/`) also matched every library when the checkout itself lay below a directory named `src`,
@@ -18,13 +18,13 @@ export interface ChunkGroup {
 const FRAMEWORK = /(?:^|\/)node_modules\/(?:react|react-dom|react-router|react-router-dom|@remix-run|scheduler)\//;
 const APP = /^src\//;
 /**
- * The lazily loaded parts that keep chunks of their own with their libraries (Markdown, chart, terminal) and the
+ * The lazily loaded parts that keep chunks of their own with their libraries (Markdown, chart) and the
  * platform browser's views (KOR-44) and the view of the settings section "Mailboxes" (KOR-74), which the screens load
  * lazily: in the screens chunk the bundler would turn their
  * lazy import into one of the chunk itself, which the integrity loader cannot place and refuses.
  */
 const LAZY_PARTS =
-  /^src\/ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|terminal\/|browser\/|settings\/sections\/mailboxes\/(?!index\.tsx$))/;
+  /^src\/ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|browser\/|settings\/sections\/mailboxes\/(?!index\.tsx$))/;
 
 /** Path of a module relative to `web` with `/` separators; '' for a virtual module or one outside `web`. */
 export function fromWebDir(web: string, id: string): string {
@@ -41,7 +41,7 @@ export function chunkGroups(web: string): ChunkGroup[] {
   return [
     { name: 'framework', test: at(FRAMEWORK), priority: 30 },
     { name: 'start', test: at(APP), tags: ['$initial'], priority: 20 },
-    // every lazily loaded screen in one chunk (the heavy parts – Markdown, charts, terminal – stay apart)
+    // every lazily loaded screen in one chunk (the heavy parts – Markdown, charts – stay apart)
     { name: 'screens', test: at(APP, LAZY_PARTS), priority: 10 },
   ];
 }

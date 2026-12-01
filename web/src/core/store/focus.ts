@@ -19,7 +19,6 @@ export const BULK_KINDS: ReadonlySet<string> = new Set([
   'session.tool',
   'session.file',
   'session.hook',
-  'session.terminal',
   'usage',
   // the jobs of a session's work VM (KOR-29): one per command, written at its start and end
   'workvm.run',
