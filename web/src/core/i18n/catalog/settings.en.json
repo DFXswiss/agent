@@ -8,5 +8,20 @@
   "language.saved": "Saved",
   "no-org": "You are not a member of any organization yet.",
   "org.label": "Organization",
-  "org.choose": "Choose an organization"
+  "org.choose": "Choose an organization",
+  "rules.title": "Personal rules",
+  "rules.intro": "Standing instructions for your agents, like a personal CLAUDE.md. Every new session of yours reads them – on DFX devices, on your own devices and in Claude Code on your computer – in every repository. They are stored encrypted; the hub cannot read them.",
+  "rules.label": "Your rules (Markdown)",
+  "rules.count": "{count} of {max} characters",
+  "rules.loading": "Loading your rules…",
+  "rules.load-failed": "Your rules could not be loaded: {reason}",
+  "rules.retry": "Try again",
+  "rules.unverifiable": "Your stored rules could not be opened ({code}). Save new rules to replace them, or remove them.",
+  "rules.save": "Save rules",
+  "rules.saved": "Saved. New sessions read these rules; running sessions keep the rules they started with.",
+  "rules.save-failed": "Saving failed: {reason}",
+  "rules.remove": "Remove rules",
+  "rules.removed": "Removed. New sessions start without personal rules.",
+  "rules.remove-failed": "Removing failed: {reason}",
+  "rules.version": "Version {version}"
 }

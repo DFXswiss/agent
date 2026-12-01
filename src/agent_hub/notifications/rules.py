@@ -93,6 +93,8 @@ INVITE_ACCEPTED, ROTATION_REQUIRED = "invite.accepted", "rotation.required"
 MODEL_SWITCHED = "model.switched"
 WAITING_FOR_DEVICE = "prompt.waiting_for_device"
 IDLE_AFTER = timedelta(seconds=10)
+PERSON_OF_AUTHOR = "COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = e.author_id), e.author_id)"
+"""SQL of the person of an event `e`: the user of an agent author, else the author (as `acting_user`)."""
 COLUMNS = "id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at, read_at"
 
 
@@ -419,11 +421,13 @@ def switch_rule(connection: Connection, task_id: UUID, detail: dict[str, Any], n
 
 
 def waiting_rule(connection: Connection, event_ids: Iterable[str], now: datetime) -> list[Notification]:
-    """`prompt.waiting_for_device` to the author of each prompt of `event_ids` (module docstring)."""
+    """`prompt.waiting_for_device` to the author of each prompt of `event_ids` - the user of an agent author (ADR-082:
+    an agent's prompt is its user's) - (module docstring)."""
     found = connection.execute(
-        "SELECT e.id, e.author_id, t.org_id, t.wg_id, t.id FROM hub.event e JOIN hub.task t ON t.id = e.task_id"
+        f"SELECT e.id, {PERSON_OF_AUTHOR}, t.org_id, t.wg_id, t.id FROM hub.event e JOIN hub.task t ON t.id = e.task_id"
         " WHERE e.id = ANY(%s::uuid[]) AND e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM hub.notification n"
-        " WHERE n.kind = %s AND n.ref = e.id::text AND n.recipient_id = e.author_id) ORDER BY e.scope_seq, e.id",
+        f" WHERE n.kind = %s AND n.ref = e.id::text AND n.recipient_id = {PERSON_OF_AUTHOR})"
+        " ORDER BY e.scope_seq, e.id",
         (sorted(set(event_ids)), WAITING_FOR_DEVICE),
     ).fetchall()
     written: list[Notification] = []

@@ -86,6 +86,7 @@
   },
   "src/agent_guest/harness.py": {
    "MAX_CONTEXT_CHARS": "size",
+   "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
    "runtime_max_sec": "time",
    "tasks_max": "resource"
@@ -1027,6 +1028,10 @@
    "MAX_SLOTS": "rate",
    "MAX_WAITING": "time",
    "MISSING_LIMIT": "page"
+  },
+  "src/agent_runner/rules/session_request.py": {
+   "CONTEXT_MAX_CHARS": "size",
+   "RULES_MAX_CHARS": "size"
   },
   "src/agent_runner/session_api/journal.py": {
    "MAX_COUNT": "integer"

@@ -85,7 +85,7 @@ it, and a used-up `graphql` no longer stops `core`.
 
 - **Pre-checks**: the client writes into the running step's note how long the quota stays used up whenever it or
   GitHub refuses a request for the rate limit (`quota.NOTE`). A check that fails while that is so is held like the
-  holds of ADR-066 with the reason `github_quota` (runner migration `0049_operation_quota`), whatever the code of the
+  holds of ADR-066 with the reason `github_quota` (runner migration `0050_operation_quota`), whatever the code of the
   failure; it asks GitHub again only once the reset has passed and then goes on by itself. Nobody is asked to do
   anything, so there is no `waiting` event and no limit of held operations per session; after two hours (two of
   GitHub's windows) it is rejected with a sentence that names the quota.

@@ -9,14 +9,17 @@ import type { TaskRow } from '../store/slices/tasks';
 export type AgentState = Overview | 'closed' | 'unknown';
 
 /**
- * The state of the agent of `row` from its attention record (`record`, null while none is known): a closed task has
- * none; a task whose main session was never started has no agent even before its record arrives (the hub derives
- * `done/idle` for it, the group "No agent"); any other task without a record is not known yet.
+ * The state of the agent of `row` from its attention record (`record`, null while none is known): only a closed row
+ * is "closed"; a record names one of the three groups. A `done/closed` record of a row that is open again (reopened
+ * with the status choice, before the next frame) is overtaken by the row and counts as none. Without a record, a task
+ * whose main session was never started has no agent (the hub derives `done/idle` for it, the group "No agent"); any
+ * other task is not known yet.
  */
 export function agentState(row: TaskRow, record: AttentionRow | null): AgentState {
   if (row.state === 'closed') return 'closed';
   // a record is valid (`isAttentionRow`): only `done/closed` is in no group
-  if (record !== null) return overviewOf(record) ?? 'closed';
+  const group = record === null ? null : overviewOf(record);
+  if (group !== null) return group;
   return row.main_session_id === null ? 'no_agent' : 'unknown';
 }
 

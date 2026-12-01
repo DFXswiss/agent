@@ -120,7 +120,9 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
             "SELECT failover_of, restore_object FROM hub.session WHERE id = %s", (session_id,)
         ).fetchone(),
     )
-    return Attempt(created=at, triggered_by=prompts.first_author(refused.pending), failover=(marks[0], marks[1]))
+    return Attempt(
+        created=at, triggered_by=prompts.first_author(connection, refused.pending), failover=(marks[0], marks[1])
+    )
 
 
 def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effects, reason: str = REASON) -> TaskRow:

@@ -29,7 +29,7 @@ plaintext of confidential content to the hub.
 | Language | TypeScript (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) | |
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
-| Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | |
+| Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
 | Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
@@ -689,8 +689,8 @@ the task keeps working.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
-  organisation, repository) as "–", as the panel shows them on the other tabs; the pull requests show the line in their
-  place and are read once the key is there.
+  organisation, repository) as "–", as the panel shows them on the other tabs; the section of the pull requests appears,
+  and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
@@ -874,6 +874,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
+- **Review verdict.** "Review passed on …" / "Review rejected on …" with the short head from the newest succeeded
+  `review.verdict` of the task on that pull request (repository and number of the device's result,
+  `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
+  commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -1213,6 +1217,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   in now/again" of a subscription with its own mailbox is automatic and goes only to such a device
   (`no_device_available` otherwise).
 
+### 8.2a Personal rules (ADR-344, rule E-48)
+
+Settings section "Personal rules" (`settings/personal-rules`, after the connected agents): one Markdown field with a
+character count (at most 20 000 characters, the count turns red above), "Save rules" and "Remove rules". The rules
+are the user's credential record `personal_rules` (`core/credentials/rules.ts`), sealed in the browser under the
+user's `CK` like every credential (§8.2); saving stores a new version without trailing white space, removing deletes
+the record. A record that does not open or holds a body outside the contract is named with its code and never shown;
+saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
+stored credentials (§8.2) shows the record with its length.
+
 ### 8.3 Connected agents (KOR-24, `11-agent-access.md`)
 
 - `/settings` → "Connected agents": `GET /v1/me/agents`, each with name and computer (opened from the sealed label),
@@ -1411,6 +1425,29 @@ HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
 toasts, countdown (announced every 5 s and on step change) and connection banner, contrast WCAG AA, `prefers-reduced-motion`
 respected (countdown ring without animation).
+
+### 12.3a Visual design (DFX Work)
+
+The Tailwind `gray` scale maps to the DFX neutrals: `50 #f6f8fc`, `100 #eef3fa`, `200 #dde5f0`, `300 #c5d0de`,
+`400 #8d98aa`, `500 #5f6b7a`, `600 #566174`, `700 #3b4658`, `800 #1d2a3d`, `900 #0b1426`, and `950 #051426`.
+The `blue` scale is `50 #e6f0ff`, `100 #d4e5ff`, `200 #b3d1ff`, `300 #5fa8ff`, `400 #3d8bfa`,
+`500 #1e6ef7`, `600 #1e6ef7`, `700 #1e6ef7`, `800 #0b57cf`, `900 #0a4080`, and `950 #081e3a`.
+Existing `bg-blue-700` primary buttons therefore use `#1e6ef7`, which has 4.55:1 contrast with white.
+Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the text protocol of the task tab
+"Claude Code" (`.claude-protocol` in `src/index.css`, fixed colours that do not follow these scales), and command blocks
+stay dark.
+Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
+The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
+Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
+
+Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
+Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and
+navigation surfaces. The header shows the DFX logo and the word "Agent". The desktop navigation follows the DFX
+Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+
+At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
+replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
+VM or session start indicator prohibited by principle 5.
 
 ### 12.4 Lists and time
 

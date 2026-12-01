@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASE_REF = "origin/develop"
@@ -83,19 +84,23 @@ REWRITTEN_LINES = frozenset(
         'if request.node.get_closest_marker("no_pg") is not None:',
     }
 )
-# Legacy workflows of agent-core that publish its image: unchanged apart from the guard lines that keep them in the
-# former repository (they must not publish an image or notify a deployment from this one).
-GUARDED_WORKFLOWS = frozenset(
-    {
-        ".github/workflows/agent-core-dev.yaml",
-        ".github/workflows/agent-core-prd.yaml",
-        ".github/workflows/auto-release-pr.yaml",
-    }
-)
+# Legacy workflows of agent-core: unchanged apart from the two guard lines of their job. The image workflows stay in
+# the former repository (they must not publish an image or notify a deployment from this one); the release pull
+# request develop -> main runs in this repository and in no fork of it (ADR-061).
 GUARD_LINES = (
     "    # Legacy image of the former agent-core repository: only there (INF-06, ADR-061).",
     "    if: github.repository == 'DFXswiss/agent-core'",
 )
+RELEASE_PR_WORKFLOW = ".github/workflows/auto-release-pr.yaml"
+RELEASE_PR_GUARD_LINES = (
+    "    # Release pull request develop -> main of this repository: only here, never in a fork (ADR-061).",
+    "    if: github.repository == 'DFXswiss/agent'",
+)
+GUARDED_WORKFLOWS = {
+    ".github/workflows/agent-core-dev.yaml": GUARD_LINES,
+    ".github/workflows/agent-core-prd.yaml": GUARD_LINES,
+    RELEASE_PR_WORKFLOW: RELEASE_PR_GUARD_LINES,
+}
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -264,10 +269,11 @@ def guarded_problems(path: str, core: str, root: Path) -> list[str]:
     current = root / path
     if not current.is_file():
         return [f"{path}: D outside the platform areas"]
+    guard = GUARDED_WORKFLOWS[path]
     lines = current.read_text().split("\n")
-    if not all(line in lines for line in GUARD_LINES):
+    if not all(line in lines for line in guard):
         return [f"{path}: guard missing"]
-    kept = "\n".join(line for line in lines if line not in GUARD_LINES)
+    kept = "\n".join(line for line in lines if line not in guard)
     return [] if kept == git("show", f"{core}:{path}", root=root) else [f"{path}: M outside the platform areas"]
 
 
@@ -526,6 +532,32 @@ def test_guarded_workflow(repo: Path) -> None:
     assert problems(repo, CORE) == [".github/workflows/agent-core-dev.yaml: M outside the platform areas"]
     flow.unlink()
     assert problems(repo, CORE) == [".github/workflows/agent-core-dev.yaml: D outside the platform areas"]
+
+
+def test_release_pr_workflow_has_its_own_guard(repo: Path) -> None:
+    """The release workflow takes the guard of this repository; the image guard of the former one is refused there."""
+    flow = repo / RELEASE_PR_WORKFLOW
+    run(repo, "checkout", "-q", CORE)
+    flow.parent.mkdir(parents=True)
+    flow.write_text("jobs:\n  a:\n    runs-on: x\n")
+    run(repo, "add", ".")
+    run(repo, "commit", "-q", "-m", "Flow.")
+    run(repo, "checkout", "-q", "develop")
+    run(repo, "merge", "-q", "--no-edit", CORE)
+    flow.write_text("jobs:\n  a:\n" + "\n".join(RELEASE_PR_GUARD_LINES) + "\n    runs-on: x\n")
+    assert problems(repo, CORE) == []
+    flow.write_text("jobs:\n  a:\n" + "\n".join(GUARD_LINES) + "\n    runs-on: x\n")
+    assert problems(repo, CORE) == [f"{RELEASE_PR_WORKFLOW}: guard missing"]
+
+
+def test_guarded_workflows_run_where_they_belong() -> None:
+    """The jobs of the real workflows: the release pull request opens only in this repository, the image workflows of
+    the former agent-core repository publish nothing from this one."""
+    for path, guard in GUARDED_WORKFLOWS.items():
+        jobs = yaml.safe_load((REPO_ROOT / path).read_text())["jobs"]
+        assert [job["if"] for job in jobs.values()] == [guard[1].removeprefix("    if: ")], path
+    jobs = yaml.safe_load((REPO_ROOT / RELEASE_PR_WORKFLOW).read_text())["jobs"]
+    assert jobs["create-release-pr"]["if"] == "github.repository == 'DFXswiss/agent'"
 
 
 def test_merged_files_cover_the_files_of_both_origins() -> None:

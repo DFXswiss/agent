@@ -8,7 +8,7 @@
 // see everything read-only. The task list links here (`?tab=details`); "Claude Code" stays the default tab and "Chat"
 // the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone and wrap long values, so the tab never
 // scrolls sideways.
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
 import { parseTime } from '../../../core/encoding/time';
@@ -28,7 +28,7 @@ import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
-import { Unlocking } from '../../unlock/Unlocking';
+import { selectUnlock } from '../../../core/org/unlock';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
 const HIDDEN = new Set(['forbidden', 'not_found']);
@@ -69,7 +69,7 @@ const LOADING: Charges = { status: 'loading' };
 /**
  * The total of the task's charges with a link to the tab "Costs" (module comment): read when the tab opens, again when
  * the task changes its state (a turn ended, the task was closed), after a reconnect and with "Reload" after a failure;
- * the last total stays shown while it is read again.
+ * the last total stays shown while it is read again and when that read fails.
  */
 function ChargesTotal({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
@@ -84,7 +84,14 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
   useEffect(() => {
     let live = true;
     const done = (value: Charges) => {
-      if (live) setRead({ task: taskId, charges: value });
+      if (!live) return;
+      // a failed re-read keeps the total already shown (a short hiccup of the hub must not take a correct figure away);
+      // the alert is only for a total that is not known
+      setRead((last) =>
+        value.status === 'error' && last?.task === taskId && last.charges.status === 'ready'
+          ? last
+          : { task: taskId, charges: value },
+      );
     };
     loadTaskChargesPage(app.tasks, taskId, null).then(
       // the newest page always names the total (`loadTaskChargesPage` refuses one without it)
@@ -192,6 +199,11 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const { state, userId } = useOrgView(orgId);
   const directory = useDirectory(orgId, state !== null);
+  const wg = row?.wg_id ?? '';
+  const unlock = useStore(
+    useMemo(() => selectUnlock(orgId, wg), [orgId, wg]),
+    app.store,
+  );
   if (row === undefined)
     return (
       <p className="text-sm text-gray-600" data-testid="task.details.loading">
@@ -203,19 +215,20 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
     <div className="flex min-w-0 flex-col gap-4" data-testid="task.details" data-writer={writer}>
       <Summary row={row} directory={directory} />
       <TaskFields row={row} writer={writer} directory={directory} />
-      <section
-        className="flex min-w-0 flex-col gap-2 rounded border border-gray-200 p-3"
-        aria-labelledby={pullsId}
-        data-testid="task.details.pulls"
-      >
-        <h2 id={pullsId} className="font-semibold">
-          {t('pulls.tab')}
-        </h2>
-        {/* the links are sealed: read once the workgroup's key is there (the page names the wait above the tab) */}
-        <Unlocking org={orgId} wg={row.wg_id}>
+      {/* the links are sealed: the section appears (and reads them) once the workgroup's key is there; until then the
+          page's one "being unlocked" line above the tab says so - no second status line */}
+      {unlock === null && (
+        <section
+          className="flex min-w-0 flex-col gap-2 rounded border border-gray-200 p-3"
+          aria-labelledby={pullsId}
+          data-testid="task.details.pulls"
+        >
+          <h2 id={pullsId} className="font-semibold">
+            {t('pulls.tab')}
+          </h2>
           <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
-        </Unlocking>
-      </section>
+        </section>
+      )}
     </div>
   );
 }
