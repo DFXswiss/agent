@@ -1,4 +1,4 @@
-"""The task a session captures for another person: the operation `person.request` (ADR-113, 03-api.md section 9).
+"""The task a session captures for another person: the operation `person.request` (ADR-351, 03-api.md section 9).
 
 A session reaches a person of its organization only through the platform. The runner registers `person.request` with
 the plaintext `person_request` of the registration: the new task's ID, the person (`assignee_id`), the urgency and the

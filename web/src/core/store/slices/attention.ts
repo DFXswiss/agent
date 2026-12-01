@@ -70,7 +70,7 @@ export interface AttentionRow {
   readonly task_id: string;
   readonly category: string;
   readonly reason: string;
-  /** `user`: the person a task captured for another person waits for (`assigned`, ADR-113). */
+  /** `user`: the person a task captured for another person waits for (`assigned`, ADR-351). */
   readonly ref_kind: 'operation' | 'session' | 'user' | null;
   readonly ref_id: string | null;
   readonly since: string;
@@ -202,11 +202,11 @@ export function isSummary(value: unknown): value is AttentionSummary {
 export const groupKey = (org: string, category: ListKind, filter: GroupFilter = NO_FILTER): string =>
   [org, category, filter.owner ?? '', filter.after ?? ''].join(' ');
 
-/** The reason of a task captured for another person: it waits for that person, its `ref_id` (ADR-113). */
+/** The reason of a task captured for another person: it waits for that person, its `ref_id` (ADR-351). */
 export const ASSIGNED = 'assigned';
 
 /** Whether `row` waits for `user` (the hub's `mine`): of a task `user` owns, except one captured for another person,
- *  or of a task captured for `user` by another person (ADR-113). */
+ *  or of a task captured for `user` by another person (ADR-351). */
 export function waitsFor(row: AttentionRow, user: string, owners: AttentionState['owners']): boolean {
   if (row.reason === ASSIGNED) return row.ref_id === user;
   return owners[row.task_id] === user;
@@ -314,6 +314,14 @@ function applyRows(
   if (fresh.length === 0) return state;
   const next = { ...state, rows: records, orgs };
   return { ...next, groups: place(next, fresh) };
+}
+
+/**
+ * The record of one task of `org` from the task's own read (`GET /v1/tasks/{task}`, the task page): stored like a
+ * page's record – an older one is ignored – and placed into the loaded groups it belongs to.
+ */
+export function putAttention(store: Store, org: string, row: AttentionRow): void {
+  store.update('attention', (state) => applyRows(state, [row], org, null));
 }
 
 /** A group starts loading. */

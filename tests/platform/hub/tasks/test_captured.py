@@ -67,7 +67,7 @@ def test_capturing_starts_no_agent(desk: Desk, published: MemoryPublisher) -> No
     assert hints(published) == []
     assert frames(published, "task")[-1]["status"] == "todo"
     assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "captured": True}
-    # its attention record says that no agent works on it and it waits for the person it is assigned to (ADR-113;
+    # its attention record says that no agent works on it and it waits for the person it is assigned to (ADR-351;
     # without another person "No agent" of the start page, ADR-108); the main agents know no agent of it
     record = "SELECT category, reason, ref_kind, ref_id::text FROM hub.task_attention WHERE task_id = %s"
     assigned = [("needs_decision", "assigned", "user", desk.scene.reader.id)]
@@ -284,7 +284,7 @@ def test_the_list_filters_by_the_fields(desk: Desk) -> None:
     assert listed("topic=none&status=todo") == [second]
     assert listed("state=idle&urgency=normal") == [second]
     # the overview of the open tasks (the start page's three groups, ADR-108): captured tasks have no agent; the one
-    # captured for another person waits for that person (ADR-113)
+    # captured for another person waits for that person (ADR-351)
     assert listed("overview=no_agent") == [second]
     assert listed("overview=working") == [third]
     assert listed("overview=waiting") == [first]
@@ -337,7 +337,7 @@ def test_the_dashboard_counters(desk: Desk) -> None:
     assert everything == {
         "by_status": {"todo": 2, "inProgress": 1, "completed": 1},
         "by_urgency": {"low": 0, "normal": 3, "high": 0, "urgent": 1},
-        # the agent task works; the open captured task of the reader waits for the reader (ADR-113), the other one has
+        # the agent task works; the open captured task of the reader waits for the reader (ADR-351), the other one has
         # no agent; the completed one is not open
         "by_overview": {"working": 1, "waiting": 1, "no_agent": 1},
         "total": 4,

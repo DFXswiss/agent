@@ -7,7 +7,7 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   by the category's list order (`agent_hub.attention.derive.CATEGORIES`): `since ASC, task_id ASC` for
   `needs_decision` (longest waiting first), `since DESC, task_id DESC` otherwise. Filters: `mine` (the records that
   wait for the caller: of the tasks the caller owns, except one captured for another person, and of the tasks captured
-  for the caller by another person - `needs_decision/assigned`, ref: the person, ADR-113) and `since` (records that
+  for the caller by another person - `needs_decision/assigned`, ref: the person, ADR-351) and `since` (records that
   entered their category at or after it). The cursor `next_before` has the form of the task lists
   (`agent_hub.device.tasks.encode_cursor`: the `since` of the page's last row and its task ID) and continues in the
   list order.

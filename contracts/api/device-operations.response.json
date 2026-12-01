@@ -30,7 +30,7 @@
         },
         "request_task_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "person.request (ADR-113): the task the hub captured for the person"
+          "description": "person.request (ADR-351): the task the hub captured for the person"
         }
       },
       "required": [

@@ -8,9 +8,9 @@
 // | `task.failed` | "Task Y failed" | the task |
 // | `task.attention` | "Task Y needs your decision: <reason>" / "Task Y is stuck: <reason>" (`ref` =
 //   `<category>:<reason>:<seq>` or `<category>:<reason>:wg`, KOR-39); `needs_decision:assigned:…`: "Task Y was
-//   assigned to you and waits for your answer" (ADR-113) | the situation view (the org's home); assigned: the task |
+//   assigned to you and waits for your answer" (ADR-351) | the situation view (the org's home); assigned: the task |
 // | `task.reply` | "New message in task Y" (`ref` = a whiteboard entry) / "Task Y was completed" (`ref` =
-//   `completed`), on a task captured for another person (ADR-113) | the task's whiteboard / the task |
+//   `completed`), on a task captured for another person (ADR-351) | the task's whiteboard / the task |
 // | `prompt.waiting_for_device` | "Your instruction in task Y waits for the device of its session" (`ref` = the
 //   prompt event, ADR-083 section 3) | the task |
 // | `invite.accepted` | "Z accepted the invitation to X" | the org's members |
@@ -124,7 +124,7 @@ export function peopleChange(row: Pick<NotificationRow, 'ref'>): 'joined' | 'lef
 }
 
 /** An answer or follow-up question on a task captured for another person; `ref` = the whiteboard entry, or
- *  `completed` when the task was completed (ADR-113). */
+ *  `completed` when the task was completed (ADR-351). */
 export const REPLY_KIND = 'task.reply';
 export const COMPLETED_REF = 'completed';
 
@@ -231,7 +231,7 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       if (row.wg_id !== null) return boardPath(wgBoard(row.org_id, row.wg_id));
       return boardPath(orgBoard(row.org_id));
     case REPLY_KIND:
-      // the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-113)
+      // the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
       if (row.task_id === null) return org;
       if (row.ref !== COMPLETED_REF && row.wg_id !== null) {
         return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));

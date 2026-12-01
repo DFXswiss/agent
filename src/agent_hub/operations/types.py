@@ -55,9 +55,9 @@ OPERATION_TYPES = frozenset(
 )
 SUBAGENT_REQUEST = "subagent.request"
 PERSON_REQUEST = "person.request"
-"""A session reaches another person: the hub captures a task for that person (ADR-113)."""
+"""A session reaches another person: the hub captures a task for that person (ADR-351)."""
 HUMAN_TYPES = frozenset({"human.question", "human.approval", PERSON_REQUEST})
-"""Operations that ask a person (KOR-39, ADR-113): only a main session may request them (check H4)."""
+"""Operations that ask a person (KOR-39, ADR-351): only a main session may request them (check H4)."""
 WINDOWS: Mapping[str, int] = MappingProxyType(
     {
         "github.checkout": 600,

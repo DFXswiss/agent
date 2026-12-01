@@ -1,4 +1,4 @@
-"""U-HUB-notifications (agreements with people, ADR-113): a task captured for another person than its owner waits for
+"""U-HUB-notifications (agreements with people, ADR-351): a task captured for another person than its owner waits for
 that person and tells them at once (`needs_decision/assigned`, `task.attention` to the assignee, "Waiting for me" of the
 assignee); the answer and the follow-up question travel back and forth as task-level whiteboard entries, each one a
 `task.reply` to the other side; the close of the task is one too."""

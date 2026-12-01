@@ -49,7 +49,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "browser.close": (set(), set()),
     "human.question": ({"question"}, set()),
     "human.approval": ({"question"}, set()),
-    # ADR-113: another person of the organization, through a task captured for that person
+    # ADR-351: another person of the organization, through a task captured for that person
     "person.request": ({"person", "title", "text"}, {"urgency"}),
     # ADR-078 (KOR-47)
     "github.list_identities": (set(), set()),

@@ -1,4 +1,4 @@
-"""U-HUB-operations: `person.request` (ADR-113) - a session reaches another person of its organization through the
+"""U-HUB-operations: `person.request` (ADR-351) - a session reaches another person of its organization through the
 platform. The accepted registration captures a task for that person (its `task.meta` sealed by the device), the person
 is told at once (`needs_decision/assigned`, `task.attention`), each answer on the task's whiteboard and its completion
 reach the asking user (`task.reply`) and the asking session (a durable `session_ping` and the `ping` hint to its
@@ -119,7 +119,9 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     signals.wait()
     signals.on_task_state("task.state", {"task_id": task, "state": "closed"})
     signals.wait()
-    assert sorted(_pinged(ops, session)) == sorted([("whiteboard.entry", "task", ref), ("whiteboard.entry", "task", task)])
+    assert sorted(_pinged(ops, session)) == sorted(
+        [("whiteboard.entry", "task", ref), ("whiteboard.entry", "task", task)]
+    )
     assert {note["ref"] for note in _notes(scene.writer, "task.reply")} == {ref, "completed"}
 
 

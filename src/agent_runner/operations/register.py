@@ -21,7 +21,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
   `profiles.check` checked it; left out without one. The hub's answer then carries the child's effective profile
   (`child_profile`, `Decision.child_profile`);
-- `person_request` (ADR-113): for a `person.request` that passed the local checks, the task the hub captures for the
+- `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
   person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
 
@@ -109,7 +109,7 @@ class Decision:
     status: int | None = None
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
-    """`person.request` (ADR-113): the task the hub captured for the person."""
+    """`person.request` (ADR-351): the task the hub captured for the person."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -244,7 +244,7 @@ async def build(
 async def person_request(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """The `person_request` of a checked `person.request` (ADR-113): a new task ID, the person, the urgency and the
+    """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
     task's `task.meta` `{title, description}` sealed and signed by this device, written once with the registration so
     that every retry names the same task."""
     task_id = uuid7()

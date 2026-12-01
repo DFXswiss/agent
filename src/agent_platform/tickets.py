@@ -14,7 +14,7 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
   wins); every member creates one. `--new-topic NAME` creates it while capturing or editing.
 - **Person** is a user of the organization (`me` is the user of this tool); **filters** by status, urgency, person
   and topic go to the hub, by GitHub organisation and repository are applied here to the opened `task.meta`.
-- **Agreements with people** (ADR-113): a task captured for another person is the request; the person is told by the
+- **Agreements with people** (ADR-351): a task captured for another person is the request; the person is told by the
   platform and answers on the task's whiteboard (`whiteboard add --org --task`) or completes it. `task replies` is the
   way back to the asking agent: the messages after a known one, `answered` once someone else wrote or the task is
   completed, and with `--wait` it waits for that (polling the task and its board).
@@ -384,7 +384,7 @@ def task_start(account: Account, task: str, text: str | None = None) -> dict[str
     return {**started, "status": status_of(_task_row(account, task))}
 
 
-# --- agreements with people: the replies on a task captured for another person (ADR-113) ---
+# --- agreements with people: the replies on a task captured for another person (ADR-351) ---
 
 REPLIES_WAIT_MAX = 3600
 REPLIES_POLL_S = 5.0
@@ -428,7 +428,7 @@ def task_replies(
     clock: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    """`task replies`: the way back of an agreement with a person (ADR-113). The messages on the task's whiteboard
+    """`task replies`: the way back of an agreement with a person (ADR-351). The messages on the task's whiteboard
     after `after` and whether the other side answered (a message of someone else, or the task completed); with
     `wait` (0-3600 s) it waits for that answer, polling, and says `timed_out` when none came."""
     if not 0 <= wait <= REPLIES_WAIT_MAX:

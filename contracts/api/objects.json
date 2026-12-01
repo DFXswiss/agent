@@ -267,7 +267,7 @@
                 "session",
                 "user"
               ],
-              "description": "user: the person a task captured for another person waits for (needs_decision/assigned, ADR-113)"
+              "description": "user: the person a task captured for another person waits for (needs_decision/assigned, ADR-351)"
             },
             {
               "type": "null"
@@ -585,6 +585,10 @@
             }
           ],
           "description": "a subagent's place below its main agent (ADR-095 section 1): handle #<task number>.<agent_path>; null for a main session"
+        },
+        "local_session": {
+          "type": "boolean",
+          "description": "a local session on its starter's own Mac (ADR-308): its starter types into its terminal; absent from an older hub: false"
         }
       },
       "required": [
@@ -1061,7 +1065,7 @@
             },
             {
               "const": "completed",
-              "description": "task.reply (ADR-113): the task captured for another person was completed; a new message on its whiteboard carries the entry ID instead"
+              "description": "task.reply (ADR-351): the task captured for another person was completed; a new message on its whiteboard carries the entry ID instead"
             },
             {
               "type": "null"

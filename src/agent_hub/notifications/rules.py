@@ -16,7 +16,7 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5).
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
-  assigned` (a task captured for another person, ADR-113) to that person instead -, once per occasion
+  assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
   (`ref` = `<category>:<reason>:<seq>`). Causes that concern the whole workgroup (`WG_WIDE`: no computer, computer
   unreachable, all busy) notify an owner once per workgroup and reason while an earlier such notification is unread
   (`ref` = `<category>:<reason>:wg`). A `blocked` record of a failed task is covered by `task.failed` and notifies
@@ -44,7 +44,7 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   (`agent_hub.tasks.service`), or pending on a device that went offline (`device.presence`, the subscriber of
   `agent_hub.notifications.signals`); `ref` = the prompt event. Once per prompt and author (a later wait of the same
   prompt notifies nobody again), and only while the author still reads the task's workgroup.
-- `task.reply` (`notify_reply`, `closed_rule`, ADR-113): on a task assigned to another person than its owner, the
+- `task.reply` (`notify_reply`, `closed_rule`, ADR-351): on a task assigned to another person than its owner, the
   answer and the follow-up question travel between the two: a new task-level whiteboard entry (inside the storing
   transaction; `ref` = the entry, nothing for an entry sent with `notify:true`, which notifies every reader already)
   and the close of the task (`ref` = `completed`, `created_at` = the close) reach the owner and the assignee except
@@ -292,7 +292,7 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
-    # the person who must act: the owner, or for a task captured for another person that person (ADR-113)
+    # the person who must act: the owner, or for a task captured for another person that person (ADR-351)
     org_id, wg_id, owner_id = found
     wide = occasion.reason in WG_WIDE
     ref = f"{occasion.category}:{occasion.reason}:{'wg' if wide else occasion.seq}"
@@ -430,7 +430,7 @@ COMPLETED_REF = "completed"
 
 
 def _parties(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID, UUID] | None:
-    """`(org, workgroup, owner, assignee)` of a task assigned to another person than its owner (ADR-113), else None."""
+    """`(org, workgroup, owner, assignee)` of a task assigned to another person than its owner (ADR-351), else None."""
     found = connection.execute(
         "SELECT org_id, wg_id, owner_id, assignee_id FROM hub.task"
         " WHERE id = %s AND assignee_id IS NOT NULL AND assignee_id <> owner_id",
@@ -456,7 +456,7 @@ def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: dateti
 
 
 def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) -> bool:
-    """The durable ping of the session that captured the task with `person.request` (ADR-113), while it is active:
+    """The durable ping of the session that captured the task with `person.request` (ADR-351), while it is active:
     one `session_ping` row (kind `whiteboard.entry`, level `task`, `ref` = the entry or, on the close, the task), once
     per session and reference; whether one was written."""
     asking = requests.asking_session(connection, task_id)
@@ -476,7 +476,7 @@ def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) ->
 
 
 def notify_reply(connection: Connection, event: BoardEvent, *, broadcast: bool) -> list[Notification]:
-    """`task.reply` for a new task-level whiteboard entry of a task assigned to another person (ADR-113): the owner
+    """`task.reply` for a new task-level whiteboard entry of a task assigned to another person (ADR-351): the owner
     and the assignee except the author hear of it, `ref` = the entry. Nothing for an entry sent with `notify:true`,
     whose `whiteboard.entry` already reaches every reader of the workgroup. The session that captured the task is
     pinged in both cases (`ping_asker`)."""
@@ -499,7 +499,7 @@ def reply_rows(connection: Connection, entry_id: UUID) -> list[Notification]:
 
 def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
     """`task.reply` with `ref` `completed` when a task assigned to another person was closed (completed): to the owner
-    and the assignee except who closed it (ADR-113); `created_at` = the close."""
+    and the assignee except who closed it (ADR-351); `created_at` = the close."""
     found = connection.execute(
         "SELECT at, by_id FROM hub.task_transition WHERE task_id = %s AND state = 'closed' ORDER BY seq DESC LIMIT 1",
         (task_id,),

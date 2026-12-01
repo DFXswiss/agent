@@ -14,7 +14,7 @@ The hub holds IDs and codes only; title, description, GitHub organisation, repos
   `idle`, a transition by the user). A status never starts an agent; the first prompt does
   (`agent_hub.tasks.service.add_prompt`, which moves `todo` to `inProgress`). Repeating the stored values changes
   nothing. A changed status or person refreshes the attention record: a `todo` task without an agent that is
-  assigned to another person than its owner waits for that person (`needs_decision/assigned`, ADR-113).
+  assigned to another person than its owner waits for that person (`needs_decision/assigned`, ADR-351).
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def update(
         connection.execute("UPDATE hub.task SET status = %s WHERE id = %s", (status, task.id))
     if status != COMPLETED and (status is not None or "assignee_id" in changed):
         # reopened without an agent the record leaves `done/closed` (ADR-108); a `todo` task of another person than
-        # its owner waits for that person (`needs_decision/assigned`, ADR-113), status and person decide it
+        # its owner waits for that person (`needs_decision/assigned`, ADR-351), status and person decide it
         attention_store.refresh(connection, task.id, now, effects)
     connection.execute(
         "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)

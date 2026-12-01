@@ -4,7 +4,7 @@ For the newly stored events of one `append_events` call it projects every whiteb
 (`agent_hub.whiteboards.projection`) and, for an entry that this call created and that was sent with `notify:true`,
 writes the notification rows, the session pings and the audit row `whiteboard.notify`
 (`agent_hub.notifications.rules.notify_whiteboard`), and for a new task-level entry of a task assigned to another
-person the `task.reply` rows (`notify_reply`, ADR-113) - all in the storing transaction, so the projection, the
+person the `task.reply` rows (`notify_reply`, ADR-351) - all in the storing transaction, so the projection, the
 notifications and the event commit or roll back together. The live frames and `ping` hints follow after the commit
 (`agent_hub.notifications.signals`, signal `event.appended`).
 """

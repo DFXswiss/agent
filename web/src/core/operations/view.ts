@@ -164,7 +164,7 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   if (type === TEST_RUN_TYPE) return testSubject(params);
   if (type === 'browser.open') return text(params.url);
   if (type === 'human.question' || type === 'human.approval') return text(params.question);
-  // ADR-113: the title of the task captured for the person
+  // ADR-351: the title of the task captured for the person
   if (type === 'person.request') return text(params.title);
   const repo = text(params.repo);
   if (repo === null) return null;

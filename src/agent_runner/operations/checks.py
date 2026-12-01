@@ -406,7 +406,7 @@ TYPES: Mapping[str, TypeRules] = {
     "browser.close": TypeRules({}, ()),
     "human.question": TypeRules({"question": QUESTION}, ("question",)),
     "human.approval": TypeRules({"question": QUESTION}, ("question",)),
-    # ADR-113: another person of the organization, reached through a task the hub captures for that person
+    # ADR-351: another person of the organization, reached through a task the hub captures for that person
     "person.request": TypeRules(
         {
             "person": UUID,

@@ -324,7 +324,7 @@ describe('narrowed groups', () => {
     expect(matches(mine, record('a'), { a: 'other' })).toBe(false);
     expect(matches(mine, record('a'), {})).toBe(false);
     expect(matches(mine, record('a', { category: 'blocked' }), { a: 'me' })).toBe(false);
-    // a task captured for another person waits for that person, not for its owner (ADR-113)
+    // a task captured for another person waits for that person, not for its owner (ADR-351)
     const assigned = (person: string) => record('p', { reason: 'assigned', ref_kind: 'user', ref_id: person });
     expect(matches(mine, assigned('me'), { p: 'other' })).toBe(true);
     expect(matches(mine, assigned('other'), { p: 'me' })).toBe(false);

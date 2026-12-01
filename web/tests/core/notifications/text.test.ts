@@ -381,7 +381,7 @@ describe('model switches (ADR-081 section 5)', () => {
   });
 });
 
-describe('agreements with people (ADR-113)', () => {
+describe('agreements with people (ADR-351)', () => {
   const ENTRY = '0190f000-0000-7000-8000-00000000000f';
   const row = (kind: string, ref: string | null, task: string | null = TASK) =>
     notification('n1', { kind, ref, org_id: ORG, wg_id: WG, task_id: task });

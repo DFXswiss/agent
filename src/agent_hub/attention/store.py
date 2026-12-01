@@ -126,7 +126,7 @@ _INPUTS = (
     " JOIN hub.org_member p ON p.org_id = o.org_id AND p.principal_id = o.device_id AND p.removed_seq IS NULL"
     " JOIN hub.device v ON v.id = o.device_id AND v.state = 'active'"
     " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL)),"
-    # the person a `todo` task waits for when it is not its owner (ADR-113)
+    # the person a `todo` task waits for when it is not its owner (ADR-351)
     " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END"
     " FROM hub.task t"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"

@@ -194,7 +194,7 @@ def test_the_dashboard_over_organizations(real: RealHub) -> None:
 
 
 def test_an_agent_reaches_a_person_and_gets_the_answer(real: RealHub) -> None:
-    """ADR-113: the asking agent captures a task for another person; that person finds it under "waiting for me",
+    """ADR-351: the asking agent captures a task for another person; that person finds it under "waiting for me",
     answers on the task's whiteboard and completes it; the agent reads the answer with `task replies` and its user
     is told by `task.reply` notifications. No other channel is involved."""
     ada, org, wg = _setup(real)

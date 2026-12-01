@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: Grundprinzip, §2, §3, §11, §13
+- [KONZEPT](../KONZEPT.md): Grundprinzip, §2, §3, §11, §13
 - Deviates from DESIGN.md: yes (§3, §20, §24.3, §25.1, §25.7, §25.18)
 
 ## Context

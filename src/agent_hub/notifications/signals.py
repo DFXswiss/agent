@@ -4,8 +4,8 @@
   transaction wrote and the `ping` hints to the devices of the pinged sessions;
 - `event.appended` of a task-level `whiteboard.entry`: the `notification` frames of the `task.reply` rows the storing
   transaction wrote (with `notify` 0) and the `ping` hint to the device of the session that captured the task with
-  `person.request` (ADR-113);
-- `task.state` (sessions): `task.idle` / `task.failed` to the owner; `closed`: `task.reply` (ADR-113);
+  `person.request` (ADR-351);
+- `task.state` (sessions): `task.idle` / `task.failed` to the owner; `closed`: `task.reply` (ADR-351);
 - `task.attention` (attention, KOR-39): `task.attention` to the owner; `operator.request` to the operators and
   `device.needed` to the admins (ADR-079);
 - `invite.accepted` (invites): `invite.accepted` to the inviting admin;
@@ -99,7 +99,7 @@ def _rows(produce: Callable[[Any, Any], list[rules.Notification]]) -> Work:
 
 
 def _reply(ref: str, rows_of: Callable[[Any], list[rules.Notification]]) -> Work:
-    """The `task.reply` rows of `rows_of` and the hints to the session that captured the task (ADR-113)."""
+    """The `task.reply` rows of `rows_of` and the hints to the session that captured the task (ADR-351)."""
 
     def work(context: Any) -> None:
         with transaction(context.pool) as connection:
@@ -114,7 +114,7 @@ def _reply(ref: str, rows_of: Callable[[Any], list[rules.Notification]]) -> Work
 
 def on_event(_name: str, ids: Mapping[str, Any]) -> None:
     """`event.appended`: the live part of a notified whiteboard entry, and of the `task.reply` rows and the asking
-    session's ping of a task-level entry (ADR-113)."""
+    session's ping of a task-level entry (ADR-351)."""
     if ids["kind"] != rules.WHITEBOARD:
         return
     if ids["notify"] == 1:
@@ -130,7 +130,7 @@ def on_event(_name: str, ids: Mapping[str, Any]) -> None:
 
 def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
     """`task.state` (`task_id`, `state`); `closed`: `task.reply` of a task assigned to another person and the asking
-    session's ping (ADR-113)."""
+    session's ping (ADR-351)."""
     task, state = ids["task_id"], ids["state"]
     if state == "closed":
         _queue(_reply(str(task), lambda connection: rules.closed_rule(connection, task)))

@@ -84,7 +84,7 @@ def ping_hints(connection: Connection, entry_id: UUID) -> list[tuple[UUID, dict[
 
 def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, Any]]]:
     """`(device, hint body)` for the undelivered pings of `ref` of sessions outside the entry's own task - the session
-    that captured the task with `person.request` (ADR-113): the hint names the session's own task, so its runner finds
+    that captured the task with `person.request` (ADR-351): the hint names the session's own task, so its runner finds
     the session in scope and fetches the durable ping. Sorted by device."""
     rows = connection.execute(
         "SELECT DISTINCT s.device_id, s.org_id, s.wg_id, s.task_id FROM hub.session_ping p"

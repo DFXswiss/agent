@@ -1,11 +1,21 @@
 """The session state machine and the derived task state (02-data-model.md section 2.4.1).
 
-**Session states.** Start-up runs `requested` → `vm_assigning` → `vm_ready` → `sandbox_ready` → `agent_starting` →
-`prompt_delivering` → `working`; a runner may skip start-up steps forward (e.g. no `vm_assigning` when the VM of the
-workgroup is already running), never go back. Then `working` ⇄ `idle`, `idle` → `suspended` ⇄ `resuming` → `working` (a
-failed resume falls back to `suspended`). `stopping` is reachable from every live state, `stopped` from every live state
-(a session that ends without a separate `stopping` report) and `failed` from every live state. `stopped` and `failed`
-are final: a report after them is a refused transition. Reporting the current state again is no transition (`SAME`).
+**Session states.** The allowed transitions are one table for hub and runner (`TRANSITIONS`, a copy of
+`contracts/enums/session-states.json` `transitions`, which equals `agent_runner.sessions.records.allowed`; HOT-44,
+`tests/platform/contracts/test_session_transitions.py` keeps the three equal):
+
+- start-up runs `requested` → `vm_assigning` → `vm_ready` → `sandbox_ready` → `agent_starting` → `prompt_delivering`;
+  a runner may skip start-up steps forward (e.g. no `vm_assigning` when the VM of the workgroup is already running),
+  never go back into the chain;
+- every state that is not final and not `stopping` may move to `working`, `idle`, `suspended`, `resuming`,
+  `stopping`, `stopped` or `failed`: the runner reports what happened on its device, also a credit or quota pause of
+  a running turn (`working` → `suspended`), a resumed agent that comes back without a prompt (`resuming` → `idle`) or
+  a pause while a start was on its way;
+- `stopping` only ends (`stopped`, `failed`); `stopped` and `failed` are final: a report after them is a refused
+  transition. Reporting the current state again is no transition (`SAME`).
+
+A refused transition leaves the runner's state unknown to the hub; the runner then reports its full current state
+(`session_transition` with `resync`, HOT-44), which `resync_step` takes from every state that has not begun to end.
 
 **Task state.** A `closed` task stays closed (only a user leaves it, by a follow-up prompt). Otherwise: any session
 `working` that is not interrupted ⇒ `working`; else by the main session (the newest session of depth 0): a live main
@@ -28,13 +38,20 @@ FINAL = frozenset({STOPPED, FAILED})
 ENDING = frozenset({STOPPING, STOPPED, FAILED})
 """States after which a follow-up prompt needs a new main session."""
 SAME, ALLOWED, REFUSED = "same", "allowed", "refused"
-_LIVE_STEPS: dict[str, frozenset[str]] = {
-    WORKING: frozenset({IDLE}),
-    IDLE: frozenset({WORKING, SUSPENDED}),
-    SUSPENDED: frozenset({RESUMING}),
-    RESUMING: frozenset({WORKING, SUSPENDED}),
-    STOPPING: frozenset(),
-}
+
+
+def _targets(current: str) -> tuple[str, ...]:
+    """The states `current` may move to (module docstring), in the order of `STATES`."""
+    if current in FINAL:
+        return ()
+    if current == STOPPING:
+        return (STOPPED, FAILED)
+    later = STARTUP[STARTUP.index(current) + 1 :] if current in STARTUP else ()
+    return tuple(state for state in STATES if state in later or (state not in STARTUP and state != current))
+
+
+TRANSITIONS: dict[str, tuple[str, ...]] = {state: _targets(state) for state in STATES}
+"""The allowed transitions per state (a copy of `contracts/enums/session-states.json` `transitions`, HOT-44)."""
 
 SCHEDULING, STARTING, CLOSED = "scheduling", "starting", "closed"
 INTERRUPTED_SQL = (
@@ -53,13 +70,17 @@ def step(current: str, new: str) -> str:
         return REFUSED
     if new == current:
         return SAME
-    if current in FINAL:
-        return REFUSED
-    if new in (STOPPED, FAILED) or (new == STOPPING and current != STOPPING):
+    return ALLOWED if new in TRANSITIONS.get(current, ()) else REFUSED
+
+
+def resync_step(current: str, new: str) -> str:
+    """`SAME`, `ALLOWED` or `REFUSED` for the runner's full current state (`resync`, HOT-44): taken like a transition,
+    and also when the table refuses the step, as long as the session has not begun to end at the hub (`ENDING`: a
+    `stopping` the hub set itself must reach the runner, and a final state stays final)."""
+    found = step(current, new)
+    if found == REFUSED and new in STATES and current in STATES and current not in ENDING:
         return ALLOWED
-    if current in STARTUP:
-        return ALLOWED if new == WORKING or new in STARTUP[STARTUP.index(current) + 1 :] else REFUSED
-    return ALLOWED if new in _LIVE_STEPS[current] else REFUSED
+    return found
 
 
 @dataclass(frozen=True)

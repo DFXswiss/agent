@@ -6,6 +6,7 @@ import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
+import '../../core/i18n/lazy/guest-error';
 
 export const GUEST_ERROR_CODES: ReadonlySet<string> = new Set([
   'subagent_hook_seen',

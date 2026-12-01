@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -80,13 +80,18 @@ class FakeGuest:
         return dict(answer)
 
     async def export_files(
-        self, session_id: str, directory: str, write: Callable[[bytes], object], *, paths: Sequence[str] | None = None
+        self,
+        session_id: str,
+        directory: str,
+        write: Callable[[bytes], Awaitable[object]],
+        *,
+        paths: Sequence[str] | None = None,
     ) -> str:
         self.exported.append((session_id, directory, paths))
         answer = self.exports.get(directory if paths is None else f"{directory}:{','.join(paths)}", b"")
         if isinstance(answer, Exception):
             raise answer
-        write(answer)
+        await write(answer)
         return "0" * 64
 
 

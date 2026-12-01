@@ -1,4 +1,4 @@
-"""U-RUN-operations: `person.request` (ADR-113; 03-api.md section 9) through the real pipeline with the
+"""U-RUN-operations: `person.request` (ADR-351; 03-api.md section 9) through the real pipeline with the
 contract-checking hub: checked, registered with the `person_request` the hub captures the task from - a new task ID,
 the person, the urgency and a `task.meta` sealed by the device (the request never reaches the hub in plaintext) - and
 `succeeded` with the task's ID; a subagent's request a hub accepts anyway fails `rights_denied`; the hub's answer names

@@ -1054,7 +1054,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Auftraggeber nicht gewählt; was deshalb anders bleibt als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab,
   Pfeiltasten, Slash-Befehle), nennt [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“).
 - **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
-  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)).
+  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)); seit
+  [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
 
 <a id="e-44"></a>
 
@@ -1091,6 +1092,69 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Festlegung „attachments reserved, empty in v1“ des Prompt-Inhalts ([spec/03-api.md](spec/03-api.md) §10) auf.
 - **Umsetzung:** gebaut – [ADR-109](adr/109-prompt-attachments.md) (ATT-01); Anhänge mit dem Agentenwerkzeug
   ([E-04](#e-04)) folgen in einem eigenen Paket.
+
+<a id="e-46"></a>
+
+### E-46 – Nur Text, keine Bildschirm- oder Videoaufzeichnungen
+
+- **Datum:** 2026-12-01
+- **Regel:** Die Plattform speichert und überträgt ausschliesslich Text und versionierten Text, wie bei Git.
+  Bildschirm-, Terminal- und Videoaufzeichnungen sind verboten: keine Aufzeichnung von Bildschirm- oder
+  Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
+  im Hub, in Checkpoints, in Sicherungen oder im Web. Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
+  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand. Vorhandene
+  Aufzeichnungen werden vollständig gelöscht. Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
+- **Wortlaut:** „Bildschirmaufzeichnungen sind verboten! wir arbeiten ausschliesslich mit text und versioniertem text a
+  la git“ und „alle videodateien vollständig löschen! mittels pr sicherstellen das sowas nie wieder passiert. wir
+  speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
+- **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
+  Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+- **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
+  Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
+  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
+  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions sind nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  [ADR-308](adr/308-local-agent-desktop-launcher.md)); die Prüfung gegen Rückfall ist
+  `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
+
+<a id="e-47"></a>
+
+### E-47 – Lokaler Agent per Desktop-Icon: dieselbe tmux-Session lokal und auf agent.dfx.swiss steuerbar
+
+- **Datum:** 2026-11-30
+- **Regel:** Ein Icon auf dem macOS-Schreibtisch startet einen lokalen Agenten: Jeder Doppelklick legt eine neue,
+  unabhängige tmux-Session an, startet darin Claude Code auf dem eigenen Rechner, öffnet das lokale Terminal und
+  meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist. Lokal und auf agent.dfx.swiss wird dieselbe
+  tmux-Session beobachtet und gesteuert: lokal im Terminal mit tmux, auf agent.dfx.swiss nach [E-46](#e-46) nur als
+  Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe mit Ergebnissen) und eine Texteingabe, deren
+  Nachricht in dieselbe tmux-Session geschrieben und mit Enter abgeschickt wird; schreiben darf dort nur, wer die
+  Session gestartet hat. Die lokale Session wird nie als Terminal aufgezeichnet. Das Schließen des Terminalfensters
+  beendet Claude Code nicht; bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine
+  Auswahl bestehender Sessions beim Start gehört nicht zu V1.
+- **Wortlaut:**
+  > ## 1. Local Agent Desktop Launcher – V1
+  >
+  > - Auf dem macOS-Desktop befindet sich ein Icon zum Starten eines lokalen Agents.
+  > - Jeder Doppelklick erstellt eine neue, unabhängige tmux-Session und startet darin Claude Code.
+  > - Die Session wird automatisch bei `agent.dfx.swiss` registriert und ist dort sichtbar.
+  > - Die Ausführung erfolgt vollständig auf dem lokalen Rechner.
+  > - Das lokale Terminal öffnet sich automatisch.
+  > - Die Session kann sowohl lokal als auch über `agent.dfx.swiss` überwacht und interaktiv gesteuert werden. Beide
+  >   Oberflächen greifen auf dieselbe tmux-Session zu.
+  > - Beim Schliessen des lokalen Terminalfensters läuft Claude Code im Hintergrund weiter.
+  > - Bestehende Sessions können jederzeit wieder geöffnet werden.
+  > - Mehrere Sessions können parallel ausgeführt werden.
+  > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
+  >   Session.
+- **Bezug:** folgt [E-46](#e-46) (nur Text): auf agent.dfx.swiss weder Terminalansicht noch Tastaturweg, die
+  Steuerung im Browser ist eine Texteingabe; damit bleibt [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
+  für lokale Sessions gewahrt. Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+  [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
+  Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
+  Plattform-VMs gelten §6 Punkt 7 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
+  lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
+- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01); nach E-46 auf Textprotokoll
+  und Texteingabe umgestellt (LCL-02).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

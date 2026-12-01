@@ -4,8 +4,8 @@
 on it (browsers, `agent_hub.events.routes`; devices, HUB-08). `read_events` returns the stored events of one scope
 in ascending `scope_seq` after a cursor, with the optional filters `kinds`, `task`, `session` and `ref`:
 
-- a watched kind (`agent_hub.events.watched`: `session.terminal`, `browser.action`) is returned only when `kinds`
-  lists it (ADR-016, ADR-085: terminal output and the browser record are read on demand);
+- a watched kind (`agent_hub.events.watched`: `browser.action`) is returned only when `kinds` lists it (ADR-085: the
+  browser record is read on demand);
 - `limit` events at most, and at most `max_bytes` (default `PAGE_BYTES`) of stored event bytes (header text, `ct`
   and `sig`) - but always the first matching event -, so an answer stays well below the 8 MiB the signed clients
   accept however large the events are (HOT-29: a page of 1000 events of up to 256 KiB each would not); `next_after` is

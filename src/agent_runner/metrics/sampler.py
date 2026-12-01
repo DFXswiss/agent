@@ -32,6 +32,7 @@ from agent_runner.metrics.session import SessionEntry, SessionTracker, session_r
 from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary, pool_for
 from agent_runner.quota.openrouter import spend_metrics
+from agent_runner.sessions.service import start_queue
 from agent_runner.store.pool import reader
 from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
@@ -177,6 +178,7 @@ class Sampler:
             workvms=workvms,
             workvm_slots=await workvm.slots(context),
             store=store,
+            starts=start_queue(context),
         )
 
     def hub_sessions(self, entries: tuple[SessionEntry, ...]) -> list[SessionEntry]:

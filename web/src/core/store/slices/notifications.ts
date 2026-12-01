@@ -26,7 +26,7 @@ export const NOTIFICATION_KINDS = [
   'support.release',
   'support.access',
   'support.people',
-  // an answer or follow-up question on a task captured for another person, or its close (ADR-113)
+  // an answer or follow-up question on a task captured for another person, or its close (ADR-351)
   'task.reply',
 ] as const;
 

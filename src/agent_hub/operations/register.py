@@ -42,7 +42,7 @@ registration runs in one transaction:
    = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the requesting session as
    `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an active member of the org,
    else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check, `github_identity` and
-   `triggered_by`). An accepted `person.request` captures the task for the person (`agent_hub.tasks.requests`, ADR-113;
+   `triggered_by`). An accepted `person.request` captures the task for the person (`agent_hub.tasks.requests`, ADR-351;
    refused `params_invalid` before by H4a when its `person_request` is missing or names nobody it may reach) and answers
    its ID (`request_task_id`). An accepted `subagent.request` creates the child session
    (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's, its
@@ -387,7 +387,7 @@ def _refusal(
 
 
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
-    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-113)."""
+    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351)."""
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(connection, task, request))

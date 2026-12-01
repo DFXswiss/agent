@@ -16,7 +16,7 @@ def _reason(error: pytest.ExceptionInfo[PlatformError]) -> object:
 
 
 def test_task_replies_waits_for_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-113: `task replies --wait` polls until someone else answered and says `timed_out` when nobody did."""
+    """ADR-351: `task replies --wait` polls until someone else answered and says `timed_out` when nobody did."""
     task = "01930000-0000-7000-8000-000000000001"
     answers = iter([False, False, True])
     seen: list[str | None] = []

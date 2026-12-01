@@ -2329,7 +2329,7 @@
     },
     "params_person_request": {
       "type": "object",
-      "description": "person.request (ADR-113): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
+      "description": "person.request (ADR-351): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
       "properties": {
         "person": {
           "$ref": "../common.json#/$defs/uuid",

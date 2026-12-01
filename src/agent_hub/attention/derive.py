@@ -22,7 +22,7 @@
    `working/operation`, no session of depth 0 `working` but a subagent `working` → `working/subagents`, else
    `working/working`;
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
-   that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-113) → `needs_decision/assigned`
+   that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
    (ref: the user it is assigned to); otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
@@ -146,7 +146,7 @@ IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
     {"budget_exceeded": (NEEDS_DECISION, "credit_empty"), "credit_exhausted": (NEEDS_DECISION, "credit_empty")}
 )
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
-"""Rule 6 (ADR-113): a task captured for another person waits for that person (ref kind `user`)."""
+"""Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -216,7 +216,7 @@ class Inputs:
     credit_exhausted: bool = False
     """The org's credit is exhausted (read only for a main session waiting for model quota)."""
     assigned_to: UUID | None = None
-    """The person a task with status `todo` is assigned to when that is not its owner (ADR-113), else None."""
+    """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
 
 
 @dataclass(frozen=True)

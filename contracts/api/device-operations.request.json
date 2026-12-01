@@ -77,7 +77,7 @@
         },
         "person_request": {
           "type": "object",
-          "description": "for person.request (ADR-113), exactly then: the task the hub captures for the person when it accepts - its ID, the person (plaintext, as the task's assignee_id), the urgency and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
+          "description": "for person.request (ADR-351), exactly then: the task the hub captures for the person when it accepts - its ID, the person (plaintext, as the task's assignee_id), the urgency and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
           "properties": {
             "task_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -189,7 +189,7 @@
         },
         "person_request": {
           "type": "object",
-          "description": "for person.request (ADR-113), exactly then: the task the hub captures for the person when it accepts - its ID, the person (plaintext, as the task's assignee_id), the urgency and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
+          "description": "for person.request (ADR-351), exactly then: the task the hub captures for the person when it accepts - its ID, the person (plaintext, as the task's assignee_id), the urgency and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
           "properties": {
             "task_id": {
               "$ref": "../common.json#/$defs/uuid"

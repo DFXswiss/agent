@@ -7,7 +7,7 @@
 2. Grafana: the data source `prometheus` is healthy; the three dashboards are provisioned in the folder `Agent
    platform`; every panel query and every variable query returns data through Grafana (`/api/ds/query`, variables
    replaced by `.+`, `$__rate_interval` by `1m`).
-3. Grafana: the eight rules of the alert file are provisioned in the folder `Infrastructure`, each has been evaluated
+3. Grafana: the nine rules of the alert file are provisioned in the folder `Infrastructure`, each has been evaluated
    without error, and every rule of `--expect-active` is pending or firing.
 
 The checks are repeated until all pass or `--timeout` expires (scrapes, the first rule evaluation and `rate()` need a
