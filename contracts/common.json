@@ -561,7 +561,8 @@
         "workvm.state",
         "test.run",
         "browser.action",
-        "browser.state"
+        "browser.state",
+        "mac.state"
       ]
     },
     "credential_kind": {
@@ -583,7 +584,8 @@
         "credential.check",
         "mailbox.check",
         "github.pull_status",
-        "vnc.open"
+        "vnc.open",
+        "mac.restore"
       ]
     },
     "request_state": {
@@ -637,6 +639,19 @@
           "$ref": "#/$defs/count"
         },
         "vms_max": {
+          "$ref": "#/$defs/count"
+        },
+        "macs_total": {
+          "$ref": "#/$defs/count",
+          "description": "boxes in the stock of dedicated Macs of this device (17-dedicated-mac.md section 9)"
+        },
+        "macs_free": {
+          "$ref": "#/$defs/count"
+        },
+        "macs_assigned": {
+          "$ref": "#/$defs/count"
+        },
+        "macs_erasing": {
           "$ref": "#/$defs/count"
         }
       },
@@ -980,7 +995,8 @@
             "workvm.state",
             "test.run",
             "browser.action",
-            "browser.state"
+            "browser.state",
+            "mac.state"
           ]
         },
         "ref": {

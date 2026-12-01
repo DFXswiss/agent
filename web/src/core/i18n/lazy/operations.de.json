@@ -97,5 +97,10 @@
   "fact.url": "Seite",
   "fact.ready_ms": "VM bereit nach (ms)",
   "fact.actions": "Aktionen",
-  "fact.reason": "Grund"
+  "fact.reason": "Grund",
+  "type.mac.request": "Dedizierten Mac anfordern",
+  "type.mac.release": "Dedizierten Mac zurückgeben",
+  "fact.mac": "Dedizierter Mac",
+  "fact.box": "Mac",
+  "fact.until": "Reserviert bis"
 }

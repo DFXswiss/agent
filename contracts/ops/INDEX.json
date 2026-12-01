@@ -219,6 +219,18 @@
       "dedupe": false
     },
     {
+      "type": "mac.request",
+      "params": "ops/mac.request.params.json",
+      "result": "ops/mac.request.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mac.release",
+      "params": "ops/mac.release.params.json",
+      "result": "ops/mac.release.result.json",
+      "dedupe": false
+    },
+    {
       "type": "github.rebase",
       "params": "ops/github.rebase.params.json",
       "result": "ops/github.rebase.result.json",

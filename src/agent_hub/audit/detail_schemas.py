@@ -384,6 +384,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -403,6 +404,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -422,6 +424,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -441,6 +444,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -460,6 +464,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -522,6 +527,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "test.run",
                         "browser.action",
                         "browser.state",
+                        "mac.state",
                     ],
                 }
             ],
@@ -2130,6 +2136,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "test.run",
                         "browser.action",
                         "browser.state",
+                        "mac.state",
                     ],
                 }
             ],

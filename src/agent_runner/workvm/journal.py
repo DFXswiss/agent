@@ -31,6 +31,8 @@ from psycopg import AsyncConnection
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.mac.manager import NO_STOCK, Macs
+from agent_runner.mac.service import macs_for
 from agent_runner.operations.journal import storable
 from agent_runner.profiles import check as profile_check
 from agent_runner.sessions.journal import JournalRecordInvalid
@@ -80,9 +82,14 @@ def _env(value: object) -> bool:
     )
 
 
+def _machine(value: object) -> bool:
+    return value in ("vm", "mac")
+
+
 RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]]] = {
     "workvm_exec": (
         {
+            "target": _machine,
             "command": lambda v: _text(v, 1, 65536),
             "cwd": lambda v: isinstance(v, str) and len(v) <= 4096 and _CWD_RE.fullmatch(v) is not None,
             "env": _env,
@@ -95,6 +102,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
     ),
     "workvm_output": (
         {
+            "target": _machine,
             "job_id": lambda v: isinstance(v, str) and _JOB_RE.fullmatch(v) is not None,
             "offset": lambda v: _integer(v, 0, MAX_SAFE),
             "limit": lambda v: _integer(v, 1, 32768),
@@ -104,14 +112,16 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
     ),
     "workvm_kill": (
         {
+            "target": _machine,
             "job_id": lambda v: isinstance(v, str) and _JOB_RE.fullmatch(v) is not None,
             "signal": lambda v: v in ("TERM", "INT", "HUP", "KILL"),
         },
         frozenset({"job_id"}),
     ),
-    "workvm_status": ({}, frozenset()),
+    "workvm_status": ({"target": _machine}, frozenset()),
     "workvm_sync": (
         {
+            "target": _machine,
             "direction": lambda v: v in ("to_vm", "from_vm"),
             "path": _rel_path,
         },
@@ -129,7 +139,9 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
         frozenset({"url"}),
     ),
 }
-"""Argument rules per tool (`contracts/mcp/objects.json#/$defs/input_workvm_*`; a test compares the key sets)."""
+"""Argument rules per tool (`contracts/mcp/objects.json#/$defs/input_workvm_*`; a test compares the key sets).
+`target` `"mac"` sends the call to the session's dedicated Mac (ADR-325 section 3), `"vm"` (the default) to the work
+VM."""
 
 
 def _strings(low: int, high: int, length: int) -> Callable[[object], bool]:
@@ -261,9 +273,10 @@ class Calls:
     """The background answering of work VM and browser calls of one daemon; without `WorkVms` (no work VMs on this
     device) every call is answered `unavailable` at once."""
 
-    def __init__(self, workvms: WorkVms | None, browsers: Browsers | None = None) -> None:
+    def __init__(self, workvms: WorkVms | None, browsers: Browsers | None = None, macs: Macs | None = None) -> None:
         self.workvms = workvms
         self.browsers = browsers
+        self.macs = macs
         self.answered: dict[str, None] = {}
         self.running: dict[str, int] = {}
         self.tasks: set[asyncio.Task[None]] = set()
@@ -309,7 +322,9 @@ class Calls:
             elif self.running[session.id] > MAX_CALLS_PER_SESSION:
                 answer = _error("unavailable", "Too many work VM calls of this session run at once. Try again.")
             else:
-                answer = await self._outcome(env, session, tool, arguments)
+                rest = {key: value for key, value in arguments.items() if key != "target"}
+                on_mac = arguments.get("target") == "mac"
+                answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
         finally:
             self.running[session.id] -= 1
         for attempt in range(ANSWER_ATTEMPTS):
@@ -338,6 +353,18 @@ class Calls:
             env.log(f"runner.workvm call_failed tool={tool} session_id={session.id} error={type(error).__name__}")
             return _error("unavailable", "The work VM call failed. Try again.")
 
+    async def _on_mac(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """A call with `target: "mac"`: the session's dedicated Mac (ADR-325 section 3)."""
+        if self.macs is None:
+            return _error("unavailable", NO_STOCK)
+        try:
+            return {"status": "ok", "result": await self.macs.call(env, session, tool, arguments)}
+        except CallFailed as failed:
+            return _error(failed.error, failed.message)
+        except Exception as error:  # a call must always be answered; the type goes to the log only
+            env.log(f"runner.mac call_failed tool={tool} session_id={session.id} error={type(error).__name__}")
+            return _error("unavailable", "The call on the dedicated Mac failed. Try again.")
+
 
 def _error(code: str, message: str) -> dict[str, Any]:
     return {"status": "error", "error": {"error": code, "message": message}}
@@ -351,7 +378,7 @@ def calls_for(context: Any) -> Calls:
     found = getattr(context, ATTRIBUTE, None)
     if isinstance(found, Calls):
         return found
-    calls = Calls(workvms_for(context), browsers_for(context))
+    calls = Calls(workvms_for(context), browsers_for(context), macs_for(context))
     setattr(context, ATTRIBUTE, calls)
     return calls
 
@@ -361,7 +388,7 @@ async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalR
     if session is None:
         return
     pending_id, tool, arguments = parse(record.body)
-    refused = await profile_check.tool(conn, session, tool)
+    refused = await profile_check.tool(conn, session, tool, arguments.get("target"))
     calls_for(journal.env.context).spawn(
         journal.env, journal.vm, session, pending_id=pending_id, tool=tool, arguments=arguments, refused=refused
     )

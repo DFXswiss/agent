@@ -50,6 +50,8 @@ OPERATION_TYPES = frozenset(
         "security.report",
         "github.merge",
         "mail.find",
+        "mac.request",
+        "mac.release",
         "dfx.debug",
         "github.rebase",
     }

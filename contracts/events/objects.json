@@ -21,7 +21,7 @@
         "name": {
           "type": "string",
           "description": "file name: no control character, no / or \\, not . or ..",
-          "pattern": "^(?:[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.\\.[^\u0000-\u001f\u007f/\\\\]+)$",
+          "pattern": "^(?:[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.\\.[^\u0000-\u001f/\\\\]+)$",
           "minLength": 1,
           "maxLength": 255
         },
@@ -114,7 +114,8 @@
             "workvm.state",
             "test.run",
             "browser.action",
-            "browser.state"
+            "browser.state",
+            "mac.state"
           ]
         },
         "ref": {
@@ -1719,6 +1720,54 @@
             },
             "type": {
               "type": "string",
+              "const": "mac.request"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mac_request"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mac.release"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mac_release"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "github.rebase"
             },
             "params": {
@@ -2119,10 +2168,17 @@
     },
     "body_workvm_run": {
       "type": "object",
-      "description": "a job of a work VM, written when it starts and when it ends (13-work-vm.md section 8)",
+      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3)",
       "properties": {
         "workvm_id": {
-          "$ref": "../ops/objects.json#/$defs/workvm_id"
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/workvm_id"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/mac_id"
+            }
+          ]
         },
         "job_id": {
           "$ref": "../mcp/objects.json#/$defs/workvm_job_id"
@@ -2199,6 +2255,143 @@
         "duration_ms",
         "output",
         "output_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "body_mac_state": {
+      "type": "object",
+      "description": "a dedicated Mac: the request waits for a box, a box was assigned, or the Mac was released with its runtime (17-dedicated-mac.md section 8)",
+      "properties": {
+        "mac_id": {
+          "$ref": "../ops/objects.json#/$defs/mac_id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "assigned",
+            "released"
+          ]
+        },
+        "scope": {
+          "$ref": "../ops/objects.json#/$defs/workvm_scope"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "box": {
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/mac_box"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "description": "waiting: the place in the queue of the device (1 = next)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "all_assigned",
+                "erasing",
+                "no_stock",
+                "released",
+                "idle",
+                "expired",
+                "session_ended",
+                "task_closed",
+                "credit_exhausted",
+                "failed",
+                "timeout"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runtime_ms": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "mac_id",
+        "state",
+        "scope",
+        "purpose",
+        "box",
+        "model",
+        "chip",
+        "position",
+        "reason",
+        "until",
+        "started_at",
+        "ended_at",
+        "runtime_ms"
       ],
       "additionalProperties": false
     },

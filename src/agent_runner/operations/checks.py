@@ -417,6 +417,12 @@ TYPES: Mapping[str, TypeRules] = {
         (),
     ),
     "browser.close": TypeRules({}, ()),
+    # docs/platform/spec/17-dedicated-mac.md section 2 (ADR-325)
+    "mac.request": TypeRules(
+        {"purpose": _text(1, 500), "duration_minutes": _range(15, 10080), "scope": _one_of("task", "session")},
+        ("purpose",),
+    ),
+    "mac.release": TypeRules({"scope": _one_of("task", "session")}, ()),
     "human.question": TypeRules({"question": QUESTION}, ("question",)),
     "human.approval": TypeRules({"question": QUESTION}, ("question",)),
     # ADR-351: another person of the organization, reached through a task the hub captures for that person

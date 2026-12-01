@@ -265,6 +265,8 @@ SPEC_EVENT_MATRIX = [
     # ADR-085, 13-work-vm.md section 13.5 (contracts/changes/KOR-44.md)
     ("browser.action", "wg", "device", "device_assigned_wg_session"),
     ("browser.state", "wg", "device", "device_assigned_wg_session"),
+    # ADR-325, 17-dedicated-mac.md section 8
+    ("mac.state", "wg", "device", "device_assigned_wg_session"),
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -274,7 +276,7 @@ SPEC_EVENT_KINDS = (
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
-    " workvm.state test.run browser.action browser.state"
+    " workvm.state test.run browser.action browser.state mac.state"
 )
 
 
