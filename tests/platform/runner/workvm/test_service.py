@@ -36,6 +36,7 @@ from agent_runner.workvm.manager import Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
+from agent_runner.workvm.testrun import Spool
 
 ROOT = Path(__file__).resolve().parents[4]
 WALL = 1_800_000_000.0
@@ -302,6 +303,7 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "browser_idle_seconds": 900,
         "browser_live_max_kbps": 2000,
         "browser_search_url": "https://search.test/?q={q}",
+        "log_max_mib": 2,
     }
     values.update(changes)
     return SimpleNamespace(**values)
@@ -344,11 +346,11 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
     monkeypatch.setattr(service, "installed", INSTALLED)
     seen = fake_service(monkeypatch)
     probed: list[list[str]] = []
-    present = {"agentwvm00": False}
+    present: set[str] = set()
 
     def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         probed.append(list(argv))
-        return subprocess.CompletedProcess(list(argv), 0 if present[argv[-1]] else 1, "", "")
+        return subprocess.CompletedProcess(list(argv), 0 if argv[-1] in present else 1, "", "")
 
     monkeypatch.setattr(service, "run_command", run)
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 5 * 8400 + 100)
@@ -356,10 +358,36 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
     assert service.workvms_for(missing) is None
     assert service.workvms_for(missing) is None  # not probed again
     assert (probed, seen) == ([["/usr/bin/id", "-u", "agentwvm00"]], [])
-    present["agentwvm00"] = True
+    present.update(f"agentwvm0{index}" for index in range(5))
     built = service.workvms_for(context(tmp_path))
     assert built is not None
     assert built.deps.settings.slots == 5
+
+
+def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """HOT-45: the RAM would hold five, `workvm install` created three (an older install). Before, the daemon counted
+    five slots and its boundary check failed for the missing accounts; now it offers the three and says so."""
+    monkeypatch.setattr(service, "installed", INSTALLED)
+    fake_service(monkeypatch)
+    present = {"agentwvm00", "agentwvm01", "agentwvm02"}
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 0 if argv[-1] in present else 1, "", "")
+
+    monkeypatch.setattr(service, "run_command", run)
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 5 * 8400 + 100)
+    ctx = context(tmp_path)
+    built = service.workvms_for(ctx)
+    assert built is not None
+    assert built.deps.settings.slots == 3
+    boundary, bases = built.deps.boundary_ok, built.deps.base_for
+    assert isinstance(boundary, Boundary)
+    assert isinstance(bases, Bases)
+    assert [account for _, account, _ in boundary.slots] == sorted(present)
+    assert bases.command.accounts == ("agentwvm00", "agentwvm01", "agentwvm02")
+    assert "runner.workvm slots_short installed=3 possible=5\n" in ctx.log.getvalue()
 
 
 def test_no_work_vms_before_enrollment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -638,6 +666,9 @@ def test_test_runs_are_built_once_over_the_work_vms(monkeypatch: pytest.MonkeyPa
     assert runs.workvms is service.existing(ctx)
     assert service.testruns_for(ctx) is runs
     assert isinstance(runs.capture, service.Capturer)
+    assert runs.capture_spool == runs.capture.spooled  # HOT-45: the log from the host mirror
+    assert runs.spool_keep == 2 * 1024 * 1024
+    assert isinstance(runs.workvms.deps.alert, service.Alarm)
     monkeypatch.setattr(service, "installed", lambda slots: False)
     assert service.testruns_for(context(tmp_path)) is None  # not installed
 
@@ -711,6 +742,68 @@ def test_the_capturer_stores_the_last_part_of_a_job_as_a_log(monkeypatch: pytest
     (_env, owner, ref, total, pieces), (_e, _o, job_ref, _t, _p) = stored
     assert (owner.session_id, ref, total, pieces) == ("s", "tr-00000000000a", 10, [b"0123456789"])
     assert job_ref == "j-00000000000b"
+
+
+def test_the_capturer_stores_the_host_mirror_of_a_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """HOT-45: the log of a test run comes from the host mirror, without the VM."""
+    import agent_runner.contexts.env as contexts_env  # noqa: PLC0415
+    import agent_runner.contexts.logs as contexts_logs  # noqa: PLC0415
+
+    stored: list[tuple[Any, ...]] = []
+
+    async def store_log(env: Any, owner: Any, *, ref: str, total: int, pieces: Any) -> dict[str, Any]:
+        stored.append((owner.session_id, ref, total, b"".join([piece async for piece in pieces])))
+        return {"object_id": "y"}
+
+    monkeypatch.setattr(contexts_logs, "store_log", store_log)
+    found: dict[str, Any] = {"env": None}
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda ctx: found["env"])
+    capture = service.Capturer(SimpleNamespace(config=SimpleNamespace(log_max_mib=1)), lambda vm: None)
+    spool = Spool(tmp_path / "output", keep=100)
+    spool.add(0, b"collected 3 items\n")
+    identity = Identity("o", "w", "t", "s")
+    assert asyncio.run(capture.spooled(identity, spool, spool.end, "tr-00000000000a")) is None  # no environment yet
+    found["env"] = "env"
+    assert asyncio.run(capture.spooled(identity, spool, spool.end, "tr-00000000000a")) == {"object_id": "y"}
+    assert stored == [("s", "tr-00000000000a", 18, b"collected 3 items\n")]
+
+
+def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-45: a work VM silent for two minutes is an audit row `runner.alert` `workvm_unresponsive`."""
+    enqueued: list[tuple[Any, str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, conn: Any, kind: str, body: dict[str, Any]) -> None:
+            enqueued.append((conn, kind, body))
+
+    class Env:
+        outbox = Outbox()
+
+        @contextlib.asynccontextmanager
+        async def transaction(self) -> Any:
+            yield "conn"
+
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: found[0])
+    alarm = service.Alarm("ctx")
+    vm: Any = SimpleNamespace(id="wvm-0000000a")
+    asyncio.run(alarm(vm, 130))  # not enrolled: nothing to write to
+    assert enqueued == []
+    found[0] = SimpleNamespace(env=Env())
+    asyncio.run(alarm(vm, 130))
+    assert enqueued == [
+        (
+            "conn",
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm",
+                "target_id": "wvm-0000000a",
+                "detail": {"alert": "workvm_unresponsive", "value": 130},
+            },
+        )
+    ]
 
 
 def json_text(value: Any) -> str:

@@ -41,12 +41,13 @@ EMPTY_SECTIONS: dict[str, Any] = {
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 3, "shared": [], "duplicates": []},
+    "subscriptions": {"api": 4, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "local_sessions": [],  # LCL-01 (ADR-308)
+    "task_modes": {"api": 1, "tasks": {}},  # KOR-75
 }
 
 

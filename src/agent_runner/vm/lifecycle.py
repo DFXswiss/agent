@@ -55,6 +55,9 @@ would hang there - but gets a running, stopped or new VM of a current guest; a r
 switch (restored from its checkpoint, `prompts.resume`). A VM whose instance turns out to be gone when it is restarted
 (`InstanceLost`, HOT-38) is deleted and the choice starts over without it.
 
+`avoid` names VMs the choice leaves out altogether (HOT-42: the VM a start of the session just failed on; the start
+is set up again on another VM of the workgroup or a new one, `sessions.start.Starter.restart`).
+
 A session of a test workgroup (`dedicated=<task>`, the hub's `vm_dedicated`, ADR-112) skips these steps: it takes a
 VM of `prefer` made for the same task (its parent's for a subagent, its own for a resume), else a fresh VM of the
 newest golden (pool or clone) that is made for this task only (`runner.vm.dedicated_task_id`). No other session ever
@@ -123,6 +126,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
 
+from agent_runner import registry
 from agent_runner.admission import SESSION, Demand
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
@@ -278,6 +282,8 @@ class VmManager:
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value
+        for provider in registry.capacity_reports():
+            report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
         return report
 
     async def touch(self, vm_id: str) -> None:
@@ -299,10 +305,12 @@ class VmManager:
         prefer: Sequence[str] = (),
         dedicated: str | None = None,
         bond: Bond | None = None,
+        avoid: Sequence[str] = (),
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); with
         `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
-        session to a preferred VM without room (HOT-48). Every placement, also a refused one, is logged
+        session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
+        failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
         (`vm.placement`) and counted (`placements`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
@@ -312,7 +320,7 @@ class VmManager:
         async with self.lock(wg_id):
             try:
                 if dedicated is None:
-                    row = await self._choose(org_id, wg_id, prefer, placement, bond)
+                    row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
                 else:
                     row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
             except RunnerError as exc:
@@ -360,14 +368,21 @@ class VmManager:
         return row
 
     async def _choose(
-        self, org_id: str, wg_id: str, prefer: Sequence[str], placement: Placement, bond: Bond | None = None
+        self,
+        org_id: str,
+        wg_id: str,
+        prefer: Sequence[str],
+        placement: Placement,
+        bond: Bond | None = None,
+        *,
+        avoid: frozenset[str] = frozenset(),
     ) -> VmRow:
         """`_choose_once` again whenever the VM it took had lost its instance (HOT-38: that VM is deleted now). A
         session that left a full preferred VM and found no other one stays there with the code (HOT-48): a running
         session is never refused."""
         while True:
             try:
-                return await self._choose_once(org_id, wg_id, prefer, placement, bond)
+                return await self._choose_once(org_id, wg_id, prefer, placement, bond, avoid=avoid)
             except InstanceLost:
                 continue
             except RunnerError as exc:
@@ -387,7 +402,14 @@ class VmManager:
         return row
 
     async def _choose_once(
-        self, org_id: str, wg_id: str, prefer: Sequence[str], placement: Placement, bond: Bond | None
+        self,
+        org_id: str,
+        wg_id: str,
+        prefer: Sequence[str],
+        placement: Placement,
+        bond: Bond | None,
+        *,
+        avoid: frozenset[str] = frozenset(),
     ) -> VmRow:
         env = self.env
         settings = env.settings
@@ -397,7 +419,8 @@ class VmManager:
         shared = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id is None]
         usable = [row for row in shared if row.id not in aside]
         lost = len(shared) - len(usable)
-        live = await self._supported(usable)
+        # never the VM a start of the session just failed on (HOT-42: it starts again elsewhere)
+        live = [row for row in await self._supported(usable) if row.id not in avoid]
         placement.reason = "preferred"
         found, gone = await self._preferred(prefer, live, wg_id, aside, placement, bond=bond)
         if found is not None:

@@ -1,0 +1,21 @@
+{
+  "state.waiting": "Wartet auf einen dedizierten Mac (Platz {position}, {reason})",
+  "state.assigned": "Dedizierter Mac zugeteilt",
+  "state.released": "Dedizierter Mac freigegeben ({reason})",
+  "state.released.plain": "Dedizierter Mac freigegeben",
+  "reason.all_assigned": "alle Macs sind belegt",
+  "reason.erasing": "ein Mac wird gelöscht",
+  "reason.no_stock": "kein Mac ist bereit",
+  "reason.released": "zurückgegeben",
+  "reason.idle": "Leerlauf",
+  "reason.expired": "Dauer abgelaufen",
+  "reason.session_ended": "Sitzung beendet",
+  "reason.task_closed": "Task geschlossen",
+  "reason.credit_exhausted": "Guthaben aufgebraucht",
+  "reason.failed": "fehlgeschlagen",
+  "reason.timeout": "kein Mac wurde rechtzeitig frei",
+  "box": "{box}: {model}, {chip}",
+  "until": "Reserviert bis",
+  "runtime": "Laufzeit {runtime}",
+  "erase": "Der Mac wird vollständig gelöscht, bevor ihn ein anderer Task bekommt."
+}

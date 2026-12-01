@@ -82,6 +82,11 @@ export const DETAIL_FIELDS = [
   'sessions_active',
   'sessions_per_vm',
   'vms_max',
+  // the stock of dedicated Macs of the device (ADR-325 section 9), only when it has one
+  'macs_total',
+  'macs_free',
+  'macs_assigned',
+  'macs_erasing',
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 

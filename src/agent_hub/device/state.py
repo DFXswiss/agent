@@ -68,6 +68,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "vm_upgrade_version": lambda: OMIT,  # HOT-24: always provided by `vmswitch` (2: `checkpoint_impossible` known)
     "agent_profiles": lambda: OMIT,
     "local_sessions": list,  # ADR-308: the local sessions on the device's owner's Mac
+    "task_modes": lambda: OMIT,
 }
 """The fields sections provide, with the value of a field no area provides."""
 

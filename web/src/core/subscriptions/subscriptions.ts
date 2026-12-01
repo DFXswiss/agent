@@ -74,7 +74,34 @@ export interface Reading {
   readonly windows: readonly QuotaWindow[];
 }
 
-export type Status = 'logged_in' | 'not_logged_in' | 'not_readable' | 'unverifiable' | 'measured';
+/**
+ * What a subscription shows (2026-12-01: ""nicht lesbar" darf es nicht geben"): never "not readable". One that cannot be
+ * measured, or soon will not be, says what is to be done: `login_needed` (its owner logs it in), `check_needed` (its
+ * owner passes the provider's check for humans), `renewing` (the platform logs it in again by itself).
+ */
+export type Status =
+  'logged_in' | 'not_logged_in' | 'login_needed' | 'check_needed' | 'renewing' | 'unverifiable' | 'measured';
+
+/** Why a subscription cannot be measured (or soon will not be) and what stops the platform (`need` of the hub). */
+export interface Need {
+  /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`; `unreadable` when only the reading says so
+   *  (an older hub or device). */
+  readonly cause: string;
+  /** `mailbox_missing`, `human_check`, `login_failed`, `manual`; null while the platform logs it in itself. */
+  readonly blocker: string | null;
+  /** Unix ms since when the subscription needs something. */
+  readonly since: number;
+}
+
+export const NEED_CAUSES = ['token_expiring', 'token_expired', 'token_refused', 'renewal_failed', 'unreadable'];
+export const NEED_BLOCKERS = ['mailbox_missing', 'human_check', 'login_failed', 'manual'];
+
+/** The status of a subscription that needs something (module comment of `Status`). */
+export const needStatus = (found: Need): Status =>
+  found.blocker === null ? 'renewing' : found.blocker === 'human_check' ? 'check_needed' : 'login_needed';
+
+/** A status that asks its owner to act ("Needs your decision"). */
+export const asksOwner = (status: Status): boolean => status === 'login_needed' || status === 'check_needed';
 
 export interface Use {
   readonly pool: boolean;
@@ -119,6 +146,10 @@ export interface SubscriptionRow {
   readonly fableWindows: readonly QuotaWindow[] | null;
   /** Unix ms of the newest change of the record, null for an operator subscription. */
   readonly changedAt: number | null;
+  /** What it needs before it can be measured again (`Status` says what to do), null when nothing. */
+  readonly need: Need | null;
+  /** The record holds its own mailbox: its login runs automatically, with the check for humans shown here. */
+  readonly mailbox: boolean;
 }
 
 const time = (value: unknown): number | null => {
@@ -163,6 +194,15 @@ export function usage(value: unknown, fable = false): Usage | null {
   return { state: value.usable ? 'usable' : 'exhausted', binding, release: time(value.release) };
 }
 
+/** The hub's `need` of a listed record, null when there is none or it is malformed. */
+export function need(value: unknown): Need | null {
+  if (!isRecord(value) || typeof value.cause !== 'string' || !NEED_CAUSES.includes(value.cause)) return null;
+  const blocker = value.blocker === null ? null : typeof value.blocker === 'string' ? value.blocker : undefined;
+  const since = time(value.since);
+  if (blocker === undefined || (blocker !== null && !NEED_BLOCKERS.includes(blocker)) || since === null) return null;
+  return { cause: value.cause, blocker, since };
+}
+
 /** An item of `GET /v1/me/subscriptions`. */
 export interface Listed {
   readonly id: string;
@@ -172,6 +212,8 @@ export interface Listed {
   /** The hub's state for using Fable only (`fable_state`), null without one (no reading, an older hub). */
   readonly fableUsage: Usage | null;
   readonly updatedAt: number | null;
+  /** The hub's `need`, null without one (nothing needed, an older hub). */
+  readonly need: Need | null;
 }
 
 /** The checked items of the list (a malformed answer is `unavailable`, a malformed item and a repeated ID are left
@@ -193,6 +235,7 @@ export function listedItems(body: unknown): Listed[] {
             usage: usage(item.state),
             fableUsage: usage(item.fable_state, true),
             updatedAt: time(item.updated_at),
+            need: need(item.need),
           },
         ]
       : [],
@@ -214,6 +257,8 @@ export interface Opened {
   readonly email: string | null;
   readonly token: boolean;
   readonly use: Use | null;
+  /** The record holds its own mailbox (KOR-73). */
+  readonly mailbox: boolean;
 }
 
 export function openedBody(body: unknown): Opened {
@@ -224,6 +269,7 @@ export function openedBody(body: unknown): Opened {
     email: text(body.email, 254),
     token: typeof body.token === 'string' && body.token.length > 0,
     use: parseUse(body.use),
+    mailbox: isRecord(body.mailbox),
   };
 }
 
@@ -247,14 +293,25 @@ export async function openSubscription(
   return openedBody(parseJson(await openCredential(key.key, record, sigKey)));
 }
 
+/** What an unreadable reading without the hub's `need` (an older hub or device) asks: its owner logs it in. */
+const unreadableNeed = (reading: Reading): Need => ({
+  cause: 'unreadable',
+  blocker: 'manual',
+  since: reading.fetchedAt,
+});
+
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
+  // never "not readable" (2026-12-01): what is needed (the hub's need also of a record that does not open here), else
+  // whether it is logged in
+  const found =
+    item.need ?? (opened?.token === true && item.reading?.unreadable === true ? unreadableNeed(item.reading) : null);
   const status: Status =
-    opened === null
-      ? 'unverifiable'
-      : !opened.token
-        ? 'not_logged_in'
-        : item.reading?.unreadable === true
-          ? 'not_readable'
+    found !== null
+      ? needStatus(found)
+      : opened === null
+        ? 'unverifiable'
+        : !opened.token
+          ? 'not_logged_in'
           : 'logged_in';
   return {
     key: item.id,
@@ -273,6 +330,8 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     fableUsage: item.fableUsage,
     fableWindows: null,
     changedAt: item.updatedAt,
+    need: found,
+    mailbox: opened?.mailbox ?? false,
   };
 }
 
@@ -326,7 +385,8 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
         name: sub.label,
         note: null,
         email: null,
-        status: sub.readable ? 'measured' : 'not_readable',
+        // a token file that cannot be read is replaced by the operator: a login, never "not readable"
+        status: sub.readable ? 'measured' : 'login_needed',
         code: null,
         use: { pool: true, orgs: [] },
         state: sub.state,
@@ -350,6 +410,11 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
         },
         ...fileFable(sub),
         changedAt: null,
+        need:
+          sub.readable || sub.fetchedAt === null
+            ? null
+            : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
+        mailbox: false,
       });
     }
   }
@@ -572,8 +637,10 @@ export interface ProviderGroup {
   readonly name: string;
   /** The mean of the one figure of its subscriptions (`accountFree`); null when none counts. */
   readonly headline: Headline | null;
-  /** How many of its counted subscriptions are not readable (they are left out of the headline). */
+  /** How many of its counted subscriptions cannot be measured (they are left out of the headline). */
   readonly unreadable: number;
+  /** How many of its subscriptions ask their owner to act (`asksOwner`: a login or a check for humans). */
+  readonly asking: number;
   /** Unix ms of the oldest reading the headline counts, null without a headline. */
   readonly headlineAt: number | null;
   /** Every subscription of the provider, the ones only to look at included. */
@@ -609,6 +676,7 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
       headline,
       headlineAt: headline?.measuredAt ?? null,
       unreadable: counted.filter((row) => row.reading?.unreadable === true).length,
+      asking: members.filter((row) => asksOwner(row.status)).length,
       rows: members,
       counted: counted.length,
       viewOnly: members.length - counted.length,
@@ -622,10 +690,28 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
   return made.sort(sortByUsed ? (a, b) => free(a) - free(b) || byId(a, b) : byId);
 }
 
+/** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting
+ *  first. */
+export function ownerRequests(rows: readonly SubscriptionRow[]): SubscriptionRow[] {
+  const since = (row: SubscriptionRow): number => row.need?.since ?? 0;
+  return rows.filter((row) => asksOwner(row.status)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
+}
+
+/** The search parameter of "My subscriptions" that starts the login of one subscription at once. */
+export const LOGIN_PARAM = 'login';
+
+/** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
+ *  "My subscriptions" (started at once), the own subscription's in the settings, a token file's page. */
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
+  if (row.source === 'operator') return '/subscriptions';
+  if (row.primary) return '/settings#credentials';
+  return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
+}
+
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>
   freePercent <= 10 ? 'low' : freePercent <= 30 ? 'warn' : 'ok';
-/** The time until `at` as the local dashboard writes it: days and hours, hours and minutes, minutes, below a
+/** The time until `at`: days and hours, hours and minutes, minutes, below a
  *  minute, or due. */
 export function untilParts(
   at: number,

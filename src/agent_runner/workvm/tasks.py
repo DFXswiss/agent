@@ -51,4 +51,20 @@ async def run_workvm(context: Any) -> None:
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
 
 
-TASKS = [TaskSpec("workvm", run_workvm)]
+HEALTH_INTERVAL = 30.0
+
+
+async def run_workvm_health(context: Any) -> None:
+    """Daemon task `workvm_health` (HOT-45): every `HEALTH_INTERVAL` seconds every running work VM is asked once
+    (`WorkVms.health_pass`); one silent for `UNRESPONSIVE_SECONDS` raises the alarm. A task of its own, so a slow pass
+    of the other task never delays the alarm."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await workvms.health_pass()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), HEALTH_INTERVAL)
+
+
+TASKS = [TaskSpec("workvm", run_workvm), TaskSpec("workvm_health", run_workvm_health)]

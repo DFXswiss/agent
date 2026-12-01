@@ -38,7 +38,8 @@ import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 
-export type CredentialKind = 'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug';
+export type CredentialKind =
+  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -88,6 +89,25 @@ export interface SubscriptionBody {
   readonly kind: SubscriptionOrigin;
   readonly expires_at?: string;
 }
+
+/** The user's personal harness rules (ADR-344): Markdown loaded into every new session of the user. */
+export interface PersonalRulesBody {
+  readonly text: string;
+}
+
+/** The `text` bound of `contracts/credentials/personal_rules.json` (characters as JSON Schema counts them). */
+export const RULES_MAX_CHARS = 20000;
+
+/** A `text` of the contract: 1 to `RULES_MAX_CHARS` characters (code points), not only white space, no NUL. */
+export const isRulesText = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  [...value].length >= 1 &&
+  [...value].length <= RULES_MAX_CHARS &&
+  value.trim() !== '' &&
+  !value.includes('\u0000');
+
+export const isPersonalRulesBody = (value: unknown): value is PersonalRulesBody =>
+  isRecord(value) && keysAre(value, ['text']) && isRulesText(value.text);
 
 export const isApiKeyBody = (value: unknown): value is ApiKeyBody =>
   isRecord(value) && keysAre(value, ['key']) && typeof value.key === 'string' && PRINTABLE_RE.test(value.key);
@@ -181,6 +201,7 @@ const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>>
   claude_subscription: isSubscriptionBody,
   mailbox: isMailboxBody,
   dfx_debug: isDfxDebugBody,
+  personal_rules: isPersonalRulesBody,
 };
 
 /** Whether `body` is exactly what `contracts/credentials/<kind>.json` allows. */
@@ -200,7 +221,8 @@ export type Summary =
       readonly expiresAt: string | null;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
-  | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] };
+  | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
+  | { readonly kind: 'personal_rules'; readonly characters: number };
 
 /** The non-secret part of a checked body (`validBody`). */
 export function summarize(kind: CredentialKind, body: unknown): Summary {
@@ -221,6 +243,8 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
       return { kind, email: value.email as string, host: value.imap_host as string };
     case 'dfx_debug':
       return { kind, apiUrl: value.api_url as string, wgs: (value as unknown as DfxDebugBody).use?.wgs ?? [] };
+    case 'personal_rules':
+      return { kind, characters: [...(value.text as string)].length };
   }
 }
 
@@ -398,7 +422,7 @@ export async function fetchRecord(context: RequestsContext, kind: CredentialKind
 }
 
 /** The code of a record that could not be opened (crypto and refusals keep theirs). */
-const openCode = (error: unknown): string =>
+export const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
 /** Loads, opens and summarizes every record into the `credentials` slice (module comment). */

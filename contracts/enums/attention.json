@@ -10,7 +10,8 @@
         "connection_missing",
         "credit_empty",
         "device_missing",
-        "quota_choice"
+        "quota_choice",
+        "assigned"
       ]
     },
     {

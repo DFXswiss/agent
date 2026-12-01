@@ -93,8 +93,9 @@ _GUEST_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{0,255}$")
 # Starts under load (HOT-42). Lima waits 5 s for the host agent of a starting instance to write its PID file and fails
 # the start otherwise ("hostagent ... did not start up in 5s"); a host agent that dies while `limactl start` waits ends
 # the start with "host agent process has exited: <signal>". Both happen when many VMs start at once on one device, so
-# the runner starts at most `STARTS_AT_ONCE` instances at the same time and tries such a start again.
-STARTS_AT_ONCE = 3
+# the runner tries such a start again, and starts at most one instance per CPU of the host at the same time
+# (`starts_at_once`): no fixed number - the 36 CPUs of the platform device start 36 at once (owner, 2026-12-01: a
+# wait for a place while the host has reserves is a bug).
 START_ATTEMPTS = 3
 START_PAUSE_S = 3.0
 """Pause before the next attempt, times the number of the attempt that failed."""
@@ -104,7 +105,15 @@ START_REASONS: tuple[tuple[str, str], ...] = (
 )
 """`(marker in Lima's stderr, reason)` of the start failures `Lima.start` tries again."""
 TRANSIENT_REASONS = frozenset(reason for _, reason in START_REASONS)
-_START_GATE = threading.BoundedSemaphore(STARTS_AT_ONCE)
+
+
+def starts_at_once(cpus: int | None = None) -> int:
+    """Instance starts the runner runs at the same time: one per CPU of the host (`os.cpu_count()`), at least 1."""
+    found = os.cpu_count() if cpus is None else cpus
+    return max(1, found or 1)
+
+
+_START_GATE = threading.BoundedSemaphore(starts_at_once())
 """The one gate of the runner process: `limactl start` of every Lima home (workgroup VMs, every work VM slot)."""
 
 
@@ -336,8 +345,8 @@ class Lima:
     def start(self, name: str, *, params: Mapping[str, str] | None = None, timeout: float | None = None) -> None:
         """Start (and wait until ready); `params` become `--set '.param.KEY="VALUE"'` before boot (05 section 3.2).
 
-        At most `STARTS_AT_ONCE` starts of the whole runner run at once (`start_gate`, every `Lima` of the device
-        shares it); the others wait for their turn. A start that failed because Lima's host agent came up too late or
+        At most one start per CPU of the host runs at once (`starts_at_once`, `start_gate`, every `Lima` of the device
+        shares it). A start that failed because Lima's host agent came up too late or
         ended during the start (`start_reason`, the failures of a device under load) is stopped (`stop -f`) and tried
         again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
         the number of attempts (`LimaError.attempts`)."""

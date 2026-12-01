@@ -83,7 +83,7 @@ function resumedPairing(state: unknown): PairingLink | null {
 const READY: Status = { step: 'ready', notice: null };
 type Returned = Extract<Status, { step: 'returned' }>;
 
-const BUTTON = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 const SECONDARY = 'min-h-11 rounded border border-gray-400 px-4';
 const MINUTE = 60_000;
 

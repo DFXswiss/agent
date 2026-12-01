@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -150,6 +151,24 @@ def test_a_local_task_refuses_other_forms(desk: Desk, change: dict[str, Any]) ->
     assert response.json()["detail"]["pointers"] == ["/local"]
 
 
+def test_a_local_task_is_never_the_hosted_orchestrator(desk: Desk) -> None:
+    # the hosted orchestrator runs on a VM (ADR-320); a local session is never one: refused before anything is stored
+    writer = desk.scene.writer
+    task = new_id()
+    body = {
+        "task_id": task,
+        "wg_id": desk.wg,
+        "events": desk.task_events(writer, task)[:1],
+        "placement": {"device_id": desk.scene.device.id},
+        "local_session": True,
+        "orchestrator": True,
+    }
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["pointers"] == ["/orchestrator"]
+    assert desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
 def test_a_local_task_runs_only_on_a_device_the_caller_enrolled(desk: Desk) -> None:
     # not enrolled through an invitation at all, enrolled by somebody else, not assigned, not active
     response, _ = _local(desk, desk.scene.writer)
@@ -233,6 +252,24 @@ def test_input_is_refused_to_others_and_to_other_sessions(desk: Desk) -> None:
     event = _input(desk, desk.scene.writer, task, session)
     response = desk.scene.writer.browser.post(f"/v1/sessions/{session}/input", json={"event": event})
     assert (response.status_code, response.json()["error"]) == (409, "session_ended")
+
+
+def test_the_starters_own_agent_types_as_the_starter_does(desk: Desk) -> None:
+    """An agent is never more and never less than its user (11-agent-access.md section 6): the starter's own-identity
+    agent writes to the local session; the agent of another writer does not, as that writer does not."""
+    task, session = _started(desk)
+    own = own_agent(desk.hub, desk.scene.writer, [desk.scene.draft])
+    event = _input(desk, own.actor, task, session)
+    response = own.actor.browser.post(f"/v1/sessions/{session}/input", json={"event": event})
+    assert response.status_code == 200, response.text
+    assert desk.rows("SELECT kind, author_id::text FROM hub.event WHERE id = %s", event["header"]["id"]) == [
+        ("session.input", own.actor.id)
+    ]
+    other = own_agent(desk.hub, desk.scene.admin, [desk.scene.draft])
+    response = other.actor.browser.post(
+        f"/v1/sessions/{session}/input", json={"event": _input(desk, other.actor, task, session)}
+    )
+    assert (response.status_code, response.json()["error"]) == (403, "input_forbidden")
 
 
 def test_keys_never_come_through_the_generic_events_route(desk: Desk) -> None:

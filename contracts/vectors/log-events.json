@@ -4229,7 +4229,7 @@
           "wg": "scope_id"
         },
         "kind": "task.meta",
-        "note": "only as result of the operation task.set_title",
+        "note": "only as result of the operation task.set_title or person.request",
         "right": "device_assigned_wg",
         "scope": "wg"
       },
@@ -4451,6 +4451,19 @@
           "wg": "scope_id"
         },
         "kind": "browser.state",
+        "right": "device_assigned_wg_session",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "device"
+        ],
+        "header": {
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "mac.state",
         "right": "device_assigned_wg_session",
         "scope": "wg"
       }

@@ -225,6 +225,32 @@ def test_the_agent_is_a_community_author_of_its_own(community: Community, publis
     assert own.actor.id in founder.get("/v1/community/messages").json()["authors"]
 
 
+def test_an_agent_and_its_user_delete_each_others_messages_as_their_author(community: Community) -> None:
+    """An agent is never more and never less than its user (11-agent-access.md section 6): the agent deletes its
+    user's message as the user may, and the user the agent's; a stranger without moderation may not."""
+    founder = community.founder()
+    person = community.holder(founder)
+    own, agent = community_agent(community, person)
+    agent.join()
+    assert agent.request().status_code == 200
+    assert founder.serve().status_code == 200
+    agent.open_request()
+    assert person.post().status_code == 200
+    by_person = person.sent[-1]["header"]["id"]
+    assert agent.post().status_code == 200
+    by_agent = agent.sent[-1]["header"]["id"]
+    stranger = community.holder(founder)
+    refused = stranger.client.delete(f"/v1/community/messages/{by_agent}")
+    assert refused.status_code == 403, refused.text
+    for client, message_id in ((agent.client, by_person), (person.client, by_agent)):
+        deleted = client.delete(f"/v1/community/messages/{message_id}")
+        assert deleted.status_code == 200, deleted.text
+        assert community.world.rows("SELECT deleted_as FROM hub.community_message WHERE id = %s", message_id) == [
+            ("author",)
+        ]
+    assert own.actor.id == agent.id
+
+
 def test_only_an_active_agent_with_a_valid_certificate_has_community_keys(community: Community) -> None:
     hub = community.hub
     person = community.member()
