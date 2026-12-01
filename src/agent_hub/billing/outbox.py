@@ -21,7 +21,8 @@ and the key refuses a second row should one ever run twice; an item that books s
 per-device DFX key, `agent_hub.models.dfx` - numbers them), added to `hub.charge_daily` (org, UTC day of the
 measurement, workgroup, device, kind: amount and quantity; with its CHF equivalent at the rate of its day,
 `agent_hub.billing.fx`) and to `hub.charge_person_daily` (org, UTC day, the person the item names as `triggered_by`
-when that person is the author of a prompt event of the session's task - else, and for a charge without a session,
+(the user of an agent) when that person or one of the person's agents is the author of a prompt event of the session's
+task - else, and for a charge without a session,
 the nil UUID `UNATTRIBUTED` -, kind; KOR-46, ADR-083 section 2: a breakdown only, the charge stays the org's; the
 bookings of a per-device DFX key name nobody and count as unattributed), and left in `hub.charge_pending` for the
 settle job, which takes it from the org's credit (`agent_hub.billing.credit`); the push never locks the org's account.
@@ -40,6 +41,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
@@ -96,15 +98,24 @@ def measured(item: ItemContext, text: str | None) -> datetime:
     return min(parse_time(text), item.now)
 
 
+PROMPT_OF_PERSON = (
+    "SELECT 1 FROM hub.event WHERE task_id = %s AND kind = 'prompt'"
+    " AND (author_id = %s OR author_id IN (SELECT id FROM hub.agent WHERE user_id = %s)) LIMIT 1"
+)
+"""A prompt of the task written by the person or by one of the person's agents (ADR-082: an agent's prompt is its
+user's)."""
+
+
 def attributed(item: ItemContext, task: UUID | None, person: str | None) -> str | None:
-    """The `triggered_by` of an item when it is the author of a prompt event of the task, else None (a runner cannot
-    attribute consumption to an arbitrary member; a charge without a task names nobody; module docstring)."""
+    """The person of an item's `triggered_by` (the user of an agent, ADR-082) when that person or one of the person's
+    agents is the author of a prompt event of the task, else None (a runner cannot attribute consumption to an arbitrary
+    member; a charge without a task names nobody; module docstring). An agent is never less than its user: the
+    consumption of a task only the user's agent wrote to belongs to the user (11-agent-access.md section 6)."""
     if person is None or task is None:
         return None
-    found = item.connection.execute(
-        "SELECT 1 FROM hub.event WHERE task_id = %s AND kind = 'prompt' AND author_id = %s LIMIT 1", (task, person)
-    ).fetchone()
-    return None if found is None else person
+    user = acting_user(item.connection, UUID(person))
+    found = item.connection.execute(PROMPT_OF_PERSON, (task, user, user)).fetchone()
+    return None if found is None else str(user)
 
 
 def book(
