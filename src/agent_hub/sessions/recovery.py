@@ -128,6 +128,14 @@ def _model_credential(connection: Connection, owner: UUID) -> bool:
     return found is not None
 
 
+def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
+    """The failure is one the platform answers with its own attempt (module docstring, "When"; without the checks of
+    the session's stop and of what it takes)."""
+    if task.state == "closed" or cause not in CAUSES or not _eligible(connection, session_id):
+        return False
+    return cause != MODEL_ACCESS or _model_credential(connection, task.owner_id)
+
+
 def attempt_number(connection: Connection, task_id: UUID) -> int:
     """The number the next attempt of the task gets: 1 + the number of the last attempt in the current row (module
     docstring, "Limit against loops")."""
@@ -149,9 +157,7 @@ def planned(
 ) -> Plan | None:
     """The next attempt after `session_id` of the locked task failed with `cause` in state `was`, None when none is
     due; at the limit the hub gives up and records it (module docstring)."""
-    if task.state == "closed" or cause not in CAUSES:
-        return None
-    if not _eligible(connection, session_id) or (cause == MODEL_ACCESS and not _model_credential(connection, task.owner_id)):
+    if not _applies(connection, task, session_id, cause):
         return None
     stopped, interrupted = failover.held(connection, session_id)
     if stopped or was == STOPPING:
@@ -173,7 +179,7 @@ def planned(
             target=("session", session_id),
         )
         return None
-    return Plan(cause, attempt, tuple(again), routed.pending)
+    return Plan(str(cause), attempt, tuple(again), routed.pending)  # one of `CAUSES` (`_applies`)
 
 
 def hurry(connection: Connection, session_id: UUID) -> None:
@@ -185,9 +191,19 @@ def hurry(connection: Connection, session_id: UUID) -> None:
     )
 
 
-def start(connection: Connection, task: TaskRow, failed: UUID, plan: Plan, *, now: datetime, effects: Effects) -> UUID:
+def start(
+    connection: Connection,
+    task: TaskRow,
+    failed: UUID,
+    plan: Plan,
+    *,
+    now: datetime,
+    effects: Effects,
+    wait: bool = True,
+) -> UUID:
     """Create the attempt after the failure of `failed` is stored (module docstring); its ID. It waits unplaced until
-    its time; the scheduler places it then (`agent_hub.scheduler.reschedule`)."""
+    its time; the scheduler places it then (`agent_hub.scheduler.reschedule`). `wait` False: its time is now (a prompt
+    a person waits for was never delivered, `agent_hub.failover.watchdog`)."""
     takes = (*plan.again, *plan.pending)
     if plan.again:
         connection.execute(
@@ -195,7 +211,7 @@ def start(connection: Connection, task: TaskRow, failed: UUID, plan: Plan, *, no
         )
     created = max(now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes))
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
-    not_before = created + timedelta(seconds=BACKOFF_SECONDS[plan.attempt - 1])
+    not_before = created + timedelta(seconds=BACKOFF_SECONDS[plan.attempt - 1] if wait else 0)
     create_main_session(
         connection,
         task,

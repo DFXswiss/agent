@@ -4,7 +4,7 @@ Status: Accepted (2026-12-01)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
-- Summary: A main session that fails for a reason the platform is responsible for (its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the prompt did not arrive, the model sign-in could not be used, or the new watchdog ended it in a transitional state) is started again by the hub with the unanswered instruction, at most three times in a row with growing waits (30 s, 2 min, 10 min) and a visible note; only then is the task stuck. Every transitional state (`requested` on a device, the start chain, `resuming`, `stopping`) has a maximum duration; a session that stays longer is ended `stalled` and its device stops it. A continuation the runner writes after a refused model access keeps the person of the interrupted turn, so GitHub actions of that person's instruction are not refused after it
+- Summary: A main session that fails for a reason the platform is responsible for (its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the prompt did not arrive, the model sign-in could not be used, or the new watchdog ended it in a transitional state) is started again by the hub with the unanswered instruction, at most three times in a row with growing waits (30 s, 2 min, 10 min) and a visible note; only then is the task stuck. Every transitional state (`requested` on a device, the start chain, `resuming`, `stopping`) has a maximum duration; a session that stays longer is ended `stalled` and its device stops it; a prompt that waits more than 5 minutes undelivered for an idle or suspended session is delivered by a new attempt at once. A continuation the runner writes after a refused model access keeps the person of the interrupted turn, so GitHub actions of that person's instruction are not refused after it
 
 Implements HOT-51, stage 1 (points 1, 2 and 7 of the owner's instruction), with [E-19](../KONZEPT.md#e-19) (exclude the
 class, not the case), [E-05](../KONZEPT.md#e-05) (what is missing is done, not explained) and
@@ -12,9 +12,11 @@ class, not the case), [E-05](../KONZEPT.md#e-05) (what is missing is done, not e
 attempt after a capacity refusal, `session.not_before`), ADR-079 §4 (the attempt after the owner connected model
 access), ADR-087 (device failure: `failover_of`, `redeliver_event_id`, `restore_object`, the restart path), ADR-083
 (ordered prompt routing), ADR-070 with its addendum HOT-28 (continuations of the platform keep the person of the turn)
-and HOT-44 (the runner's resync after a refused transition). Not in this ADR: the overview groups and the one-click
-closing of finished tasks (point 5), the measured values and alarms (point 6), the end of old agent processes in the
-VMs (point 4) and the duration of `prompt_delivering` (point 3, owned by HOT-42) – they follow in stage 2.
+and HOT-44 (the runner's resync after a refused transition). Not in this ADR: the situation "Steckt fest" with its reason
+and the action "neu starten" (point 5), the measured values and alarms (point 6) and the end of old agent processes in
+the VMs (point 4) follow in stage 2; booking finished tasks as finished and the situations "Wartet auf Merge", "Bei
+einer Person", "Wartet auf Antwort" and "Fertig" are HOT-53's; the duration of `prompt_delivering` (point 3) is
+HOT-42's.
 
 ## The owner's words (2026-12-01)
 
@@ -114,11 +116,18 @@ What existed (and is reused, not duplicated):
   (actor the hub), sends its device the hint `reconcile` (the runner no longer finds the session in its desired state
   and stops it), and §1 starts the next attempt. A stop beyond its maximum: `stopped` with `stalled`, nothing started
   again (a person or a closing task asked for the stop).
+- **A prompt that is never delivered** (addendum of the same evening: "Ein nicht zugestellter Prompt muss nach einer
+  Höchstdauer von selbst zugestellt werden"; three prompts to a waiting or suspended session stayed undelivered for
+  34 minutes, 30 minutes and hours – "PRD-Betrieb der Passkey-Wallet", "Sync-Dienst Schritte 1+2", "Architekturregel
+  wallet-api" – and each time only `session stop` and the same prompt again helped): a main session `idle` or
+  `suspended` whose oldest undelivered prompt and whose state are both older than `PROMPT_SECONDS` (5 min) is ended
+  `failed`/`stalled` like above, and the automatic attempt of §1 takes the prompt **at once**, without its wait (a
+  person waits for the answer). A session that holds its prompts on purpose – a model-quota wait (`wait_until`), a
+  credit or budget stop – is left alone.
 - "Not counted as running": a task whose session hangs in a transitional state no longer stays `starting` – after the
   maximum it is `scheduling/recovering` and then either runs or, after the last attempt, is `failed` and counts as
-  stuck. Moving the normal, short phases (`starting`, `recovering`, `queued`) out of the overview group "Läuft" into a
-  group of their own changes the same three overview groups that point 5 splits ("steckt fest" against "fertig, nicht
-  abgeschlossen"); both are done together in stage 2, so the groups change once.
+  stuck. The overview groups themselves change in stage 2 (the situation "Steckt fest" here, the other situations in
+  HOT-53), so they change once.
 
 ### 3. A continuation of the platform keeps the acting person
 - The cause of the case of 2026-12-01: after the provider revoked the session's token ("OAuth token revoked", HOT-26),

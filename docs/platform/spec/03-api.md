@@ -387,7 +387,9 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   maximum in `requested` (placed: 20 min since the placement), `vm_assigning` (20 min), `vm_ready` (10 min),
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
-  `stopped` with `stalled`.
+  `stopped` with `stalled`. A main session `idle` or `suspended` that holds a prompt undelivered for 5 min (prompt and
+  state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
+  the prompt at once, without the wait.
 
 ### 4.7 Operations (read-only for browsers)
 

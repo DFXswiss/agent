@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import watchdog
+from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
@@ -54,6 +55,77 @@ def reconciled(published: MemoryPublisher) -> list[str]:
 def keep_online(desk: Desk) -> None:
     desk.online(desk.scene.device)
     desk.online(desk.scene.other_device)
+
+
+def waiting_with_a_prompt(desk: Desk, state: str) -> tuple[str, str, str]:
+    """A task whose main session waits (`idle`, or `suspended` by the idle timer) and holds a follow-up prompt the
+    device never delivered; `(task, session, prompt)`."""
+    task, first = desk.started()
+    placed = desk.session(first)["device_id"]
+    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
+    if state == "suspended":
+        desk.transition(first, "suspended", device=device)
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
+    return task, first, str(follow["header"]["id"])
+
+
+@pytest.mark.parametrize("state", ["idle", "suspended"])
+def test_a_prompt_that_is_never_delivered_is_delivered_by_a_new_attempt(
+    desk: Desk, published: MemoryPublisher, state: str
+) -> None:
+    """The owner's addendum of 2026-12-01 ("PRD-Betrieb der Passkey-Wallet" 34 minutes, "Sync-Dienst Schritte 1+2"
+    30 minutes, "Architekturregel wallet-api" hours): after `PROMPT_SECONDS` the session is ended `stalled` and the
+    automatic next attempt takes the prompt at once - nobody stops the session and writes the prompt again."""
+    task, first, follow = waiting_with_a_prompt(desk, state)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS - 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    published.clear()
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "stalled")
+    assert found[1][1:] == ("requested", None, "stalled")
+    assert reconciled(published) == [desk.session(first)["device_id"]]
+    attempt = found[1][0]
+    assert desk.rows("SELECT not_before = created_at FROM hub.session WHERE id = %s", attempt) == [(True,)]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [follow]
+    desk.hub.clock.advance(1)  # the scheduler's next run, not 30 s later
+    keep_online(desk)
+    assert reschedule(context(desk), [UUID(desk.wg)]) == 1
+    assert desk.task(task)["state"] == "starting"
+
+
+def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(desk: Desk) -> None:
+    """An idle session with nothing to deliver, a young prompt, and a session that holds its prompts on purpose (a
+    model-quota wait; a credit stop) are left alone; so is one whose pause began after the candidates were read."""
+    _idle_task, idle = desk.started()
+    desk.walk(idle, "vm_assigning", "prompt_delivering", "working", "idle")
+    quota_task, quota, _prompt = waiting_with_a_prompt(desk, "idle")
+    desk.transition(quota, "suspended", "model_quota_exhausted")
+    _credit_task, credit, _other = waiting_with_a_prompt(desk, "idle")
+    desk.execute("UPDATE hub.session SET state_reason = 'budget_exceeded' WHERE id = %s", credit)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
+    keep_online(desk)
+    _young_task, young, _young_prompt = waiting_with_a_prompt(desk, "idle")
+    keep_online(desk)
+    assert run(desk) == 0
+    assert {desk.session(item)["state"] for item in (idle, quota, credit, young)} == {"idle", "suspended"}
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(quota_task), UUID(quota), desk.hub.clock(), Effects())
+
+
+def test_lost_prompt() -> None:
+    now = datetime(2026, 12, 1, 19, 0, tzinfo=UTC)
+    limit = timedelta(seconds=watchdog.PROMPT_SECONDS)
+    assert watchdog.lost_prompt(now - limit, now - limit, now)
+    assert not watchdog.lost_prompt(None, now - limit, now)
+    assert not watchdog.lost_prompt(now - limit, now - limit + timedelta(seconds=1), now)  # the session waits shorter
 
 
 def test_the_job_is_registered() -> None:

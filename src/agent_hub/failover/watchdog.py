@@ -20,6 +20,13 @@ every hub process) ends a session that stays longer:
   count as stuck.
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device.
+- **A prompt that is never delivered** (owner's addendum of 2026-12-01: three prompts to a waiting or suspended
+  session were not delivered for 30 minutes to hours, and each time only `session stop` and the same prompt again
+  helped): a main session `idle` or `suspended` that holds a prompt undelivered for `PROMPT_SECONDS` (both the prompt
+  and the session's state that old) is ended the same way, `failed`/`stalled`, and the automatic next attempt takes
+  the prompt at once, without the wait of `agent_hub.sessions.recovery` (a person waits for the answer). A session
+  that holds its prompts on purpose - a model-quota wait (`wait_until`), a credit or budget stop (`HOLDING_REASONS`)
+  - is left alone.
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -40,7 +47,7 @@ import psycopg
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load
-from agent_hub.sessions import recovery
+from agent_hub.sessions import prompts, recovery
 from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
@@ -60,6 +67,13 @@ MAX_SECONDS = {
 }
 """The maximum duration of each transitional state in seconds: well above a slow but working start (on 2026-12-01
 fourteen starts at once took 5 to 8 minutes, HOT-42), far below the hours a lost one stayed."""
+WAITING = ("idle", "suspended")
+"""States of a main session that waits for its next prompt: a prompt routed to it is delivered at once (an idle one)
+or after a resume (a suspended one) - unless the session holds its prompts on purpose (`HOLDING_REASONS`, a wait)."""
+PROMPT_SECONDS = 300
+"""The maximum time a prompt waits undelivered for an idle or suspended main session (module docstring)."""
+HOLDING_REASONS = ("model_quota_exhausted", "credit_exhausted", "budget_exceeded")
+"""Reasons for which a waiting session holds its prompts on purpose (model quota, credit; ADR-081, 12-billing.md)."""
 RECONCILE_HINT = "reconcile"
 STALLED = recovery.STALLED
 SINCE_SQL = (
@@ -67,8 +81,11 @@ SINCE_SQL = (
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id) END"
 )
 """SQL over `hub.session s`: since when the session is in its current state (module docstring, "Age")."""
+_HOLDS = "(s.wait_until IS NOT NULL OR COALESCE(s.state_reason, '') = ANY(%s))"
+"""SQL over `hub.session s`: the session holds its prompts on purpose."""
 _WATCHED = (
-    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL} FROM hub.session s WHERE s.state = ANY(%s)"
+    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL} FROM hub.session s WHERE (s.state = ANY(%s)"
+    f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {_HOLDS} AND {SINCE_SQL} <= %s))"
     f" AND s.device_id IS NOT NULL AND NOT s.local_session AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.last_heartbeat_at > %s)"
     " ORDER BY s.created_at, s.id"
@@ -77,19 +94,32 @@ _WATCHED = (
 
 @dataclass(frozen=True)
 class Watched:
-    """A watched session, locked: its device, state, since when and its depth."""
+    """A watched session, locked: its device, state, since when, its depth and whether it holds its prompts."""
 
     id: UUID
     device_id: UUID
     state: str
     since: datetime
     depth: int
+    holds: bool
 
 
 def overdue(state: str, since: datetime, now: datetime) -> bool:
     """The session stayed longer in its transitional state than allowed (`MAX_SECONDS`; any other state: never)."""
     limit = MAX_SECONDS.get(state)
     return limit is not None and since <= now - timedelta(seconds=limit)
+
+
+def undelivered_since(connection: Connection, task_id: UUID, session_id: UUID) -> datetime | None:
+    """Since when the oldest prompt the main session holds undelivered waits (`agent_hub.sessions.prompts`); None
+    without one."""
+    pending = prompts.routing(connection, [task_id])[str(session_id)].pending
+    return pending[0].received_at if pending else None
+
+
+def lost_prompt(waited: datetime | None, since: datetime, now: datetime) -> bool:
+    """A prompt waits longer than `PROMPT_SECONDS` for a session that has been waiting at least as long."""
+    return waited is not None and max(waited, since) <= now - timedelta(seconds=PROMPT_SECONDS)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -101,20 +131,29 @@ def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[Ta
     if task is None:
         return None
     found = connection.execute(
-        f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth FROM hub.session s WHERE s.id = %s"
+        f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth, {_HOLDS} FROM hub.session s WHERE s.id = %s"
         " FOR UPDATE SKIP LOCKED",
-        (session_id,),
+        (list(HOLDING_REASONS), session_id),
     ).fetchone()
     if found is None:
         return None
-    return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int], found))
+    return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int, bool], found))
+
+
+def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
+    """The locked session is still to be ended now (module docstring)."""
+    if found.state in WAITING:
+        if found.holds:  # a quota or credit pause began since the candidates were read
+            return False
+        return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now)
+    return overdue(found.state, found.since, now)
 
 
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
     """End one stalled session (module docstring); whether it ended."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     locked = _locked(connection, task_id, session_id)
-    if locked is None or not overdue(locked[1].state, locked[1].since, now):
+    if locked is None or not _due(connection, locked[0], locked[1], now):
         return False
     task, found = locked
     row = SessionRow(found.id, task.id, found.device_id, found.state)
@@ -128,7 +167,9 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
             connection, task, row, FAILED, STALLED, at=now, received_at=now, actor=HUB, effects=effects, derive=not plan
         )
         if plan is not None:
-            recovery.start(connection, task, found.id, plan, now=now, effects=effects)
+            # a person waits for the answer to an undelivered prompt: the attempt starts at once
+            waiting = found.state in WAITING
+            recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=not waiting)
     effects.hint(found.device_id, RECONCILE_HINT, {})
     LOG.warning("session_stalled session_id=%s state=%s since=%s", found.id, found.state, found.since.isoformat())
     return True
@@ -139,11 +180,24 @@ def run(context: Any) -> int:
     with transaction(context.pool) as connection:
         now = context.clock()
         found = connection.execute(
-            _WATCHED, (list(MAX_SECONDS), load.online_after(now, context.config.device_online_seconds))
+            _WATCHED,
+            (
+                list(MAX_SECONDS),
+                list(WAITING),
+                list(HOLDING_REASONS),
+                now - timedelta(seconds=PROMPT_SECONDS),  # only sessions waiting that long need their prompts read
+                load.online_after(now, context.config.device_online_seconds),
+            ),
         ).fetchall()
+        waits = {
+            session_id: undelivered_since(connection, task_id, session_id)
+            for session_id, task_id, state, _since in found
+            if state in WAITING
+        }
     ended = 0
     for session_id, task_id, state, since in found:
-        if not overdue(state, since, now):
+        due = lost_prompt(waits[session_id], since, now) if state in WAITING else overdue(state, since, now)
+        if not due:
             continue
         effects = Effects()
         with transaction(context.pool) as connection:
