@@ -15,6 +15,7 @@ import { formatCode, generateCode, inviteSecrets, parseCode, verifyRegister } fr
 import { codeToInviteId } from '../../../src/core/account/register';
 import { random, sha256 } from '../../../src/core/crypto/subtle';
 import { entryHash } from '../../../src/core/log/entries';
+import { KIND_RULES } from '../../../src/core/log/events';
 import { requestText, responseText, sha256Hex } from '../../../src/core/net/responseCheck';
 import { sessionKeyId } from '../../../src/core/passkey/statement';
 import fixture from '../../fixtures/net/signing.json';
@@ -71,8 +72,10 @@ export class HubFailure {
 
 /** Kinds a page omits unless `kinds` lists them (`agent_hub.events.watched`). */
 const WATCHED_KINDS = new Set(['session.terminal', 'browser.action']);
+const EVENT_KINDS = new Set(KIND_RULES.map((rule) => rule.kind));
 const KINDS_PATTERN = /^[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,31}$/;
 const SEQ_PATTERN = /^(0|[1-9][0-9]{0,15})$/;
+const MAX_SEQ = 9_999_999_999_999_999n;
 const LIMIT_PATTERN = /^([1-9][0-9]{0,2}|1000)$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -94,10 +97,10 @@ const headerText = (header: Record<string, unknown>, key: string): string => {
   return typeof value === 'string' ? value : '';
 };
 
-const parseSeq = (text: string): number => {
+const parseSeq = (text: string): bigint => {
   if (!SEQ_PATTERN.test(text)) throw new HubFailure(400, 'request_invalid');
-  const value = Number(text);
-  if (!Number.isSafeInteger(value) || String(value) !== text) throw new HubFailure(400, 'request_invalid');
+  const value = BigInt(text);
+  if (value > MAX_SEQ || String(value) !== text) throw new HubFailure(400, 'request_invalid');
   return value;
 };
 
@@ -116,7 +119,9 @@ const parseUuid = (text: string | null): string | null => {
 const parseKinds = (text: string | null): Set<string> | null => {
   if (text === null) return null;
   if (text.length > 1024 || !KINDS_PATTERN.test(text)) throw new HubFailure(400, 'request_invalid');
-  return new Set(text.split(','));
+  const kinds = new Set(text.split(','));
+  if ([...kinds].some((kind) => !EVENT_KINDS.has(kind))) throw new HubFailure(400, 'request_invalid');
+  return kinds;
 };
 
 /** One page: `cursor` is the last row's `scope_seq` while another matching row exists, else null. */
@@ -618,12 +623,12 @@ export class SimHub {
     });
     if (beforeText !== null) {
       const before = parseSeq(beforeText);
-      const ordered = matched.filter((row) => row.scope_seq < before).sort((a, b) => b.scope_seq - a.scope_seq);
+      const ordered = matched.filter((row) => BigInt(row.scope_seq) < before).sort((a, b) => b.scope_seq - a.scope_seq);
       const { page, cursor } = cutPage(ordered, limit);
       return { events: page, next_after: null, head, next_before: cursor };
     }
-    const after = afterText === null ? 0 : parseSeq(afterText);
-    const ordered = matched.filter((row) => row.scope_seq > after).sort((a, b) => a.scope_seq - b.scope_seq);
+    const after = afterText === null ? 0n : parseSeq(afterText);
+    const ordered = matched.filter((row) => BigInt(row.scope_seq) > after).sort((a, b) => a.scope_seq - b.scope_seq);
     const { page, cursor } = cutPage(ordered, limit);
     return { events: page, next_after: cursor, head };
   }

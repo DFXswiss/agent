@@ -112,7 +112,6 @@ export function TaskCounters({
             onChange={(next) => choose(next ?? '')}
             label={t(`tasks.dashboard.by-${name}`)}
             testId={`dashboard.counts.${name}`}
-            variant="counter"
           />
         );
       })}

@@ -3,6 +3,7 @@
 // `org` parameter.
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
+import { contrastRatio } from './helpers/contrast.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 
@@ -17,6 +18,9 @@ test('creating an organization and switching between organizations @R-2.4', asyn
   await expect(page.getByTestId('org-switcher.current')).toHaveText('Privat Ada Lovelace');
   await page.getByTestId('org-switcher.current').click();
   await expect(page.getByTestId('org-switcher.item')).toHaveCount(1);
+  const privateLabel = page.getByTestId('org-switcher.private');
+  await expect(privateLabel).toBeVisible();
+  expect(await contrastRatio(privateLabel)).toBeGreaterThanOrEqual(4.5);
   await page.getByTestId('org-switcher.create.open').click();
   await expect(page.getByTestId('org-switcher.create.platform-note')).toBeVisible();
   await expect(page.getByTestId('org-switcher.create.display-name')).toHaveValue('Ada Lovelace');

@@ -327,7 +327,7 @@ describe('the card of the home page', () => {
     expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
   });
 
-  it('says "not measured yet" while no account was read and "no data" when a read has no window', async () => {
+  it('says "not measured yet" without a reading and "no data" without a usable figure', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
     await serveRecord(t, 1, SUBSCRIPTION);
@@ -400,9 +400,12 @@ describe('the review of KOR-68', () => {
     t.client.on(LIST, () => ({
       subscriptions: [item(2, { reading: measured([win('seven_day', 20, null)]), state: state(true, 'seven_day') })],
     }));
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await screen.findByTestId('subscriptions.provider.free');
     expect(screen.queryByTestId('subscriptions.provider.old')).toBeNull();
+    const withoutReset = document.querySelector<HTMLElement>(`[data-testid="subscriptions.row"][data-key="${id(2)}"]`)!;
+    expect(within(withoutReset).getByTestId('subscriptions.row.figure')).toHaveTextContent(/^80% · usable$/);
+    expect(within(withoutReset).getByTestId('subscriptions.row.reset')).toHaveTextContent(/^—$/);
   });
 });
 

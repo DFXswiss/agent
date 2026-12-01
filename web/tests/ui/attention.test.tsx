@@ -309,6 +309,19 @@ describe('situation view', () => {
     ]);
   });
 
+  it('leaves the welcome task anchor default intact when the composer field is unavailable', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    mount(t);
+    const task = await screen.findByTestId('home.welcome.task');
+    const query = vi.spyOn(document, 'querySelector').mockReturnValueOnce(null);
+    try {
+      expect(fireEvent.click(task)).toBe(true);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
   it('uses a neutral welcome when the organization is not private, and keeps analysis in the bar', async () => {
     const t = await world(() => ({}), { private: false });
     t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);

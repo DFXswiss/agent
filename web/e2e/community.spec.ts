@@ -10,6 +10,7 @@ import { uuid7 } from '../src/core/encoding/ids';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { messageWith, openCommunity, unlocked, write } from './helpers/community.ts';
+import { contrastRatio } from './helpers/contrast.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { setModerator } from './helpers/platform.ts';
 
@@ -80,9 +81,11 @@ test('users of different orgs chat live, with the notice before the first post a
     await expect(bob.page.getByTestId('shell.bottom.more.dot')).toBeVisible();
     await bob.page.getByTestId('shell.bottom.more').click();
     await expect(bob.page.getByTestId('shell.more.community.badge')).toHaveText(/^([1-9]\d?|99\+)$/);
+    expect(await contrastRatio(bob.page.getByTestId('shell.more.community.badge'))).toBeGreaterThanOrEqual(4.5);
     await bob.page.getByTestId('shell.more.close').click();
   } else {
     await expect(bob.page.getByTestId('shell.nav.community.badge')).toHaveText(/^([1-9]\d?|99\+)$/);
+    expect(await contrastRatio(bob.page.getByTestId('shell.nav.community.badge'))).toBeGreaterThanOrEqual(4.5);
   }
   await openCommunity(bob.page);
   await expect(messageWith(bob.page, `Unread ${id}`)).toBeVisible();

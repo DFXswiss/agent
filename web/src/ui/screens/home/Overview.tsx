@@ -11,6 +11,7 @@ import { refreshSummary } from '../../../core/attention/load';
 import { OPEN_TILES, openCount, TILE_FIELD, type Tile, tileCounts } from '../../../core/attention/tiles';
 import { formatNumber } from '../../../core/i18n';
 import { orgEntry } from '../../../core/store/slices/orgs';
+import { KpiButton } from '../../design/KpiToggle';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -53,19 +54,18 @@ interface TileButtonProps {
 function TileButton({ name, count, pressed, onShow, note }: TileButtonProps) {
   const { t, locale } = useI18n();
   return (
-    <button
-      type="button"
-      className={`dw-card dw-kpi${pressed ? ' dw-on' : ''}`}
-      aria-pressed={pressed}
+    <KpiButton
+      variant="tile"
+      active={pressed}
       onClick={() => onShow(name)}
-      data-testid={`overview.count.${name}`}
-      data-count={count ?? ''}
+      testId={`overview.count.${name}`}
+      dataCount={count ?? ''}
     >
       <b data-testid="overview.count.value">{count === null ? '–' : formatNumber(count, locale)}</b>
       <span>{t(`attention.overview.${name}`)}</span>
       <span>{t(`attention.overview.hint.${name}`)}</span>
       {note !== undefined && <span data-testid={`overview.count.${name}.note`}>{note}</span>}
-    </button>
+    </KpiButton>
   );
 }
 
