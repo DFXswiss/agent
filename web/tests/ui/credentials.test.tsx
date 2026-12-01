@@ -185,6 +185,19 @@ describe('credentials list', () => {
     noSecrets();
   });
 
+  it('lists only the sanitized character count of personal rules', async () => {
+    const t = await world();
+    const rules = '# Test rules\n\nAnswer briefly.\nUse plain text.';
+    const record = await seed(t, 'personal_rules', { text: rules });
+    t.client.on('GET /v1/me/credentials/personal_rules', () => ({ record }));
+    credentialsPage(t);
+    expect(await screen.findByTestId('credentials.item.personal_rules.detail')).toHaveTextContent(
+      `${[...rules].length} characters (edit them under Personal rules)`,
+    );
+    expect(document.body).not.toHaveTextContent(rules);
+    noSecrets();
+  });
+
   it('shows the origin and expiry of a subscription token, an expired one highlighted (ADR-056 section 7)', async () => {
     const t = await world();
     await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });

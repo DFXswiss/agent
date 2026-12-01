@@ -492,6 +492,12 @@ describe('row variants', () => {
     expect(old).toHaveAttribute('data-applies', 'no');
     expect(old).toHaveTextContent('Review rejected on bbbbbbb.');
     expect(old).toHaveTextContent('the verdict does not cover them');
+    cleanup();
+    await rows([[A, { status: 'checking' }]], (w) => putEvents(w.store, w.wg, verdict('v4', 7, 'passed', SHA, 10)));
+    const unconfirmed = await within(item(A)).findByTestId('pulls.verdict');
+    expect(unconfirmed).toHaveAttribute('data-applies', '');
+    expect(unconfirmed).toHaveTextContent('Review passed on aaaaaaa.');
+    expect(unconfirmed).not.toHaveTextContent('the verdict does not cover them');
   });
 });
 

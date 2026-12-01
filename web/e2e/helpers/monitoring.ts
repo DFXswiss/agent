@@ -19,6 +19,12 @@ export async function seedVm(device: string, session: string): Promise<string> {
   return answer.vm_id;
 }
 
+/** A running VM in `workgroup`, without a session transition that selects it. */
+export async function seedEmptyVm(device: string, workgroup: string): Promise<string> {
+  const answer = (await post(`/devices/${device}/vms`, { wg_id: workgroup })) as { vm_id: string };
+  return answer.vm_id;
+}
+
 export interface SeedSample {
   readonly entity_kind: 'device' | 'vm' | 'session';
   readonly entity_id: string;

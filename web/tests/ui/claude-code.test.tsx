@@ -200,6 +200,29 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: Bash (outside the workspace)');
   });
 
+  it('keeps malformed hook records compact and readable', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(t, 'session.hook', null, { session: MAIN }),
+        verified(t, 'session.hook', { event: 'summary' }, { session: MAIN }),
+        verified(t, 'session.hook', { event: 'summary', counts: null, tools: { Read: 'two' } }, { session: MAIN }),
+        verified(t, 'session.hook', { event: 'PostToolUse', decision: 7 }, { session: MAIN }),
+      ]),
+    );
+    const hooks = within(screen.getByTestId('task.terminal.protocol')).getAllByTestId('chat.hook');
+    expect(hooks.map((hook) => hook.textContent)).toEqual([
+      expect.stringContaining('Hook action: none'),
+      expect.stringContaining('Hooks: 0 routine calls allowed'),
+      expect.stringContaining('Hooks: 0 routine calls allowed'),
+      expect.stringContaining('Hook PostToolUse: none'),
+    ]);
+    expect(hooks[2]).not.toHaveTextContent('allowed (');
+    expect(hooks.map((hook) => hook.dataset.decision)).toEqual(['none', 'none', 'none', 'none']);
+  });
+
   it("sends with Enter as a signed prompt, reports a refusal in the TUI's style and interrupts with Esc", async () => {
     const t = await taskWorld();
     await taskPage(t);
