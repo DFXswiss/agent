@@ -15,6 +15,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionRow, type TaskRow } from '../store/slices/tasks';
 import { type Capacity, isCapacity } from '../org/devices';
+import { withNameHint } from '../org/name-hint';
 import type { TasksContext } from './pull';
 import { upgradeOf, type VmUpgrade } from './vmswitch';
 
@@ -41,6 +42,8 @@ export interface WorkgroupDevice {
   readonly capacity: Capacity | null;
   readonly assigned_via: 'workgroup' | 'org';
   readonly vms: readonly VmLoad[];
+  /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
+  readonly name_hint?: string;
 }
 
 /** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `vmPerTask`: a test workgroup whose every task
@@ -82,6 +85,7 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
     capacity: isCapacity(value.capacity) ? value.capacity : null,
     assigned_via: value.assigned_via === 'org' ? 'org' : 'workgroup',
     vms: vms.sort((a, b) => Number(a.vm_id > b.vm_id) - Number(a.vm_id < b.vm_id)),
+    ...withNameHint(value.name_hint),
   };
 };
 

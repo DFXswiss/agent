@@ -624,6 +624,12 @@ The upgrade request may carry the header `Agent-Features: <feature>[,<feature>�
 an older hub ignores unknown headers but refuses unknown query parameters). The hub replaces `device.features` with it
 on every connection. `log.admit` (ADR-060): the runner verifies `admit` and `user_certify`/`user_decertify`; an
 `admit` batch is refused with `409 peer_outdated` (`detail.devices`) while an active device of the org lacks it.
+It may also carry `Agent-Device-Name: <percent-encoded UTF-8>`, the hardware name the runner proposes for its device
+(a Mac: model and chip, "Mac Studio M5 Ultra"; Linux: maker and model; else the host name; 1–100 code points, one
+line). The hub keeps the newest well-formed value in `device.name_hint` (a missing or malformed header keeps it) and
+returns it as the optional `name_hint` of the device rows of `GET /v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}`
+and `GET /v1/monitoring/overview`. The web shows it for a device without a label, and an admin's client writes it
+once as the label (`device.profile`); a label a person set is never replaced.
 
 Hints from hub to device (JSON frames `{"type":…}`): `hello {hub_time}`, `reconcile {}` (pull
 `/v1/device/state`), `session.start {session_id}`, `session.control {session_id,action}`, `session.orchestrator

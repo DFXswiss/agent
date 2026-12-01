@@ -90,6 +90,19 @@ function label(w: OrgWorld, device: string, text: string) {
 }
 
 describe('device list', () => {
+  it('names a device without a label by its hardware name, a label always first', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { name_hint: 'MacBook Pro M4 Max' });
+    devices[1] = hubRow(w.others.dev2.id, { name_hint: 'Mac Studio M5 Ultra' });
+    label(w, w.others.dev1.id, 'Studio');
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() =>
+      expect(within(item(w.others.dev2.id)).getByTestId('devices.item.name')).toHaveTextContent('Mac Studio M5 Ultra'),
+    );
+    expect(within(item(w.others.dev1.id)).getByTestId('devices.item.name')).toHaveTextContent('Studio');
+    expect(screen.queryByText('Device without a name')).toBeNull();
+  });
+
   it('shows labels, kind, presence, version, workgroups and capacity; readers get no controls', async () => {
     const { w, one, pdev } = await deviceWorld({ as: 'bob', private: true });
     label(w, w.others.dev1.id, 'Studio');

@@ -22,10 +22,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
-from agent_platform import errors, ownmac
+from agent_platform import devices, errors, ownmac
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
+from agent_runner import hardware
 from agent_runner.crypto import invite as invite_format
 from agent_runner.errors import RunnerError
 from agent_runner.install import admin, release, update
@@ -201,6 +202,7 @@ def mac(tmp_path: Path) -> Mac:
         keys=lambda: [keys.public],
         user=lambda: USER,
         temp=temp,
+        hostname=lambda: "office-mac.local",
     )
     return Mac(machine, run, fetch, keys, slept, folders)
 
@@ -514,6 +516,33 @@ def installs(mac: Mac, **final: Any) -> Seen:
 def invite_of(hub: HubFake, org: str, code: str) -> Any:
     invite_id = invite_format.invite_secrets(invite_format.parse_code(code.strip())).invite_id
     return hub.orgs[org].log.state.invites[invite_id]
+
+
+def test_name_device_names_the_new_device_after_this_mac(
+    tool: Tool, mac: Mac, hub: HubFake, account: User, opened: Account
+) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    device, _ = assign(tool, hub, wg)
+    other, _ = assign(tool, hub, wg)
+    profile = "Hardware Overview:\n  Model Name: Mac Studio\n  Chip: Apple M5 Ultra\n"
+    mac.run.answer(list(hardware.PROFILER), stdout=profile)
+    assert mac.machine.hardware_name() == "Mac Studio M5 Ultra"
+    assert ownmac.name_device(opened, mac.machine, org, device) == "Mac Studio M5 Ultra"
+    # a label exists (here the one just written; equally one a person set): it is never replaced
+    mac.run.answer(list(hardware.PROFILER), stdout="Model Name: Mac mini\n")
+    assert ownmac.name_device(opened, mac.machine, org, device) is None
+    assert devices.labels(opened, org) == {device: "Mac Studio M5 Ultra"}
+    assert ownmac.name_device(opened, mac.machine, org, "") is None
+    # nothing known (no profiler answer, no host name): nothing written
+    mac.run.answer(list(hardware.PROFILER), rc=1)
+    mac.machine.hostname = lambda: "localhost"
+    assert ownmac.name_device(opened, mac.machine, org, other) is None
+    # the host name as the fallback; a device the log does not know is refused and nothing is written
+    mac.machine.hostname = lambda: "office-mac.local"
+    assert ownmac.name_device(opened, mac.machine, org, UNKNOWN_DEVICE) is None
+    assert ownmac.name_device(opened, mac.machine, org, other) == "office-mac"
+    assert devices.labels(opened, org) == {device: "Mac Studio M5 Ultra", other: "office-mac"}
 
 
 def test_device_add_to_the_default_workgroup(mac: Mac, hub: HubFake, account: User, opened: Account) -> None:
