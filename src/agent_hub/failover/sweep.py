@@ -25,6 +25,9 @@ A device has **failed** while it is offline (no fresh `device_presence` row) and
    - Every device whose sessions ended gets the hint `reconcile` (dropped while it is offline): one that connects right
      after the commit stops them at once.
 
+A local session on its starter's own Mac (ADR-308) is never part of this: it is not interrupted, moved or ended when
+its Mac is offline, and it takes no successor; it goes on when the Mac is back.
+
 Every transaction sends its effects after the commit. The function answers the number of tasks moved.
 """
 
@@ -107,7 +110,8 @@ def _task(connection: Connection, task_id: UUID) -> TaskRow | None:
 def _live(connection: Connection, task_id: UUID) -> list[Live] | None:
     """The task's live sessions, locked; None when another transaction holds one of them (`control` locks a session
     without its task: the sweep never waits for it and takes the task at the next run)."""
-    where = " FROM hub.session WHERE task_id = %s AND state NOT IN ('stopped', 'failed')"
+    # a local session lives on its starter's own Mac only: never interrupted, moved or ended here (ADR-308)
+    where = " FROM hub.session WHERE task_id = %s AND state NOT IN ('stopped', 'failed') AND NOT local_session"
     total = cast(tuple[int], connection.execute("SELECT count(*)" + where, (task_id,)).fetchone())[0]
     found = connection.execute(
         f"SELECT id, device_id, state, depth, {INTERRUPTED_SQL}, triggered_by"
@@ -221,7 +225,7 @@ def target(
         others = [item for item in others if item.device_id in own]
     if not others:
         return None
-    decision = choose(others, found.allowance, pinned=found.pinned)
+    decision = choose(others, pinned=found.pinned)
     return decision if isinstance(decision, Placement) else None
 
 
@@ -348,7 +352,7 @@ def sweep(context: Any) -> int:
         affected = _tasks(
             connection,
             "SELECT DISTINCT task_id FROM hub.session WHERE device_id = ANY(%s::uuid[])"
-            " AND state NOT IN ('stopped', 'failed') ORDER BY task_id",
+            " AND state NOT IN ('stopped', 'failed') AND NOT local_session ORDER BY task_id",
             (sorted(failed),),
         )
     for task_id in back:

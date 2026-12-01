@@ -27,7 +27,7 @@ from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import firewall, records
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, WorkVms, sizes_fit
+from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
 
 from .kit import CHILD, SESSION, START, TASK, TASK_B, VM_ID, Job, World, pack_tar, session
 
@@ -123,20 +123,19 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
     assert caught.value.retryable is False
 
 
-@pytest.mark.parametrize("limit", ["max_per_task", "max_per_org", "max_per_owner"])
-def test_limits_per_task_org_and_owner(world: World, limit: str) -> None:
-    world.settings = manager_module.Settings(**{**world.settings.__dict__, limit: 1})
+def test_no_fixed_number_per_task_organization_or_owner(world: World) -> None:
+    """ADR-075 addendum 2: one owner and organization get as many VMs as the free resources admit."""
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 6})
 
-    async def body(vms: WorkVms) -> None:
-        await request(vms, {}, session(task_id=TASK))
-        same_task = limit == "max_per_task"
-        await request(
-            vms, {"scope": "session"} if same_task else {}, session(CHILD, task_id=TASK if same_task else TASK_B)
-        )
+    async def body(vms: WorkVms) -> list[bool]:
+        found = [(await request(vms, {}, session(task_id=TASK)))["created"]]
+        found.append((await request(vms, {"scope": "session"}, session(CHILD, task_id=TASK)))["created"])
+        for index in range(4):  # more than the former 4 per task, 8 per owner would allow together with these
+            task = f"0193000a-0000-7000-8000-0000000001{index:02d}"
+            found.append((await request(vms, {}, session(task[:-2] + "ff", task_id=task)))["created"])
+        return found
 
-    with pytest.raises(OperationFailed) as caught:
-        world.run(body)
-    assert caught.value.code == "limit_exceeded"
+    assert world.run(body) == [True] * 6
 
 
 def test_a_request_waits_in_the_queue_until_capacity_is_free(world: World) -> None:
@@ -168,11 +167,12 @@ def test_a_request_gives_up_after_the_queue_time(world: World) -> None:
 
 def test_a_queued_request_waits_for_the_one_before_it(world: World) -> None:
     async def body(vms: WorkVms) -> int:
-        vms.queue.append("earlier")
+        earlier = Waiter("0" * 16)
+        vms.queue.append(earlier)
 
         def leave(w: World) -> None:
-            if "earlier" in vms.queue:
-                vms.queue.remove("earlier")
+            if earlier in vms.queue:
+                vms.queue.remove(earlier)
 
         world.on_sleep = leave
         await request(vms)
@@ -637,7 +637,9 @@ def test_ensure_running_accepts_only_running_vms(world: World) -> None:
     assert world.run(body) == ["workvm_gone", "workvm_gone"]
 
 
-def test_idle_pass_tears_down_only_idle_vms_without_running_jobs(world: World) -> None:
+def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> None:
+    """ADR-059 addendum 4: an idle VM is stopped (slot and RAM free, disk kept), never one with a running job."""
+
     async def body(vms: WorkVms) -> list[list[str]]:
         created = await request(vms)
         first = await vms.idle_pass()
@@ -648,28 +650,30 @@ def test_idle_pass_tears_down_only_idle_vms_without_running_jobs(world: World) -
         busy = await vms.idle_pass()
         world.helper.jobs.clear()
         world.helper_fail["list"] = ShellResult(1, b"", False)  # an unreadable job list counts as no job
-        world.fail.add("delete")
-        removed = await vms.idle_pass()
-        assert (await records.get(vms.deps.db, created["workvm_id"])).state == "deleting"  # type: ignore[union-attr]
-        world.fail.discard("delete")
-        assert await vms.sweep() == 1  # KOR-43: a failed deletion is repeated by the sweep
-        assert (await records.get(vms.deps.db, created["workvm_id"])).state == "deleted"  # type: ignore[union-attr]
-        return [first, busy, removed]
+        stopped = await vms.idle_pass()
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        assert vm.state == "stopped"
+        assert await records.used_slots(vms.deps.db) == set()
+        return [first, busy, stopped]
 
-    first, busy, removed = world.run(body)
+    first, busy, stopped = world.run(body)
     assert first == []
     assert busy == []
-    assert len(removed) == 1
-    assert any("delete_failed" in line for line in world.logs)
-    deleted = [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "deleted"]
-    assert deleted[0]["reason"] == "idle"
-    assert deleted[0]["runtime_ms"] == 1202000
+    assert len(stopped) == 1
+    [state] = [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "stopped"]
+    assert state["reason"] == "idle"
+    assert state["runtime_ms"] == 1202000
+    assert ("stop", 0) in world.calls
+    assert not any(operation == "delete" for operation, _ in world.calls)
     lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
     assert len(lost) == 1
     assert lost[0]["command"] == "sleep 100"
 
 
-def test_reconcile_deletes_every_left_over_vm(world: World) -> None:
+def test_reconcile_takes_up_the_vms_of_the_sessions_and_deletes_only_orphans(world: World) -> None:
+    """HOT-42: a restart of the runner keeps the work VMs of the sessions with their files and jobs."""
+
     async def body(vms: WorkVms) -> None:
         await request(vms)
         await request(vms, {}, session(CHILD, task_id=TASK_B))
@@ -679,13 +683,12 @@ def test_reconcile_deletes_every_left_over_vm(world: World) -> None:
         await fresh.reconcile()
 
     world.run(body)
-    assert [row["state"] for row in rows(world)] == ["deleted", "deleted"]
-    assert set(world.instances) == {"wp-t-other"}
+    assert [row["state"] for row in rows(world)] == ["running", "running"]
+    assert "wp-t-wvm-orphan" not in world.instances
+    assert len(world.instances) == 3  # both VMs and the foreign instance
     assert any("orphan_deleted" in line for line in world.logs)
-    reasons = [
-        body["reason"] for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "deleted"
-    ]
-    assert reasons == ["restart", "restart"]
+    assert sum("runner.workvm adopted workvm_id=" in line and "state=running" in line for line in world.logs) == 2
+    assert not [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "deleted"]
 
 
 async def _call(vms: WorkVms, *, tool: str, arguments: dict[str, Any]) -> Any:
@@ -745,17 +748,63 @@ def test_the_lease_is_held_by_default(world: World) -> None:
     assert world.run(lambda vms: asyncio.sleep(0, vms.deps.hub_lease())) is True
 
 
-def test_reconcile_deletes_only_the_vms_left_over_from_before(world: World) -> None:
+def ended(world: World) -> list[tuple[str, str | None]]:
+    """`(state, delete_reason)` of every row by slot (the order in which the VMs of a test were made)."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        found = conn.execute("SELECT state, delete_reason FROM runner.workvm ORDER BY slot, id").fetchall()
+    return [(str(state), reason) for state, reason in found]
+
+
+def test_reconcile_judges_only_the_vms_left_over_from_before(world: World) -> None:
     async def body(vms: WorkVms) -> None:
-        await request(vms)
+        first = await request(vms)
         fresh = WorkVms(vms.deps)
         left = await fresh.left_over()
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # obtained while the test runs were reconciled
+        gone = await records.get(vms.deps.db, first["workvm_id"])
+        assert gone is not None
+        del world.instances[gone.lima_name]  # its instance did not survive the restart: it goes
         await fresh.reconcile(left)
 
     world.run(body)
-    assert [row["state"] for row in rows(world)] == ["deleted", "running"]
+    assert ended(world) == [("deleted", "restart"), ("running", None)]
     assert len(world.instances) == 1
+
+
+def test_reconcile_after_a_restart_keeps_stopped_vms_and_settles_the_rest(world: World) -> None:
+    """HOT-42: a stopped VM keeps its disk, a VM whose instance stopped with the device is taken up as stopped, one
+    being stopped is settled by its instance, a start the restart cut off goes."""
+
+    async def body(vms: WorkVms) -> None:
+        ids = [
+            (await request(vms, {}, session(f"0193000a-0000-7000-8000-0000000000d{n}", task_id=task)))["workvm_id"]
+            for n, task in enumerate(("0193000a-0000-7000-8000-0000000000e1", "0193000a-0000-7000-8000-0000000000e2",
+                                      "0193000a-0000-7000-8000-0000000000e3", "0193000a-0000-7000-8000-0000000000e4"))
+        ]  # fmt: skip
+        vm = [await records.get(vms.deps.db, workvm_id) for workvm_id in ids]
+        assert all(row is not None for row in vm)
+        await vms.stop(vm[0], reason="session_paused")  # type: ignore[arg-type]
+        world.instances[vm[1].lima_name] = "Stopped"  # type: ignore[union-attr]
+        await records.update(vms.deps.db, ids[2], state="stopping")
+        await records.update(vms.deps.db, ids[3], state="starting")
+        await WorkVms(vms.deps).reconcile()
+
+    world.settings = replace(world.settings, slots=4)
+    world.run(body)
+    assert ended(world) == [("stopped", None), ("stopped", None), ("running", None), ("deleted", "restart")]
+    stopped = [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "stopped"]
+    assert [body["reason"] for body in stopped] == ["session_paused", "failed"]
+
+
+def test_reconcile_keeps_the_vms_of_a_slot_lima_cannot_list(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        await request(vms)
+        world.fail_list = {0}
+        await WorkVms(vms.deps).reconcile()
+
+    world.run(body)
+    assert [row["state"] for row in rows(world)] == ["running"]
+    assert any(line.endswith("state=running instance=unknown") for line in world.logs)
 
 
 def test_status_while_starting_and_with_unreadable_jobs(world: World) -> None:
@@ -1033,7 +1082,7 @@ def test_a_failing_wait_for_capacity_leaves_the_queue(world: World) -> None:
 
     world.on_sleep = boom
 
-    async def body(vms: WorkVms) -> list[str]:
+    async def body(vms: WorkVms) -> list[Waiter]:
         with pytest.raises(RuntimeError):
             await request(vms)
         return list(vms.queue)
@@ -1195,7 +1244,7 @@ def test_the_pool_keeps_the_ram_of_one_request_and_never_takes_from_a_waiting_on
         world.free_mib = 2 * 8192 - 1
         low = await vms.pool_pass()
         world.free_mib = 1_000_000
-        vms.queue.append("waiting")
+        vms.queue.append(Waiter("0" * 16))
         queued = await vms.pool_pass()
         vms.queue.clear()
         return low, queued, await vms.pool_pass() + await vms.pool_pass()
@@ -1313,11 +1362,12 @@ def test_a_waiting_standard_request_takes_a_ready_entry_at_the_head(world: World
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.pool_pass()
-        vms.queue.append("earlier")
+        earlier = Waiter("0" * 16)
+        vms.queue.append(earlier)
 
         def leave(_w: World) -> None:
-            if "earlier" in vms.queue:
-                vms.queue.remove("earlier")
+            if earlier in vms.queue:
+                vms.queue.remove(earlier)
 
         world.on_sleep = leave
         return await request(vms)
@@ -1478,14 +1528,13 @@ def test_no_work_vm_is_offered_while_the_volume_is_missing(world: World) -> None
 def test_login_vms_need_no_session_count_for_no_limit_are_not_billed_and_go_with_the_login(world: World) -> None:
     from agent_runner.workvm import billing_vms  # noqa: PLC0415
 
-    world.settings = manager_module.Settings(
-        **{**world.settings.__dict__, "slots": 3, "max_per_org": 1, "max_per_owner": 1}
-    )
+    # no number of VMs per organization or owner any more (ADR-075 addendum 2): the login VMs are only not billed
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
 
     async def body(vms: WorkVms) -> tuple[Any, Any, list[Any], Any]:
         first = await vms.obtain_login("0193000a-0000-7000-8000-0000000000a1")
         second = await vms.obtain_login("0193000a-0000-7000-8000-0000000000a2")
-        task_vm = await request(vms)  # the organization and owner limits of 1 still leave room for it
+        task_vm = await request(vms)  # a further slot for a task VM
         async with vms.deps.db.connection() as conn:
             billed = await billing_vms.VMS(None, conn)
         await vms.delete(first, reason="login_ended")

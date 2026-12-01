@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: Idee 31, 37, 42, §16 Punkt 7
+- Deviates from DESIGN.md: yes (as ADR-015)
+- Summary: GitHub identities: several accounts per user, company accounts readable by the organization's devices only, choice per operation, session and task, defaults per organization and workgroup, separate author, committer, co-authors and own SSH signing key; the operator's account becomes a company account
+
 ## Context
 - [Idee 37](../KONZEPT.md#k-idee-37): a connected GitHub account can be chosen for a pull request; defaults per
   organization and workgroup; commits can carry the company identity, individual employees or several contributors;

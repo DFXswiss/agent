@@ -2,19 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/ws/sse/query.json",
   "title": "GET /v1/stream query",
-  "description": "Query parameters of GET /v1/stream (03-api.md section 5): one org, up to three watched terminals, up to three watched browsers with their bandwidth (browser_kbps, 13-work-vm.md section 13.6), cursors scope_id:seq separated by commas, monitoring=1, account=1 (the user's account notifications, 11-agent-access.md section 8).",
+  "description": "Query parameters of GET /v1/stream (03-api.md section 5): one org, up to three watched browsers with their bandwidth (browser_kbps, 13-work-vm.md section 13.6), cursors scope_id:seq separated by commas, monitoring=1, account=1 (the user's account notifications, 11-agent-access.md section 8).",
   "type": "object",
   "properties": {
     "org": {
       "$ref": "../../common.json#/$defs/uuid"
-    },
-    "terminal": {
-      "type": "array",
-      "items": {
-        "$ref": "../../common.json#/$defs/uuid"
-      },
-      "minItems": 1,
-      "maxItems": 3
     },
     "browser": {
       "type": "array",

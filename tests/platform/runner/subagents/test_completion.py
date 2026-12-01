@@ -344,9 +344,7 @@ def test_an_interrupted_turn_without_stop_hook_ends_the_child_stopped(rig: Rig, 
         await found.output(child, "First.", "msg_a")
         await found.output(child, "Last.", "msg_b")
         for _ in range(5):
-            await found.emit(
-                child, "session.terminal", {"offset_ms_start": 0, "frames": [[1, "o", "x"]], "cols": 160, "rows": 48}
-            )
+            await found.emit(child, "session.file", {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1})
         await found.state(child, "idle")
         await settle(found)
         assert (await found.stored(child)).state == "stopped"

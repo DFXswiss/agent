@@ -3,7 +3,9 @@
 - `GET /api/oauth/usage` (Anthropic OAuth usage): answers only a request with exactly `Authorization: Bearer
   <token>` and `oauth-2025-04-20` among the values of `anthropic-beta` (else `401`), like the real endpoint for a
   missing or wrong credential;
-- `GET /api/v1/key` (OpenRouter key spend): answers only `Authorization: Bearer <token>`.
+- `GET /api/v1/key` (OpenRouter key spend): answers only `Authorization: Bearer <token>`;
+- `GET /api/oauth/profile` (the account behind an OAuth token, HOT-39): the same checks as the usage endpoint, then
+  `{"account": {"uuid": ACCOUNT_ID, ...}}`.
 
 Scripted answers (`queue(path, status, body, headers)`) are served first, then the default document. Every request
 is recorded with its headers (`requests`). The double never logs. It listens on loopback, on a port of the package
@@ -22,7 +24,9 @@ from typing import Any
 
 USAGE_PATH = "/api/oauth/usage"
 KEY_PATH = "/api/v1/key"
+PROFILE_PATH = "/api/oauth/profile"
 OAUTH_BETA = "oauth-2025-04-20"
+ACCOUNT_ID = "4b1d3c2a-0000-4000-8000-00000000c1a0"
 
 USAGE_DOCUMENT: dict[str, Any] = {
     "five_hour": {"utilization": 12.0, "resets_at": "2026-11-21T16:59:31.123456+00:00", "used_dollars": None},
@@ -54,6 +58,10 @@ KEY_DOCUMENT: dict[str, Any] = {
         "is_free_tier": False,
     }
 }
+PROFILE_DOCUMENT: dict[str, Any] = {
+    "account": {"uuid": ACCOUNT_ID, "email": "someone@example.com", "has_claude_max": True},
+    "organization": {"uuid": "5c2e4d3b-0000-4000-8000-0000000000aa", "organization_type": "claude_max"},
+}
 
 
 def port(offset: int) -> int:
@@ -71,7 +79,7 @@ class Answer:
 class UsageDouble:
     def __init__(self, token: str, *, offset: int = 0) -> None:
         self.token = token
-        self.scripted: dict[str, list[Answer]] = {USAGE_PATH: [], KEY_PATH: []}
+        self.scripted: dict[str, list[Answer]] = {USAGE_PATH: [], KEY_PATH: [], PROFILE_PATH: []}
         self.requests: list[tuple[str, dict[str, str]]] = []
         double = self
 
@@ -116,9 +124,9 @@ class UsageDouble:
         if headers.get("authorization") != f"Bearer {self.token}":
             return Answer(401, b'{"error":{"type":"authentication_error"}}')
         betas = [part.strip() for part in headers.get("anthropic-beta", "").split(",")]
-        if path == USAGE_PATH and OAUTH_BETA not in betas:
+        if path != KEY_PATH and OAUTH_BETA not in betas:
             return Answer(401, b'{"error":{"type":"authentication_error"}}')
         if self.scripted[path]:
             return self.scripted[path].pop(0)
-        document = USAGE_DOCUMENT if path == USAGE_PATH else KEY_DOCUMENT
-        return Answer(200, json.dumps(document).encode())
+        documents = {USAGE_PATH: USAGE_DOCUMENT, KEY_PATH: KEY_DOCUMENT, PROFILE_PATH: PROFILE_DOCUMENT}
+        return Answer(200, json.dumps(documents[path]).encode())

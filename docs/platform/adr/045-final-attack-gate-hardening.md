@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- KONZEPT: 05 §4.2, §4.3, §4.5, §5.3; 07 §2.3
+- Deviates from DESIGN.md: no
+
 ## Context
 The final attack gate (ATS-03, 07-testing.md §2.3, §8; 09-milestones.md WP-M3-02) assumes, in its extended OS
 probe, code that got past Claude Code in a session unit (05-runner.md §4.5), and it checks which files Claude Code

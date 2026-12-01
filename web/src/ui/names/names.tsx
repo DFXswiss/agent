@@ -5,6 +5,7 @@
 // is marked as such wherever a person is named in running text. `tests/core/names-class.test.ts` keeps the class out.
 import type { ReactNode } from 'react';
 import type { Directory } from '../../core/tasks/directory';
+import '../../core/i18n/lazy/names';
 
 type T = (key: string, params?: Record<string, string>) => string;
 

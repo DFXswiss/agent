@@ -25,6 +25,18 @@ export function releaseProblems(env = process.env, status = () => git('status', 
   return problems;
 }
 
+/**
+ * The checks of a release build are exactly those of `npm run build:check`, the check of every pull request (two
+ * builds byte-identical, the CSP/SRI rules with every lazily loaded chunk, the initial JS budget, the manifest): the
+ * release runs that script itself, with the release key, before it writes the delivered build (HOT-47). Throws when
+ * the check fails.
+ */
+export function releaseCheck(
+  run = (args) => void execFileSync(process.execPath, args, { cwd: WEB, stdio: 'inherit' }),
+) {
+  run([join(WEB, 'scripts', 'build-check.mjs')]);
+}
+
 /** Builds into `outDir` (default: the hub's static directory) and returns the build hash. */
 export async function buildWeb({ outDir = OUT_DIR, logLevel = 'warn', minify = true } = {}) {
   process.env.SOURCE_DATE_EPOCH ??= git('log', '-1', '--format=%ct');
@@ -41,10 +53,19 @@ export async function buildWeb({ outDir = OUT_DIR, logLevel = 'warn', minify = t
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const problems = process.argv.includes('--release') ? releaseProblems() : [];
+  const release = process.argv.includes('--release');
+  const problems = release ? releaseProblems() : [];
   if (problems.length) {
     console.error(`release build refused:\n  ${problems.join('\n  ')}`);
     process.exit(1);
+  }
+  if (release) {
+    try {
+      releaseCheck();
+    } catch {
+      console.error('release build refused: npm run build:check failed');
+      process.exit(1);
+    }
   }
   const hash = await buildWeb({ logLevel: 'info' });
   if (compiledRootKey() === TEST_ROOT_KEY)

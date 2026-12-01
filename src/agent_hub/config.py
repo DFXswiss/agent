@@ -37,6 +37,7 @@ HOST = "AGENT_HUB_HOST"
 PORT = "AGENT_HUB_PORT"
 STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
+TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -51,14 +52,13 @@ CONTEXT_ORG_BYTES = "AGENT_HUB_CONTEXT_ORG_BYTES"
 LOG_KEEP = "AGENT_HUB_LOG_KEEP"
 LOG_ORG_BYTES = "AGENT_HUB_LOG_ORG_BYTES"
 ATTACHMENT_ORG_BYTES = "AGENT_HUB_ATTACHMENT_ORG_BYTES"
-VMS_PER_WG = "AGENT_HUB_VMS_PER_WG"
 CAPACITY_REFUSALS = "AGENT_HUB_CAPACITY_REFUSALS"
 REFUSAL_HOLD_SECONDS = "AGENT_HUB_REFUSAL_HOLD_SECONDS"
 DEVICE_FAILOVER_SECONDS = "AGENT_HUB_DEVICE_FAILOVER_SECONDS"
 SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
-SUBAGENT_MAX_RUNNING = "AGENT_HUB_SUBAGENT_MAX_RUNNING"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
+CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -72,6 +72,7 @@ KNOWN_VARIABLES = frozenset(
         PORT,
         STATIC_DIR,
         DOWNLOADS_DIR,
+        TEXTFILE_DIR,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -85,23 +86,22 @@ KNOWN_VARIABLES = frozenset(
         LOG_KEEP,
         LOG_ORG_BYTES,
         ATTACHMENT_ORG_BYTES,
-        VMS_PER_WG,
         CAPACITY_REFUSALS,
         REFUSAL_HOLD_SECONDS,
         DEVICE_FAILOVER_SECONDS,
         SUBAGENT_MAX_DEPTH,
-        SUBAGENT_MAX_RUNNING,
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
+        CONTEXT_CLOSED_DAYS,
     }
 )
+RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
+"""Fixed numbers of what may run at once that no longer exist (ADR-075 addendum 2): set in an older configuration they
+are ignored - no start failure - and named once at the start (`HubConfig.retired`, `serve`)."""
 
 DEFAULT_PORT = 8788
 DEFAULT_DEVICE_ONLINE_SECONDS = 30
 MAX_DEVICE_ONLINE_SECONDS = 3600
-DEFAULT_VMS_PER_WG = 100
-"""Live VMs of one workgroup over all devices (ADR-075 section 1; 0 = no limit)."""
-MAX_VMS_PER_WG = 1_000_000
 DEFAULT_CAPACITY_REFUSALS = 3
 """Refusals in a row after which the next attempt is held back (ADR-075 section 7, ADR-049)."""
 MAX_CAPACITY_REFUSALS = 1000
@@ -115,8 +115,12 @@ DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_CATALOG_BYTES = 1024 * 1024
 GIB = 1024**3
 DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
-DEFAULT_CONTEXT_KEEP = 3
+DEFAULT_CONTEXT_KEEP = 1
+"""Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
+DEFAULT_CONTEXT_CLOSED_DAYS = 30
+"""Days a closed task keeps its checkpoint (ADR-111 section 1)."""
+MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
@@ -127,8 +131,6 @@ DEFAULT_ATTACHMENT_ORG_BYTES = 50 * GIB
 MAX_CONTEXT_BYTES = 2**53 - 1
 DEFAULT_SUBAGENT_MAX_DEPTH = 5
 """Nesting depth of subagents (ADR-088 section 2; main session 0; 0 = no limit)."""
-DEFAULT_SUBAGENT_MAX_RUNNING = 50
-"""Children of one task that have not ended and are not suspended (ADR-088 section 2; 0 = no limit)."""
 DEFAULT_SUBAGENT_MAX_TOTAL = 0
 """Children of one task in total (ADR-088 section 2; 0 = no limit)."""
 DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS = 0
@@ -143,7 +145,6 @@ LIMITS: Mapping[str, int] = MappingProxyType(
         "event_batch_bytes": 4 * 1024 * 1024,
         "events_per_request": 100,
         "event_ct_bytes": 256 * 1024,
-        "terminal_ct_bytes": 64 * 1024,
         "whiteboard_text_bytes": 64 * 1024,
         "session_certificate_seconds": 43080,
         "invite_user_seconds": 72 * 3600,
@@ -157,19 +158,20 @@ LIMITS: Mapping[str, int] = MappingProxyType(
 
 @dataclass(frozen=True)
 class SubagentLimits:
-    """The subagent limits of this hub (ADR-088 section 2): one setting each, 0 = no limit. The hub enforces depth,
-    running and total (check H4) and publishes all four in `GET /v1/config` and the device state section `limits`, the
-    one source of every runner."""
+    """The subagent limits of this hub (ADR-088 section 2): one setting each, 0 = no limit. The hub enforces depth and
+    total (check H4) and publishes them with the runtime in `GET /v1/config` and the device state section `limits`, the
+    one source of every runner. How many run at once is no fixed number (ADR-075 addendum 2): the devices' free
+    resources decide; `subagent_max_running` stays in the contracts for older runners and clients and is always 0
+    (no limit)."""
 
     max_depth: int = DEFAULT_SUBAGENT_MAX_DEPTH
-    max_running: int = DEFAULT_SUBAGENT_MAX_RUNNING
     max_total: int = DEFAULT_SUBAGENT_MAX_TOTAL
     max_runtime_seconds: int = DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS
 
     def published(self) -> dict[str, int]:
         return {
             "subagent_max_depth": self.max_depth,
-            "subagent_max_running": self.max_running,
+            "subagent_max_running": 0,
             "subagent_max_total": self.max_total,
             "subagent_max_runtime_seconds": self.max_runtime_seconds,
         }
@@ -264,14 +266,20 @@ class HubConfig:
     section 3)."""
     downloads_dir: Path | None = None
     """`AGENT_HUB_DOWNLOADS_DIR`: the download area of an own device (ADR-074 section 7); None = no downloads."""
-    vms_per_wg: int = DEFAULT_VMS_PER_WG
+    textfile_dir: Path | None = None
+    """`AGENT_HUB_TEXTFILE_DIR`: the host node_exporter's textfile directory for `agent_hub.prom` (HOT-37, ADR-111
+    section 4); None = no file."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
     """`AGENT_HUB_DEVICE_FAILOVER_SECONDS`: a device offline this long has failed (ADR-087 section 1; default 300, at
     least twice `device_online_seconds`)."""
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS
-    """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_RUNNING`, `…_TOTAL`, `…_RUNTIME_SECONDS` (ADR-088 section 2)."""
+    """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS` (ADR-088 section 2)."""
+    retired: tuple[str, ...] = ()
+    """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
+    context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
+    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -430,13 +438,13 @@ def _static_dir(environ: Mapping[str, str]) -> Path:
     return path.resolve()
 
 
-def _downloads_dir(environ: Mapping[str, str]) -> Path | None:
-    value = _value(environ, DOWNLOADS_DIR)
+def _downloads_dir(environ: Mapping[str, str], name: str = DOWNLOADS_DIR) -> Path | None:
+    value = _value(environ, name)
     if value is None:
         return None
     path = Path(value)
     if not path.is_absolute() or not path.is_dir():
-        raise ConfigError(f"{DOWNLOADS_DIR} must be the absolute path of an existing directory")
+        raise ConfigError(f"{name} must be the absolute path of an existing directory")
     return path.resolve()
 
 
@@ -555,7 +563,10 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
     unknown = sorted(
         name
         for name in environ
-        if name.startswith(PREFIX) and name not in KNOWN_VARIABLES and not name.startswith(TEST_PREFIX)
+        if name.startswith(PREFIX)
+        and name not in KNOWN_VARIABLES
+        and name not in RETIRED_VARIABLES
+        and not name.startswith(TEST_PREFIX)
     )
     if unknown:
         raise ConfigError(f"{unknown[0]} is not a hub setting")
@@ -609,7 +620,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
             environ, ATTACHMENT_ORG_BYTES, DEFAULT_ATTACHMENT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
         ),
         downloads_dir=_downloads_dir(environ),
-        vms_per_wg=_setting(environ, VMS_PER_WG, DEFAULT_VMS_PER_WG, MAX_VMS_PER_WG),
+        textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),
@@ -619,7 +630,6 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         device_failover_seconds=_failover_seconds(environ),
         subagent_limits=SubagentLimits(
             max_depth=_setting(environ, SUBAGENT_MAX_DEPTH, DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_SETTING),
-            max_running=_setting(environ, SUBAGENT_MAX_RUNNING, DEFAULT_SUBAGENT_MAX_RUNNING, MAX_SUBAGENT_SETTING),
             max_total=_setting(environ, SUBAGENT_MAX_TOTAL, DEFAULT_SUBAGENT_MAX_TOTAL, MAX_SUBAGENT_SETTING),
             max_runtime_seconds=_setting(
                 environ,
@@ -627,5 +637,9 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
                 DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS,
                 MAX_SUBAGENT_RUNTIME_SECONDS,
             ),
+        ),
+        retired=tuple(sorted(name for name in environ if name in RETIRED_VARIABLES)),
+        context_closed_days=_bounded_int(
+            environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
     )

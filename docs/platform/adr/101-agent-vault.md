@@ -1,6 +1,11 @@
 # ADR-101: Agent vault – a vault of agent.dfx.swiss only for agents: they use secrets without seeing them
 
 Status: Proposed (2026-11-26, DOC-11; concept only – **not commissioned**: nothing is built until the owner decides,
+
+- KONZEPT: [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-33](../KONZEPT.md#e-33), [E-32](../KONZEPT.md#e-32)
+- Deviates from DESIGN.md: no
+- Summary: Agent vault (Proposed, not commissioned): a vault of agent.dfx.swiss only for agents, separate from the operator's staff vault; agents use secrets by reference through platform tools (browser sign-in, mailbox, web requests, SSH forwarding, one-time codes, masked test environment) and never see them; plain text only by explicit permission per item; policies, audit without content, revocation at once
+
 [E-38](../KONZEPT.md#e-38))
 
 Concept for [E-38](../KONZEPT.md#e-38). Builds on [E-37](../KONZEPT.md#e-37) (what the platform can do itself is a

@@ -6,7 +6,8 @@ reconcile step `model_fallback` (`model.fallback`):
 - `wait`: no allowed access is left (`model.access` answered a wait): the session waits until `until` (the earliest
   release) with `dfx_choice`; a new main session that started on the access with the earliest release has such a row
   from its start (`hold`, before its first prompt);
-- `switch`: the session's access is used up and another kind of access is allowed: paused and resumed at once.
+- `switch`: the session's access is used up and another kind of access is allowed: paused and resumed at once; without
+  `until` the owner's own record of the session's access was removed (`model.gateways`, ADR-081 section 4 point 9).
 
 `interrupted` = a turn was running (the session gets the continuation sentence), `actor_id` = the acting user of that
 turn (HOT-28: the continuation acts for that person, `credentials.acting`), `suspended` = the guest suspended it,

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §6, §12, Ideen 31, 32
+- Deviates from DESIGN.md: no
+- Summary: The situation view: every task has one attention record (needs decision, stuck, running, finished) that the hub derives from metadata it already holds; agents ask with `human.question` / `human.approval`; one notification per occasion
+
 ## Context
 - The concept makes autonomous work the main purpose: "Das Dashboard priorisiert Agentenstatus, Fortschritt,
   Blockaden und erforderliche Entscheidungen" ([Idee 32](../KONZEPT.md#k-idee-32)); people, main agents and subagents
@@ -33,7 +37,7 @@ Status: Accepted (2026-11-24)
 | Category | Group in the view | Reasons (plain words in the view) |
 |---|---|---|
 | `needs_decision` | "Needs your decision" (longest waiting first) | `question` "The agent has a question", `approval` "The agent asks for your approval", `connection_missing` "GitHub is not connected", `credit_empty` "The balance is used up", `device_missing` "No computer is assigned to this workgroup" |
-| `blocked` | "Stuck" (newest first) | `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088) |
+| `blocked` | "Stuck" (newest first) | `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088), `vm_set_aside` "The workgroup's computer would not start again – the operator was alerted" (HOT-34) |
 | `working` | "Running" (newest first) | the phase: `queued` "Waiting for a computer", `starting` "Starting", `working` "Working", `operation` "Running an action", `subagents` "Helpers are working" |
 | `done` | "Recently finished" (newest first) | `idle` "Finished – waiting for you to close or continue", `closed` "Closed" |
 
@@ -48,7 +52,9 @@ session created after the end of its previous turn and decided after the last hu
 2. Task `failed` → by the main session's reason: `budget_exceeded`, `credit_exhausted` (KOR-31) → `needs_decision/credit_empty`; `unassigned` →
    `needs_decision/device_missing`; `model_access_unavailable` → `blocked/model_access_missing`; `device_offline`,
    `device_shutdown` → `blocked/device_unreachable`; `vm_start_failed`, `guest_unreachable`, `sandbox_failed` →
-   `blocked/guest_error`; `capacity_exhausted` → `blocked/no_capacity`; every other reason → `blocked/session_failed`
+   `blocked/guest_error`; `capacity_exhausted` → `blocked/no_capacity`; `vm_set_aside` → `blocked/vm_set_aside` (HOT-34: the
+   workgroup's VM would not start again and was set aside, the operator is alerted; "Try again" makes the replacement
+   again); every other reason → `blocked/session_failed`
    (ref: the session).
 3. The main session is not `working` (it ended its turn; the task may still be `working` because subagents run) and
    the newest operation of its last turn that matters is

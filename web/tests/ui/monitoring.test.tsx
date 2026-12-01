@@ -108,6 +108,18 @@ const session = (id: string) =>
   screen.getAllByTestId('monitoring.session').find((node) => node.dataset.session === id)!;
 
 describe('monitoring screen', () => {
+  it('names a device without a label by its hardware name', async () => {
+    await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        return { ...body, devices: body.devices.map((item) => ({ ...item, name_hint: 'Mac Studio M5 Ultra' })) };
+      },
+    });
+    await screen.findAllByTestId('monitoring.device');
+    expect(within(device(DEV2)).getByTestId('monitoring.device.name')).toHaveTextContent('Mac Studio M5 Ultra');
+    expect(screen.queryByText('Device without a name')).toBeNull();
+  });
+
   it('shows the tree with units, freshness, names and the capacity warning', async () => {
     // the clock stands still: the age shown must not depend on how long the setup takes on a loaded device
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });

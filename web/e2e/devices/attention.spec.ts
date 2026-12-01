@@ -1,8 +1,8 @@
-// The situation view (KOR-39, ADR-076, 06-web.md section 4.0) against the real hub and the device double, on the
-// desktop and on the phones (`MOBILE_DEVICE_SPECS`): an agent's question waits under "Needs your decision" and is
-// answered from the view; an approval with a comment; a refused action, a missing GitHub connection and a failed
-// session under their groups with their next step; the agent tree of a running task; a member never sees a task of a
-// workgroup they cannot read, not even in a counter. The hub derives every category; the browser only shows it. The
+// The lists of the start page's one overview (KOR-39, ADR-076, 06-web.md section 4.0) against the real hub and the
+// device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`): an agent's question waits under "Needs a
+// decision" and is answered from the page; an approval with a comment; a missing GitHub connection, a refused action
+// and a failed session under their tiles with their next step; the agent tree of a running task; a member never sees a
+// task of a workgroup they cannot read, not even in a tile. The hub derives every category; the browser only shows it. The
 // `task.attention` notification is not produced here (the device double applies transitions without the hub's
 // notification signals); its text and target are covered in `tests/ui/attention.test.tsx`.
 import { expect, type Page } from '@playwright/test';
@@ -22,8 +22,16 @@ async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
-  await expect(page.getByTestId('attention.screen')).toBeVisible();
+  await expect(page.getByTestId('overview')).toBeVisible();
 }
+
+/** Shows the list of one tile of the overview. */
+async function show(page: Page, tile: 'waiting' | 'no_agent' | 'working' | 'done'): Promise<void> {
+  await page.getByTestId(`overview.count.${tile}`).click();
+  await expect(page.getByTestId(`overview.count.${tile}`)).toHaveAttribute('aria-pressed', 'true');
+}
+
+const tile = (page: Page, name: string) => page.getByTestId(`overview.count.${name}`);
 
 /** Opens `path` with a reload: the identity is locked again and unlocks with the passkey. */
 async function visit(page: Page, path: string): Promise<void> {
@@ -49,9 +57,9 @@ async function ask(session: string, type: 'human.question' | 'human.approval', q
 const entryIn = (page: Page, category: string, title: string) =>
   page.getByTestId(`attention.group.${category}`).getByTestId('attention.item').filter({ hasText: title });
 
-test('a question waits under "Needs your decision" and is answered from the view', async ({ page, baseURL }) => {
+test('a question waits under "Needs a decision" and is answered from the page', async ({ page, baseURL }) => {
   test.setTimeout(120_000);
-  await freshUser(page, baseURL!);
+  const user = await freshUser(page, baseURL!);
   await expect(page.getByTestId('composer.chips')).toBeVisible();
   const task = await sendPrompt(page, 'Prepare the release notes');
   await ask(await working(task), 'human.question', 'Which version should the notes cover?');
@@ -60,19 +68,16 @@ test('a question waits under "Needs your decision" and is answered from the view
   await expect(entry.getByTestId('attention.item.reason')).toHaveText('The agent has a question');
   await expect(entry.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
   await expect(entry.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
-  await expect(page.getByTestId('attention.counter.mine')).toHaveAttribute('data-count', '1');
+  await expect(tile(page, 'waiting')).toHaveAttribute('data-count', '1');
   await expect(page.locator('[data-testid="shell.badge.attention"]:visible')).toHaveAttribute('data-count', '1');
   expect(await layoutProblems(page)).toEqual([]);
   await entry.getByTestId('attention.answer').fill('Version 2.4');
   await entry.getByTestId('attention.answer.send').click();
-  // the answer is the task's next prompt: the hub moves the task out of the group and the browser follows its frame
+  // the answer is the task's next prompt: the hub moves the task out of the list and the browser follows its frame
   await expect(page.getByTestId('attention.group.needs_decision').getByTestId('attention.item')).toHaveCount(0);
-  await expect(page.getByTestId('attention.counter.mine')).toHaveAttribute('data-count', '0');
+  await expect(tile(page, 'waiting')).toHaveAttribute('data-count', '0');
   await expect(page.getByTestId('shell.badge.attention')).toHaveCount(0);
-  await entryIn(page, 'done', 'Prepare the release notes')
-    .or(entryIn(page, 'working', 'Prepare the release notes'))
-    .getByTestId('attention.open')
-    .click();
+  await visit(page, `/o/${user.org}/t/${task}`);
   await openChat(page); // the chat is the second tab (KONZEPT E-43)
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Version 2.4');
 });
@@ -95,7 +100,7 @@ test('an approval is given with a comment and starts with exactly "Approved."', 
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText(/^Approved\.\s+Only after 18:00$/);
 });
 
-test('a missing connection, a refused action and a failed session show under their groups with the next step', async ({
+test('a missing connection, a refused action and a failed session show under their tiles with the next step', async ({
   page,
   baseURL,
 }) => {
@@ -126,18 +131,22 @@ test('a missing connection, a refused action and a failed session show under the
   await home(page);
   const connect = entryIn(page, 'needs_decision', 'Open the pull request');
   await expect(connect.getByTestId('attention.item.reason')).toHaveText('GitHub is not connected');
-  const blocked = entryIn(page, 'blocked', 'Push the hotfix');
+  await show(page, 'no_agent');
+  const blocked = entryIn(page, 'no_agent', 'Push the hotfix');
   await expect(blocked.getByTestId('attention.item.reason')).toHaveText('An action was refused');
   // a refused action has no other next step than opening the task
   await expect(blocked.getByTestId('attention.actions')).toHaveCount(0);
   await expect(blocked.getByTestId('attention.open')).toBeVisible();
-  const crashed = entryIn(page, 'blocked', 'Build the site');
+  const crashed = entryIn(page, 'no_agent', 'Build the site');
   await expect(crashed.getByTestId('attention.item.reason')).toHaveText('The agent stopped with an error');
-  await expect(page.getByTestId('attention.counter.blocked')).toHaveAttribute('data-count', '2');
-  // "Try again" sends the newest prompt again: a new main session starts and the task leaves "Stuck"
+  await expect(tile(page, 'no_agent')).toHaveAttribute('data-count', '2');
+  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 2 stuck');
+  // "Try again" sends the newest prompt again: a new main session starts and the task leaves "No agent"
   await crashed.getByTestId('attention.retry').click();
-  await expect(entryIn(page, 'blocked', 'Build the site')).toHaveCount(0);
+  await expect(entryIn(page, 'no_agent', 'Build the site')).toHaveCount(0);
+  await show(page, 'working');
   await expect(entryIn(page, 'working', 'Build the site')).toBeVisible();
+  await show(page, 'waiting');
   await connect.getByTestId('attention.connect').click();
   await expect(page).toHaveURL(/\/settings$/);
 });
@@ -154,6 +163,7 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await childSession(main, { state: 'idle' });
   await childSession(reviewer);
   await home(page);
+  await show(page, 'working');
   const entry = entryIn(page, 'working', 'Review the repository');
   await expect(entry.getByTestId('attention.item.reason')).toHaveText('Working');
   await expect(entry.getByTestId('attention.item.since')).toContainText('Running for');
@@ -217,16 +227,13 @@ test('a member never sees a task of a workgroup they cannot read, not even in a 
   await expect(decisions.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
   await expect(decisions.getByTestId('attention.actions')).toHaveCount(0);
   await expect(decisions.getByTestId('attention.open')).toBeVisible();
-  await expect(page.getByTestId('attention.group.needs_decision').getByTestId('attention.group.count')).toHaveText(
-    '(1)',
-  );
-  // Bob owns none of them: nothing waits for him
-  await expect(page.getByTestId('attention.counter.mine')).toHaveAttribute('data-count', '0');
+  // the tile counts only the task Bob reads
+  await expect(tile(page, 'waiting')).toHaveAttribute('data-count', '1');
   await expect(page.getByText('Salary list of the secret team')).toHaveCount(0);
   expect(requested.filter((url) => url.includes(secret) || url.includes(hidden!))).toEqual([]);
   // Ada sees both, owns both, and may answer
   await home(adaPage);
   await expect(adaPage.getByTestId('attention.group.needs_decision').getByTestId('attention.item')).toHaveCount(2);
-  await expect(adaPage.getByTestId('attention.counter.mine')).toHaveAttribute('data-count', '2');
+  await expect(tile(adaPage, 'waiting')).toHaveAttribute('data-count', '2');
   await expect(adaPage.getByTestId('attention.answer')).toHaveCount(2);
 });

@@ -8,6 +8,7 @@ contracts allow (`guest_features.older_answer`).
 
 from __future__ import annotations
 
+from agent_runner.operations import records
 from agent_runner.operations.pipeline import pipeline_for
 from agent_runner.queries import common
 from agent_runner.queries.rights import ReadRefused
@@ -29,7 +30,8 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
         pipeline = pipeline_for(call.context)
         if pipeline is None:
             raise NO_PIPELINE
-        op = await pipeline.load(operation_id)
+        async with common.store(call.context) as (conn, _key):
+            op = await records.get(conn, operation_id)
         if op is None or op.task_id != call.session.task_id or op.wg_id != scope.wg_id:
             raise NOT_FOUND
         answer = await pipeline.wait_answer(operation_id, wait)

@@ -29,7 +29,8 @@ produce it.
 - **Platform** (`PLATFORM_CONTINUATION`, `PLATFORM_MODEL_CONTINUATION`, `PLATFORM_RETRY`): the continuation prompt
   the runner itself writes after a credit (`billing.pause`), a model pause (`model.fallback`) or a model rate limit
   (`model.retry`, FIX-02) names the platform, never a person. It is no new instruction; the continued turn keeps the
-  acting user of the interrupted one (HOT-28, `credentials.acting`).
+  acting user of the interrupted one (HOT-28, `credentials.acting`). `PLATFORM_BRANCH`: the notice of the branch
+  keeper (`github.keeper`, HOT-43) that the base of a pull request of the task moved, with the same acting user.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -84,6 +85,10 @@ PLATFORM_MODEL_CONTINUATION = (
 PLATFORM_RETRY = (
     PREFIX + "the platform (not a person): the model provider refused the last request for a while (rate limit or"
     " overload) and the interrupted instruction continues."
+)
+PLATFORM_BRANCH = (
+    PREFIX + "the platform (not a person): the base branch of a pull request of this task moved; this is a notice"
+    " about the branch, not a new instruction."
 )
 UNSUPPORTED = "speaker_unsupported"
 _SEPARATORS_RE = re.compile(r"[\W_]+")

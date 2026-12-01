@@ -16,7 +16,8 @@ the token in memory for the query only and sends the DTO unchanged (`client.quer
   ASCII, bounded, and with the address, the signature and every other secret of the sign-in removed.
 - **Audit** (section 6): every attempt writes `dfx.read` through the outbox (target the sign-in record) with the
   operation, the owner, the table, the filter summary (`dto.filter_summary`: columns and operators, never a value), the
-  number of rows the endpoint answered (`rows_total`, also when the answer is truncated) and the outcome - never a result value, never the sign-in.
+  number of rows the endpoint answered (`rows_total`, also when the answer is truncated) and the outcome - never a
+  result value, never the sign-in.
 """
 
 from __future__ import annotations

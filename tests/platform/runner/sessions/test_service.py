@@ -25,7 +25,7 @@ from agent_runner.sessions.stop import stop_session
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import KEY, ORG, WG, WG_OTHER, FakeVms, Kit, desired, kit, session_id, wire
+from .kit import KEY, ORG, TASK, WG, WG_OTHER, FakeVms, Kit, desired, kit, session_id, wire
 
 AT = "2026-11-21T12:00:05.000Z"
 
@@ -752,8 +752,9 @@ def test_vm_unreachable_writes_status_events(rig: Rig) -> None:
 
 
 def test_advance_waits_for_the_outbox_lock_before_the_row_lock(rig: Rig) -> None:
-    """A journal page holds the outbox lock and then locks a session row; a concurrent transition of the start must
-    not hold that row while it waits for the outbox lock (no deadlock)."""
+    """A writer that took the outbox lock at once (outside the session area) and then locks a session row; a concurrent
+    transition on a connection that writes its items at once must not hold that row while it waits for the outbox
+    lock (no deadlock): `advance` takes the lock first there (`sync.outbox.order_lock`)."""
 
     async def body(env: Any) -> None:
         from agent_runner.sync.outbox import LOCK_ID  # noqa: PLC0415
@@ -761,18 +762,59 @@ def test_advance_waits_for_the_outbox_lock_before_the_row_lock(rig: Rig) -> None
         found = await kit(env)
         svc = make_service(found)
         sid = await start_one(found, svc)
+
+        async def at_once() -> None:
+            async with env.pool.connection() as conn, conn.transaction():
+                await records.advance(conn, env.sync, sid, "prompt_delivering", at=AT)
+
         async with env.pool.connection() as page:
-            await page.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))  # the page wrote an outbox item
-            moving = asyncio.ensure_future(_advance(found, sid, "prompt_delivering"))
+            await page.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))  # an immediate writer
+            moving = asyncio.ensure_future(at_once())
             await asyncio.sleep(0.2)
             assert not moving.done()
-            # the page now locks the same session row: it must get it at once
+            # the writer now locks the same session row: it must get it at once
             await page.execute("SET LOCAL lock_timeout = '2s'")
             await page.execute("SELECT 1 FROM runner.session WHERE id = %s FOR UPDATE", (sid,))
         await asyncio.wait_for(moving, 5)
         assert (await found.stored(sid)).state == "prompt_delivering"
 
     run(rig, body)
+
+
+def test_a_journal_page_and_a_transition_of_the_session_area_never_hold_the_outbox_lock_while_they_work(
+    rig: Rig,
+) -> None:
+    """HOT-40: a page of the session area locks a session row and has an outbox item collected; a concurrent transition
+    of the same session waits only for the row, and a third writer is not held up by either of them."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        sid = await start_one(found, svc)
+        async with found.session_env.transaction() as page:
+            await env.sync.enqueue(page, "audit", _audit(sid))
+            await page.execute("SELECT 1 FROM runner.session WHERE id = %s FOR UPDATE", (sid,))
+            moving = asyncio.ensure_future(_advance(found, sid, "prompt_delivering"))
+            await asyncio.sleep(0.2)
+            assert not moving.done()  # waits for the row the page holds
+            async with found.session_env.transaction() as other:  # nobody holds the outbox lock meanwhile
+                await env.sync.enqueue(other, "audit", _audit(sid))
+        await asyncio.wait_for(moving, 5)
+        assert (await found.stored(sid)).state == "prompt_delivering"
+
+    run(rig, body)
+
+
+def _audit(sid: str) -> dict[str, Any]:
+    return {
+        "action": "session.prompt_refused",
+        "result": "rejected",
+        "task_id": TASK,
+        "session_id": sid,
+        "target_kind": "session",
+        "target_id": sid,
+        "detail": {"reason": "unregistered"},
+    }
 
 
 async def _advance(found: Kit, sid: str, state: str) -> Any:

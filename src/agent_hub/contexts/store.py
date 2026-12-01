@@ -20,10 +20,11 @@ object must exist (`404`) and belong to the calling device (`403`); the manifest
 pointer); the signature verifies with the device's Ed25519 key (`401 signature_invalid`); `chunks` equals the number
 of stored chunks with the indexes `0..chunks-1`, `size` their sealed bytes and `digest` the digest over their stored
 SHA-256 in index order (`400 request_invalid` at the field). The object becomes `complete`; the same manifest and
-signature again answer `replayed: true`, anything else after the commit is `409 id_conflict`. Complete checkpoints of
-the task beyond the newest `AGENT_HUB_CONTEXT_KEEP` (never the one just committed) are deleted in the same
-transaction, one commit of the task at a time, and the audit row `session.context_saved {chunks, size, pruned}` names
-the device.
+signature again answer `replayed: true`, anything else after the commit is `409 id_conflict`. In the same transaction,
+one commit of the task at a time, the commit deletes the complete checkpoints of the task beyond the newest
+`AGENT_HUB_CONTEXT_KEEP` (default 1, HOT-37). Never deleted are the one just committed and a checkpoint the hub pinned
+for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
+complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
@@ -95,6 +96,12 @@ _NEWEST_FIRST = (
     " AND o.state = 'complete' AND o.kind = 'context' ORDER BY s.created_at DESC, s.id DESC, o.id DESC"
 )
 """The complete checkpoints of a task, newest first (module docstring)."""
+UNPINNED = (
+    "NOT EXISTS (SELECT 1 FROM hub.session p WHERE p.task_id = o.task_id AND p.restore_object = o.id"
+    " AND NOT EXISTS (SELECT 1 FROM hub.context_object q WHERE q.session_id = p.id AND q.kind = 'context'"
+    " AND q.state = 'complete'))"
+)
+"""A condition on the checkpoint `o`: no successor still waits to restore it (module docstring, ADR-087 section 3)."""
 SAVED = "session.context_saved"
 PR_LINKED = "session.pr_linked"
 LINKED = "pr.linked"
@@ -353,11 +360,18 @@ def commit(
     )
     # One commit of the task at a time: each prunes with every other completed object of its kind in view.
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (COMMIT_LOCK, str(row[2])))
-    newest_first = "SELECT o.id" + _NEWEST_FIRST if row[14] == "context" else "SELECT id" + _LOGS_NEWEST_FIRST
-    pruned = connection.execute(
-        "DELETE FROM hub.context_object WHERE id IN (" + newest_first + " OFFSET %s) AND id <> %s RETURNING id",
-        (row[2], keep if row[14] == "context" else log_keep, object_id),
-    ).fetchall()
+    if row[14] == "context":
+        pruned = connection.execute(
+            "DELETE FROM hub.context_object o WHERE o.id IN (SELECT o.id" + _NEWEST_FIRST + " OFFSET %s)"
+            " AND o.id <> %s AND " + UNPINNED + " RETURNING o.id",
+            (row[2], keep, object_id),
+        ).fetchall()
+    else:
+        pruned = connection.execute(
+            "DELETE FROM hub.context_object WHERE id IN (SELECT id" + _LOGS_NEWEST_FIRST + " OFFSET %s) AND id <> %s"
+            " RETURNING id",
+            (row[2], log_keep, object_id),
+        ).fetchall()
     append_audit(
         connection,
         AuditRow(

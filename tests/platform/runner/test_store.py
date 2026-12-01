@@ -67,6 +67,8 @@ TABLES = {
         "created_at",
         "assigned_at",
         "last_session_at",
+        # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
+        "dedicated_task_id",
     ],
     "session": [
         "id",
@@ -143,6 +145,8 @@ TABLES = {
         "actor_id",
         # 0019 (KOR-65): the next step of an operation held for repository access
         "held_next",
+        # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
+        "dfx_admitted_at",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],
@@ -175,6 +179,10 @@ TABLES = {
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
     "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at"],
+    # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
+    "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
+    # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -253,6 +261,21 @@ TABLES = {
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
+    # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
+    "vm_broken": ["vm_id", "code", "marked_at"],
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request
+    "branch_keeper": [
+        "session_id",
+        "repo",
+        "number",
+        "base_sha",
+        "head_sha",
+        "outcome",
+        "merge_sha",
+        "conflicts",
+        "created_at",
+        "notified_at",
+    ],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],
@@ -286,6 +309,8 @@ TABLES = {
     # 0037 (HOT-24): the switch's attempts and the requests it took over survive restarts
     "golden_switch_attempt": ["vm_id", "kind", "count", "reason", "next_at"],
     "golden_switch_request": ["vm_id", "requested_at"],
+    # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
+    "vm_replace_request": ["vm_id", "requested_at"],
     "context_object": [
         "object_id",
         "task_id",

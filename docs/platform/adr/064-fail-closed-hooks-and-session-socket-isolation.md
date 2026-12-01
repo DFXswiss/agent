@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §3, §6, §10
+- Deviates from DESIGN.md: no
+- Summary: Hooks fail closed: the gateway forwards agent-loop requests only during a confirmed turn, a failed decision hook ends the session (`hook_unavailable`); sessions cannot bind, listen or autobind sockets; guest errors become `session.error` events
+
 ## Context
 - Hooks block forbidden actions before they run, and the sandbox enforces the bans a second time
   ([KONZEPT §10 point 5](../KONZEPT.md#k-10-b5)); the harness states the bans

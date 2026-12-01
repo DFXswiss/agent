@@ -80,7 +80,7 @@ async def platform_query(journal: Any, conn: AsyncConnection[Any], record: Journ
         return
     # the instructing human at this point of the journal, before a later prompt of the guest's order (ADR-089)
     actor_id = await acting.stamp(conn, session)
-    controller.spawn_query(journal.vm, session, pending_id, tool, arguments, actor_id=actor_id)
+    controller.spawn_query(journal.vm, session, pending_id, tool, arguments, actor_id=actor_id, requested_at=record.ts)
 
 
 HANDLERS: dict[str, Callable[..., Any]] = {KIND: platform_query}

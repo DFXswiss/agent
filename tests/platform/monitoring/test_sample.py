@@ -24,7 +24,14 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     names = stack.textfile_metrics(text)
     assert names == {metric.name for metric in textfile.metrics_of(sample.snapshot(0.0), spend=sample.SPEND)}
-    assert len(names) == 49  # 43, and the six work VM start counters (13-work-vm.md section 7)
+    # 43 + the work VM slots and their capacity (ADR-059 addendum 4) + the admission per kind (05 section 3.8)
+    # + the six work VM start counters (13-work-vm.md section 7) + the session placements and room checks (HOT-32)
+    # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
+    # session starts (HOT-42)
+    assert len(names) == 68
+    assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
+    assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text
+    assert values(text, "agent_runner_device_vms_broken") == [0]
     assert values(text, "agent_runner_textfile_timestamp_seconds") == [1795600000.0]
     assert values(text, "agent_runner_device_capacity_low") == [0]
     assert values(text, "agent_runner_vm_probe_ok") == [1, 0]

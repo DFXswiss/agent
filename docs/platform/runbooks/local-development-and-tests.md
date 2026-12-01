@@ -32,7 +32,7 @@ For the hub tests a missing variable fails the suite (`pytest.fail`); the runner
 | `make platform-ci-linux` (on the runner device) | `scripts/guest-ci.sh`: the tests marked `linux` (Landlock, systemd units, nftables, guest services) as root in the Lima VM `<prefix>guest-ci`; copies `.coverage.linux.*` back for `coverage combine` |
 | `make platform-test-hub`, `make platform-test-runner` | short runs of one part, gated at 100 % for the files of that part |
 | `make platform-web`, `make platform-e2e` | the web gates and the E2E orchestrator gates alone |
-| `make contracts-version` | regenerates the derived `contracts/VERSION` |
+| `make contracts-version` | prints the contracts version computed from `contracts/` (never stored, see `contracts/README.md`) |
 
 The gates must be green before a change lands. They bind fixed local ports: never run two gate runs at the same time
 on one machine with the same port range.

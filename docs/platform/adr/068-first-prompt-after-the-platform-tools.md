@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §3, §6
+- Deviates from DESIGN.md: no
+- Summary: The first prompt reaches the agent only after it listed the platform tools (no prompt on the command line; start step `tools_ready`; restart when the tools stay away); connecting MCP methods answered, refused methods named
+
 ## Context
 - A session start counts when the session can work ([KONZEPT §3 point 6](../KONZEPT.md#k-3): under ten seconds);
   missing prerequisites are set in motion, not explained ([E-05](../KONZEPT.md#e-05)); nothing may hold the work up
