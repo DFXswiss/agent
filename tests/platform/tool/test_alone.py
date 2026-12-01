@@ -370,9 +370,17 @@ def test_a_failed_organization_step_keeps_the_account_and_the_same_command_resum
     assert (first["org_id"], first["org_failure"], first["next"]) == (None, "hub_unreachable", alone.NEXT_ORG_PENDING)
     assert first["secret_fields"] == ["recovery_code"]
     assert home.load()[alone.OWN_INVITE]
-    monkeypatch.setattr(alone, "genesis", lambda *args: {"org_id": "org", "default_wg": "wg"})
+    named: list[tuple[str, str]] = []
+
+    def founded(account: Any, org_name: str, member: str, invite: str) -> dict[str, Any]:
+        named.append((org_name, member))
+        return {"org_id": "org", "default_wg": "wg"}
+
+    monkeypatch.setattr(alone, "genesis", founded)
     before = len(calls)
     resumed = register(home, invite=link)
+    # the private organization (and its default workgroup, `genesis`) is named "Privat <display name>"
+    assert named == [("Privat Bot", "Bot")]
     assert calls[before:] == []
     assert (resumed["user_id"], resumed["org_id"], resumed["default_wg"]) == (users[0], "org", "wg")
     assert "recovery_code" not in resumed

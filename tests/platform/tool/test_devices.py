@@ -226,7 +226,7 @@ def test_device_invite(tool: Tool, hub: HubFake, account: User) -> None:
         (WG, wg): hub.org_key(org, account, WG, wg),
         (WG, default): hub.org_key(org, account, WG, default),
     }
-    assert package["wg_names"] == {wg: "Research", default: "Default"}
+    assert package["wg_names"] == {wg: "Research", default: "Acme"}
     assert "device" in [i["kind"] for i in tool.run("org", "show", "--org", org)[1]["open_invites"]]
 
 

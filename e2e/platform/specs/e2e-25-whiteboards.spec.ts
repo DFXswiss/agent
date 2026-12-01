@@ -124,7 +124,7 @@ test('@E2E-25 @R-12.1 @R-12.2 @R-12.3 @R-12.4 @R-12.5 @R-12.6 @R-12.7 @R-P.5 @ne
 
   // Org level: three levels only (no project level); Ada writes, Wendy and Rita read without controls, live.
   await navigateInApp(page, orgBoard);
-  await expect(page.getByTestId('whiteboard.level')).toHaveText(['Organization', 'Default', WG_NAME]);
+  await expect(page.getByTestId('whiteboard.level')).toHaveText(['Organization', 'Privat Ada kz25-name-a1', WG_NAME]);
   await expectReadOnly(rita.page, orgBoard);
   await expectReadOnly(wendy.page, orgBoard);
   await writeEntry(page, orgBoard, ORG_ENTRY);

@@ -369,6 +369,28 @@ describe('workgroup screen', () => {
     expect(screen.queryByText('Members')).toBeNull();
     expect(screen.queryByText('Devices')).toBeNull();
   });
+
+  it('renames the organization and takes a default workgroup still called Default along', async () => {
+    const { w } = await wgWorld();
+    names(w, {}, { [w.world.defaultWg]: 'Default' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    fireEvent.click(screen.getByTestId('workgroups.org-rename.open'));
+    expect(screen.getByTestId('workgroups.org-rename.name')).toHaveValue('');
+    expect(screen.getByTestId('workgroups.org-rename.confirm')).toBeDisabled();
+    expect(screen.getByTestId('workgroups.org-rename')).toHaveTextContent('unless it was given a name of its own');
+    fireEvent.change(screen.getByTestId('workgroups.org-rename.name'), { target: { value: 'Example Labs' } });
+    fireEvent.click(screen.getByTestId('workgroups.org-rename.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.org-rename')).toBeNull());
+    // one request: the org profile and the default workgroup's profile
+    expect(w.client.of('POST /v1/events')).toHaveLength(1);
+    expect(w.ingested.at(-1)!.items).toHaveLength(2);
+  });
+
+  it('offers the rename of the organization to admins only', async () => {
+    const { w } = await wgWorld({ as: 'bob' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    expect(screen.queryByTestId('workgroups.org-rename.open')).toBeNull();
+  });
 });
 
 async function switcherWorld() {
