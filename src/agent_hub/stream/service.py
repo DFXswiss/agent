@@ -419,16 +419,19 @@ class StreamService:
 
     # --- device sockets ---
 
-    async def run_device(self, websocket: WebSocket, device_id: UUID, features: Sequence[str] = ()) -> None:
+    async def run_device(
+        self, websocket: WebSocket, device_id: UUID, features: Sequence[str] = (), *, name: str | None = None
+    ) -> None:
         """Serve one device socket from the upgrade to the disconnect (agent_hub.stream.ws); `features` are the
-        capabilities the device announced (`agent_hub.device.features`)."""
+        capabilities the device announced (`agent_hub.device.features`), `name` the hardware name it proposed
+        (`agent_hub.device.name_hint`)."""
         if self.closing:
             await websocket.close(RESTART)
             return
         window = self.context.config.device_online_seconds
         now = self._connect_time(device_id)
         was_online = await asyncio.to_thread(
-            self._transaction, presence.connect, device_id, self.instance, now, window, features=features
+            self._transaction, presence.connect, device_id, self.instance, now, window, features=features, name=name
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             await websocket.close(POLICY)

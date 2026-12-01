@@ -394,10 +394,11 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
   const { t } = useI18n();
   const name = useDeviceNames([org]);
   const placement = validChoice(devices.devices, devices.placement);
+  const hint = devices.devices.find((item) => item.device_id === placement?.device_id)?.name_hint;
   const text =
     placement === null
       ? t('workgroups.placement.auto')
-      : [name(placement.device_id), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
+      : [name(placement.device_id, hint), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
   return (
     <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
       {t('workgroups.placement.line', { device: text })}

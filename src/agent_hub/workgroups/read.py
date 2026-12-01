@@ -6,7 +6,8 @@
   `capacity_low`, `assigned_via` (`org` for a device assigned to the whole organization, else `workgroup`; display
   data, clients decide key recipients from the verified log, ADR-075 section 5) and `vms` (the workgroup's live VMs
   on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported,
-  ADR-093 section 3); `members` the users with access (active members, not revoked),
+  ADR-093 section 3) and `name_hint` (the hardware name its runner proposed, `agent_hub.device.name_hint`; absent
+  while none is known); `members` the users with access (active members, not revoked),
   newest grant first; `placement` the workgroup's default device and VM (as stored).
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
@@ -16,7 +17,8 @@
 - `org_devices(org, user)`: every active device member of the org (org devices and assigned platform devices) with
   state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`, the
   workgroups it is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
-  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID); newest enrolment first.
+  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
+  newest enrolment first.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
 devices (the newest enrolments; `truncated: true` when cut, the candidates are ranked within them), or one page in
@@ -54,6 +56,12 @@ def _keyset(window: paging.Window, params: dict[str, Any]) -> str:
     return " AND (d.enrolled_at, d.id) < (%(at)s, %(id)s)"
 
 
+def _name_hint(stored: str | None) -> dict[str, str]:
+    """`name_hint` of a device row: the hardware name its runner proposed (`agent_hub.device.name_hint`), left out
+    while none is known."""
+    return {} if stored is None else {"name_hint": stored}
+
+
 def _capacity(stored: Any) -> tuple[dict[str, Any], bool]:
     capacity = Capacity.of(stored)
     return capacity.json(), capacity.low
@@ -87,7 +95,8 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
     devices = []
     for found in connection.execute(
         "SELECT d.id, d.kind, p.last_heartbeat_at > %s, d.capacity, EXISTS (SELECT 1 FROM hub.org_device o"
-        " WHERE o.org_id = m.org_id AND o.device_id = d.id AND o.unassigned_seq IS NULL) FROM hub.wg_device a"
+        " WHERE o.org_id = m.org_id AND o.device_id = d.id AND o.unassigned_seq IS NULL), d.name_hint"
+        " FROM hub.wg_device a"
         " JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
@@ -104,6 +113,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
                 "capacity_low": low,
                 "assigned_via": "org" if found[4] else "workgroup",
                 "vms": vms.get(str(found[0]), []),
+                **_name_hint(found[5]),
             }
         )
     members = [
@@ -199,7 +209,7 @@ def org_devices(
             " ARRAY(SELECT a.wg_id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = m.org_id"
             " AND a.device_id = d.id AND a.unassigned_seq IS NULL ORDER BY a.wg_id),"
             " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = m.org_id AND o.device_id = d.id"
-            " AND o.unassigned_seq IS NULL), d.enrolled_at"
+            " AND o.unassigned_seq IS NULL), d.enrolled_at, d.name_hint"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -225,6 +235,7 @@ def org_devices(
                 "assigned_wgs": [str(wg) for wg in row[6]],
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(str(row[0]), []),
+                **_name_hint(row[9]),
             }
         )
     return {"devices": devices, **window.extra((rows[-1][8], str(rows[-1][0])) if more else None)}

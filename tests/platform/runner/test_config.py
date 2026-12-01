@@ -90,7 +90,7 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 58
+    assert len(NAMES) == len(set(NAMES)) == 59
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
@@ -815,6 +815,16 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     refused({**base, "AGENT_RUNNER_WORKVM_POOL_SIZE": "17"}, "WORKVM_POOL_SIZE")
     refused({**base, "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "599"}, "WORKVM_KEEP_STOPPED_SECONDS")
     refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
+
+
+def test_the_store_connections_are_a_setting_with_an_empty_default(base: dict[str, str]) -> None:
+    """HOT-40: empty = one per daemon task plus the sessions' share (`store.pool.store_size`)."""
+    assert load(base).store_connections is None
+    cfg = load({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "120"})
+    assert cfg.store_connections == 120
+    assert environment(cfg)["AGENT_RUNNER_STORE_CONNECTIONS"] == "120"
+    refused({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "7"}, "STORE_CONNECTIONS")
+    refused({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "1001"}, "STORE_CONNECTIONS")
 
 
 @pytest.mark.parametrize("name", sorted(REMOVED_CAPACITY_SETTINGS))

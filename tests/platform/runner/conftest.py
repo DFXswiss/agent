@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cluster
+from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
 from agent_runner.sync import outbox as runner_outbox
@@ -33,6 +34,13 @@ from tests.platform.contracts.audit_rows import audit_refusal
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
 # A syntactically valid Ed25519 public key (32 bytes, b64u); public test data, not a secret.
 ROOT_KEY = b64u_encode(bytes(range(32)))
+
+
+@pytest.fixture(autouse=True)
+def _archive_workers() -> Iterator[None]:
+    """The worker processes of the archive check (`contexts.offload`, HOT-40) end with the test that started them."""
+    yield
+    offload.shutdown()
 
 
 @pytest.fixture(scope="session")

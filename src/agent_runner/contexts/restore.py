@@ -35,10 +35,10 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    epoch (a log state of that epoch, review no. 17) -, `object`/`org`/`wg`/`task` equal the restoring session's,
    chunk count, total size and digest, every chunk opens (AEAD) with `k_ctx` of the manifest's epoch key; the gzip
    stream decompresses within `archive.archive_bytes` into a 0700 scratch file, passes `archive.inspect` and its
-   `context.json` names the task and the manifest's session. Decryption, decompression and the archive checks run in
-   worker threads. A cached checkpoint that fails these checks is read again from the hub when the hub holds it
-   (review no. 18). A checkpoint whose restore made an agent start fail on this device before
-   (`store.restore_failed`) is not used again (`restore_failed`).
+   `context.json` names the task and the manifest's session. Decryption and decompression run in worker threads,
+   the archive check in a worker process (`offload`, HOT-40). A cached checkpoint that fails these checks is read
+   again from the hub when the hub holds it (review no. 18). A checkpoint whose restore made an agent start fail on
+   this device before (`store.restore_failed`) is not used again (`restore_failed`).
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
@@ -77,9 +77,9 @@ from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import Any, cast
 
-from agent_runner.contexts import archive, gitpart, gittree, store
+from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.contexts.store import StoredObject
 from agent_runner.crypto import context as crypto
@@ -486,7 +486,7 @@ class Restorer:
             tar = scratch / "context.tar"
             manifest, fetched = await self.fetch_verified(session, object_id, cached, tar)
             try:
-                context = await asyncio.to_thread(_inspect, tar, self._limits())
+                context = await offload.inspect(tar, self._limits())
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
             if context.task_id != session.task_id or context.session_id != manifest["session"]:
@@ -499,7 +499,7 @@ class Restorer:
             if context.git:  # the files git holds come back from the device's copies (HOT-37)
                 # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
                 staged = scratch / "expanded.tar"
-                expanded = await asyncio.to_thread(gitpart.expand, tar, staged, env.blobs, self._limits())
+                expanded = await offload.expand(tar, staged, env.blobs, self._limits())
             await self._stage(session, staged)
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
@@ -654,11 +654,6 @@ class Restorer:
         if download:
             await asyncio.to_thread(env.cache.write_chunk, object_id, index, data)
         return data
-
-
-def _inspect(path: Path, limits: Any) -> archive.Context:
-    with path.open("rb") as source:
-        return archive.inspect(cast(BinaryIO, source), limits)
 
 
 def _open_into(inflater: archive.Inflater, k_ctx: bytes, object_id: str, index: int, chunk: bytes) -> None:

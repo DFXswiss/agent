@@ -77,6 +77,44 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("device", "list", "--org", org)[1]["reason"] == "response_invalid"
 
 
+def test_list_names_devices_without_a_label_by_their_hardware_once(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    unnamed, _ = assign(tool, hub, wg)
+    labelled, _ = assign(tool, hub, wg)
+    malformed, _ = assign(tool, hub, wg)
+    extra(hub).name_hints.update({unnamed: " Mac Studio M5 Ultra ", labelled: "Mac mini M4", malformed: "x" * 101})
+    assert tool.run("device", "rename", "--device", labelled, "--name", "Build machine")[1]["label"] == "Build machine"
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert listed["named"] == [unnamed]
+    rows = {row["device_id"]: row for row in listed["devices"]}
+    assert (rows[unnamed]["label"], rows[unnamed]["hub"]["name_hint"]) == ("Mac Studio M5 Ultra", "Mac Studio M5 Ultra")
+    assert rows[labelled]["label"] == "Build machine"  # the label a person set stays
+    assert (rows[malformed]["label"], "name_hint" in rows[malformed]["hub"]) == (None, False)
+    # written into the log: the next list reads it and writes nothing
+    again = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in again
+    labels = {row["device_id"]: row["label"] for row in again["devices"]}
+    assert labels == {unnamed: "Mac Studio M5 Ultra", labelled: "Build machine", malformed: None}
+
+
+def test_list_names_only_as_an_admin_and_leaves_a_refused_write(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    org = team(tool)
+    grant_platform_access(hub, org)
+    device, _ = assign(tool, hub, hub.orgs[org].log.state.default_wg)
+    extra(hub).name_hints[device] = "Mac Studio M5 Ultra"
+    bob_tool, _ = join(hub, tool, org, tmp_path, "Bob")
+    listed = bob_tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert ("named" in listed, listed["devices"][0]["label"]) == (False, None)
+    hub.hooks[("POST", "/v1/events")] = lambda b, r: (200, {"results": []})
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert ("named" in listed, listed["devices"][0]["label"]) == (False, None)
+    del hub.hooks[("POST", "/v1/events")]
+    assert tool.run("device", "list", "--org", org)[1]["orgs"][0]["named"] == [device]
+
+
 def test_list_without_the_platform_root_key(tool: Tool, hub: HubFake, account: User) -> None:
     org = team(tool)
     state_file = tool.home / "state.json"
