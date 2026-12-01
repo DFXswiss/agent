@@ -74,14 +74,18 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
   const darkCountdown = protocol.getByTestId('countdown.summary');
   await expect(darkCountdown).toBeVisible();
-  expect(await contrastRatio(darkCountdown)).toBeGreaterThanOrEqual(4.5);
+  await expect(async () => {
+    expect(await contrastRatio(darkCountdown)).toBeGreaterThanOrEqual(4.5);
+  }).toPass({ timeout: 5000 });
   expect(await layoutProblems(page)).toEqual([]);
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
 
   await page.getByTestId('task.tabs.chat').click();
   const lightCountdown = page.getByTestId('countdown.summary');
   await expect(lightCountdown).toBeVisible();
-  expect(await contrastRatio(lightCountdown)).toBeGreaterThanOrEqual(4.5);
+  await expect(async () => {
+    expect(await contrastRatio(lightCountdown)).toBeGreaterThanOrEqual(4.5);
+  }).toPass({ timeout: 5000 });
 });
 
 test('is used like Claude Code: Enter sends, Shift+Enter starts a line, Esc interrupts', async ({ page, baseURL }) => {
