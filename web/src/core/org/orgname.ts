@@ -7,9 +7,10 @@
 //   name still follows the org's (`followsOrg`). A name chosen on purpose stays.
 // - `ensureNames`: an org an admin opens gets the names `planNames` asks for, without a question: a default workgroup
 //   still called by an earlier default name (`LEGACY_WG_NAMES`) is named like the org; a private org still called
-//   "Private"/"Privat" or "Privat <an earlier own name>" – after the user changed the own display name – is named
-//   "Privat <own name>", together with its default workgroup while that still follows. `…Once` at most once per org
-//   and sign-in.
+//   "Private"/"Privat" or "Privat <an earlier own name>" – after the founder changed the own display name – is named
+//   "Privat <own name>", together with its default workgroup while that still follows. Only the founder's opening
+//   names the private org (its signing key is `state.founder`); for another admin only the workgroup rule applies.
+//   `…Once` at most once per org and sign-in.
 // Both write only after the org's profiles were pulled completely (a failed pull writes nothing).
 import { LEGACY_PRIVATE_NAMES, privateName } from '../account/genesis';
 import { uuid7 } from '../encoding/ids';
@@ -160,11 +161,13 @@ export async function ensureNames(context: TasksContext, org: string): Promise<E
   await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
   const store = context.store.getState();
   const directory = selectDirectory(org)(store);
+  // the private org is named after its founder: another admin's own names never name it (only the workgroup rule)
+  const founder = state.member(actor.userId)!.sig === state.founder; // an admin is a member
   const plan = planNames(
     state.private,
     directory.orgName,
     directory.workgroups.get(state.defaultWg) ?? null,
-    selectOwnNames(org, actor.userId)(store),
+    founder ? selectOwnNames(org, actor.userId)(store) : [],
   );
   if (plan.org === null && plan.wg === null) return 'kept';
   await send(context, org, [

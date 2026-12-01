@@ -941,6 +941,16 @@ members, self-wrap + wraps for those members, every other admin and chosen devic
 event); the note says "Every admin of the organization can read it. You can write." (ADR-058), rename
 (`wg.profile`), archive (not the default workgroup).
 
+Admin: "Rename organization" (`core/org/orgname.ts`, twin of the tool's `org rename`): a new `org.profile` and, in the
+same `POST /v1/events`, a `wg.profile` giving the default workgroup the new name while its name still follows the
+organization's (the old org name, "Default" or "Standard"); a name chosen on purpose stays. The dialog says "The
+default workgroup takes the new name too, unless it was given a name of its own." Opening an org (the layout, once per
+org and sign-in, like the own name of ADR-073) an admin's client writes without a question: a default workgroup still
+called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
+`founder`) a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" gets
+"Privat <own name>", with its default workgroup while that still follows. The hub cannot read the names, so there is
+no migration on the hub.
+
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`

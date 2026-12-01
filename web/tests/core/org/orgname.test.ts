@@ -19,13 +19,15 @@ import { type EventEntry, putEvents } from '../../../src/core/store/slices/event
 import type { Actor } from '../log/world';
 import { type OrgWorld, orgWorld } from './world';
 
-/** ada (admin), bob (member), in a team org or a private one; the hub answers profile pulls with empty pages. */
-async function setup(as: 'ada' | 'bob' = 'ada', isPrivate = false) {
+/** ada (founder, admin), bob (member), cy (a second admin), in a team org or a private one; the hub answers profile
+ * pulls with empty pages. */
+async function setup(as: 'ada' | 'bob' | 'cy' = 'ada', isPrivate = false) {
   const w = await orgWorld({
     as,
     private: isPrivate,
     setup: async (world, a) => {
       await world.admitUser(a.ada, a.bob, 'member', {});
+      await world.admitUser(a.ada, a.cy, 'admin', {});
     },
   });
   w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null }));
@@ -225,6 +227,18 @@ describe('ensureNames', () => {
       'Privat Ada Example',
       'Privat Ada Example',
     ]);
+  });
+
+  it("leaves the name of a private org to its founder: another admin's opening keeps it", async () => {
+    const { w, a } = await setup('cy', true);
+    names(w, 'Private', 'Operations');
+    ownNames(w, w.me.id, 'Cy');
+    expect(await ensureNames(w.context, w.org)).toBe('kept');
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+    // only the workgroup rule applies for another admin
+    names(w, 'Private', 'Default');
+    expect(await ensureNames(w.context, w.org)).toBe('renamed');
+    expect(await sent(w, a.bob)).toEqual([{ kind: 'wg.profile', wg: w.world.defaultWg, body: { name: 'Private' } }]);
   });
 
   it('renames only the org when its default workgroup was renamed by hand', async () => {

@@ -13,7 +13,7 @@ from agent_platform import orgname
 from agent_platform.orgname import Plan, plan
 from agent_platform.orgs import LEGACY_PRIVATE_NAMES, LEGACY_WG_NAMES, private_name
 
-from .conftest import Tool
+from .conftest import Tool, make_tool, pair_user
 from .hubfake import HubFake, User
 from .seeding import private_org, reader
 
@@ -136,6 +136,28 @@ def test_an_admin_opening_names_the_private_org_after_the_own_name(tool: Tool, h
     shown = tool.run("org", "show", "--org", org)[1]
     assert (shown["org_names"], shown["name"]) == ("renamed", "Privat Ada Example")
     assert wg_names(tool, org)[wg] == "Privat Ada Example"
+
+
+def test_another_admin_opening_leaves_the_private_org_name_to_its_founder(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    hub.anchor_user(account)
+    carol = hub.add_user(display_name="Carol", anchor="certify")
+    carol_tool = make_tool(tmp_path / "carol")
+    pair_user(carol_tool, hub, carol)
+    argv = ("org", "admit", "--org", org, "--user", carol.id, "--role", "admin", "--name", "Carol")
+    assert tool.run(*argv)[1]["ok"] is True
+    # Carol, a second admin, opens the private org still called "Private": its name stays, only the workgroup rule
+    shown = carol_tool.run("org", "show", "--org", org)[1]
+    assert (shown["role"], shown["org_names"], shown["name"]) == ("admin", "renamed", "Private")
+    assert wg_names(tool, org)[wg] == "Private"
+    assert carol_tool.run("org", "show", "--org", org)[1]["org_names"] == "kept"
+    # the founder's opening names both after the founder
+    shown = tool.run("org", "show", "--org", org)[1]
+    assert (shown["org_names"], shown["name"]) == ("renamed", "Privat Ada")
+    assert wg_names(tool, org)[wg] == "Privat Ada"
 
 
 def test_a_workgroup_renamed_by_hand_keeps_its_name_and_the_org_follows(

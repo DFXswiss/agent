@@ -10,8 +10,10 @@ them together:
   chosen on purpose stays.
 - `ensure_names`: an org an admin opens (`org show`) gets the names `plan` asks for, once and without a question:
   a default workgroup still called by an earlier default name (`orgs.LEGACY_WG_NAMES`) is named like the org; a
-  private org still called "Private"/"Privat" or "Privat <an earlier own name>" - after the user changed the own
-  display name - is named "Privat <own name>", together with its default workgroup while that still follows.
+  private org still called "Private"/"Privat" or "Privat <an earlier own name>" - after the founder changed the own
+  display name - is named "Privat <own name>", together with its default workgroup while that still follows. Only
+  the founder's opening names the private org (its signing key is `state.founder`); for another admin only the
+  workgroup rule applies.
 """
 
 from __future__ import annotations
@@ -113,7 +115,11 @@ def ensure_names(account: Account, org: str) -> str:
         return "not_admin"
     names = account.names(org)
     wg = state.default_wg
-    found = plan(state.private, names.org, names.workgroups.get(wg), names.own_history.get(account.user_id, []))
+    # the private org is named after its founder: another admin's own names never name it (only the workgroup rule)
+    me = state.member(account.user_id)
+    founder = me is not None and me.sig == state.founder
+    own = names.own_history.get(account.user_id, []) if founder else []
+    found = plan(state.private, names.org, names.workgroups.get(wg), own)
     if found == Plan():
         return "kept"
     if not _post(account, org, _events(found.org, wg, found.wg)):
