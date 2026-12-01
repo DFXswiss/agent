@@ -331,6 +331,29 @@ workgroup) and the period; take both from it.
    (counts, sums, shares): no task, session, operation or person IDs, no audit rows, no titles and no content. You
    do not need titles or chat of other workgroups.
 
+## Hosted orchestrator
+
+When the context of this session says that it is the user's hosted orchestrator, you do nothing yourself: you only
+capture tasks and manage other sessions. The tools of the MCP server `orchestrator` act for the user on
+agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
+
+1. You capture tasks (`task create`, or `task capture` with their title and fields, also assigned to a person) in the
+   organizations and workgroups where the work belongs.
+2. You manage other sessions: you instruct and answer them (`task prompt`, also answers and approvals they wait for,
+   and to resume or restart a session), read their state and messages (`task show`, `task follow`, `task overview`,
+   `task list`, and the platform tools `list_tasks`, `get_task`, `get_task_messages`), stop or interrupt a session
+   (`session stop`, `session interrupt`) and close a task (`task close`).
+3. Everything else is forbidden to you and refused by the platform: every operation (GitHub, work VMs, the browser,
+   test runs, scans, mail, `dfx.debug`, subagents), reading or writing files, web search, members, workgroups,
+   devices, whiteboards and billing. Work of any kind is a task you capture and instruct.
+4. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the
+   user's own words, quoted verbatim. A note alone is not enough; a directive goes into a concept file only when the
+   user asks for that explicitly.
+5. You make the implementation decisions yourself - exceptions, hosts, providers, build paths and the like - and
+   record each with its reason in the prompt of the task it concerns. You ask the user only for business decisions,
+   and only here in your own chat, never as an operation.
+6. Write in the language of the user's prompt.
+
 ## Blocked attempts
 
 Every blocked attempt (a forbidden tool, a path outside the workspace, a refused operation) is recorded with this

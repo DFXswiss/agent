@@ -41,53 +41,33 @@ MAX_LINE = 16 * 1024 * 1024
 """Upper bound of one answer line: an answer body of 8 MiB (the runner's limit) as b64u with its frame."""
 TIMEOUT_S = 60.0
 """The guest waits 40 s for the runner's answer; the tool waits a little longer for the guest's answer."""
-# Commands allowed in session mode (an allow-list, review KOR-57 b no. 4): what the main orchestrator does for its user
-# through signed hub requests and prints. Not here: a local login or browser, pairing, registration or recovery,
-# installing anything on a computer, secrets printed into the session (passkeys, recovery codes, tokens), long-running
-# servers, and every command whose option writes a path (`PATH_OPTIONS`).
+# Commands allowed in session mode (an allow-list, review KOR-57 b no. 4). The main orchestrator in a session only
+# captures tasks and manages other sessions (ADR-320 section 3, the owner's decision of 2026-12-01: "der Orchestrator
+# darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen. jegliche andere
+# arbeit ist ihm verboten"): create a task with its title and fields, prompt a task (instructions, answers, approvals,
+# resuming or restarting its session), read a task's state and messages, stop or interrupt a session, close a task. No
+# organization, workgroup, member, device, whiteboard, credential, billing, GitHub, test or community command, no
+# generic `api` call; the hub and the runner admit only the routes of these commands
+# (`agent_hub.agents.scope.ORCHESTRATION_WRITES`). Every command whose option writes a path stays refused
+# (`PATH_OPTIONS`).
 SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     ("guide",),
     ("search",),
     ("status",),
-    ("api",),
-    ("diagnose",),
-    ("settings", "set"),
-    ("credentials", "list"),
-    ("credentials", "check"),
-    ("credentials", "rotate"),
-    ("org",),
-    ("wg",),
-    ("device", "assign"),
-    ("device", "list"),
-    ("device", "unassign"),
-    ("device", "rename"),
-    ("device", "invite"),
-    ("task",),
-    ("optimize",),
-    ("member",),
-    ("whiteboard",),
-    ("session",),
-    ("repos",),
-    ("notifications",),
-    ("quotas",),
-    ("monitoring",),
-    ("audit",),
-    ("agents", "list"),
-    ("agents", "revoke"),
-    ("security",),
-    ("github", "status"),
-    ("github", "accounts"),
-    ("test", "list"),
-    ("test", "show"),
-    ("test", "log"),
-    ("billing",),
-    ("community", "status"),
-    ("community", "messages"),
-    ("community", "post"),
-    ("community", "delete"),
-    ("community", "mutes"),
-    ("community", "mute"),
-    ("community", "unmute"),
+    ("task", "create"),
+    ("task", "capture"),
+    ("task", "start"),
+    ("task", "prompt"),
+    ("task", "queue"),
+    ("task", "show"),
+    ("task", "follow"),
+    ("task", "wait"),
+    ("task", "list"),
+    ("task", "overview"),
+    ("task", "close"),
+    ("session", "show"),
+    ("session", "stop"),
+    ("session", "interrupt"),
 )
 PATH_OPTIONS = ("--output", "--config")
 """Options that make the tool write a path of its own account (its key store among them): refused in session mode."""
