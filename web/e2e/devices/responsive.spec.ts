@@ -105,6 +105,7 @@ test('tablet navigation opens the real Settings route without desktop or phone n
   await expect(page).toHaveURL(new URL('/settings', baseURL!).toString());
   await expect(page.getByTestId('settings.page')).toBeVisible();
   await expect(settings).toHaveAttribute('aria-current', 'page');
+  await expect(settings).toHaveCSS('border-radius', '8px');
 });
 
 test('every signed-in route passes the layout, touch-target and accessibility checks', async ({ page, baseURL }) => {

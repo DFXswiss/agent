@@ -114,7 +114,7 @@ export function OrgSwitcher() {
     <>
       <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
         <summary
-          className="flex min-h-11 cursor-pointer items-center rounded-[var(--r-md)] px-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--primary-soft)]"
+          className="flex min-h-11 cursor-pointer items-center rounded px-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--primary-soft)]"
           data-testid="org-switcher.current"
         >
           {active === null ? t('orgs.switcher.label') : <OrgName org={active} fallback={t('orgs.unnamed')} />}
@@ -124,7 +124,7 @@ export function OrgSwitcher() {
             {orgs.map((org) => (
               <li key={org.org_id}>
                 <Link
-                  className="flex min-h-11 items-center rounded-[var(--r-md)] px-2 hover:bg-[var(--primary-soft)] aria-[current=true]:font-semibold aria-[current=true]:text-[var(--primary)]"
+                  className="flex min-h-11 items-center rounded px-2 hover:bg-[var(--primary-soft)] aria-[current=true]:font-semibold aria-[current=true]:text-[var(--primary)]"
                   to={`/o/${encodeURIComponent(org.org_id)}`}
                   aria-current={org.org_id === active}
                   onClick={close}

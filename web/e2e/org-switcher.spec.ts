@@ -16,8 +16,10 @@ test('creating an organization and switching between organizations @R-2.4', asyn
     if (url.pathname === '/v1/stream') streams.push(url.searchParams.get('org')!);
   });
   await expect(page.getByTestId('org-switcher.current')).toHaveText('Privat Ada Lovelace');
+  await expect(page.getByTestId('org-switcher.current')).toHaveCSS('border-radius', '8px');
   await page.getByTestId('org-switcher.current').click();
   await expect(page.getByTestId('org-switcher.item')).toHaveCount(1);
+  await expect(page.getByTestId('org-switcher.item')).toHaveCSS('border-radius', '8px');
   const privateLabel = page.getByTestId('org-switcher.private');
   await expect(privateLabel).toBeVisible();
   expect(await contrastRatio(privateLabel)).toBeGreaterThanOrEqual(4.5);

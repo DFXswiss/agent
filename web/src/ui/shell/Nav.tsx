@@ -39,7 +39,7 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
         {links.map((link) => (
           <li key={link.id}>
             <NavLink
-              className="flex min-h-11 min-w-11 items-center rounded-[var(--r-md)] px-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] aria-[current=page]:bg-[var(--primary-soft)] aria-[current=page]:text-[var(--primary)]"
+              className="flex min-h-11 min-w-11 items-center rounded px-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] aria-[current=page]:bg-[var(--primary-soft)] aria-[current=page]:text-[var(--primary)]"
               to={link.to}
               end
               data-testid={link.testIds.anchor}
