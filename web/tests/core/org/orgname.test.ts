@@ -1,25 +1,29 @@
 // The default workgroup is named like its organization (`core/org/orgname.ts`): renaming the org takes the default
 // workgroup along while it still has the old org name or "Default", leaves a name chosen on purpose, and an admin's
-// opening renames a default workgroup still called "Default" once.
+// opening renames a default workgroup still called "Default" once; a private org and its default workgroup are named
+// "Privat <own name>" and follow a new own name.
 import { describe, expect, it } from 'vitest';
 import { openCheckedEvent } from '../../../src/core/log/events';
 import { ORG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
-  ensureDefaultWorkgroupName,
-  ensureDefaultWorkgroupNameOnce,
+  ensureNames,
+  ensureNamesOnce,
   followsOrg,
   LEGACY_WG_NAMES,
+  planNames,
   renameOrg,
+  selectOwnNames,
 } from '../../../src/core/org/orgname';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { Actor } from '../log/world';
 import { type OrgWorld, orgWorld } from './world';
 
-/** ada (admin), bob (member); the hub answers profile pulls with empty pages. */
-async function setup(as: 'ada' | 'bob' = 'ada') {
+/** ada (admin), bob (member), in a team org or a private one; the hub answers profile pulls with empty pages. */
+async function setup(as: 'ada' | 'bob' = 'ada', isPrivate = false) {
   const w = await orgWorld({
     as,
+    private: isPrivate,
     setup: async (world, a) => {
       await world.admitUser(a.ada, a.bob, 'member', {});
     },
@@ -133,31 +137,121 @@ describe('renameOrg', () => {
   });
 });
 
-describe('ensureDefaultWorkgroupName', () => {
+describe('planNames', () => {
+  const own = ['Ada', 'Ada Example'];
+  const target = 'Privat Ada Example';
+
+  it('names a default workgroup with an earlier default name like a team org', () => {
+    expect(planNames(false, 'Example', 'Default', own)).toEqual({ org: null, wg: 'Example' });
+    expect(planNames(false, 'Example', 'Operations', own)).toEqual({ org: null, wg: null });
+    expect(planNames(false, 'Example', 'Example', own)).toEqual({ org: null, wg: null });
+    expect(planNames(false, null, 'Default', own)).toEqual({ org: null, wg: null });
+    expect(planNames(false, 'Example', null, own)).toEqual({ org: null, wg: null });
+  });
+
+  it('names a private org and its default workgroup "Privat <own name>" and follows a new own name', () => {
+    expect(planNames(true, 'Private', 'Default', own)).toEqual({ org: target, wg: target });
+    expect(planNames(true, 'Privat', 'Private', own)).toEqual({ org: target, wg: target });
+    expect(planNames(true, 'Privat Ada', 'Privat Ada', own)).toEqual({ org: target, wg: target });
+    expect(planNames(true, 'Private', target, own)).toEqual({ org: target, wg: null });
+    expect(planNames(true, target, 'Standard', own)).toEqual({ org: null, wg: target });
+    expect(planNames(true, target, target, own)).toEqual({ org: null, wg: null });
+    expect(planNames(true, 'Private', 'Operations', own)).toEqual({ org: target, wg: null });
+    expect(planNames(true, 'Private', null, own)).toEqual({ org: target, wg: null });
+  });
+
+  it('leaves a private org named on purpose, and needs an own name and an org name', () => {
+    expect(planNames(true, 'Family', 'Default', own)).toEqual({ org: null, wg: 'Family' });
+    expect(planNames(true, 'Family', 'Privat Ada', own)).toEqual({ org: null, wg: null });
+    expect(planNames(true, 'Private', 'Default', [])).toEqual({ org: null, wg: 'Private' });
+    expect(planNames(true, null, 'Default', own)).toEqual({ org: null, wg: null });
+  });
+});
+
+/** Own display names of `user` as the reader put them into the store (and events that are none). */
+function ownNames(w: OrgWorld, user: string, ...display: string[]): void {
+  const entry = (name: unknown, ref = user, status: EventEntry['status'] = 'verified'): EventEntry => {
+    seq += 1;
+    return {
+      org: w.org,
+      scopeId: w.org,
+      scopeSeq: seq,
+      receivedAt: null,
+      event: {},
+      status,
+      code: null,
+      header: { kind: 'member.profile', author: user, ref, lh: 0, wg: '', id: `o${seq}` },
+      body: { display_name: name },
+    };
+  };
+  seq += 1;
+  const pending: EventEntry = { ...entry(null), scopeSeq: seq, status: 'pending', header: null, body: null };
+  putEvents(w.store, w.org, [
+    pending,
+    { ...entry(null), body: null },
+    entry('Not verified', user, 'unverifiable'),
+    entry('Someone else', 'someone-else'),
+    entry(5),
+    ...display.map((name) => entry(name)),
+  ]);
+}
+
+describe('ensureNames', () => {
   it("names a default workgroup still called Default like the org, once per admin's sign-in", async () => {
     const { w, a } = await setup();
     names(w, 'Example', 'Default');
-    expect(await ensureDefaultWorkgroupNameOnce(w.context, w.org)).toBe('renamed');
-    expect(await ensureDefaultWorkgroupNameOnce(w.context, w.org)).toBeNull();
+    expect(await ensureNamesOnce(w.context, w.org)).toBe('renamed');
+    expect(await ensureNamesOnce(w.context, w.org)).toBeNull();
     expect(await sent(w, a.bob)).toEqual([{ kind: 'wg.profile', wg: w.world.defaultWg, body: { name: 'Example' } }]);
+  });
+
+  it('names a private org still called Private "Privat <own name>", and follows a new own name', async () => {
+    const { w, a } = await setup('ada', true);
+    expect(selectOwnNames(w.org, w.me.id)(w.store.getState())).toEqual([]);
+    names(w, 'Private', 'Default');
+    ownNames(w, w.me.id, 'Ada');
+    expect(selectOwnNames(w.org, w.me.id)(w.store.getState())).toEqual(['Ada']);
+    expect(await ensureNames(w.context, w.org)).toBe('renamed');
+    expect(await sent(w, a.bob)).toEqual([
+      { kind: 'org.profile', wg: '', body: { name: 'Privat Ada' } },
+      { kind: 'wg.profile', wg: w.world.defaultWg, body: { name: 'Privat Ada' } },
+    ]);
+    // what the store holds after it, and a new own name
+    names(w, 'Privat Ada', 'Privat Ada');
+    expect(await ensureNames(w.context, w.org)).toBe('kept');
+    ownNames(w, w.me.id, 'Ada Example');
+    expect(await ensureNames(w.context, w.org)).toBe('renamed');
+    expect((await sent(w, a.bob)).slice(2).map((event) => event.body.name)).toEqual([
+      'Privat Ada Example',
+      'Privat Ada Example',
+    ]);
+  });
+
+  it('renames only the org when its default workgroup was renamed by hand', async () => {
+    const { w, a } = await setup('ada', true);
+    names(w, 'Private', 'Privat Ada');
+    ownNames(w, w.me.id, 'Ada');
+    expect(await ensureNames(w.context, w.org)).toBe('renamed');
+    expect(await sent(w, a.bob)).toEqual([{ kind: 'org.profile', wg: '', body: { name: 'Privat Ada' } }]);
   });
 
   it('keeps other names and the name of an unnamed org, and leaves members alone', async () => {
     const unnamed = await setup();
     names(unnamed.w, 'Example', null);
-    expect(await ensureDefaultWorkgroupName(unnamed.w.context, unnamed.w.org)).toBe('kept');
+    expect(await ensureNames(unnamed.w.context, unnamed.w.org)).toBe('kept');
     expect(await renameOrg(unnamed.w.context, unnamed.w.org, 'Example Labs')).toEqual({ defaultWgRenamed: false });
     const { w } = await setup();
     names(w, null, 'Default');
-    expect(await ensureDefaultWorkgroupName(w.context, w.org)).toBe('kept');
+    expect(await ensureNames(w.context, w.org)).toBe('kept');
     names(w, 'Example', 'Operations');
-    expect(await ensureDefaultWorkgroupName(w.context, w.org)).toBe('kept');
+    expect(await ensureNames(w.context, w.org)).toBe('kept');
     names(w, 'Default', 'Default');
-    expect(await ensureDefaultWorkgroupName(w.context, w.org)).toBe('kept');
+    expect(await ensureNames(w.context, w.org)).toBe('kept');
     expect(w.client.of('POST /v1/events')).toHaveLength(0);
-    const member = await setup('bob');
-    names(member.w, 'Example', 'Default');
-    expect(await ensureDefaultWorkgroupName(member.w.context, member.w.org)).toBe('not-admin');
+    const member = await setup('bob', true);
+    names(member.w, 'Private', 'Default');
+    ownNames(member.w, member.w.me.id, 'Bob');
+    expect(await ensureNames(member.w.context, member.w.org)).toBe('not-admin');
     expect(member.w.client.of('POST /v1/events')).toHaveLength(0);
   });
 
@@ -167,10 +261,10 @@ describe('ensureDefaultWorkgroupName', () => {
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
       throw new HubError('unavailable', 503);
     });
-    expect(await ensureDefaultWorkgroupNameOnce(w.context, w.org)).toBeNull();
+    expect(await ensureNamesOnce(w.context, w.org)).toBeNull();
     expect(w.client.of('POST /v1/events')).toHaveLength(0);
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null }));
-    expect(await ensureDefaultWorkgroupNameOnce(w.context, w.org)).toBe('renamed');
-    expect(await ensureDefaultWorkgroupNameOnce(w.context, 'unverified')).toBeNull();
+    expect(await ensureNamesOnce(w.context, w.org)).toBe('renamed');
+    expect(await ensureNamesOnce(w.context, 'unverified')).toBeNull();
   });
 });

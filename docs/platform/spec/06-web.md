@@ -197,7 +197,7 @@ ignores the abandoned one).
 
 #### 3.1.1 Platform invitation
 
-No package. After gesture 2 (with PRF) the client creates the private organization: name "Private" (`de`: "Privat"),
+No package. After gesture 2 (with PRF) the client creates the private organization: name "Privat <display name>" (every locale),
 default workgroup named like the org, `OK_1`, `WK_1`, self-wraps (the user's `CK_1` exists since registration), `genesis{private:true}`, profile
 events, `member.profile` with the display name entered on the intro screen (required, 1–80 chars), all in
 `POST /v1/orgs` with `platform_invite_id` (`04-crypto.md` §5.3). Org invites also ask for the display name and send

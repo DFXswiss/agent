@@ -128,7 +128,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | workgroups-list | screens/workgroups (my access, also an admin's inherited read, ADR-058) | `wg list` | done |
 | workgroups-create | screens/workgroups | `wg create` | done |
 | workgroups-rename | screens/workgroups | `wg rename --wg --name` | done |
-| org-rename | screens/workgroups ("Rename organization" for admins: a new `org.profile`; the default workgroup follows while it still has the old org name or "Default"; an admin's opening renames a default workgroup still called "Default" once) | `org rename --org --name`, `org show --org` | done |
+| org-rename | screens/workgroups ("Rename organization" for admins: a new `org.profile`; the default workgroup follows while it still has the old org name or "Default"; an admin's opening renames a default workgroup still called "Default" once, and a private org still called "Private" – or after a new own name – "Privat <own name>") | `org rename --org --name`, `org show --org` | done |
 | workgroups-grant | screens/workgroups | `wg grant` | done |
 | workgroups-ungrant | screens/workgroups | `wg ungrant` | done |
 | workgroups-archive | screens/workgroups | `wg archive` | done |

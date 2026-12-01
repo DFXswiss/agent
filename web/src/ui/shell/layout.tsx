@@ -7,14 +7,15 @@
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
 // landing org does when none is active yet (`AppSession.landingOrg`, KOR-68); the user's own name is
 // written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin
-// names a default workgroup still called "Default" like the org (`ensureDefaultWorkgroupNameOnce`), and an org
+// names a default workgroup still called "Default" like the org and a private org still called "Private" (or after a
+// new own name) "Privat <own name>" (`ensureNamesOnce`), and an org
 // in the blocking error state shows that state instead of the screen.
 import { useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
-import { ensureDefaultWorkgroupNameOnce } from '../../core/org/orgname';
+import { ensureNamesOnce } from '../../core/org/orgname';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
@@ -60,7 +61,7 @@ export function Layout() {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
     void ensureOwnNameOnce(app.tasks, org, orgs);
-    void ensureDefaultWorkgroupNameOnce(app.tasks, org);
+    void ensureNamesOnce(app.tasks, org);
   }, [app, org, unlocked, member]);
   useEffect(() => watchSessionExpiry(app.store), [app]);
   useEffect(() => {

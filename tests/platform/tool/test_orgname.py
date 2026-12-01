@@ -1,6 +1,7 @@
 """The default workgroup is named like its organization (`orgname.py`): a new org names it so, `org rename` takes it
 along while it still has the old org name or "Default", and an admin's `org show` renames a default workgroup still
-called "Default" once."""
+called "Default" once; the private organization and its default workgroup are named "Privat <own name>" and follow a
+new own name."""
 
 from __future__ import annotations
 
@@ -8,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_platform.orgs import LEGACY_WG_NAMES
+from agent_platform import orgname
+from agent_platform.orgname import Plan, plan
+from agent_platform.orgs import LEGACY_PRIVATE_NAMES, LEGACY_WG_NAMES, private_name
 
 from .conftest import Tool
 from .hubfake import HubFake, User
@@ -82,33 +85,96 @@ def test_rename_needs_an_admin_a_name_and_the_key(tool: Tool, hub: HubFake, acco
     assert tool.run("org", "rename", "--org", org, "--name", "X")[1]["reason"] == "key_missing"
 
 
-def test_an_admin_opening_renames_a_default_workgroup_still_called_default(
+def own_name(hub: HubFake, user: User, org: str, name: str) -> None:
+    """A new own display name of the user in the org, written by another client."""
+    found = hub.orgs[org]
+    key = hub.org_key(org, user)
+    hub.add_event(org, user, key, "member.profile", {"display_name": name}, lh=found.log.head.seq, ref=user.id)
+
+
+def test_the_plan() -> None:
+    names = ["Ada", "Ada Example"]
+    # a team org: only a default workgroup with an earlier default name follows the org
+    assert plan(False, "Example", "Default", names) == Plan(wg="Example")
+    assert plan(False, "Example", "Operations", names) == Plan()
+    assert plan(False, "Example", "Example", names) == Plan()
+    assert plan(False, None, "Default", names) == Plan()
+    assert plan(False, "Example", None, names) == Plan()
+    # a private org: "Privat <own name>" for the org and a default workgroup that follows it
+    assert plan(True, "Private", "Default", names) == Plan(org="Privat Ada Example", wg="Privat Ada Example")
+    assert plan(True, "Privat", "Private", names) == Plan(org="Privat Ada Example", wg="Privat Ada Example")
+    assert plan(True, "Privat Ada", "Privat Ada", names) == Plan(org="Privat Ada Example", wg="Privat Ada Example")
+    assert plan(True, "Private", "Privat Ada Example", names) == Plan(org="Privat Ada Example")
+    assert plan(True, "Privat Ada Example", "Standard", names) == Plan(wg="Privat Ada Example")
+    assert plan(True, "Privat Ada Example", "Privat Ada Example", names) == Plan()
+    assert plan(True, "Private", "Operations", names) == Plan(org="Privat Ada Example")
+    # a private org named on purpose is left alone (its default workgroup follows it as in a team org)
+    assert plan(True, "Family", "Default", names) == Plan(wg="Family")
+    assert plan(True, "Family", "Privat Ada", names) == Plan()
+    # without an own name (or an org name) only the team rule applies
+    assert plan(True, "Private", "Default", []) == Plan(wg="Private")
+    assert plan(True, None, "Default", names) == Plan()
+    # the name stays a valid org name
+    assert private_name(" " + "x" * 80) == "Privat " + "x" * 73
+    assert all(name in LEGACY_PRIVATE_NAMES for name in ("Private", "Privat"))
+
+
+def test_an_admin_opening_names_the_private_org_after_the_own_name(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    assert wg_names(tool, org)[wg] == "Default"  # as earlier clients named it, the org "Private"
+    shown = tool.run("org", "show", "--org", org)[1]
+    assert shown["org_names"] == "renamed"
+    assert shown["name"] == "Privat Ada"
+    assert {row["wg_id"]: row["name"] for row in shown["workgroups"]}[wg] == "Privat Ada"
+    # once: nothing is left to do at the next opening
+    written = len(hub.events[org])
+    assert tool.run("org", "show", "--org", org)[1]["org_names"] == "kept"
+    assert len(hub.events[org]) == written
+    # a new own display name: both follow at the next opening
+    own_name(hub, account, org, "Ada Example")
+    shown = tool.run("org", "show", "--org", org)[1]
+    assert (shown["org_names"], shown["name"]) == ("renamed", "Privat Ada Example")
+    assert wg_names(tool, org)[wg] == "Privat Ada Example"
+
+
+def test_a_workgroup_renamed_by_hand_keeps_its_name_and_the_org_follows(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
-    assert wg_names(tool, org)[wg] == "Default"  # as earlier clients named it
+    name_default_wg(hub, account, org, "Privat Ada")
     shown = tool.run("org", "show", "--org", org)[1]
-    assert shown["default_wg_name"] == "renamed"
-    assert {row["wg_id"]: row["name"] for row in shown["workgroups"]}[wg] == "Private"
-    # once: nothing is left to do at the next opening
-    written = len(hub.events[org])
-    assert tool.run("org", "show", "--org", org)[1]["default_wg_name"] == "kept"
-    assert len(hub.events[org]) == written
-
-
-def test_opening_keeps_other_names_and_needs_an_admin(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    org = private_org(hub, account)
+    assert (shown["org_names"], shown["name"]) == ("renamed", "Privat Ada")
+    assert wg_names(tool, org)[wg] == "Privat Ada"
+    # a private org renamed on purpose stays, and so does its own default workgroup name
+    tool.run("org", "rename", "--org", org, "--name", "Family")
     name_default_wg(hub, account, org, "Operations")
-    assert tool.run("org", "show", "--org", org)[1]["default_wg_name"] == "kept"
-    assert wg_names(tool, org)[hub.orgs[org].log.state.default_wg] == "Operations"
+    own_name(hub, account, org, "Ada Example")
+    assert tool.run("org", "show", "--org", org)[1]["org_names"] == "kept"
+    assert (tool.run("org", "show", "--org", org)[1]["name"], wg_names(tool, org)[wg]) == ("Family", "Operations")
+
+
+def test_an_admin_opening_renames_a_default_workgroup_still_called_default(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     other, _bob, team, _wg = reader(tool, hub, tmp_path)
-    name_default_wg(hub, account, team, "Default")
-    assert other.run("org", "show", "--org", team)[1]["default_wg_name"] == "not_admin"
-    assert wg_names(tool, team)[hub.orgs[team].log.state.default_wg] == "Default"
+    wg = hub.orgs[team].log.state.default_wg
+    name_default_wg(hub, account, team, "Default")  # as earlier clients named it
+    assert other.run("org", "show", "--org", team)[1]["org_names"] == "not_admin"
+    assert wg_names(tool, team)[wg] == "Default"
     # an opening that fails to write still shows the org
     hub.hooks[("POST", "/v1/events")] = lambda b, r: (200, {"results": []})
     shown = tool.run("org", "show", "--org", team)[1]
-    assert (shown["ok"], shown["default_wg_name"]) == (True, "failed")
+    assert (shown["ok"], shown["org_names"]) == (True, "failed")
     del hub.hooks[("POST", "/v1/events")]
-    assert tool.run("org", "show", "--org", team)[1]["default_wg_name"] == "renamed"
+    assert tool.run("org", "show", "--org", team)[1]["org_names"] == "renamed"
+    assert wg_names(tool, team)[wg] == "Acme"
+    assert tool.run("org", "show", "--org", team)[1]["org_names"] == "kept"
+    # a name chosen on purpose stays
+    name_default_wg(hub, account, team, "Operations")
+    assert tool.run("org", "show", "--org", team)[1]["org_names"] == "kept"
+    # without the current org key nothing is written
+    name_default_wg(hub, account, team, "Default")
+    monkeypatch.setattr(orgname, "_post", lambda *args: False)
+    assert tool.run("org", "show", "--org", team)[1]["org_names"] == "no_key"

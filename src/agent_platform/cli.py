@@ -320,13 +320,14 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
         own_name = names.ensure_own_name(account, args.org)
     except PlatformError:
         own_name = "failed"
-    # an admin's opening names a default workgroup still called "Default" like the org, once (orgname.py)
+    # an admin's opening names a default workgroup still called "Default" like the org, and a private org still called
+    # "Private" (or after a new own name) "Privat <own name>", once (orgname.py)
     try:
-        default_wg_name = orgname.ensure_default_wg_name(account, args.org)
+        org_names = orgname.ensure_names(account, args.org)
     except PlatformError:
-        default_wg_name = "failed"
+        org_names = "failed"
     shown = orgs.org_show(account, args.org)
-    return {**shown, "own_name": own_name, "default_wg_name": default_wg_name}
+    return {**shown, "own_name": own_name, "org_names": org_names}
 
 
 def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:

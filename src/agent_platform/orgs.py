@@ -34,11 +34,19 @@ from agent_runner.crypto.log.wraps import CRED, WrapSlot
 
 ATTEMPTS = 3
 DISPLAY_NAME_MAX = 80
-PRIVATE_NAMES = {"en": {"org": "Private"}, "de": {"org": "Privat"}}
-# The names earlier clients gave every default workgroup (per locale); the default workgroup is named like its org now.
+# The private organization of a registration and its default workgroup are named "Privat <own display name>".
+PRIVATE_PREFIX = "Privat"
+# The names earlier clients gave every private organization and every default workgroup (per locale); the default
+# workgroup is named like its org now.
+LEGACY_PRIVATE_NAMES = frozenset({"Private", "Privat"})
 LEGACY_WG_NAMES = frozenset({"Default", "Standard"})
 EXPIRY_HOURS_MAX = 720
 VM_ID = re.compile(r"^vm-[0-9a-f]{8}$")
+
+
+def private_name(own: str) -> str:
+    """`Privat <own display name>`, cut to `DISPLAY_NAME_MAX` characters (a valid org and workgroup name)."""
+    return f"{PRIVATE_PREFIX} {own.strip()}"[:DISPLAY_NAME_MAX].strip()
 
 
 def now_text() -> str:
@@ -83,12 +91,6 @@ def seal_epoch(state: OrgState, scope: str, scope_id: str) -> int:
     if (scope, scope_id) in state.pending:
         raise PlatformError("rotation_pending", scope=scope, scope_id=scope_id)
     return state.epoch(scope, scope_id)
-
-
-def locale(account: Account) -> str:
-    settings = account.me().get("settings")
-    found = settings.get("locale") if isinstance(settings, dict) else None
-    return found if found in PRIVATE_NAMES else "en"
 
 
 def profile_event(

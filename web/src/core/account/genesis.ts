@@ -1,6 +1,6 @@
 // The private organization of a platform invitation (04-crypto.md section 5.3, 06-web.md section 3.1.1, ADR-026):
 // org `O`, default workgroup `W`, `OK_1` and `WK_1` with the founder's self-wraps (built by `buildBatch` from the
-// single `genesis{private:true}` entry), and the profile events `org.profile` ("Private"/"Privat"), `wg.profile`
+// single `genesis{private:true}` entry), and the profile events `org.profile` ("Privat <display name>"), `wg.profile`
 // (the default workgroup is named like the org) and `member.profile` (the display name), all sealed with `OK_1` at `lh` 0 and sent in one
 // `POST /v1/orgs` with `platform_invite_id`. The user's `CK_1` exists since the registration and is not touched.
 // The request is idempotent: a retry sends the identical body (same IDs) and the hub answers `replayed`.
@@ -28,11 +28,16 @@ export function displayName(input: string): string | null {
   return length >= 1 && length <= DISPLAY_NAME_MAX ? name : null;
 }
 
-/** The name of the private organization per locale (its default workgroup is named like it). */
-export const PRIVATE_NAMES: Readonly<Record<Locale, { readonly org: string }>> = {
-  en: { org: 'Private' },
-  de: { org: 'Privat' },
-};
+/** The private organization and its default workgroup are named "Privat <own display name>". */
+export const PRIVATE_PREFIX = 'Privat';
+
+/** The names earlier clients gave every private organization (per locale). */
+export const LEGACY_PRIVATE_NAMES: ReadonlySet<string> = new Set(['Private', 'Privat']);
+
+/** `Privat <own display name>`, cut to `DISPLAY_NAME_MAX` code points (a valid org and workgroup name). */
+export function privateName(own: string): string {
+  return [...`${PRIVATE_PREFIX} ${own.trim()}`].slice(0, DISPLAY_NAME_MAX).join('').trim();
+}
 
 /** A prepared `POST /v1/orgs`: the body and what the client keeps after it was accepted. */
 export interface PreparedOrg {
@@ -71,7 +76,7 @@ export interface OrgInput {
 /** Builds genesis, self-wraps and the three profile events of a new private organization. */
 export function preparePrivateOrg(input: PrivateOrgInput): Promise<PreparedOrg> {
   const { platformInviteId, ...rest } = input;
-  return prepareGenesis({ ...rest, orgName: PRIVATE_NAMES[input.locale].org }, true, platformInviteId);
+  return prepareGenesis({ ...rest, orgName: privateName(input.displayName) }, true, platformInviteId);
 }
 
 /** Builds genesis, self-wraps and the three profile events of a new non-private organization. */

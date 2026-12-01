@@ -100,7 +100,7 @@ def test_org_list_create_show(tool: Tool, hub: HubFake, account: User) -> None:
         }
     ]
     assert shown["own_name"] == "present"
-    assert shown["default_wg_name"] == "kept"
+    assert shown["org_names"] == "kept"
     assert [wg["name"] for wg in shown["workgroups"]] == ["Acme"]
     assert hub.orgs[org].log.state.founder == account.identity.public()["sig"]
 
@@ -226,7 +226,8 @@ def test_events_must_be_a_list_and_bad_events_are_skipped(tool: Tool, hub: HubFa
     org = private_org(hub, account)
     hub.store_event(org, {"header": {"kind": "org.profile", "author": "nobody"}})
     hub.store_event(org, {"header": {"kind": "org.profile", "author": account.id, "lh": 0, "epoch": 1}, "ct": "x"})
-    assert tool.run("org", "show", "--org", org)[1]["name"] == "Private"
+    # opening the private org as its admin names it "Privat <own name>" (orgname.py)
+    assert tool.run("org", "show", "--org", org)[1]["name"] == "Privat Ada"
     hub.hooks[("GET", f"/v1/scopes/{org}/events")] = lambda b, r: (200, {"events": "x"})
     assert tool.run("org", "show", "--org", org)[1]["reason"] == "response_invalid"
     assert tool.run("org", "list")[1]["orgs"][0]["name"] is None
@@ -245,7 +246,7 @@ def test_event_pages_are_followed(tool: Tool, hub: HubFake, account: User) -> No
 
     hub.override("r_events", paged)
     shown = tool.run("org", "show", "--org", org)[1]
-    assert (shown["name"], shown["members"][0]["name"]) == ("Private", "Ada")
+    assert (shown["name"], shown["members"][0]["name"]) == ("Privat Ada", "Ada")
 
 
 def test_names_of_non_admins_and_wrong_refs_are_ignored(tool: Tool, hub: HubFake, account: User) -> None:
@@ -255,7 +256,7 @@ def test_names_of_non_admins_and_wrong_refs_are_ignored(tool: Tool, hub: HubFake
     hub.add_event(org, account, key, "org.profile", ["not", "an", "object"], lh=0)  # type: ignore[arg-type]
     hub.add_event(org, account, key, "org.profile", {"name": 5}, lh=0)
     shown = tool.run("org", "show", "--org", org)[1]
-    assert shown["name"] == "Private"
+    assert shown["name"] == "Privat Ada"
     assert shown["members"][0]["name"] == "Ada"
 
 

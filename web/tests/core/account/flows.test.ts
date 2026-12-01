@@ -6,7 +6,7 @@ import {
   DISPLAY_NAME_MAX,
   displayName,
   preparePrivateOrg,
-  PRIVATE_NAMES,
+  privateName,
 } from '../../../src/core/account/genesis';
 import {
   passkeyBundle,
@@ -398,9 +398,9 @@ describe('private organization', () => {
       })),
     );
     expect(opened.map((event) => [event.header.kind, event.header.lh, event.header.epoch, event.body])).toEqual([
-      ['org.profile', 0, 1, { name: PRIVATE_NAMES.de.org }],
-      // the default workgroup is named like the org, never "Default"/"Standard"
-      ['wg.profile', 0, 1, { name: PRIVATE_NAMES.de.org }],
+      // the private org and its default workgroup: "Privat <display name>" in every locale
+      ['org.profile', 0, 1, { name: 'Privat Grüezi' }],
+      ['wg.profile', 0, 1, { name: 'Privat Grüezi' }],
       ['member.profile', 0, 1, { display_name: 'Grüezi' }],
     ]);
     expect(opened[1]!.header.wg).toBe(prepared.defaultWg);
@@ -419,7 +419,9 @@ describe('private organization', () => {
       displayName: 'A',
       platformInviteId: 'AAAAAAAAAAAAAAAAAAAAAA',
     });
-    expect(PRIVATE_NAMES.en).toEqual({ org: 'Private' });
+    // cut to a valid org name
+    expect(privateName(` ${'x'.repeat(DISPLAY_NAME_MAX)}`)).toBe(`Privat ${'x'.repeat(DISPLAY_NAME_MAX - 7)}`);
+    expect(privateName('Ada')).toBe('Privat Ada');
     const ok = vi.fn(async () => ({ org_id: prepared.org, default_wg: prepared.defaultWg }));
     await createOrg(ok, prepared);
     expect(ok).toHaveBeenCalledWith('POST', '/v1/orgs', { body: prepared.body });
