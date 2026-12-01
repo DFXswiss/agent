@@ -523,8 +523,8 @@ describe('model quota (ADR-081)', () => {
         item(w, Q, { reason: 'quota_choice', ref_id: null, ref_kind: null, wait_until: UNTIL }),
         item(w, A, { reason: 'quota_choice', ref_id: null, ref_kind: null }, { owner_id: other }),
       ],
-      working: [
-        item(w, E, { category: 'working', reason: 'quota_wait', ref_id: null, ref_kind: null, wait_until: UNTIL }),
+      'overview:no_agent': [
+        item(w, E, { category: 'blocked', reason: 'quota_wait', ref_kind: 'session', wait_until: UNTIL }),
       ],
     }));
     t.client.on(`POST /v1/tasks/${Q}/model-consent`, () => ({ task_id: Q, model_consent: true }));
@@ -559,8 +559,9 @@ describe('model quota (ADR-081)', () => {
     expect(t.client.of('PUT /v1/me/settings')[0]!.body).toMatchObject({
       fallback: { own_to_dfx: true, operator_to_platform: true },
     });
-    // a task waiting for model quota goes on by itself: it is running and offers nothing to do
-    fireEvent.click(screen.getByTestId('overview.count.working'));
+    // a task waiting for model quota goes on by itself: no agent works on it, so it is never "Running" - it says
+    // why and until when, and offers nothing to do (2026-12-01)
+    fireEvent.click(screen.getByTestId('overview.count.no_agent'));
     await waitFor(() => expect(within(entry(E)).getByTestId('attention.item.reason')).toBeInTheDocument());
     expect(within(entry(E)).getByTestId('attention.item.reason')).toHaveTextContent(
       `Waiting for model quota – continues at ${clock(UNTIL)}`,

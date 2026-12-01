@@ -180,8 +180,9 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   request was refused because the former subscription does not cover <model>. Continue the interrupted work."`.
 - **Human**: every switch writes the audit row `session.model_switched` (from/to access and model, cause, until;
   metadata only) and an in-app notification to the task's owner ("Modell gewechselt: … → …"); the task view shows the
-  line. A wait is the attention record of the task (ADR-076): `working/quota_wait` "Wartet auf Modellkontingent –
-  weiter um 14:05" when no person is needed, `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
+  line. A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
+  weiter um 14:05" when no person is needed (counted under "No agent", never "Running": no agent works while it
+  waits; `working/quota_wait` before 2026-12-01), `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
   DFX-Zugang weiterarbeiten?" when `dfx_choice` is set. The card offers "Mit DFX-Zugang weiterarbeiten" (`POST
   /v1/tasks/{task_id}/model-consent`, task writers; sets the task's consent, delivered as `model_consent` with the
   task's sessions; audited `task.model_consent`; CLI `agent-platform task model-consent --task ID`) and, to the

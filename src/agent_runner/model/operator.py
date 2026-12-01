@@ -29,7 +29,9 @@ runner log and the metrics.
   and every session bound to it in this daemon counts `START_SHARE` (no figure ever contains it). Then the one with
   the fewest bound sessions, then the one unused the longest (bound or answered last), then by name. The estimate
   only orders the usable files: it never excludes one (no cap per file), so when only one file has room every start
-  goes there.
+  goes there. A session waits on a used-up entry (`used_up`, `model.access`) only while no entry it may use is usable
+  (2026-12-01: "es gibt keine knappheit"); when there is none, `pick` logs every entry with the reason it is no
+  choice (`operator_pool_empty ... skipped=<name>:<reason>,...`, `Pool.skipped`).
 - **Binding** (`bind`, table `runner.operator_binding`): a session is bound to a file, never to a value. The gateway
   of the guest holds the token it was provisioned with; whenever the identity of the bound file changes the runner
   provisions the current content again (`model.gateways`, the task `operator_subscriptions` checks every
@@ -58,7 +60,9 @@ runner log and the metrics.
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`): the record is
   fetched and verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
   organization its **sealed** `use` allows - `orgs` names it, or `pool` and the owner holds the platform role
-  `operator` while the verified platform log grants the organization the operator's subscriptions. A record without a
+  `operator` while the organization may use the operator's pool by the rule of the token files (`allows`: the verified
+  platform log, without an entry there the environment list; before 2026-12-01 only the log, so an organization of the
+  environment list waited on a used-up token file while the shared subscriptions were free). A record without a
   token, without a use or that does not open is no entry. The entry's identity is its record version, so a new login
   ends a block like a renewed file; the choice, binding, blocks, deferrals and exhaustion are those of the files. A
   pool exists without the directory once the desired state lists a shared subscription (`ensure`); metrics, `doctor`
@@ -271,13 +275,10 @@ class Pool:
         if org_id in use.orgs:
             return True
         state = self.platform()
-        return (
-            use.pool
-            and state is not None
-            and state.has_role(use.owner, OPERATOR_ROLE)
-            and org_id in state.operator_subscriptions
-            and state.operator_subscribed(org_id)
-        )
+        # the organizations of the operator's pool are those of the token files (`allows`: the platform log, and
+        # without an entry there the environment list) - never fewer, so an organization the files serve is never
+        # left with the files only while the shared subscriptions of the pool are free (2026-12-01)
+        return use.pool and state is not None and state.has_role(use.owner, OPERATOR_ROLE) and self.allows(org_id)
 
     def serves(self, org_id: str | None) -> bool:
         """The organization may use the files or a shared subscription of the pool."""
@@ -409,6 +410,20 @@ class Pool:
             return (self.load(name, base), counts[name], self.last_used.get(name, float("-inf")), name)
 
         return min(usable, key=order)
+
+    def skipped(self, org_id: str | None = None, model: str | None = None) -> dict[str, str]:
+        """Why each entry is no choice of `choose` for a session of `org_id` on `model`: `not_allowed`, its state
+        (`exhausted`, `blocked`, `deferred`, `ignored`) or `refuses_model` (HOT-26); the usable ones are left out."""
+        found: dict[str, str] = {}
+        for name in self.entries():
+            state = self.state(name)
+            if not (name in self.files if org_id is None else self.allowed(name, org_id)):
+                found[name] = "not_allowed"
+            elif state != USABLE:
+                found[name] = state
+            elif self.refuses(name, model):
+                found[name] = "refuses_model"
+        return found
 
     def base(self, names: Iterable[str]) -> float:
         """The `used_percent` an entry without a reading counts with: the mean of the known ones among `names`, 0.0
@@ -674,7 +689,9 @@ async def pick(context: Any, org_id: str, model: str | None = None) -> tuple[str
         return None
     name = pool.choose(org_id=org_id, model=model)
     if name is None:
-        pool.log(f"runner.model operator_pool_empty problem={pool.problem or 'none'}")
+        # every entry with the reason it is no choice, so a wait on a used-up entry explains itself in the log
+        why = ",".join(f"{entry}:{reason}" for entry, reason in sorted(pool.skipped(org_id, model).items()))
+        pool.log(f"runner.model operator_pool_empty problem={pool.problem or 'none'}{f' skipped={why}' if why else ''}")
         return None
     current = pool.current(name)
     assert current is not None

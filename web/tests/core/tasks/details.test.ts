@@ -32,7 +32,7 @@ const row = (overrides: Partial<TaskRow> = {}): TaskRow =>
 describe('agentState', () => {
   it.each([
     ['working', 'queued', 'working'],
-    ['working', 'quota_wait', 'working'],
+    ['blocked', 'quota_wait', 'no_agent'],
     ['needs_decision', 'question', 'waiting'],
     ['needs_decision', 'credit_empty', 'waiting'],
     ['blocked', 'session_failed', 'no_agent'],

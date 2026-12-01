@@ -216,9 +216,10 @@ SPEC_ATTENTION = {
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
-        " vm_set_aside",  # HOT-34
+        " vm_set_aside"  # HOT-34
+        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
+    "working": ("since_desc", "queued starting working operation subagents"),
     "done": ("since_desc", "idle closed"),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).

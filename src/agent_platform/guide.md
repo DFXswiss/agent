@@ -815,7 +815,8 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-`working/quota_wait` waits for model quota and continues by itself at `wait_until`. `needs_decision/quota_choice`: the
+`blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
+session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 

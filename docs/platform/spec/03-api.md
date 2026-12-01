@@ -228,7 +228,7 @@ the same endpoints (`11-agent-access.md`, KOR-24 parity); continuing is `POST /v
 Every task has one attention record (`hub.task_attention`, 02-data-model.md §2.4), derived by the hub from metadata
 it already holds and refreshed at the end of every transaction that changes an input (task and session transitions,
 prompts, operation states). `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
-subagents_active,updated_at,wait_until?}`; `wait_until` (time or null) only on the records `working/quota_wait` and
+subagents_active,updated_at,wait_until?}`; `wait_until` (time or null) only on the records `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative). Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
