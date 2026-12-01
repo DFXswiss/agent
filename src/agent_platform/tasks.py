@@ -55,6 +55,10 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 `POST /v1/tasks`; a refusal as `modes.refusal`), and `task show` lists the modes that are on (`modes`, `modes_line`;
 `modes.view`).
 
+The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent (`agent`: `working`,
+`waiting`, `no_agent`, `closed`, `unknown`; from the `attention` record of `GET /v1/tasks/{task}`, `agent_state`) and
+its `last_change` (the later of the last activity and the last state change).
+
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
 (`agent_platform.tickets`: capture, edit, start and topics live there).
@@ -66,10 +70,11 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import tickets
+from agent_platform import attachments, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
@@ -311,13 +316,69 @@ def waiting_reason(row: dict[str, Any]) -> str | None:
     return reason if isinstance(reason, str) and reason in WAITING else "task_waiting"
 
 
-def task_prompt(account: Account, task: str, text: str) -> dict[str, Any]:
-    """A further prompt to the task's session."""
+OVERVIEW = {"working": "working", "needs_decision": "waiting", "blocked": "no_agent", "done": "no_agent"}
+"""The start page's three groups by attention category (`agent_hub.attention.derive.OVERVIEW`); `done/closed` is in
+none."""
+
+
+def agent_state(row: dict[str, Any], record: object) -> str:
+    """The state of the task's agent as the web's tab "Details" names it (`web/src/core/tasks/details.ts`): `closed`
+    for a closed task, else the group of its attention record (`working`, `waiting`, `no_agent`; `done/closed` is
+    `closed`), without a usable record `no_agent` for a task never started and `unknown` otherwise (an older hub)."""
+    if row.get("state") == "closed":
+        return "closed"
+    if isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
+        category, reason = record.get("category"), record.get("reason")
+        if category == "done" and reason == "closed":
+            return "closed"
+        if isinstance(category, str) and category in OVERVIEW:
+            return OVERVIEW[category]
+    return "no_agent" if row.get("main_session_id") is None else "unknown"
+
+
+def last_change(row: dict[str, Any]) -> str | None:
+    """The task's last change: its last activity or its last state change, whichever is later (the tab "Details");
+    a missing or malformed time counts as none."""
+
+    def at(name: str) -> tuple[datetime, str] | None:
+        value = row.get(name)
+        try:
+            return parse_time(value), cast(str, value)
+        except CryptoError:
+            return None
+
+    times = [found for found in (at("last_activity_at"), at("state_at")) if found is not None]
+    return max(times)[1] if times else None
+
+
+def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
+    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`: sealed
+    and uploaded before the prompt names them)."""
     row = _task_row(account, task)
     wg = str(row["wg_id"])
-    event = _seal(account, (find_org(account, wg), wg, task), "prompt", {"attachments": [], "text": _prompt(text)})
+    org = find_org(account, wg)
+    prompt = _prompt(text)
+    refs = attachments.upload(account, org, wg, files) if files else []
+    event = _seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt})
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
-    return {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    return {**found, "attachments": [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]}
+
+
+def task_attachment(account: Account, task: str, object_id: str, output: str) -> dict[str, Any]:
+    """A file attached to one of the task's prompts (verified with the prompt), written to `output`."""
+    row = _task_row(account, _id(task))
+    wg = str(row["wg_id"])
+    org = find_org(account, wg)
+    prompts, _skipped = _opened(
+        account, (org, wg, task), scope_events(account, wg, {"kinds": "prompt", "task": task}), account.keys(org)
+    )
+    # a verified prompt body names its attachments with checked references (a locked event has no body)
+    refs = [ref for event in prompts for ref in event.get("body", {}).get("attachments", [])]
+    for ref in refs:
+        if ref.get("object") == _id(object_id):
+            return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
+    raise PlatformError("not_found")
 
 
 QUEUE_FIELDS = ("event_id", "author_id", "via_agent", "state", "scope_seq", "received_at", "session_id", "device_id")
@@ -412,6 +473,8 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
+        "agent": agent_state(row, answer.get("attention")),
+        "last_change": last_change(row),
         "waiting": waiting_reason(row),
         "next": task_next(row),
         **mode_view(account, org, row),

@@ -36,11 +36,14 @@ the message, because it may repeat argument values.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +90,30 @@ _NOT_DELETED = "it was NOT deleted"
 _NOT_INSTALLED = "limactl: not found"
 _TIMED_OUT = "limactl: timed out"
 _GUEST_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{0,255}$")
+# Starts under load (HOT-42). Lima waits 5 s for the host agent of a starting instance to write its PID file and fails
+# the start otherwise ("hostagent ... did not start up in 5s"); a host agent that dies while `limactl start` waits ends
+# the start with "host agent process has exited: <signal>". Both happen when many VMs start at once on one device, so
+# the runner starts at most `STARTS_AT_ONCE` instances at the same time and tries such a start again.
+STARTS_AT_ONCE = 3
+START_ATTEMPTS = 3
+START_PAUSE_S = 3.0
+"""Pause before the next attempt, times the number of the attempt that failed."""
+START_REASONS: tuple[tuple[str, str], ...] = (
+    ("did not start up", "hostagent_slow"),
+    ("host agent process has exited", "hostagent_exited"),
+)
+"""`(marker in Lima's stderr, reason)` of the start failures `Lima.start` tries again."""
+TRANSIENT_REASONS = frozenset(reason for _, reason in START_REASONS)
+_START_GATE = threading.BoundedSemaphore(STARTS_AT_ONCE)
+"""The one gate of the runner process: `limactl start` of every Lima home (workgroup VMs, every work VM slot)."""
+
+
+def start_reason(detail: str) -> str | None:
+    """The closed reason of a failed `limactl start` from its stderr tail (`START_REASONS`), None when unknown."""
+    for marker, reason in START_REASONS:
+        if marker in detail:
+            return reason
+    return None
 
 
 class LimaError(RunnerError):
@@ -97,6 +124,13 @@ class LimaError(RunnerError):
         self.operation = operation
         self.returncode = returncode
         self.detail = detail[-DETAIL_LIMIT:]
+        self.attempts = 1
+        """How many times the call was made (a start is tried again on a transient reason, `Lima.start`)."""
+
+    @property
+    def reason(self) -> str | None:
+        """Why Lima failed, as a closed value without paths (`start_reason`; `lima_timeout` for a time-out)."""
+        return "lima_timeout" if self.code == "lima_timeout" else start_reason(self.detail)
 
 
 class LimaTimeout(LimaError):
@@ -220,10 +254,14 @@ class Lima:
         *,
         prefix: str = "",
         timeouts: Mapping[str, float] | None = None,
+        start_gate: threading.BoundedSemaphore | None = None,
+        pause: Callable[[float], None] = time.sleep,
     ) -> None:
         self._run = run
         self.prefix = prefix
         self.timeouts = {**DEFAULT_TIMEOUTS, **(timeouts or {})}
+        self.start_gate = _START_GATE if start_gate is None else start_gate
+        self.pause = pause
 
     # -- names -----------------------------------------------------------------------------------------------
 
@@ -296,7 +334,13 @@ class Lima:
         self._call("create", [*argv, template])
 
     def start(self, name: str, *, params: Mapping[str, str] | None = None, timeout: float | None = None) -> None:
-        """Start (and wait until ready); `params` become `--set '.param.KEY="VALUE"'` before boot (05 section 3.2)."""
+        """Start (and wait until ready); `params` become `--set '.param.KEY="VALUE"'` before boot (05 section 3.2).
+
+        At most `STARTS_AT_ONCE` starts of the whole runner run at once (`start_gate`, every `Lima` of the device
+        shares it); the others wait for their turn. A start that failed because Lima's host agent came up too late or
+        ended during the start (`start_reason`, the failures of a device under load) is stopped (`stop -f`) and tried
+        again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
+        the number of attempts (`LimaError.attempts`)."""
         # `limactl start NAME` of a missing instance would create one from template:default: refuse it first.
         self._require(name, "start")
         argv = ["start", "-y"]
@@ -304,7 +348,19 @@ class Lima:
             if not _PARAM_RE.fullmatch(key) or not _PARAM_VALUE_RE.fullmatch(value):
                 raise LimaError("lima_param_invalid", "start")
             argv += ["--set", f'.param.{key}="{value}"']
-        self._call("start", [*argv, self._own(name, "start")], timeout=timeout)
+        own = self._own(name, "start")
+        for attempt in range(1, START_ATTEMPTS + 1):
+            with self.start_gate:
+                try:
+                    self._call("start", [*argv, own], timeout=timeout)
+                    return
+                except LimaError as exc:
+                    exc.attempts = attempt
+                    if exc.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
+                        raise
+                    with contextlib.suppress(LimaError):  # the host agent that came up late, before the next try
+                        self._call("stop", ["stop", "-f", own])
+            self.pause(START_PAUSE_S * attempt)
 
     def stop(self, name: str) -> None:
         self._call("stop", ["stop", self._own(name, "stop")])

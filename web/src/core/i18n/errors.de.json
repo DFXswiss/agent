@@ -245,8 +245,8 @@
     "action": "Prüfe die Kennung oder sende stattdessen einen Einladungslink."
   },
   "input_forbidden": {
-    "title": "Nur wer sie gestartet hat, tippt hier",
-    "body": "In das Terminal dieser lokalen Session kann nur die Person tippen, die sie gestartet hat.",
+    "title": "Nur wer sie gestartet hat, schreibt hier",
+    "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
     "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
   },
   "invite_code_invalid": {
@@ -666,8 +666,8 @@
   },
   "session_local": {
     "title": "Lokale Session",
-    "body": "Dieser Task läuft als lokale Session, die Tasten statt Prompts annimmt.",
-    "action": "Tippe im Tab Claude Code."
+    "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
+    "action": "Schreib als Starter im Chat oder im lokalen Terminal."
   },
   "signature_invalid": {
     "title": "Ungültige Signatur",

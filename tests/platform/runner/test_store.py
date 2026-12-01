@@ -263,6 +263,19 @@ TABLES = {
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request
+    "branch_keeper": [
+        "session_id",
+        "repo",
+        "number",
+        "base_sha",
+        "head_sha",
+        "outcome",
+        "merge_sha",
+        "conflicts",
+        "created_at",
+        "notified_at",
+    ],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],
@@ -406,7 +419,7 @@ TABLES = {
     "session_profile": ["session_id", "profile", "created_at"],
     # 0038 (KOR-74, ADR-099 section 3): the newest verified version of each mailbox record (no rollback)
     "mailbox_seen": ["id", "owner_id", "version"],
-    # 0040 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
+    # 0049 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at"],
     "mode_rate": ["identity", "window_start", "used"],

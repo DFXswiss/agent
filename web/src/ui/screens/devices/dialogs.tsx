@@ -29,6 +29,7 @@ import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
 import { deviceName } from './parts';
 import { NoName } from '../../names/names';
+import '../../../core/i18n/lazy/names';
 
 function WorkgroupSelect(props: {
   readonly choices: readonly string[];

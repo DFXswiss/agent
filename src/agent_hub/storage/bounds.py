@@ -1,0 +1,145 @@
+"""What bounds every table of the hub (HOT-37, ADR-111 section 4: the lock against relapse).
+
+The owner's rule of 1 December: the hub keeps its real content - what cannot be derived again - and nothing that is a
+copy, derivable or only passing through. `BOUNDS` names for every table of the schema `hub` what keeps it small, as one
+of four kinds:
+
+- `retention`: a job or rule removes its old rows (the rule is named);
+- `latest`: one row per key, replaced by the newest (a cursor, a reading, a setting);
+- `entity`: one row per thing a person or device created and that exists until it is removed (users, orgs, tasks,
+  devices, ...) - it grows with the use, not with time;
+- `record`: an append-only record that is kept by decision (the audit chain, the logs, the transitions, the money);
+  it grows with the actions, never with copies.
+
+`tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
+needs its rule before it is merged) and for a large table whose kind is not `retention`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+KINDS = ("retention", "latest", "entity", "record")
+
+GROWING = frozenset({"event", "context_chunk", "context_object", "outbox_receipt", "metric_sample", "metric_rollup"})
+"""The tables that grow with time, not with use: each needs a `retention` rule."""
+
+BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        # --- what grows with time: removed by a rule (ADR-111) ---
+        "event": (
+            "retention",
+            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
+            " (browser.action pictures: prepared, --phase browser);"
+            " tool, file and run bodies capped at the source; the rest is the task's conversation",
+        ),
+        "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
+        "context_object": (
+            "retention",
+            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
+            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
+            " (contexts.expire)",
+        ),
+        "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
+        "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
+        "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
+        "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
+        "request_nonce": ("retention", "request nonces expire with their time window"),
+        "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
+        "browser_watch": ("retention", "watch leases end within 30 s"),
+        "device_presence": ("latest", "one row per online device"),
+        "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
+        "ui_health_daily": ("retention", "anonymous daily counters of the web clients, removed after their window"),
+        # --- one row per key, replaced ---
+        "schema_version": ("latest", "one row per applied migration"),
+        "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
+        "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
+        "scope_head": ("latest", "one row per scope: its newest seq"),
+        "device_stream": ("latest", "one row per device: its outbox position"),
+        "task_counter": ("latest", "one row per org: the next task number"),
+        "task_attention": ("latest", "one row per task: its attention state"),
+        "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
+        "quota_snapshot": ("latest", "the newest quota reading per owner"),
+        "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
+        "quota_limit": ("latest", "the limit per owner"),
+        "operator_quota": ("latest", "the newest operator quota per device"),
+        "subscription_quota": ("latest", "the newest reading per subscription"),
+        "subscription_use": ("latest", "the current use per subscription"),
+        "subscription_account": ("latest", "one row per subscription account"),
+        "usage_counter": ("latest", "one row per session: its usage totals"),
+        "user_settings": ("latest", "one row per user"),
+        "platform_policy": ("latest", "one row per switch of the platform log"),
+        "credit_account": ("latest", "one row per org: its balance"),
+        "charge_pending": ("latest", "charges waiting for their booking, removed when booked"),
+        "dfx_key_cost": ("latest", "cost waiting for a key's booking, removed when booked"),
+        "identity_bundle": ("latest", "one sealed bundle per user and slot"),
+        "credential_notice": ("latest", "one notice per owner and credential, removed when read"),
+        "session_ping": ("latest", "undelivered pings, removed when delivered"),
+        "notification": ("entity", "one per notification of a person, removed with its subject"),
+        # --- entities: grow with use ---
+        "principal": ("entity", "one per user or device"),
+        "user_identity": ("entity", "one per user"),
+        "passkey": ("entity", "the passkeys of a user"),
+        "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
+        "agent": ("entity", "the paired agents of a user, removed when revoked"),
+        "agent_profile": ("entity", "the rights profiles of an org"),
+        "device": ("entity", "one per device"),
+        "device_enrollment": ("entity", "one per device enrollment"),
+        "device_request": ("entity", "the requests to a user's devices"),
+        "device_response": ("entity", "the responses of a request"),
+        "invite": ("entity", "one per invitation"),
+        "org": ("entity", "one per organization"),
+        "org_member": ("entity", "one per member of an org"),
+        "org_device": ("entity", "one per device given to an org"),
+        "wg": ("entity", "one per workgroup"),
+        "wg_access": ("entity", "one per member of a workgroup"),
+        "wg_device": ("entity", "one per device of a workgroup"),
+        "wg_placement": ("entity", "one per placement rule of a workgroup"),
+        "wg_vm_policy": ("latest", "one row per test workgroup: a VM per task (ADR-112)"),
+        "platform_role": ("entity", "one per role of the platform log"),
+        "support_person": ("entity", "one per support person"),
+        "support_release": ("entity", "one per support release of an org"),
+        "support_access": ("entity", "one per support access of a workgroup"),
+        "scope_epoch": ("entity", "one per key epoch of a scope"),
+        "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
+        "task": ("entity", "one per task"),
+        "session": ("entity", "one per session of a task"),
+        "vm": ("entity", "one per VM, removed when deleted"),
+        "operation": ("entity", "one per operation of a session"),
+        "whiteboard_entry": ("entity", "one per whiteboard entry"),
+        "credential": ("entity", "one per sealed credential record"),
+        "github_default": ("entity", "one per default GitHub identity of a scope"),
+        "dfx_issuer": ("entity", "one per issuing device"),
+        "dfx_key": ("entity", "one per DFX key of an org"),
+        "mailbox_use": ("entity", "one per released mailbox"),
+        "pr_link": ("entity", "one per pull request of a task"),
+        "attachment_object": ("entity", "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES"),
+        "attachment_chunk": ("entity", "the chunks of attachment_object (cascade)"),
+        "prompt_withdrawal": ("entity", "one per withdrawn prompt"),
+        "community_epoch": ("entity", "one per community key epoch"),
+        "community_wrap": ("entity", "one per wrapped community key"),
+        "community_request": ("entity", "one per open request to join, removed when decided"),
+        "community_reject": ("entity", "one per rejected request"),
+        "community_member": ("entity", "one per community member"),
+        "community_moderator": ("entity", "one per moderator"),
+        "community_message": ("entity", "one per community message"),
+        "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
+        # --- records kept by decision ---
+        "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
+        "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
+        "membership_entry": ("record", "the membership logs (append-only)"),
+        "platform_entry": ("record", "the platform log (append-only)"),
+        "task_transition": ("record", "the state changes of a task"),
+        "session_transition": ("record", "the state changes of a session"),
+        "operation_transition": ("record", "the state changes of an operation"),
+        "usage_daily": ("record", "usage per org and day"),
+        "price_list": ("record", "the price lists (append-only)"),
+        "fx_rate": ("record", "the exchange rates (append-only)"),
+        "credit_entry": ("record", "the credit bookings (append-only)"),
+        "charge": ("record", "the charges (append-only)"),
+        "charge_daily": ("record", "charges per org and day"),
+        "charge_person_daily": ("record", "charges per person and day"),
+    }
+)

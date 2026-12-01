@@ -470,12 +470,16 @@ def cmd_topic_create(account: Account, args: argparse.Namespace, context: Contex
 
 def cmd_task_prompt(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.cancel is not None:
-        if args.text is not None or args.approve or args.decline:
+        if args.text is not None or args.approve or args.decline or args.file:
             raise PlatformError("invalid_argument")
         return tasks.prompt_withdraw(account, args.task, args.cancel)
     decision = "approve" if args.approve else "decline" if args.decline else None
     text = None if args.text is None else text_argument(args, context)
-    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text))
+    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text), args.file)
+
+
+def cmd_task_attachment(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tasks.task_attachment(account, args.task, args.object, args.output)
 
 
 def cmd_task_queue(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -717,6 +721,23 @@ def _task_commands(tree: Tree) -> None:
     decision.add_argument("--approve", action="store_true", help="answer an approval: Approved.")
     decision.add_argument("--decline", action="store_true", help="answer an approval: Declined.")
     sub.add_argument("--cancel", metavar="EVENT_ID", help="withdraw one's own waiting prompt (instead of --text)")
+    sub.add_argument(
+        "--file",
+        action="append",
+        metavar="PATH",
+        help="attach this file or image (repeatable, at most 10; sealed here before the prompt names it)",
+    )
+    sub = tree.add(
+        group,
+        "attachment",
+        with_account(cmd_task_attachment),
+        "save a file attached to one of the task's prompts",
+        example="agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf",
+        words="anhang datei bild herunterladen speichern attachment file image download save",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--object", required=True, help="the attachment's `object` (from `task show`)")
+    sub.add_argument("--output", required=True, help="the file to write (created or replaced, mode 0600)")
     sub = tree.add(
         group,
         "queue",

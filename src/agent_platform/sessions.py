@@ -1,5 +1,5 @@
 """Tasks and sessions beyond chat (11-agent-access.md section 8.4; twins of `web/src/core/chat/actions.ts`,
-`operations/load.ts`, `store/slices/sessions.ts`, `terminal/` and `tasks/overview.ts`).
+`operations/load.ts`, `store/slices/sessions.ts` and `tasks/overview.ts`).
 
 - `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task.
 - `task operations`: the task's operations newest first (`GET /v1/tasks/{task}/operations`, a hub must not slip in
@@ -12,9 +12,8 @@
   `working` or the creation to the end, or to now while the session runs) and whether the hub reaches its device
   (`online` of `GET /v1/orgs/{org}/devices`; null without a device, when the device is not listed or the read fails).
 - `session stop|interrupt`: `POST /v1/sessions/{id}/control {action}` ("End session" and "Stop" of the web).
-- `session terminal`: the `session.terminal` chunks of the session (`kinds=session.terminal&session=<id>`), checked
-  with the session's device as author (E7), as text: the output frames (`o`) in order, raw and without terminal
-  control sequences; `next_after` continues after the last chunk read.
+- There is no `session terminal` (E-46: text only, the terminal is never recorded): a session's work is read as its
+  text protocol with `task show` and `task follow`.
 - `task overview`, the task dashboard (ADR-108 section 4): every task of the workgroups the user can read in
   every organization of the user (or of `--org`, or of the workgroup `--wg`; from the verified log, others are never
   asked), captured tasks and agent tasks in one list, merged in the chosen order (latest activity, creation or
@@ -28,7 +27,6 @@
 from __future__ import annotations
 
 import math
-import re
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -48,7 +46,6 @@ from agent_runner.crypto.log.state import AGENT, USER, WG
 
 ACTIONS = ("stop", "interrupt")
 OPERATION_KINDS = "operation.params,operation.result"
-TERMINAL_KIND = "session.terminal"
 OPERATIONS_LIMIT = 50
 TASK_PAGE = 50
 ENDED_STATES = frozenset({"stopped", "failed", "suspended"})
@@ -56,12 +53,6 @@ TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
 OVERVIEW_PAGES = 20
 OPEN = "open"
 """The list state of `task overview` for every task state but `closed`."""
-# The terminal's view without its control sequences: CSI, OSC (BEL or ST terminated), character set designations,
-# other two-character escapes and C0 controls except tab and line feed.
-_CONTROL = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()*+][0-9A-Za-z]"
-    r"|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]"
-)
 
 
 def task_row(account: Account, task: str) -> dict[str, Any]:
@@ -187,57 +178,6 @@ def session_show(account: Account, session: str) -> dict[str, Any]:
 def session_control(account: Account, session: str, action: str) -> dict[str, Any]:
     account.call("POST", f"/v1/sessions/{segment(uuid_argument(session))}/control", {"action": action})
     return {"session_id": session, "action": action}
-
-
-def _frames(body: object) -> list[tuple[int, str]] | None:
-    """The output frames `(t_ms, data)` of a chunk body as `terminal/chunks.ts` allows it, None otherwise."""
-    if not isinstance(body, dict) or not isinstance(body.get("frames"), list) or not body["frames"]:
-        return None
-    found: list[tuple[int, str]] = []
-    for frame in body["frames"]:
-        if not (isinstance(frame, list) and len(frame) == 3 and frame[1] in ("o", "m") and isinstance(frame[2], str)):
-            return None
-        if not isinstance(frame[0], int) or isinstance(frame[0], bool) or frame[0] < 0:
-            return None
-        if frame[1] == "o":
-            found.append((frame[0], frame[2]))
-    return found
-
-
-def screen_text(output: str) -> str:
-    """The output without terminal control sequences, carriage returns before line feeds folded."""
-    return _CONTROL.sub("", output.replace("\r\n", "\n").replace("\r", "\n"))
-
-
-def session_terminal(account: Account, session: str, after: int) -> dict[str, Any]:
-    if after < 0:
-        raise PlatformError("invalid_argument")
-    row = session_row(account, session)["session"]
-    wg = str(row["wg_id"])
-    org = find_org(account, wg)
-    items, last = pull(account, wg, {"kinds": TERMINAL_KIND, "session": session}, after)
-    device = row.get("device_id") if isinstance(row.get("device_id"), str) else None
-    events, skipped = open_all(account, org, (WG, wg), items, device)
-    output = ""
-    chunks = 0
-    for event in sorted(events, key=lambda found: int(found["seq"])):
-        frames = _frames(event.get("body")) if event["session"] == session else None
-        if frames is None:
-            skipped += 0 if event.get("locked") else 1
-            continue
-        chunks += 1
-        output += "".join(data for _t, data in sorted(frames, key=lambda frame: frame[0]))
-    locked = sum(1 for event in events if event.get("locked"))
-    return {
-        "session_id": session,
-        "state": row.get("state"),
-        "chunks": chunks,
-        "output": output,
-        "text": screen_text(output),
-        "next_after": last,
-        "locked": locked,
-        "unverified": skipped,
-    }
 
 
 # --- task overview ---
@@ -458,10 +398,6 @@ def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return session_show(account, args.session)
 
 
-def _terminal(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return session_terminal(account, args.session, args.after)
-
-
 def _control(action: str) -> Any:
     def work(account: Account, args: Any, context: Context) -> dict[str, Any]:
         return session_control(account, args.session, action)
@@ -540,7 +476,7 @@ def register(tree: Tree) -> None:
         "a session with transitions, usage, VM and children",
         example="agent-platform session show --session <session_id>",
         words="sitzung details übergänge nutzung detail usage transitions",
-        then="agent-platform session terminal --session <session_id>",
+        then="agent-platform task show --task <task_id>",
     )
     sub.add_argument("--session", required=True)
     for action, text in (("stop", "end a session"), ("interrupt", "interrupt the session's current turn")):
@@ -548,14 +484,3 @@ def register(tree: Tree) -> None:
             group, action, _control(action), text, example=CONTROL_DOCS[action][0], words=CONTROL_DOCS[action][1]
         )
         sub.add_argument("--session", required=True)
-    sub = tree.command(
-        group,
-        "terminal",
-        _terminal,
-        "the session's terminal output as text",
-        example="agent-platform session terminal --session <session_id> [--after <next_after>]",
-        words="konsole ausgabe bildschirm sitzung output console screen log",
-        trim="last",
-    )
-    sub.add_argument("--session", required=True)
-    sub.add_argument("--after", type=int, default=0, help="next_after of the previous call (0: from the start)")

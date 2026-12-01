@@ -26,6 +26,7 @@ import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { SecurityActivity } from './SecurityActivity';
+import '../../../../core/i18n/lazy/agents';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
 const DANGER = 'min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-60';

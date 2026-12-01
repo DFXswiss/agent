@@ -23,9 +23,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
   home and launchctl is skipped (pattern of `agent_cli.daemon`).
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
-  per VM, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
+  per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
+  (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
+  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
-  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`). A task that raises is restarted with backoff
+  `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
+  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
   1 s → 30 s; more than 10 restarts in 60 s of the same task terminates the daemon with exit 1 (launchd restarts
   it). SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
   within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
@@ -75,7 +78,7 @@ CPU and disk.
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
-| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000), 4 of them a read lane for the sessions' reads; never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
+| `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), 8 of them a read lane for the sessions' reads (HOT-42); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout` - a peak is a queue, not a failure; session starts and resumes wait for their turn, at most 4 at once (`sessions.gate`, metric `agent_runner_session_starts`; HOT-42); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -360,8 +363,9 @@ point 9).
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
   lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
   names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
-  for a main session with `resume_from` the VM of that session – all three regardless of their room and size: a
-  running one is measured for the log and then taken even when full, never refused (§3.3.1 "Preferred VMs"); (3) for
+  for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
+  their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
+  it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48); (3) for
   a new task a running VM of the workgroup of the current size whose room was measured **before** the placement and
   that still takes one more task as large as its largest one, subagents included (§3.3.1) - no fixed number of
   sessions per VM (ADR-075 addendum 2, HOT-32) -, smallest VM ID first. A VM keeps the size it started with (it does
@@ -376,11 +380,16 @@ point 9).
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
   `capacity_exhausted`.
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
-  fits= available_mib= need_mib= load_pct= after_pct= passed_over= [session_id=] [code=]` - the chosen VM, its size,
-  the room measured there (also on a preferred VM: `reason=preferred fits=no` shows a task whose VM runs full), the VMs passed over with their result (`<vm_id>:full|unmeasured|size`) and the reason `preferred`,
-  `room` (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step
-  path=` names which) or `refused`; each measurement also as `runner.vm.session_room vm_id= fits=yes|no|unknown …`.
-  Metrics `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
+  fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [session_id=] [code=]` - the
+  chosen VM, its size, the room measured there, the VMs passed over with their result
+  (`<vm_id>:full|unmeasured|size`, a preferred VM left without room included) and the reason `preferred`, `room`
+  (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
+  names which), `moved` (HOT-48: the session left the full preferred VM `from=`; `via=` names the step that found the
+  new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
+  `runner.vm.session_room vm_id= fits=yes|no|unknown …`. A session that stays on a preferred VM without room
+  (`reason=preferred fits=no|unknown`) names why (`stay=`, §3.3.1), and the runner writes the alert line
+  `runner.alert vm_placed_full vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
+  `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
   `unmeasured`, `size`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
@@ -413,12 +422,28 @@ of the same size; it is measured, so it grows with tasks that use many subagents
 single sessions. Not chosen: a fixed number of reserved subagents per task (a number, and wrong for most tasks), a
 separate lower threshold for new tasks (a second number without a measured reason), and refusing subagents above a
 hard bound (refuses running work). A task whose subagents outgrow its VM slows down instead of being refused; the
-placement log (`reason=preferred fits=no`) and `agent_runner_vm_placements_total` show it.
+placement log (`reason=preferred fits=no stay=subagent`), the alert line `runner.alert vm_placed_full` and
+`agent_runner_vm_placements_total` show it.
 
-**Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from` session)
-stay without refusal, also when full: the task's work - its workspace, its parent - lives there, and a different VM
-would start the task without it or refuse it. They are measured all the same, so the log shows when such a VM runs
-full. New tasks avoid that VM by the rule above.
+**Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
+session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6). Owner,
+2026-12-01: "warum sollte das system eine aufgabe in einem überlasteten vm starten? wenn das system nicht von alleine
+automatisch den neuen freien vm nimmt, dann ist das ein bug". With room, the session takes the VM. Without room
+(full or not measured) it leaves the VM for the next preferred VM, a running VM with room, a stopped VM or a new VM,
+in the order of §3.3, when nothing live ties it there:
+
+| Session | Leaves a preferred VM without room | Why |
+|---|---|---|
+| main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
+| main session, resumed (§6.3) | yes, when its newest checkpoint is complete (the rule of the golden switch, §3.6: `Retire.checkpoints`) and no other session of its task works there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34). A checkpoint still due, missing, with an incomplete workspace or impossible keeps it (`stay=checkpoint_due` …): moving would lose work. |
+| subagent | no (`stay=subagent`) | It lives in its parent's VM (§13); a resumed child never moves. |
+| any session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
+
+"Works" means any state but `suspended`, `stopped` and `failed`. A session that may leave but whose move finds no VM
+(no slot, no ready golden, the clone failed) stays on the full VM with that code (`stay=capacity_exhausted` …), as
+before HOT-48: a running session is never refused. Every stay on a VM without room is logged (`reason=preferred
+fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
+avoid a full VM by the rule above.
 
 A VM whose guest does not answer within 2 s is **not measured** and counts as having no room for a new task: a
 guest that cannot answer its own metrics in 2 s is the overloaded VM of the finding, not a VM with room ("first look
@@ -616,9 +641,14 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only.
-- **Reconciliation at start** (task `workvm`, before the first pass): every VM left over from before the restart is
-  deleted (`restart`, KONZEPT idea 44), every own `wvm-` instance without a row too, and the mirror rows of requests
-  of the old process are removed (`runner.workvm waits_cleared count=`).
+- **Reconciliation at start** (task `workvm`, before the first pass): the work VMs of the sessions left over from
+  before the restart go on (HOT-42, `runner.workvm adopted workvm_id= state=`): a running VM whose instance runs stays
+  `running` with its files and jobs, a stopped one stays `stopped` with its disk, one whose instance stopped with the
+  device becomes `stopped` (disk kept), one being stopped follows its instance; a VM of a slot Lima cannot list is
+  kept as it is for the slot pass. Deleted (`restart`) are only run, browser and login VMs (their owner went with the
+  old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
+  without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
+  count=`).
 - **Slot pass** (task `workvm`, every minute after the idle pass): per slot `limactl list` (a slot whose listing fails
   is skipped this time, `runner.workvm slot_check_failed slot= code=`), then for every row that is not `deleting` (the
   sweep's) and not being started, stopped or deleted right now:
@@ -1058,8 +1088,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
   only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
   unchanged ends there; gzip level 6, 2 MiB pieces sealed with `k_ctx` under the workgroup's current epoch
-  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). Every CPU or
-  disk bound step runs in a worker thread. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
+  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
+  the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
+  (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
+  pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
+  scratch directory - in the thread pool `agent_runner.bulkio` (eight threads, separate from the default executor
+  that short blocking calls of session requests use). A working session is exported again every interval even when
+  its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
+  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
   route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
@@ -2144,21 +2180,28 @@ started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area 
 - `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
   account; a link, another owner or group/other access is refused and the runner adopts nothing), the tmux binary (the
   first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
-  options `@dfx_task` and `@dfx_user`, the pane size. Every tmux call goes through `agent_guest.tmux.Tmux`.
+  options `@dfx_task` and `@dfx_user`, the session's working directory (`#{session_path}`) and Claude Code's config
+  directory (`CLAUDE_CONFIG_DIR` of the session's or the server's environment, else `~/.claude`). Every tmux call goes
+  through `agent_guest.tmux.Tmux`.
 - Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
-  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (recording
-  starts; `requested` → `working`); one that does not appear within 60 s of its first sight fails
+  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (its text log
+  is followed; `requested` → `working`); one that does not appear within 60 s of its first sight fails
   (`agent_start_failed`, with its `session.status`); `stopping` ends the tmux session and reports `stopped`; an adopted
-  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (recording
-  stops, the tmux session stays). One transition per state. The runner never creates a tmux session.
-- Recording: `agent_guest.recorder.TerminalRecorder` (FIFO below `tmp/local/`, cast file below `home/local/<id>/`,
-  bounds of §7) into a journal that stamps each body with the pane's current `cols`/`rows`; the daemon task
-  `local-sessions` turns the bodies every 100 ms into `session.terminal` events (`sessions.events.session_event`,
-  `sync.seal.split_terminal`); at shutdown the recordings stop and their last output is sent.
-- Inbox consumer `local-input` (`session.input`): typed with `tmux send-keys -l` only for an adopted session, an author
-  equal to its owner, a signed time at most 60 s from the device clock and an event ID not typed before (in memory, at
-  most 4096); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
+  or working session whose tmux session is gone reports `stopped`; one the hub no longer lists is released (its text
+  log is sent to its end, the tmux session stays). One transition per state. The runner never creates a tmux session.
+- Text log, never a terminal recording (KONZEPT E-46; `transcript.py`): Claude Code's transcript
+  `<config dir>/projects/<cwd key>/<session_id>.jsonl` (the agent tool starts Claude Code with `--session-id`) is read
+  with the guest's `LineReader` and `TranscriptParser` (§6.4: no symlinks, a regular file of the account, at most
+  8 MiB per poll); the daemon task `local-sessions` turns its records every 500 ms into `session.output` and
+  `session.tool` events (`sessions.events.session_event`, clipped by `sessions.clip`); at shutdown each log is read to
+  its end. The keys of the records in the outbox are appended to `home/local/<id>/transcript-keys` (0600), so a
+  restart sends nothing twice. No `pipe-pane`, no `capture-pane`, no `session.terminal`.
+- Inbox consumer `local-input` (`session.input`): the message text is written into the session as one bracketed paste
+  (`set-buffer`, `paste-buffer -p`) followed by Enter, only for an adopted session, an author equal to its owner, a
+  signed time at most 60 s from the device clock and an event ID not handled before (in memory, at most 4096);
+  everything else is a fact line `runner.local-sessions input_dropped reason=…`.
 - Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
   the tmux session (`stopped`); other sessions as before.
 - Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and
   idle suspend never see them.
+

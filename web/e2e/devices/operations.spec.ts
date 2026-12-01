@@ -1,7 +1,7 @@
 // Operations (06-web.md sections 5.2–5.5) against the real hub with the device double registering and finishing
 // operations through the device API: cards in the chat with live state, PR link, commit SHA and comment URL, a
 // duplicate comment linking its original, a failed push with its error, a rename by the session, a subagent that the
-// hub starts (session tree, Children tab with the purpose, the child's terminal and chat), and the Operations tab
+// hub starts (session tree, Children tab with the purpose, the child's chat), and the Operations tab
 // newest first with the detail drawer (transitions, decrypted parameters and result).
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -118,7 +118,7 @@ test('shows operation cards, duplicates, renames and the Operations tab', async 
   expect(user.device).toBeTruthy();
 });
 
-test('shows a subagent the hub starts as a child with its purpose, terminal and chat', async ({ page, baseURL }) => {
+test('shows a subagent the hub starts as a child with its purpose and chat', async ({ page, baseURL }) => {
   await freshUser(page, baseURL!, { poolReady: 2 });
   const task = await sendPrompt(page, 'Review the change with a helper');
   const main = await mainSession(task);
@@ -164,7 +164,7 @@ test('shows a subagent the hub starts as a child with its purpose, terminal and 
   await children.first().getByTestId('session.child.link').first().click();
   await expect(page).toHaveURL(new RegExp(`/s/${child}$`));
   await expect(page.getByTestId('session.title')).toContainText('Subagent 1');
-  await expect(page.getByTestId('terminal.label')).toBeVisible();
-  await page.getByTestId('session.tabs.chat').click();
+  // the session detail opens on its chat, the text protocol of the session (KONZEPT E-46)
+  await expect(page.getByTestId('session.tabs.chat')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('chat.output')).toContainText('No issues found.');
 });

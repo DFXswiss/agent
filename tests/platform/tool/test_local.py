@@ -129,8 +129,9 @@ def test_start_registers_a_local_task_and_starts_claude_code_in_tmux(tmp_path: P
     socket = str(host.socket_path(os.getuid(), tmp_path))
     created = mac.run.calls[0]
     assert created[:8] == ["/opt/homebrew/bin/tmux", "-S", socket, "new-session", "-d", "-s", f"s-{SESSION}", "-c"]
-    assert created[8:11] == ["/work", "--", "/usr/local/bin/claude"]
-    assert created[11:] == [
+    # the session ID names Claude Code's transcript, the session's text log (E-46)
+    assert created[8:13] == ["/work", "--", "/usr/local/bin/claude", "--session-id", SESSION]
+    assert created[13:] == [
         ";", "set-option", "-t", f"s-{SESSION}", host.TASK_OPTION, body["task_id"],
         ";", "set-option", "-t", f"s-{SESSION}", host.USER_OPTION, USER,
     ]  # fmt: skip

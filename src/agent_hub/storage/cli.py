@@ -70,7 +70,7 @@ def cleanup_command(args: argparse.Namespace) -> int:
     )
     try:
         run = cleanup.Run(pool=pool, now=CLOCK[0](), settings=settings, out=sys.stdout)
-        cleanup.cleanup(run, tuple(args.phase or cleanup.PHASES), kinds=args.kinds)
+        cleanup.cleanup(run, tuple(args.phase or cleanup.DEFAULT_PHASES), kinds=args.kinds)
     finally:
         pool.close()
     return 0
@@ -102,7 +102,12 @@ def reclaim_command(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     """Add `storage-cleanup` and `storage-reclaim`."""
     parser = subparsers.add_parser("storage-cleanup", help="remove the stored backlog beyond the storage rules once")
-    parser.add_argument("--phase", action="append", choices=cleanup.PHASES, help="run only this phase (repeatable)")
+    parser.add_argument(
+        "--phase",
+        action="append",
+        choices=cleanup.PHASES,
+        help="run only this phase (repeatable; browser only when named)",
+    )
     parser.add_argument("--batch", type=_count(HIGHEST_BATCH), default=cleanup.DEFAULT_BATCH, help="rows per batch")
     parser.add_argument(
         "--pause-ms", type=_count(HIGHEST_PAUSE_MS, 0), default=cleanup.DEFAULT_PAUSE_MS, help="pause between batches"

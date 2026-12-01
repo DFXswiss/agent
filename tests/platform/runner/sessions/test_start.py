@@ -27,6 +27,7 @@ from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sessions import harness, records
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.start import Starter, StartTimer
+from agent_runner.vm.lifecycle import Bond
 
 from ..credentials.kit import ck, github_body, make_record
 from ..reconcile.rig import Rig, World, seal, standard_world
@@ -159,6 +160,8 @@ def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
         child = desired(3, depth=1, parent_session_id=session_id(2))
         assert (await starter.start(child)).started
         assert found.vms.calls[-1]["prefer"] == [first.vm_id]
+        # HOT-48: what ties the session to a full preferred VM - a subagent stays in its parent's VM
+        assert found.vms.bonds[-2:] == [Bond(session_id(2), pinned.task_id), Bond(session_id(3), child.task_id, 1)]
         unknown = desired(4, resume_from=session_id(99))
         assert (await starter.start(unknown)).started
         assert found.vms.calls[-1]["prefer"] == []

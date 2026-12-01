@@ -10,7 +10,7 @@ import {
   compareTrees,
   manifestProblems,
 } from '../../scripts/build-check.mjs';
-import { releaseProblems } from '../../scripts/build.mjs';
+import { releaseCheck, releaseProblems, WEB } from '../../scripts/build.mjs';
 import { WEB_DIR } from '../helpers';
 
 const ROOT_KEY = '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE';
@@ -103,6 +103,21 @@ describe('absolute paths and release builds', () => {
     expect(absolutePathProblems(output())).toEqual([]);
   });
 
+  it('matches a machine path only as a whole path (a build as root keeps `./root.js` of a library)', () => {
+    const dir = output();
+    const map = (sources: string[]) => writeFileSync(join(dir, 'assets', 'a.js.map'), JSON.stringify({ sources }));
+    map(['../node_modules/mdast-util-to-hast/lib/handlers/root.js', 'import {root} from "./root.js"', 'x/root/y']);
+    expect(absolutePathProblems(dir, ['/root'])).toEqual([]);
+    for (const leak of ['/root/web/src/a.ts', 'file:///root/a.ts', '"/root"', 'at /root']) {
+      map([leak]);
+      expect(absolutePathProblems(dir, ['/root/'])).toEqual([
+        'assets/a.js.map: contains an absolute path of the build machine',
+      ]);
+    }
+    map(['/build/root.d/a.ts', '/build/rooted/a.ts']);
+    expect(absolutePathProblems(dir, ['/build/root'])).toEqual([]);
+  });
+
   it('refuses the test key, a missing key and a dirty tree for a release', () => {
     const clean = () => '';
     expect(releaseProblems({ VITE_PLATFORM_ROOT_KEY: 'A'.repeat(43) }, clean)).toEqual([]);
@@ -112,5 +127,16 @@ describe('absolute paths and release builds', () => {
     ]);
     expect(releaseProblems({ VITE_PLATFORM_ROOT_KEY: ROOT_KEY }, clean)).toHaveLength(1);
     expect(typeof releaseProblems({})).toBe('object');
+  });
+
+  it('runs the pull-request check itself, so both run the same checks (HOT-47)', () => {
+    const runs: string[][] = [];
+    releaseCheck((args: string[]) => void runs.push(args));
+    expect(runs).toEqual([[join(WEB, 'scripts', 'build-check.mjs')]]);
+    expect(() =>
+      releaseCheck(() => {
+        throw new Error('exit 1');
+      }),
+    ).toThrow('exit 1');
   });
 });

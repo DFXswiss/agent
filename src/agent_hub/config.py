@@ -37,6 +37,7 @@ HOST = "AGENT_HUB_HOST"
 PORT = "AGENT_HUB_PORT"
 STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
+TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -72,6 +73,7 @@ KNOWN_VARIABLES = frozenset(
         PORT,
         STATIC_DIR,
         DOWNLOADS_DIR,
+        TEXTFILE_DIR,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -115,7 +117,8 @@ DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_CATALOG_BYTES = 1024 * 1024
 GIB = 1024**3
 DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
-DEFAULT_CONTEXT_KEEP = 3
+DEFAULT_CONTEXT_KEEP = 1
+"""Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
 DEFAULT_CONTEXT_CLOSED_DAYS = 30
 """Days a closed task keeps its checkpoint (ADR-111 section 1)."""
@@ -144,7 +147,6 @@ LIMITS: Mapping[str, int] = MappingProxyType(
         "event_batch_bytes": 4 * 1024 * 1024,
         "events_per_request": 100,
         "event_ct_bytes": 256 * 1024,
-        "terminal_ct_bytes": 64 * 1024,
         "whiteboard_text_bytes": 64 * 1024,
         "session_certificate_seconds": 43080,
         "invite_user_seconds": 72 * 3600,
@@ -266,6 +268,9 @@ class HubConfig:
     section 3)."""
     downloads_dir: Path | None = None
     """`AGENT_HUB_DOWNLOADS_DIR`: the download area of an own device (ADR-074 section 7); None = no downloads."""
+    textfile_dir: Path | None = None
+    """`AGENT_HUB_TEXTFILE_DIR`: the host node_exporter's textfile directory for `agent_hub.prom` (HOT-37, ADR-111
+    section 4); None = no file."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -437,13 +442,13 @@ def _static_dir(environ: Mapping[str, str]) -> Path:
     return path.resolve()
 
 
-def _downloads_dir(environ: Mapping[str, str]) -> Path | None:
-    value = _value(environ, DOWNLOADS_DIR)
+def _downloads_dir(environ: Mapping[str, str], name: str = DOWNLOADS_DIR) -> Path | None:
+    value = _value(environ, name)
     if value is None:
         return None
     path = Path(value)
     if not path.is_absolute() or not path.is_dir():
-        raise ConfigError(f"{DOWNLOADS_DIR} must be the absolute path of an existing directory")
+        raise ConfigError(f"{name} must be the absolute path of an existing directory")
     return path.resolve()
 
 
@@ -626,6 +631,7 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
             environ, ATTACHMENT_ORG_BYTES, DEFAULT_ATTACHMENT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
         ),
         downloads_dir=_downloads_dir(environ),
+        textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),

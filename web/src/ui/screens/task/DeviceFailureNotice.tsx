@@ -12,6 +12,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/resume';
 
 export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
