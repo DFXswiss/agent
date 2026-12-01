@@ -762,15 +762,16 @@ class Seeder:
                     "",
                 )
             )  # fmt: skip
+            waiting = index == per_kind - 1
             workvm.append(
                 (
                     "mac.state",
-                    {"mac_id": f"mac-{index:08x}", "state": "released", "scope": "task",
-                     "purpose": f"Build the iOS app {index}", "box": "mini-01",
-                     "model": None if index == per_kind - 1 else "Mac mini (M6)",
-                     "chip": None if index == per_kind - 2 else "Apple M6",
-                     "position": None, "reason": "released", "until": at, "started_at": at,
-                     "ended_at": at, "runtime_ms": 3600000},
+                    {"mac_id": f"mac-{index:08x}", "state": "waiting" if waiting else "released", "scope": "task",
+                     "purpose": f"Build the iOS app {index}", "box": None if waiting else "mini-01",
+                     "model": None if waiting else "Mac mini (M6)", "chip": None if waiting else "Apple M6",
+                     "position": 1 if waiting else None, "reason": "all_assigned" if waiting else "released",
+                     "until": None if waiting else at, "started_at": at, "ended_at": None if waiting else at,
+                     "runtime_ms": 0 if waiting else 3600000},
                     session,
                     "",
                 )
@@ -795,9 +796,14 @@ class Seeder:
                     operation,
                 )
             )
+            file_at: datetime | None = None
             for kind, body, on, ref in kinds:
+                if kind != "session.file":
+                    file_at = None
+                elif file_at is None:
+                    file_at = now()
                 header = {"task": task, "session": on, **({"ref": ref} if ref else {})}
-                device_events.append(org.seal(device, kind, body, **header))
+                device_events.append(org.seal(device, kind, body, event_at=file_at, **header))
             marks.append(len(device_events))
         largest = ""
         if big_items:
