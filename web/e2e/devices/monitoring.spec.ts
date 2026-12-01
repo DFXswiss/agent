@@ -24,8 +24,9 @@ async function running(page: Page, origin: string, prompt: string) {
   const user = await freshUser(page, origin, { poolReady: 2 });
   const task = await sendPrompt(page, prompt);
   const main = await mainSession(task);
-  await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await walk(main.session_id, START_STEPS.slice(0, 1));
   const vmId = await seedVm(user.device, main.session_id);
+  await walk(main.session_id, [...START_STEPS.slice(2), 'working'], { intervalMs: 20 });
   return { ...user, task, session: main.session_id, vm: vmId };
 }
 
@@ -234,8 +235,9 @@ test('a member of another org sees the shared device but none of its VMs and ses
   const bobTask = await sendPrompt(other, 'Bob works too');
   const bobSession = await mainSession(bobTask);
   expect(bobSession.device_id).toBe(ada.device);
-  await walk(bobSession.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await walk(bobSession.session_id, START_STEPS.slice(0, 1));
   const bobVm = await seedVm(ada.device, bobSession.session_id);
+  await walk(bobSession.session_id, [...START_STEPS.slice(2), 'working'], { intervalMs: 20 });
   await seedSamples(ada.device, [{ entity_kind: 'vm', entity_id: bobVm }]);
 
   await other.getByTestId('shell.nav.monitoring').click();
