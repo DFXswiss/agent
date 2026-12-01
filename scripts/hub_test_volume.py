@@ -571,13 +571,23 @@ class Seeder:
         if self.workvm is None:
             self.workvm = self.accepts_workvm(org, task, session)
         prompts: list[Json] = []
+        session_inputs: list[Json] = []
         device_events: list[Json] = []
         operations: list[tuple[str, int]] = []
-        marks: list[int] = []  # device events after each round (prompts are stored between the rounds)
+        marks: list[int] = []  # device events after each round (user-authored events are stored between the rounds)
         patch = "\n".join(f"+line {line} of a checked-out file" for line in range(20))
         for index in range(per_kind):
             prompts.append(
                 org.seal(founder, "prompt", {"text": f"Prompt {index}: continue", "attachments": []}, task=task)
+            )
+            session_inputs.append(
+                org.seal(
+                    founder,
+                    "session.input",
+                    {"text": f"Session input {index}: continue"},
+                    task=task,
+                    session=session,
+                )
             )
             kinds: list[tuple[str, object, str, str]] = [
                 (
@@ -776,13 +786,13 @@ class Seeder:
             ):
                 device_events.append(org.seal(device, kind, body, task=task, session=session, ref=largest))
         # interleaved in small steps, as they arrive in a real task: every page of the timeline holds prompts, too
-        # (in storage order, `scope_seq`: the device events of five rounds, then their prompts - so the newest page of
-        # the task, read first by the chat, holds prompts as well)
+        # (in storage order, `scope_seq`: the device events of five rounds, then their prompts and session inputs - so
+        # the newest page of the task, read first by the chat, holds user-authored events as well)
         step = 5
         for start in range(0, len(prompts), step):
             end = len(device_events) if start + step >= len(prompts) else marks[start + step - 1]
             self.store(device, device_events[marks[start - 1] if start else 0 : end])
-            self.store(founder, prompts[start : start + step])
+            self.store(founder, [*prompts[start : start + step], *session_inputs[start : start + step]])
         self.operation_rows(org, task, session, operations)
         if big_items:
             self.charges(org, task, [session, child], per_kind)

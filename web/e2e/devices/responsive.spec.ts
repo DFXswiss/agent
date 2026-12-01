@@ -97,8 +97,7 @@ test('tablet navigation opens the real Settings route without desktop or phone n
   await expect(settingsLabel).toBeVisible();
   await expect(settingsLabel).toHaveText('Settings');
   await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
-  await expect(page.getByTestId('shell.bottom')).toHaveCount(1);
-  await expect(page.getByTestId('shell.bottom')).toBeHidden();
+  await expect(page.getByTestId('shell.bottom')).toHaveCount(0);
   await expect(page.getByTestId('shell.settings')).toHaveCount(1);
 
   await settingsLabel.click();
