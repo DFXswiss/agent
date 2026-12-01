@@ -19,9 +19,9 @@
 //   used share is their mean, every account weighted equally (an account without that window does not count), the
 //   reset the next one of them. The headline is the total of the week (else the fullest total window); the details are
 //   the total windows, then every account with its own bar. "sort by used" orders the providers by that headline.
-// - `availabilityOf` says per account whether it is usable now: every active window counts (5 hours, week, week per
-//   model), a used-up one locks the account until it resets, the bar is the tightest active window, and an old
-//   reading that shows room is marked stale instead of free. An `exhausted` token file is locked until the later of the
+// - `availabilityOf` says per account whether it is usable now: a used-up active window of the whole subscription (5
+//   hours, week; not a week per model, as in the runner and the hub) locks the account until it resets, the bar is the
+//   tightest active window, and an old reading that shows room is marked stale instead of free. An `exhausted` token file is locked until the later of the
 //   hub's `until` and the reset of its used-up window, with or without a reading; after it, its windows decide.
 //
 // Percentages are the used share as measured; the bars are coloured by what is left (from 70 % used amber = 30 %
@@ -356,13 +356,21 @@ function headlineIn<T extends QuotaWindow>(windows: readonly T[]): T | null {
 
 /** From this used share on, a window is used up: the subscription is locked until the window resets. */
 export const LIMIT_PERCENT = 100;
+/** The windows of the whole subscription (the hub's `WHOLE`, `limits.py` `full_until`; `FULLEST` is the fullest of
+ *  them): only these lock it. A used-up week per model does not, Claude Code changes the model itself. */
+const WHOLE: readonly string[] = ['five_hour', 'seven_day', FULLEST];
+/** Whether a window locks its subscription: a window of the whole subscription that is used up. */
+export const locks = (window: QuotaWindow): boolean =>
+  WHOLE.includes(window.window) && window.usedPercent >= LIMIT_PERCENT;
 /** Older than this, a reading no longer tells what is free now. */
 export const STALE_MS = 60 * 60 * 1000;
 
-/** What one subscription offers now (`availabilityOf`). `state` – `limited`: an active window is used up (or the
- *  operator subscription is `exhausted`); `stale`: nothing is used up, but the reading is older than `STALE_MS` or
- *  every window of it has reset since; `usable` otherwise. `window` – `limited`: the used-up window that releases last;
- *  else the active window with the highest used share; null when no window of the reading is still active. `release`
+/** What one subscription offers now (`availabilityOf`). `state` – `limited`: an active window of the whole
+ *  subscription is used up (`locks`), or the operator subscription is `exhausted`; `stale`: nothing locks it, but the
+ *  reading is older than `STALE_MS` or every window of it has reset since; `usable` otherwise. `window` – `limited`:
+ *  the used-up window that releases last, for an `exhausted` operator subscription without one the active window with
+ *  the highest used share; else the active window with the highest used share (a week per model too); null when no
+ *  window of the reading is still active. `release`
  *  (`limited` only) – Unix ms when the subscription frees up, null when unknown: for an `exhausted` operator
  *  subscription the later of the end of the latest observed limit the hub sends (the lock may come from a refused
  *  request, not from a window) and the reset of the used-up window, else the reset of the used-up window. */
@@ -374,9 +382,9 @@ export type Availability =
 const releasesLater = (a: QuotaWindow, b: QuotaWindow): boolean => (a.resetsAt ?? Infinity) > (b.resetsAt ?? Infinity);
 
 /** Whether and how much of a subscription is usable now, from every window of its reading that is still active (its
- *  reset lies ahead or is unknown; a window that has reset since the reading no longer binds). The 5-hour window, the
- *  week and the week per model all count: whichever is used up locks the subscription, and the bar is the tightest of
- *  them – never the week alone. A used share only grows until its window resets, so a used-up window stays `limited`
+ *  reset lies ahead or is unknown; a window that has reset since the reading no longer binds). The 5-hour window and the
+ *  week both count: whichever is used up locks the subscription (`locks`; a used-up week per model does not). The bar
+ *  is the tightest of all active windows, the week per model included – never the week alone. A used share only grows until its window resets, so a used-up window stays `limited`
  *  however old the reading is; a reading that shows room is `stale` once it is older than `STALE_MS`. An `exhausted`
  *  operator subscription is `limited` until the release the hub sends, even without a reading or a window; once that
  *  release has passed, its windows decide like any other's. Null otherwise without a reading or without any window in
@@ -392,7 +400,7 @@ export function availabilityOf(row: SubscriptionRow, now: number): Availability 
   for (const window of read.windows) {
     if (window.resetsAt !== null && window.resetsAt <= now) continue;
     if (tightest === null || window.usedPercent > tightest.usedPercent) tightest = window;
-    if (window.usedPercent >= LIMIT_PERCENT && (locking === null || releasesLater(window, locking))) locking = window;
+    if (locks(window) && (locking === null || releasesLater(window, locking))) locking = window;
   }
   if (exhausted) {
     // like the hub: the subscription frees up at the latest of its release and the reset of the used-up window

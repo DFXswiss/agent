@@ -285,10 +285,10 @@ describe('what an account offers now', () => {
   const HOUR = 3600_000;
   const DAY = 24 * HOUR;
 
-  /** The reported case and its neighbours: used-up 5 hours with an empty week, room, stale, reset since, used-up week of
-   *  a model without a known release, and exhausted token files: without a quota value but with the hub's release, at
-   *  80 % locked by a refused request until a release later than the window's reset, and never read without a
-   *  release. */
+  /** The reported case and its neighbours: used-up 5 hours with an empty week, room, stale, reset since, a used-up week
+   *  of a model (no lock), a used-up week without a known release, and exhausted token files: without a quota value but
+   *  with the hub's release, at 80 % locked by a refused request until a release later than the window's reset, and
+   *  never read without a release. */
   async function nowWorld(): Promise<CredWorld> {
     const t = await world();
     t.client.on(LIST, () => ({
@@ -307,6 +307,7 @@ describe('what an account offers now', () => {
         }),
         item(4, { reading: measured([win('five_hour', 40, NOW - 1000)]) }),
         item(5, { reading: measured([win('five_hour', 10, NOW + HOUR), win('weekly:opus', 100, null)]) }),
+        item(6, { reading: measured([win('five_hour', 10, NOW + HOUR), win('seven_day', 100, null)]) }),
       ],
     }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' });
@@ -314,6 +315,7 @@ describe('what an account offers now', () => {
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three' });
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four' });
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Five' });
+    await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Six' });
     await operator(t, [
       operatorSub('file', null, FRESH, 'exhausted', NOW + 2 * HOUR),
       operatorSub('file-b', 80, FRESH, 'exhausted', NOW + 5 * HOUR),
@@ -326,7 +328,8 @@ describe('what an account offers now', () => {
     const t = await nowWorld();
     mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
     const provider = await screen.findByTestId('subscriptions.provider');
-    // the closed line says how many accounts have reached a limit: the 5 hours, the week of a model, the token files
+    // the closed line says how many accounts have reached a limit: the 5 hours, the week, the token files (the used-up
+    // week of a model does not count)
     expect(within(provider).getByTestId('subscriptions.provider.limited')).toHaveTextContent('5 at limit');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
@@ -370,8 +373,13 @@ describe('what an account offers now', () => {
     toggle(await screen.findByTestId('subscriptions.provider'), true);
     await screen.findByTestId('subscriptions.provider.details');
     const nowOf = (key: string) => within(account(key)).getByTestId('subscriptions.account.now');
-    expect(nowOf(id(5)).textContent).toBe('used up · Week opus');
+    // a used-up week of a model does not lock: the runner and the hub keep using the account
+    expect(nowOf(id(5))).toHaveAttribute('data-state', 'usable');
+    expect(nowOf(id(5)).textContent).toBe('usable · tightest window: Week opus');
     expect(within(account(id(5))).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
+    expect(nowOf(id(6))).toHaveAttribute('data-state', 'limited');
+    expect(nowOf(id(6)).textContent).toBe('used up · Week');
+    expect(within(account(id(6))).getByTestId('subscriptions.account.used')).toHaveTextContent('100%');
     // no quota value, but the hub names the release
     const file = account('operator:file');
     expect(nowOf('operator:file')).toHaveAttribute('data-state', 'limited');

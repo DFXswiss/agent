@@ -12,7 +12,7 @@ import {
   type Availability,
   availabilityOf,
   FULLEST,
-  LIMIT_PERCENT,
+  locks,
   type ProviderGroup,
   type QuotaWindow,
   STALE_MS,
@@ -120,8 +120,7 @@ function NowLine({ head }: { readonly head: Availability }) {
       head.release === null
         ? t('model.switch.cause.exhausted')
         : t('model.switch.cause.exhausted.until', { time: clock(head.release) });
-    if (head.window !== null && head.window.usedPercent >= LIMIT_PERCENT)
-      text += ` · ${windowName(head.window.window)}`;
+    if (head.window !== null && locks(head.window)) text += ` · ${windowName(head.window.window)}`;
   }
   return (
     <span className={`block ${NOW_CLASS[head.state]}`} data-testid="subscriptions.account.now" data-state={head.state}>

@@ -19,6 +19,7 @@ import {
   LIMIT_PERCENT,
   listedItems,
   loadSubscriptions,
+  locks,
   OPERATOR_ROLE,
   openedBody,
   ordered,
@@ -653,20 +654,27 @@ describe('providers', () => {
       expect(availabilityOf(rowOf('a', 'claude', [first, at('seven_day', 40, hours(50))]), now)?.window).toBe(first);
     });
 
-    it('counts a used-up week per model as a limit', () => {
+    it('does not count a used-up week per model as a limit: only the windows of the whole subscription lock', () => {
       const model = at('weekly:x', 100, hours(30));
       expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 1, hours(1)), model]), now)).toEqual({
-        state: 'limited',
+        state: 'usable',
         window: model,
-        release: hours(30),
       });
+      expect(availabilityOf(rowOf('a', 'claude', [model]), now)).toEqual({ state: 'usable', window: model });
+      expect(locks(model)).toBe(false);
+      expect([at('five_hour', 100, null), at('seven_day', 100, null), at(FULLEST, 100, null)].map(locks)).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(locks(at('seven_day', 99.9, null))).toBe(false);
     });
 
     it('names the used-up window that releases last, an unknown release last of all', () => {
       const week = at('seven_day', 100, hours(48));
       expect(availabilityOf(rowOf('a', 'claude', [at('five_hour', 100, hours(1)), week]), now)?.window).toBe(week);
       expect(availabilityOf(rowOf('a', 'claude', [week, at('five_hour', 120, hours(1))]), now)?.window).toBe(week);
-      const open = at('weekly:x', 100, null);
+      const open = at('five_hour', 100, null);
       expect(availabilityOf(rowOf('a', 'claude', [week, open]), now)?.window).toBe(open);
       expect(availabilityOf(rowOf('a', 'claude', [open, week]), now)?.window).toBe(open);
     });
