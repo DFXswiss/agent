@@ -13,7 +13,12 @@ the names in code; renaming requires an ADR.
    confidential plaintext is a defect.
 2. **Append-only** tables carry the trigger `hub.refuse_change()` (pattern of `agent_core/record/migrate.py`):
    `BEFORE UPDATE OR DELETE … FOR EACH ROW` and `BEFORE TRUNCATE … FOR EACH STATEMENT`, `ENABLE ALWAYS`.
-   Marked **[AO]** below.
+   Marked **[AO]** below. **One exception** (HOT-37, [ADR-111](../adr/111-bounded-hub-storage.md) §2, hub migration
+   0051): a `hub.event` row of kind `session.terminal` may be deleted, only through the owner's function
+   `hub.prune_terminal` (`SECURITY DEFINER`, which alone sets the transaction-local switch the trigger lets through),
+   and the delete is accounted for in `event_pruned` in the same statement. Prepared the same way, run only by
+   `storage-cleanup --phase browser`: a row of kind `browser.action` through `hub.prune_browser`. Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
+   refused.
 3. **Projections** (derived from the membership log, platform log and events) are updated in the same
    transaction as the appended source row and can be rebuilt with `agent-hub rebuild-projections`
    (test: rebuild equals incremental state). Marked **[P]**.
@@ -40,7 +45,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | `browser_session` | `key_id` text PK (`session.<32 hex>`), `user_id`, `credential_id`, `public_key` bytea (P-256 point), `statement` text, `created_at`, `expires_at`, `ended_at` NULL, `pairing_id` NULL (KOR-24) | |
 | `agent` | delegated agent access of a user (`11-agent-access.md` §2, migration 0010): `id` PK, `user_id` NULL, `kem_pub`, `sig_pub`, `state`, `bundle_ct`, `label_ct`, `claim_hash`, `claim_misses`, `source`, `created_at`, `expires_at`, `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`; hub migration 0026 (ADR-082): `own_identity` bool, `held_identity` bool (default true), `gen` int NULL, `cert` bytea(64) NULL, `user_ct` bytea NULL (sealed user anchor, in `bundle_ct`'s place), `session_id` uuid NULL, `revoked_reason` NULL CHECK in (`revoked`,`replaced`,`unclaimed`,`session_ended`); KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row) | a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted |
 | `request_nonce` | (`key_id`,`nonce`) PK, `seen_at` | rows older than 600 s deleted on insert (legacy rule) |
-| `device` | `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`, `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`; ADR-060) | |
+| `device` | `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`, `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`; ADR-060), `name_hint` text NULL (the hardware name the runner proposed with its newest live-channel connection, header `Agent-Device-Name`, e.g. "Mac Studio M5 Ultra"; migration 0049) | |
 | `device_presence` | `device_id` PK, `hub_instance` text, `connected_at`, `last_heartbeat_at` | online ⇔ heartbeat < 30 s ago |
 | `device_enrollment` | `invite_id` PK, `device_id`, `request` jsonb (enrollment body incl. signatures), `created_at`, `certified_at` NULL | platform devices only |
 | `invite` | `id` text PK (= `invite_id`), `scope` CHECK in (`platform`,`org`), `kind` CHECK in (`user`,`device`), `org_id` NULL, `log_seq` int NULL, `created_by`, `created_at`, `expires_at`, `registered_user` NULL (user registered through this invitation; at most one), `registered_at` NULL, `used_at` NULL, `used_by` NULL, `revoked_at` NULL, `package_ct` bytea NULL, `pk_inv` NULL (public invitation key, ADR-043; required to register) | package deleted (set NULL) on use, revocation or expiry; platform user invitations from the operator CLI also appear as `platform_entry` type `user_invite`; registrations without accept/genesis within 24 h are deleted and `registered_user` reset |
@@ -58,6 +63,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | `wg_device` [P] | (`wg_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL | effective assignments: explicit and through the organization (ADR-075) |
 | `org_device` [P] **(new, ADR-075)** | (`org_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL | assignments to the whole organization |
 | `wg_placement` **(new, ADR-075)** | `wg_id` PK, `device_id`, `vm_id` NULL, `set_by`, `set_at` | the workgroup's default device and VM for new tasks |
+| `wg_vm_policy` **(new, ADR-112)** | `wg_id` PK, `vm_per_task` bool, `set_by`, `set_at` | a test workgroup: every task runs in a fresh VM of its own, deleted after the task (hub migration 0048) |
 | `platform_role` [P] | (`user_id`,`role`) PK, `granted_seq`, `revoked_seq` NULL | role `inviter`, `operator` (ADR-079) or `support` (ADR-096) |
 | `support_person` [P] | `user_id` PK, `active` (in the support roster of the verified platform log), `name` NULL (1–64, set by the operator), `changed_at` | ADR-096, hub migration 0038; rebuilt from the platform log, the name kept |
 | `support_release` [P] | `wg_id` PK, `org_id`, `access` CHECK in (`read`,`write`), `granted_seq`, `granted_at` | the active `support_grant` per workgroup (ADR-096), a projection of the membership log |
@@ -71,11 +77,12 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | Table | Columns | Notes |
 |---|---|---|
 | `scope_head` | `scope_id` PK, `scope` text, `seq` bigint | `UPDATE … SET seq = seq + 1 RETURNING seq` inside the insert transaction ⇒ gapless per scope |
-| `event` [AO] | (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at` | indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`) |
+| `event` [AO] | (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at` | indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`); the one exception to [AO]: `session.terminal` rows go through `hub.prune_terminal` (principle 2) |
+| `event_pruned` **(new, HOT-37, ADR-111 §2)** | `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at` | what the terminal cleanup removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`; writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051) |
 | `device_stream` | `device_id` PK, `last_origin_seq` bigint | gapless device outbox (§5) |
 
-Retention: events are kept for the lifetime of the organization (no deletion in v1). Size limits from
-`04-crypto.md` E8.
+Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46,
+the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --phase terminal` (ADR-111 §2). Size limits from `04-crypto.md` E8.
 
 ### 2.4 Tasks, sessions, VMs
 
@@ -192,7 +199,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 
 | Table | Columns | Notes |
 |---|---|---|
-| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text, `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL | raw, kept 48 h |
+| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text, `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL | raw, kept 7 h (HOT-37, ADR-111 §3) |
 | `metric_rollup` | same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters | kept 90 days; built every 5 min |
 | `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
 | `quota_snapshot` | (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id` | windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05) |
@@ -285,7 +292,11 @@ an outdated VM, and the column `context_session.checkpoint_state` – what the n
 ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh checkpoints and failed attempts,
 `golden_switch_request` – the switch requests it took over, both kept across restarts, and the columns
 `context_session.impossible_reason`/`impossible_turns` – a session that can never be checkpointed on its VM, ADR-093
-addendum HOT-24) and added columns are listed in
+addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of a test workgroup was made for
+(migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
+`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5); ADR-110 §6
+(migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
+only queries the bounds count) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)

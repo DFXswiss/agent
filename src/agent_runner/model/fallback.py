@@ -92,7 +92,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.sessions.stop import stop_session
-from agent_runner.sync.outbox import LOCK_ID
+from agent_runner.sync.outbox import order_lock
 
 TICK_S = 5.0
 RUNNING = frozenset({"working", "idle"})
@@ -165,7 +165,7 @@ async def suspend(env: SessionEnv, session_id: str, reason: str, extra: dict[str
     """The `suspended` transition with `reason` and the wait fields of ADR-081 (`records.advance` with a body that
     carries `extra`)."""
     async with env.transaction() as conn:
-        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+        await order_lock(conn)
         found = await records.get(conn, session_id, lock=True)
         if found is not None and records.allowed(found.state, "suspended"):
             await records.update(conn, session_id, state="suspended")

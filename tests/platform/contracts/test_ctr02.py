@@ -170,7 +170,6 @@ SPEC_JOURNAL = {
     "session.tool": "tool_use_id name input_summary input result_summary is_error duration_ms",
     "session.hook": "event tool decision reason path",
     "session.file": "path op sha256 size patch",
-    "session.terminal": "offset_ms_start frames cols rows",
     "session.tools_ready": "tools at",
     "usage": "request_id model provider input_tokens output_tokens cache_read_tokens cache_write_tokens"
     " thinking_tokens cost_usd context_window_tokens request_bytes response_bytes status",

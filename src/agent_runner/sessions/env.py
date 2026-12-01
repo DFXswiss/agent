@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -21,7 +21,11 @@ from agent_runner.guestlink.client import GuestClient
 from agent_runner.model.selection import Catalog, Strategy
 from agent_runner.orgs.db import session
 from agent_runner.sessions.extensions import FirstPrompt, RequestAmender, no_first_prompt
+from agent_runner.sessions.gate import StartGate
 from agent_runner.sessions.records import Outbox, time_text
+from agent_runner.store.pool import reader
+from agent_runner.sync.outbox import deferred
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 
@@ -35,6 +39,8 @@ class Vms(Protocol):
         *,
         session_id: str | None = None,
         prefer: Sequence[str] = (),
+        dedicated: str | None = None,
+        bond: Bond | None = None,
     ) -> VmRow: ...
 
     async def client(self, row: VmRow) -> GuestClient: ...
@@ -87,6 +93,8 @@ class SessionEnv:
     """The last desired state of an active device (platform budget)."""
     watchers: list[Callable[[VmRow], None]] = field(default_factory=list)
     """Called with the VM of a session as soon as it is ready (the journal task starts reading it)."""
+    gate: StartGate = field(default_factory=StartGate)
+    """The queue of the starts and resumes of this daemon (`sessions.gate`, HOT-42)."""
 
     def at(self) -> str:
         """Device time for transitions."""
@@ -95,10 +103,25 @@ class SessionEnv:
     def line(self, text: str) -> None:
         self.log(f"runner.session {text}")
 
+    def turn(self, kind: str, session_id: str) -> AbstractAsyncContextManager[None]:
+        """The turn of a start (`kind` `start`) or resume (`resume`) in the daemon's queue (`gate`)."""
+        return self.gate.turn(kind, session_id, self.line)
+
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
-        """One real transaction (committed at the end of the block), then the outbox push is woken."""
-        async with session(self.db) as conn, conn.transaction():
+        """One real transaction (committed at the end of the block), then the outbox push is woken.
+
+        Its outbox items are collected and written right before the commit (`sync.outbox.deferred`, HOT-40): the
+        transaction never holds the outbox lock while it does its other work."""
+        async with session(self.db) as conn, conn.transaction(), deferred(conn, self.storage_key):
+            yield conn
+        self.notify()
+
+    @asynccontextmanager
+    async def read_transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
+        """Like `transaction`, on the read lane (`store.pool.reader`): the writes that belong to a session's read (its
+        audit) never wait for a connection of the writers (HOT-40)."""
+        async with session(reader(self.db)) as conn, conn.transaction(), deferred(conn, self.storage_key):
             yield conn
         self.notify()
 

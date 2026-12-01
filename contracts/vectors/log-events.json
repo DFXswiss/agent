@@ -4263,6 +4263,20 @@
       },
       {
         "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "empty",
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "session.input",
+        "right": "wg_write",
+        "scope": "wg"
+      },
+      {
+        "authors": [
           "device"
         ],
         "header": {
@@ -4310,19 +4324,6 @@
           "wg": "scope_id"
         },
         "kind": "session.file",
-        "right": "device_assigned_wg_session",
-        "scope": "wg"
-      },
-      {
-        "authors": [
-          "device"
-        ],
-        "header": {
-          "session": "set",
-          "task": "set",
-          "wg": "scope_id"
-        },
-        "kind": "session.terminal",
         "right": "device_assigned_wg_session",
         "scope": "wg"
       },
@@ -4467,8 +4468,7 @@
       "wg_write": "author has write access to the workgroup"
     },
     "size_limits": {
-      "default_ct_bytes": 262144,
-      "session.terminal": 65536
+      "default_ct_bytes": 262144
     }
   },
   "replay": {

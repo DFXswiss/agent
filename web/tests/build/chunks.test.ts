@@ -19,7 +19,6 @@ describe('chunk groups', () => {
     expect(group('src/main.tsx')).toBe('start');
     expect(group('src/ui/screens/Settings.tsx')).toBe('start');
     expect(group('node_modules/micromark/dev/lib/src/x.js')).toBeUndefined();
-    expect(group('node_modules/@xterm/xterm/src/browser/Terminal.ts')).toBeUndefined();
     expect(group('node_modules/react-markdown/lib/index.js')).toBeUndefined();
   });
 
@@ -29,7 +28,6 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/ui/screens/Settings.tsx`)).toBe(true);
     expect(screens.test(`${web}/src/ui/task-tabs/chat/Markdown.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/charts/UPlotChart.tsx`)).toBe(false);
-    expect(screens.test(`${web}/src/ui/terminal/TerminalView.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/browser/StateCard.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/browser/BrowserTab.tsx`)).toBe(false);
     // the view of the settings section "Mailboxes" (KOR-74) is loaded lazily from its entry, which stays a screen part

@@ -35,10 +35,11 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    epoch (a log state of that epoch, review no. 17) -, `object`/`org`/`wg`/`task` equal the restoring session's,
    chunk count, total size and digest, every chunk opens (AEAD) with `k_ctx` of the manifest's epoch key; the gzip
    stream decompresses within `archive.archive_bytes` into a 0700 scratch file, passes `archive.inspect` and its
-   `context.json` names the task and the manifest's session. Decryption, decompression and the archive checks run in
-   worker threads. A cached checkpoint that fails these checks is read again from the hub when the hub holds it
-   (review no. 18). A checkpoint whose restore made an agent start fail on this device before
-   (`store.restore_failed`) is not used again (`restore_failed`).
+   `context.json` names the task and the manifest's session. Decryption and decompression run in the threads of
+   `bulkio` (as every file step of a restore, HOT-49), the archive check in a worker process (`offload`, HOT-40). A
+   cached checkpoint that fails these checks is read again from the hub when the hub holds it (review no. 18). A
+   checkpoint whose restore made an agent start fail on this device before (`store.restore_failed`) is not used
+   again (`restore_failed`).
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
@@ -70,16 +71,16 @@ earlier start from this checkpoint failed). Never silent.
 
 from __future__ import annotations
 
-import asyncio
 import shutil
 import tempfile
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import Any, cast
 
-from agent_runner.contexts import archive, gitpart, gittree, store
+from agent_runner import bulkio
+from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.contexts.store import StoredObject
 from agent_runner.crypto import context as crypto
@@ -481,12 +482,12 @@ class Restorer:
             if await store.restore_failed(conn, session.task_id, object_id):
                 raise RestoreFailed("restore_failed")
         expanded: gitpart.Expanded | None = None
-        scratch = Path(tempfile.mkdtemp(dir=env.scratch, prefix="ctx-"))
+        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:
             tar = scratch / "context.tar"
             manifest, fetched = await self.fetch_verified(session, object_id, cached, tar)
             try:
-                context = await asyncio.to_thread(_inspect, tar, self._limits())
+                context = await offload.inspect(tar, self._limits())
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
             if context.task_id != session.task_id or context.session_id != manifest["session"]:
@@ -499,7 +500,7 @@ class Restorer:
             if context.git:  # the files git holds come back from the device's copies (HOT-37)
                 # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
                 staged = scratch / "expanded.tar"
-                expanded = await asyncio.to_thread(gitpart.expand, tar, staged, env.blobs, self._limits())
+                expanded = await offload.expand(tar, staged, env.blobs, self._limits())
             await self._stage(session, staged)
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
@@ -520,10 +521,10 @@ class Restorer:
                 async with env.sessions.transaction() as conn:
                     known = await store.get_object(conn, object_id)
                 if known is None:
-                    env.cache.remove(object_id)
+                    await bulkio.run(env.cache.remove, object_id)
             raise
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
         if expanded is None:
             return Restored(object_id=object_id, context=context, manifest=manifest)
         return Restored(
@@ -544,14 +545,9 @@ class Restorer:
             raise RestoreFailed("restore_failed")
         size = tar.stat().st_size
 
-        async def body() -> AsyncIterator[bytes]:
-            with tar.open("rb") as source:
-                while data := await asyncio.to_thread(source.read, READ_BYTES):
-                    yield data
-
         try:
             async with await env.sessions.client(vm) as guest:
-                await guest.stage_context(session.id, body(), size)
+                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size)
         except GuestError as refused:
             env.line(f"stage_refused session_id={session.id} error={refused.code}")
             raise RestoreFailed("restore_failed") from None
@@ -630,20 +626,20 @@ class Restorer:
                 if size > cast(int, manifest["size"]):
                     raise RestoreFailed("context_invalid")
                 try:
-                    await asyncio.to_thread(_open_into, inflater, k_ctx, object_id, index, chunk)
+                    await bulkio.run(_open_into, inflater, k_ctx, object_id, index, chunk)
                 except (CryptoError, archive.ArchiveInvalid):
                     raise RestoreFailed("context_invalid") from None
             if size != manifest["size"] or crypto.digest_of_hashes(hashes) != manifest["digest"]:
                 raise RestoreFailed("context_invalid")
             try:
-                inflater.finish()
+                await bulkio.run(inflater.finish)
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
         return manifest, None if cached is not None else str(sig)
 
     async def _chunk(self, object_id: str, index: int, download: bool) -> bytes:
         env = self.env
-        found = None if download else await asyncio.to_thread(env.cache.read_chunk, object_id, index)
+        found = None if download else await bulkio.run(env.cache.read_chunk, object_id, index)
         if found is not None:
             return found
         answer = await self._hub(f"/v1/device/contexts/{object_id}/chunks/{index}")
@@ -652,13 +648,8 @@ class Restorer:
         except CryptoError:
             raise RestoreFailed("context_invalid") from None
         if download:
-            await asyncio.to_thread(env.cache.write_chunk, object_id, index, data)
+            await bulkio.run(env.cache.write_chunk, object_id, index, data)
         return data
-
-
-def _inspect(path: Path, limits: Any) -> archive.Context:
-    with path.open("rb") as source:
-        return archive.inspect(cast(BinaryIO, source), limits)
 
 
 def _open_into(inflater: archive.Inflater, k_ctx: bytes, object_id: str, index: int, chunk: bytes) -> None:

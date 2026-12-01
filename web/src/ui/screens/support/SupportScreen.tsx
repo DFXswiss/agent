@@ -39,6 +39,7 @@ import { Timeline } from '../../task-tabs/chat/Timeline';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { NoName } from '../../names/names';
+import '../../../core/i18n/lazy/names';
 
 /** Rows rendered at first, rows added by a move, the cap (ADR-086 section 1). */
 export const WINDOW = 50;

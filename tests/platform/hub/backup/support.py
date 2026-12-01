@@ -32,6 +32,7 @@ from agent_hub.backup.export import line, signed_text, write_export
 from agent_hub.crypto import aead
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
+from agent_hub.storage import terminal
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
     MIN_SERVER_VERSION,
@@ -123,6 +124,8 @@ class Estate:
         estate._rows()
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
+        assert terminal.prune_all(hub.pool, hub.clock()).events == 2
+        with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
         return estate
 
@@ -154,6 +157,26 @@ class Estate:
         written = board.posted(scene.writer, board.entry(scene.writer))
         board.posted(scene.writer, board.event(scene.writer, "whiteboard.delete", written[0]["header"]["ref"]))
         scene.append(scene.device, scene.session_event(scene.device, self.session), origin_seqs=[1])
+        self._stored_terminal(2)
+
+    def _stored_terminal(self, count: int) -> None:
+        """Terminal output an older hub stored before E-46 refused the kind, which the cleanup prunes before the export
+        (HOT-37): a scope with a pruned gap. The rows take the next seqs of the session's scope; their content is a copy
+        of the session's newest event, never exported."""
+        with self.hub.pool.connection() as connection, connection.transaction():
+            for _ in range(count):
+                connection.execute(
+                    "WITH newest AS (SELECT * FROM hub.event WHERE session_id = %(session)s"
+                    " ORDER BY scope_seq DESC LIMIT 1),"
+                    " head AS (UPDATE hub.scope_head h SET seq = h.seq + 1 FROM newest n"
+                    " WHERE h.scope_id = n.scope_id RETURNING h.seq)"
+                    " INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id,"
+                    " author_id, author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
+                    " SELECT n.scope_id, head.seq, %(id)s, n.scope, n.org_id, n.wg_id, n.task_id, n.session_id,"
+                    " n.author_id, n.author_kind, 'session.terminal', n.ref, n.epoch, n.ts, n.lh, n.header_text, n.ct,"
+                    " n.sig, n.size, n.received_at FROM newest n, head",
+                    {"session": self.session, "id": new_id()},
+                )
 
     def _rows(self) -> None:
         scene, now = self.scene, self.hub.clock()
@@ -528,6 +551,10 @@ class Estate:
                 "INSERT INTO hub.wg_placement (wg_id, device_id, vm_id, set_by, set_at)"
                 " VALUES (%s, %s, 'vm-0000000a', %s, %s)",
                 (wg, device.id, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+                (wg, writer.id, now),
             ),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",

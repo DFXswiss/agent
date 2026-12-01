@@ -30,5 +30,5 @@ Version 0.12.0: the contracts the guest bundles change. The runner sends `known`
 (`guest_features.KNOWN_EXPORT`); an older guest cannot request `a38_review` (its bundled contracts refuse the
 parameter), so it never receives the new result field.
 
-Version 0.14.0: the bundled `ops/objects.json` gains `github.rebase`. An older guest refuses the type locally, as with
+Version 0.16.0: the bundled `ops/objects.json` gains `github.rebase`. An older guest refuses the type locally, as with
 `dfx.debug` (0.13.0).

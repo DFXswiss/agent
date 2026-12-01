@@ -1,6 +1,11 @@
 # ADR-059: Work VM on request – the session asks for its own Ubuntu VM and may do anything in it
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
+
+- KONZEPT: §3, §9, §10, §11, ideas 27, 28, 44, 46
+- Deviates from DESIGN.md: no
+- Summary: Work VM on request: the session asks for its own isolated Ubuntu VM and may do anything inside it; internet only through the device's Cloudflare client, fail-closed (client's decision)
+
 Threat model: `docs/platform/security/work-vm-threat-model.md`
 
 ## Context

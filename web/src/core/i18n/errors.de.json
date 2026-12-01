@@ -244,6 +244,11 @@
     "body": "Es gibt kein Konto mit dieser Kennung oder ID, das direkt aufgenommen werden kann.",
     "action": "Prüfe die Kennung oder sende stattdessen einen Einladungslink."
   },
+  "input_forbidden": {
+    "title": "Nur wer sie gestartet hat, schreibt hier",
+    "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
+    "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
+  },
   "invite_code_invalid": {
     "title": "Ungültiger Einladungscode",
     "body": "Der Einladungscode ist nicht gültig.",
@@ -634,10 +639,20 @@
     "body": "Jemand anderes hat die Mitgliedschaften inzwischen geändert.",
     "action": "Versuche es noch einmal; der neueste Stand wird geladen."
   },
+  "session_ended": {
+    "title": "Session beendet",
+    "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
+    "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
+  },
   "session_expired": {
     "title": "Sitzung abgelaufen",
     "body": "Deine Sitzung ist abgelaufen.",
     "action": "Melde dich erneut an."
+  },
+  "session_local": {
+    "title": "Lokale Session",
+    "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
+    "action": "Schreib als Starter im Chat oder im lokalen Terminal."
   },
   "signature_invalid": {
     "title": "Ungültige Signatur",
@@ -718,6 +733,11 @@
     "title": "Zwischenzeitlich geändert",
     "body": "Dieser Eintrag wurde inzwischen geändert.",
     "action": "Lade neu und wende deine Änderung noch einmal an."
+  },
+  "vm_set_aside": {
+    "title": "VM der Workgroup ausgesondert",
+    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für den Betreiber beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
+    "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
   },
   "vm_start_failed": {
     "title": "VM nicht gestartet",

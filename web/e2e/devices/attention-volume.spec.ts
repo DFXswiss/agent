@@ -13,7 +13,7 @@ import { PageUser } from '../helpers/user.ts';
 const TASKS = 1500;
 /** Entries of one group in the DOM at most (`WINDOW` of `core/attention/view.ts`). */
 const WINDOW = 50;
-/** DOM element bound of the whole page: four groups (one with a full window of ~20 elements per entry) and the shell. */
+/** DOM element bound of the whole page: the overview, one list with a full window (~20 elements per entry) and the shell. */
 const MAX_NODES = 3000;
 /** Longest frame gap while the live burst arrives (the page keeps painting). */
 const MAX_FRAME_GAP_MS = 500;
@@ -65,7 +65,7 @@ async function createAll(api: PageUser, org: string): Promise<void> {
   }
 }
 
-const group = (page: Page) => page.getByTestId('attention.group.blocked');
+const group = (page: Page) => page.getByTestId('attention.group.no_agent');
 const total = (page: Page) => group(page).evaluate((node) => Number((node as HTMLElement).dataset.total));
 const rendered = (page: Page) => group(page).getByTestId('attention.item').count();
 
@@ -92,7 +92,10 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
-  await expect(page.getByTestId('attention.screen')).toBeVisible();
+  await expect(page.getByTestId('overview')).toBeVisible();
+  // the list of the tile "No agent" (kept in the address, so the reload below opens it again)
+  await page.getByTestId('overview.count.no_agent').click();
+  await expect(page).toHaveURL(/\?show=no_agent$/);
 
   // live: thousands of records arrive while the page is open
   const before = await probe(page, 0);
@@ -110,7 +113,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   }
   await creating;
   await expect.poll(() => total(page), { timeout: 120_000 }).toBeGreaterThanOrEqual(TASKS);
-  await expect(page.getByTestId('attention.counter.blocked')).toHaveAttribute('data-count', /^\d{4,}$/);
+  await expect(page.getByTestId('overview.count.no_agent')).toHaveAttribute('data-count', /^\d{4,}$/);
   const after = await probe(page, before.now);
   console.log(
     `KOR-39 ${label} live: ${Math.round(after.now - before.now)} ms, max frame gap ${Math.round(Math.max(worst, after.gap))} ms, ` +

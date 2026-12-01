@@ -122,6 +122,7 @@ from agent_runner.sessions import records as session_records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import LocalSession
+from agent_runner.store.pool import reader
 from agent_runner.subagents import guest_features
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents import store as subagent_store
@@ -958,17 +959,19 @@ class Pipeline:
     # -- get_operation (RUN-08) ----------------------------------------------------------------------------------
 
     async def answer(self, operation_id: str) -> dict[str, Any] | None:
-        """The current MCP outcome of an operation of this device (`pending` while not final), None when unknown."""
-        op = await self.load(operation_id)
-        if op is None:
-            return None
-        if op.answer is not None and op.answer.get("status") != "pending":
-            return op.answer
-        if op.duplicate_of is not None:
-            async with store_session(self.env.db) as conn:
-                outcome = await self._original(conn, op)
-            return self.duplicate_answer(op, outcome)
-        return {"operation_id": op.id, "status": "pending"}
+        """The current MCP outcome of an operation of this device (`pending` while not final), None when unknown.
+        Read through the read lane of the store (`store.pool.reader`, HOT-40): a session's read never waits behind the
+        writers."""
+        async with store_session(reader(self.env.db)) as conn:
+            op = await records.get(conn, operation_id)
+            if op is None:
+                return None
+            if op.answer is not None and op.answer.get("status") != "pending":
+                return op.answer
+            if op.duplicate_of is None:
+                return {"operation_id": op.id, "status": "pending"}
+            outcome = await self._original(conn, op)
+        return self.duplicate_answer(op, outcome)
 
     async def wait_answer(self, operation_id: str, seconds: float) -> dict[str, Any] | None:
         """`answer` once it is final, or the last one after `seconds` (polled every second)."""

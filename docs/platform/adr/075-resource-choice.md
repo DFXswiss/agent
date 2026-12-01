@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: §3, §5, §8
+- Deviates from DESIGN.md: no
+- Summary: Resource choice: several VMs and devices per workgroup (sessions per VM as a setting), a device for the whole organization (`device_assign_org`, what it receives and when), choosing device and VM, "full" and "no device" are waiting states with a category, never refusals
+
 ## Context
 - Concept idea 38 ([KONZEPT](../KONZEPT.md#k-idee-38)): at session start the platform chooses a suitable device and Lima VM by
   rights and free capacity, a workgroup can use several VMs on several devices, authorised users can choose device
@@ -133,7 +137,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   (`subagents.limits.vm_room_refusal` is gone, also for resuming a suspended child; ADR-088 §2 "Room of the VM"
 >   replaced). Their reserve is the "one more task as large as the largest" kept at the placement of new tasks.
 >   Preferred VMs (the user's choice, the parent's VM, the VM of `resume_from`) are taken without refusal even when
->   full - the task's work lives there - and measured for the log. Not chosen: a fixed number of subagents reserved per
+>   full - the task's work lives there - and measured for the log (replaced by addendum 6: only where something live
+>   ties the session there). Not chosen: a fixed number of subagents reserved per
 >   task, a second lower threshold for new tasks, refusing subagents above a hard bound.
 > - **One small size, more VMs** (05-runner.md §3.3.2): client, 2026-11-27: "die grösse der vm sollten wir zum start
 >   immer gleich halten für claude sachen und eher klein, lieber mehrere vm". Every session VM keeps `VM_CPUS` /
@@ -146,6 +151,28 @@ counts as "no limit" (the behaviour before this ADR).
 > - **Visible**: every placement is logged with the chosen VM, the measured room and the reason
 >   (`runner.vm.placement`) and counted (`agent_runner_vm_placements_total{reason}`,
 >   `agent_runner_vm_room_checks_total{result}`, 08-monitoring.md).
+
+> **Addendum 6 (2026-12-01, HOT-48): a full preferred VM is left when nothing live ties the session there.** Finding
+> in the production log of 2026-12-01: six placements `reason=preferred fits=no` on one VM of 4 vCPU and 8 GiB with up
+> to 14 sessions (for example `available_mib=466 need_mib=926 load_pct=86 after_pct=98`); the start step `sandbox`
+> took 38 to 194 s instead of about 10 s, starts took 3 to 7 minutes or failed `agent_start_timeout`, while new VMs
+> of 12 vCPU were almost empty and the device had 36 CPUs and 512 GiB. Owner: "warum sollte das system eine aufgabe
+> in einem überlasteten vm starten? wenn das system nicht von alleine automatisch den neuen freien vm nimmt, dann ist
+> das ein bug"; "wir haben genug speicher und rechenkapazität, es gibt keine knappheit, wenn es irgendwo zu
+> überlastungen kommt dann ist es ein bug".
+>
+> - A preferred VM (the user's choice, the parent's VM, the VM of `resume_from`, a resumed session's own VM) gets the
+>   room check of new tasks (05-runner.md §3.3.1). Without room the session goes on with the next steps of §4 below -
+>   another VM with room, a stopped VM, a new VM - when nothing live ties it there: it is a main session, no other
+>   session of its task works on that VM, and a resumed session leaving its own VM has a complete checkpoint (the rule
+>   of the golden switch, ADR-093). It continues from its checkpoint (`prompts.resume`, `contexts.restore`), the path
+>   of a session whose VM was set aside (HOT-34); no second mechanism.
+> - A subagent, a task with another working session there and a resume without a complete checkpoint keep the VM, and
+>   so does a session whose move found no VM (`capacity_exhausted` and the like): nothing running is refused. The
+>   placement names the reason (`stay=`) and the runner writes `runner.alert vm_placed_full`.
+> - A move is logged `reason=moved from=<vm> via=<step>` and counted under `moved`.
+> - Not chosen: moving a working session (it would end running work), a second move mechanism beside the checkpoint
+>   restore, and a bound on sessions per VM (addendum 2).
 
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
@@ -191,7 +218,8 @@ its VM (so two concurrent starts never both take the last place of a VM):
    workgroup** (the runner checks the workgroup of every preferred VM; the guest health check confirms it again) –
    without regard to the limit (the hub placed it only when the VM had room);
 2. for a subagent the VM of its parent session, for a resumed main session (`resume_from`) the VM of that session –
-   the same workgroup check, without regard to the limit (the work lives there);
+   the same workgroup check, without regard to the limit (the work lives there; since addendum 6 a preferred VM
+   without room is left when nothing live ties the session there);
 3. a running VM of the workgroup with room: most room first, then the smallest VM ID;
 4. a stopped VM of the workgroup with room (restart; the golden replacement rule of ADR-009 stays), smallest ID;
 5. a new VM (pool, then clone) when the hub allows it (`vm_new_allowed`) and a slot is free (`AGENT_RUNNER_MAX_VMS`,

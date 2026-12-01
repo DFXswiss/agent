@@ -17,9 +17,11 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await page.getByTestId('shell.nav.home').click();
   await sendPrompt(page, 'Second question');
   await page.getByTestId('shell.nav.home').click();
+  // "Finished today" of the start page links the default workgroup's task list
+  await page.getByTestId('overview.count.done').click();
   await page.getByTestId('home.all-tasks').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/[0-9a-f-]{36}$`));
-  await expect(page.getByTestId('tasks.title')).toHaveText('Default');
+  await expect(page.getByTestId('tasks.title')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('composer')).toBeVisible();
   const rows = page.getByTestId('tasks.row');
   // newest activity first (KOR-32): the working session of the first task may still report activity after the second

@@ -50,7 +50,6 @@ describe('live wiring', () => {
     const t = setup({ [SCOPE]: 1 });
     const { channel } = await connectLive({
       ...t.wiring,
-      terminals: ['s'],
       browsers: ['b'],
       browserKbps: 3000,
       monitoring: true,
@@ -59,7 +58,7 @@ describe('live wiring', () => {
     expect(t.client.last.target).toContain('browser=b');
     expect(t.client.last.target).toContain('browser_kbps=3000');
     expect(t.client.last.target).toContain(`cursors=${SCOPE}%3A1`);
-    expect(t.client.last.target).toContain('terminal=s');
+    expect(t.client.last.target).not.toContain('terminal');
     expect(t.client.last.target).toContain('monitoring=1');
     const c = t.client.last;
     c.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });

@@ -18,9 +18,15 @@ missing only with the decision `deleted`; any other decision for a path the merg
 "merge" whose tree drops the base's or the head's files - an empty or foreign workspace, an ignored binary conflict -
 is never committed.
 
-**New content** (`counted`): a changed path whose blob is neither in the head's nor in the base's tree nor a hidden
-entry of the preparation (`github.merge_base` uploaded those). Only these
-count for the limits, are scanned for secrets and are uploaded; every other blob is at GitHub already.
+**New content** (`upload`): a changed path whose blob is neither in the head's nor in the base's tree nor a hidden
+entry of the preparation (`github.merge_base` uploaded those). Only these are scanned for secrets and uploaded; every
+other blob is at GitHub already.
+
+**Counted** (`counted`, the limits of 500 files, 10 MiB and 50 MiB; HOT-43): of the new content only what the session
+changed on top of the prepared merge - a path whose blob is not the merge result the preparation stored for it. A file
+both sides changed and the runner merged cleanly gets a blob neither side has, but it is the base's change brought
+in, not the branch's: a large base merged into a long-running branch must not exceed the limits through it. A
+resolved conflict differs from the stored version with markers and counts.
 
 **Markers** (`marked`, `conflict_markers`): every `content` conflict file present in the tree is checked strictly
 against the marker-like lines its head's and base's versions already contain (stored with the preparation); every
@@ -51,7 +57,10 @@ Files = Mapping[str, tuple[str, str]]
 class MergePlan:
     plan: commit.Plan
     new: dict[str, tuple[str, str]]
+    upload: frozenset[str]
+    """The paths with new content (module docstring)."""
     counted: frozenset[str]
+    """The paths of `upload` the limits count: the session's own changes on top of the prepared merge."""
 
 
 def named(paths: Sequence[str]) -> str:
@@ -151,7 +160,8 @@ def plan(head: Files, theirs: Files, snap: snapshot.Snapshot, prep: Prep, decisi
         raise CheckFailed("conflicts_unresolved", message=UNRESOLVED.format(paths=named(bad)))
     known = {sha for _, sha in head.values()} | {sha for _, sha in theirs.values()}
     known |= {raw[1] for path, raw in prep.changed.items() if raw is not None and hidden(path, _tuple(raw))}
-    counted = frozenset(path for path, entry in new.items() if head.get(path) != entry and entry[1] not in known)
+    upload = frozenset(path for path, entry in new.items() if head.get(path) != entry and entry[1] not in known)
+    counted = frozenset(path for path in upload if not _same(new[path], _tuple(prep.changed.get(path))))
     sizes = {path: snap.files[path].size for path in counted}
     try:
         found = commit.finish(head, new, sizes, counted)
@@ -159,7 +169,7 @@ def plan(head: Files, theirs: Files, snap: snapshot.Snapshot, prep: Prep, decisi
         raise CheckFailed(
             "conflicts_unresolved", message="A path of the merge commit is a file and a directory at once."
         ) from None
-    return MergePlan(found, new, counted)
+    return MergePlan(found, new, upload, counted)
 
 
 def marked(
@@ -168,7 +178,7 @@ def marked(
     """`(paths with markers, suspects)`: `content` conflicts strictly; other new content for a marker pair, a suspect
     when no `known` lines are given for it yet (module docstring, "Markers")."""
     bad, suspects = [], []
-    for path in sorted(merged.counted):
+    for path in sorted(merged.upload):
         data = snapshot.read_blob(scratch, merged.new[path][1])
         if prep.conflicts.get(path) == "content":
             lines = frozenset(line.encode("latin-1") for line in prep.markers.get(path, []))

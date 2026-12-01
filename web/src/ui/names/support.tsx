@@ -8,6 +8,7 @@ import { loadOrgSupport } from '../../core/support/people';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/names';
 
 type T = (key: string, params?: Record<string, string>) => string;
 

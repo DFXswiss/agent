@@ -101,6 +101,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("wg_device", WG_ROWS),
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
+    TableRule("wg_vm_policy", WG_ROWS),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -113,6 +114,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("event", ORG_ROWS, append_only=True),
     # how far the audit job summarised the session's own events of the org's scopes (ADR-063 section 4)
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
+    # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
+    TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     TableRule("device_stream", DEVICE_ROWS),
     TableRule("outbox_receipt", DEVICE_ROWS),
     TableRule("task", ORG_ROWS),

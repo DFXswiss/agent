@@ -93,6 +93,7 @@ class Blobs:
     def __init__(self, root: Path, key: bytes, limit: int) -> None:
         self.root = root
         self.limit = limit
+        self.key = key  # a worker process opens the same store (`offload`, HOT-40)
         self._aead = AESGCM(key)
 
     def path(self, sha: str) -> Path:

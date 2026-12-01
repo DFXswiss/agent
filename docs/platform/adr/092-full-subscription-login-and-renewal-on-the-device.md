@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25)
 
+- KONZEPT: [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
+- Deviates from DESIGN.md: no
+- Summary: Further Claude subscriptions sign in with the full login (`claude auth login`, access and refresh token, the plaintext store in the login's own directory, never the keychain) instead of a setup token, so their quota is readable; renewal by the device that measures the owner, stored sealed before it is written; `invalid_grant` → log in again
+
 ## Context
 - Rules [E-30](../KONZEPT.md#e-30) (an overview of the quota of every subscription) and [E-31](../KONZEPT.md#e-31)
   (every subscription logged in centrally, nothing on the user's computer). [ADR-090](090-every-subscription-logged-in-centrally.md)

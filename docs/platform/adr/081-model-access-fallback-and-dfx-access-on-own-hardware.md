@@ -1,6 +1,11 @@
 # ADR-081: Model access with fallback, visible quotas and DFX access on own hardware
 
 Status: Accepted (2026-11-24, after a review of the draft with fresh context). Amends ADR-010 (selection), ADR-052 §4, §6 and Consequences (operator subscriptions:
+
+- KONZEPT: §4 Punkt 4, §6 Punkt 2, Idee 45, Idee 46, E-02, E-04, E-05, E-07, E-11, E-19, A4
+- Deviates from DESIGN.md: no
+- Summary: Model access with fallback, visible quotas and DFX access on own hardware: a used-up subscription is passed over within its cost class (never silently from own to paid DFX access: a setting or the card `quota_choice`), exhaustion confirmed by the provider and kept across restarts, waits that name their time and continue by themselves, quotas of own and operator subscriptions per organization, a limited provider key per org device booked from the provider's figures
+
 exhaustion moves running sessions, blocks survive a restart, the operator's subscriptions are polled), ADR-062 §1 and
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
@@ -78,9 +83,32 @@ subscription.
 ### 3. Order: the next available access of the same cost class
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
 pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:
-- operator pool: the usable files that are not exhausted, chosen by **remaining quota** (the lowest known
-  `used_percent` of the file's fullest window first; files with an unknown quota after those with a known one), then
-  as before (fewest bound sessions, unused longest, name);
+- operator pool: the usable files that are not exhausted, chosen by **estimated load** (lowest first), then as before
+  (fewest bound sessions, unused longest, name). The estimated load of a file is the `used_percent` of its fullest
+  window of the last reading plus `START_SHARE` = 10 points for each session bound to it since that reading and
+  `LIVE_SHARE` = 2 points for each other session bound to it (a binding the daemon read from its store counts as
+  older than every reading):
+  - *a file without a reading* (its usage endpoint refused the token, or the reading had no window of the whole
+    subscription) is on the same scale, not in a tier of its own: it starts from the mean `used_percent` of the
+    usable files with a reading (0 when none has one), and every session bound to it in this daemon counts
+    `START_SHARE` (no figure will ever contain it). So it takes its share of a burst like every other file instead
+    of being kept as a last resort while the estimates of the measured files climb past 100;
+  - *why*: a file's quota is read only from time to time (the poll of §6, a check after a `429`; observed: about
+    hourly), while starts come in bursts. Ordering by the reading alone gave every start until the next reading the
+    same file: on 30.11. eleven starts within minutes all went to the file with 98 % free, its five-hour window was
+    full after about 90 minutes and the sessions got `429`; after the next reading the same happened to the next file
+    (15 % → 54 % in one hour).
+    A binding the figure does not contain yet now counts at once, so a burst fills the files like water levels:
+    eleven starts on files with 98, 76, 60, 51 and 48 % free (no session bound yet) are bound 5, 3, 2, 1 and 0
+    times instead of 11, 0, 0, 0 and 0;
+  - *the shares*: eleven sessions drew about 96 points in 90 minutes (about 9 each), another window rose 39 points in
+    one hour, so one new session is expected to draw about 10 points before the next reading. A session that was
+    bound before the reading has its start (context, first plan - the expensive part) in the figure already; its
+    further draw until the next reading is counted with 2 points;
+  - *no cap*: the estimate only orders the files; it never excludes one. A file is excluded only by the rules above
+    (exhausted - a full five-hour or seven-day window counts as 0 % free and takes no new binding -, blocked,
+    deferred, refusing the model, not allowed for the organization), so when only one file has room every start goes
+    there. A new reading replaces the estimate by the provider's figure;
 - a step after an exhausted `own` access is a `dfx` step only when `fallback.own_to_dfx` or the task's consent allows
   it; `platform` after an exhausted operator pool only with `fallback.operator_to_platform`;
 - the result depends only on the stored limits, the latest quota snapshots, the bindings and the settings (no

@@ -169,10 +169,13 @@ function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; 
   );
 }
 
-/** The row of a windowed task list: one link to the task. */
+/** The row of a windowed task list: one link to the task's tab "Details" (06-web.md section 5.2b). */
 export function TaskItem({ item }: RowProps<TaskItemData>) {
   return (
-    <Link className={ROW} to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}`}>
+    <Link
+      className={ROW}
+      to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
+    >
       <Columns item={item} />
     </Link>
   );

@@ -21,3 +21,54 @@
     }
   }
 }
+
+/*
+ * The task tab "Claude Code" (KONZEPT E-43, E-46): the rows of the chat timeline in Claude Code's look – a terminal
+ * font and the light text of the dark page (`ui/task-tabs/terminal/theme.ts`); the light cards of the chat items
+ * become dark ones. Two classes outrank the single utility class they replace.
+ */
+.claude-protocol .font-sans,
+.claude-protocol pre,
+.claude-protocol code {
+  font-family: inherit;
+}
+.claude-protocol .text-gray-500,
+.claude-protocol .text-gray-600,
+.claude-protocol .text-gray-700 {
+  color: #949494;
+}
+.claude-protocol .text-gray-800,
+.claude-protocol .text-gray-900,
+.claude-protocol .text-black {
+  color: #cccccc;
+}
+.claude-protocol .text-blue-700,
+.claude-protocol .text-blue-800 {
+  color: #3b8eea;
+}
+.claude-protocol .text-red-700,
+.claude-protocol .text-red-800 {
+  color: #f14c4c;
+}
+.claude-protocol .text-green-700,
+.claude-protocol .text-green-800 {
+  color: #23d18b;
+}
+.claude-protocol .text-amber-800,
+.claude-protocol .text-yellow-800 {
+  color: #f5f543;
+}
+.claude-protocol .bg-white,
+.claude-protocol .bg-gray-50,
+.claude-protocol .bg-gray-100,
+.claude-protocol .bg-blue-50,
+.claude-protocol .bg-red-50,
+.claude-protocol .bg-amber-50,
+.claude-protocol .bg-yellow-50,
+.claude-protocol .bg-green-50 {
+  background-color: #262626;
+}
+.claude-protocol .border-gray-200,
+.claude-protocol .border-gray-300 {
+  border-color: #3a3a3a;
+}

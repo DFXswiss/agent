@@ -2,6 +2,10 @@
 
 Status: Superseded by ADR-088 (2026-11-25; accepted 2026-11-21)
 
+- KONZEPT: §13
+- Deviates from DESIGN.md: no
+- Summary: Limits for controlled subagents (superseded by ADR-088)
+
 ## Context
 KONZEPT §13: sessions may request subagents via the platform; only the platform starts them; each subagent is a full session with its own sandbox, harness, hooks, sync, audit and monitoring, assigned to the parent task and requesting session; subagents may request further subagents; a possible limit on parallel or nested subagents is left open. Spike B: models tried `request_subagent` as an execution side channel.
 

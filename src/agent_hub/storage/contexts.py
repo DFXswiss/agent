@@ -3,9 +3,9 @@
 The commit of a checkpoint deletes what it supersedes (`agent_hub.contexts.store.commit`). Two things are left here:
 
 - **Closed tasks** (`closed`). A task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago loses its
-  checkpoints. A prompt to it later starts the documented emergency path (`context_missing`: the new session reads the
-  task's messages, ADR-072 section 7) instead of the original conversation. The job `storage.context_retention`
-  deletes them.
+  checkpoints and its logs (the full outputs of test runs and work VM jobs, ADR-080; since HOT-37 part 2). A prompt
+  to it later starts the documented emergency path (`context_missing`: the new session reads the task's messages,
+  ADR-072 section 7) instead of the original conversation. The job `storage.context_retention` deletes them.
 - **Superseded checkpoints** of the stored backlog (`superseded`): what the commit rule deletes - the complete
   checkpoints of a task beyond `AGENT_HUB_CONTEXT_KEEP` - unless a successor still waits to restore it
   (`agent_hub.contexts.store.UNPINNED`). The commits keep the rule; the cleanup (`agent_hub.storage.cleanup`) applies
@@ -46,9 +46,9 @@ class Rule:
 
 
 def closed(cutoff: datetime) -> Rule:
-    """Checkpoints (complete or uploading) of tasks closed before `cutoff`."""
+    """Checkpoints and logs (complete or uploading) of tasks closed before `cutoff`."""
     return Rule(
-        "o.kind = 'context' AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
+        "EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
         " AND t.closed_at < %(cutoff)s FOR SHARE)",
         {"cutoff": cutoff},
     )
