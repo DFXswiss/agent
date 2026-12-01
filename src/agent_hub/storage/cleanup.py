@@ -10,6 +10,9 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
    `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
 2. `terminal`: the terminal recording of every session down to its window (`agent_hub.storage.terminal`: nothing an
    hour after the session ended, the newest events while it lives), `--batch` events per transaction.
+3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
+4. `samples`: raw metric samples older than the raw retention (6 h; `agent_hub.monitoring.rollup`), whose rollups
+   stay. Both `--batch` rows per transaction; the jobs do the same from then on.
 
 It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
 bytes removed) - framed by a `before` and an `after` line with the size of the database and of
@@ -30,11 +33,13 @@ from typing import Any, TextIO
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.monitoring import rollup
+from agent_hub.outbox import jobs as outbox_jobs
 from agent_hub.storage import contexts, sizes, terminal
 from agent_hub.storage.counts import Pruned
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-PHASES = ("contexts", "terminal")
+PHASES = ("contexts", "terminal", "receipts", "samples")
 DEFAULT_BATCH = 2000
 DEFAULT_PAUSE_MS = 50
 
@@ -94,7 +99,33 @@ def _terminal(run: Run) -> Pruned:
     return total
 
 
-STEPS: dict[str, Callable[[Run], Pruned]] = {"contexts": _contexts, "terminal": _terminal}
+def _rows(run: Run, prune: Callable[[psycopg.Connection[Any], int], int]) -> Pruned:
+    total = 0
+    while True:
+        with run.pool.connection() as connection, connection.transaction():
+            deleted = prune(connection, run.settings.batch)
+        total += deleted
+        if deleted < run.settings.batch:
+            return Pruned(total, 0)
+        run.pause()
+
+
+def _receipts(run: Run) -> Pruned:
+    cutoff = run.now - outbox_jobs.RECEIPT_RETENTION
+    return _rows(run, lambda connection, batch: outbox_jobs.prune_batch(connection, cutoff, batch))
+
+
+def _samples(run: Run) -> Pruned:
+    cutoff = run.now - rollup.RAW_RETENTION
+    return _rows(run, lambda connection, batch: rollup.prune_samples(connection, cutoff, batch))
+
+
+STEPS: dict[str, Callable[[Run], Pruned]] = {
+    "contexts": _contexts,
+    "terminal": _terminal,
+    "receipts": _receipts,
+    "samples": _samples,
+}
 
 
 def _sizes(run: Run, label: str, kinds: bool) -> None:

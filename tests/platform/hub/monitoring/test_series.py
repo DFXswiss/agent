@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitoring.rollup import roll_up
+from agent_hub.monitoring.rollup import RAW_RETENTION, roll_up
 from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.orgs.support import new_id
 
@@ -131,13 +131,13 @@ def test_step_and_range_rules(watch: Watch) -> None:
             watch.admin.browser.get("/v1/monitoring/series", params=query, extensions={"contract": False}).status_code
         )
 
-    raw_start = now - timedelta(hours=48)
+    raw_start = now - RAW_RETENTION
     assert status(raw_start, now, 15) == 200
     assert status(raw_start, raw_start + timedelta(seconds=15 * 20000), 15) == 200
     assert status(raw_start, raw_start + timedelta(seconds=15 * 20000 + 1), 15) == 400
     assert status(now - timedelta(minutes=1), now - timedelta(minutes=1), 15) == 400
     assert status(now, now - timedelta(minutes=1), 15) == 400
-    old = now - timedelta(hours=48, milliseconds=1)
+    old = now - RAW_RETENTION - timedelta(milliseconds=1)
     assert status(old, now, 299) == 400
     assert status(old, now, 300) == 200
     assert status(now - timedelta(days=90), now, 3600) == 200

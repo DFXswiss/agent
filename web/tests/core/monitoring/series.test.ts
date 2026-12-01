@@ -18,7 +18,7 @@ import {
 import { HubError } from '../../../src/core/net/signedFetch';
 import { DEV, iso, T0 } from './fixtures';
 
-const RAW_RETENTION_S = 48 * 3600;
+const RAW_RETENTION_S = 6 * 3600; // HOT-37
 
 describe('ranges and windows', () => {
   it('offers the ranges of 08 section 6 within the hub limits', () => {

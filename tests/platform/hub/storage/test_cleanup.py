@@ -17,7 +17,7 @@ from agent_hub.clock import system_clock
 from agent_hub.storage import cleanup, cli, reclaim
 from agent_hub.storage.counts import Pruned
 from tests.platform.hub.conftest import HubDatabase, hub_environ
-from tests.platform.hub.storage.support import Store
+from tests.platform.hub.storage.support import DEVICE, Store
 
 
 def backlog(store: Store) -> dict[str, Any]:
@@ -35,6 +35,12 @@ def backlog(store: Store) -> dict[str, Any]:
     store.execute(
         "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", store.now() - timedelta(days=1), ended
     )
+    # receipts below the device's position (3) and older than an hour go; raw samples older than 6 h go
+    store.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 3)", DEVICE)
+    for seq in (1, 2, 3):
+        store.receipt(seq, timedelta(hours=2))
+    for age in (timedelta(hours=7), timedelta(hours=8), timedelta(hours=1)):
+        store.sample(age)
     return {"old": old, "newest": newest, "closed": closed, "recent": recent, "session": session, "ended": ended}
 
 
@@ -56,10 +62,16 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     found = backlog(store)
     out = io.StringIO()
     done = cleanup.cleanup(run_of(store, out), kinds=True)
-    assert done == {"contexts": Pruned(4, 350), "terminal": Pruned(3, 300)}
+    assert done == {
+        "contexts": Pruned(4, 350),
+        "terminal": Pruned(3, 300),
+        "receipts": Pruned(2, 0),
+        "samples": Pruned(2, 0),
+    }
     assert store.objects() == {found["newest"], found["recent"]}
     assert store.count("context_chunk") == 2
     assert store.seqs(found["ended"]) == []
+    assert (store.count("outbox_receipt"), store.count("metric_sample")) == (1, 1)
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
     assert [line["phase"] for line in lines[1:-1]] == list(cleanup.PHASES)
@@ -71,11 +83,12 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     assert "session.terminal" not in after["kinds"]
     assert set(before["tables"]) == set(after["tables"]) >= {"event", "context_chunk"}
     assert before["database"] > 0
-    # gently: a pause after every batch - superseded 2 + 1, closed 1, then one per session with terminal output
-    assert PAUSES == [0.05] * 4
+    # gently: a pause after every batch - superseded 2 + 1, closed 1, one per session with terminal output, and one
+    # after each full batch of receipts and samples
+    assert PAUSES == [0.05] * 6
     # a second run finds nothing
     again = io.StringIO()
-    assert cleanup.cleanup(run_of(store, again)) == {"contexts": Pruned(), "terminal": Pruned()}
+    assert cleanup.cleanup(run_of(store, again)) == dict.fromkeys(cleanup.PHASES, Pruned())
     assert "kinds" not in records(again)[0]["before"]
     # an operator who must free space sooner gives a shorter retention for the run
     shorter = run_of(store, io.StringIO(), closed_days=5, pause_ms=0)

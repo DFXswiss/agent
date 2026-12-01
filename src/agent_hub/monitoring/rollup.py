@@ -1,6 +1,7 @@
 """5-minute rollups and retention of the metric samples (02-data-model.md section 2.8, 08-monitoring.md section 4).
 
-`metric_sample` keeps the raw samples for 48 h, `metric_rollup` one row per entity and 5-minute bucket for 90 days.
+`metric_sample` keeps the raw samples for 6 h (48 h before HOT-37: only the rollups are kept for longer, ADR-111
+section 3), `metric_rollup` one row per entity and 5-minute bucket for 90 days.
 A bucket starts at a multiple of 300 s since the epoch and holds the samples with `bucket <= ts < bucket + 300 s`.
 Per bucket the rollup keeps
 
@@ -12,7 +13,8 @@ Per bucket the rollup keeps
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
-the start of its transaction and prunes raw rows older than 48 h and rollups older than 90 days. Recomputing is
+the start of its transaction and prunes raw rows older than 6 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
+short steps) and rollups older than 90 days. Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.
@@ -28,7 +30,9 @@ import psycopg
 
 Connection = psycopg.Connection[Any]
 BUCKET_SECONDS = 300
-RAW_RETENTION = timedelta(hours=48)
+RAW_RETENTION = timedelta(hours=6)
+PRUNE_BATCH = 50_000
+"""Raw rows removed per pass at most (the job runs every 5 minutes; `storage-cleanup` removes a backlog in steps)."""
 ROLLUP_RETENTION = timedelta(days=90)
 LATE_COMMIT_SECONDS = 300
 
@@ -94,6 +98,16 @@ class RollupPass:
     rollups_pruned: int
 
 
+def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
+    """Delete at most `batch` raw samples taken before `before`; how many."""
+    return int(
+        connection.execute(
+            "DELETE FROM hub.metric_sample WHERE ctid IN (SELECT ctid FROM hub.metric_sample WHERE ts < %s LIMIT %s)",
+            (before, batch),
+        ).rowcount
+    )
+
+
 def roll_up(connection: Connection, now: datetime) -> RollupPass:
     """One pass of the rollup and the retention (module docstring); `now` is the hub clock."""
     with connection.transaction():
@@ -108,6 +122,6 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         complete = now - RAW_RETENTION
         rolled = connection.execute(ROLLUP, {"late": LATE_COMMIT_SECONDS, "complete": complete}).rowcount
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
-        samples = connection.execute("DELETE FROM hub.metric_sample WHERE ts < %s", (complete,)).rowcount
+        samples = prune_samples(connection, complete, PRUNE_BATCH)
         rollups = connection.execute("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - ROLLUP_RETENTION,)).rowcount
     return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups)
