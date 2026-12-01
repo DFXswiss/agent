@@ -111,7 +111,7 @@ export function AttentionGroup({
   const headingId = `attention-group-${category}`;
   return (
     <section
-      className="flex flex-col gap-2"
+      className="dw-grp flex flex-col gap-2"
       aria-labelledby={headingId}
       data-testid={`attention.group.${category}`}
       data-total={group.ids.length}

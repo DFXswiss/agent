@@ -14,11 +14,7 @@ export function SidebarWorkgroups({ org }: { readonly org: string }) {
   const current = matchPath('/o/:org/w/:wg/*', location.pathname)?.params.wg ?? null;
   const rows = workgroupRows(state, userId, directory).filter((row) => row.myAccess !== null && !row.archived);
   return (
-    <section
-      aria-labelledby="sidebar-workgroups"
-      className="flex flex-col"
-      data-testid="shell.sidebar.workgroups"
-    >
+    <section aria-labelledby="sidebar-workgroups" className="flex flex-col" data-testid="shell.sidebar.workgroups">
       <h2 id="sidebar-workgroups" className="dw-group">
         {t('shell.sidebar.workgroups')}
       </h2>

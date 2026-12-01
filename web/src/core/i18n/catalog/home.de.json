@@ -30,5 +30,13 @@
   "vm.label": "VM",
   "vm.any": "Beliebige VM",
   "vm.sessions": "{vm} · {sessions} Sessions",
-  "vm.sessions-of": "{vm} · {sessions} von {limit} Sessions"
+  "vm.sessions-of": "{vm} · {sessions} von {limit} Sessions",
+  "welcome.title": "Erste Schritte",
+  "welcome.body": "Deine private Organisation ist bereit.",
+  "welcome.task": "Erste Aufgabe schreiben",
+  "welcome.task.hint": "Beschreibe in einem Satz, was der Agent tun soll.",
+  "welcome.subscription": "Claude-Abo verbinden",
+  "welcome.subscription.hint": "Dein Agent nutzt dein eigenes Abo, oder den DFX-Zugang.",
+  "welcome.people": "Leute einladen",
+  "welcome.people.hint": "Arbeitet gemeinsam an Aufgaben und Workgroups."
 }

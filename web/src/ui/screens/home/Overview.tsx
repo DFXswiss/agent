@@ -19,6 +19,7 @@ import { orgEntry } from '../../../core/store/slices/orgs';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { KpiToggle } from '../../design/KpiToggle';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory } from '../tasks/hooks';
 import { useSummary } from './hooks';

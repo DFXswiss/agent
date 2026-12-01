@@ -231,3 +231,68 @@
 .claude-protocol .border-gray-300 {
   border-color: #3a3a3a;
 }
+
+/* Start composer: the real composer stays. These rules only restyle it into the draft box.
+   They sit outside @layer so they beat utilities such as the textarea border and .hidden. */
+.dw-start-composer [data-testid='composer'] {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.dw-start-composer [data-testid='composer.prompt'] {
+  order: 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  margin: 0;
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dw-start-composer [data-testid='composer'] > div:has(> [data-testid='composer.send']) {
+  order: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: 0 0 10px 10px;
+}
+
+.dw-start-composer [data-testid='composer.send'] {
+  min-height: 44px;
+  margin-left: auto;
+}
+
+.dw-start-composer [data-testid='composer'] > div:has(> [data-testid='composer.send']) > span {
+  display: inline;
+  order: -1;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.dw-start-composer [data-testid='composer']:focus-within [data-testid='composer.prompt'],
+.dw-start-composer [data-testid='composer']:focus-within > div:has(> [data-testid='composer.send']) {
+  border-color: var(--primary);
+}
+
+.dw-start-composer [data-testid='composer'] > div:not(:has(> [data-testid='composer.send'])) {
+  order: 3;
+  margin-top: var(--sp-4);
+}
+
+.dw-start-composer [data-testid='composer.chips'] {
+  order: 4;
+  margin-top: var(--sp-4);
+}
+
+.dw-start-composer [data-testid^='composer.chip.'] {
+  min-height: 44px;
+}

@@ -29,9 +29,7 @@ function SideLinks({ entries, org }: { readonly entries: readonly NavEntry[]; re
               end
               data-testid={entry.id === 'settings' ? 'shell.settings' : `shell.nav.${entry.id}`}
             >
-              <span data-testid={entry.id === 'settings' ? 'shell.nav.settings' : undefined}>
-                {t(entry.labelKey)}
-              </span>
+              <span data-testid={entry.id === 'settings' ? 'shell.nav.settings' : undefined}>{t(entry.labelKey)}</span>
               <NavBadge count={badges.get(entry.id)!} testId={`shell.nav.${entry.id}.badge`} />
               {entry.Badge !== undefined && org !== null && <entry.Badge org={org} />}
             </NavLink>
@@ -112,11 +110,7 @@ export function Sidebar({
           <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
         </div>
         {orgSwitcher !== undefined && <orgSwitcher.Component />}
-        <div
-          className="dw-sync"
-          data-kind={connectionKind}
-          data-testid={`shell.sidebar.connection.${connectionKind}`}
-        >
+        <div className="dw-sync" data-kind={connectionKind} data-testid={`shell.sidebar.connection.${connectionKind}`}>
           <i aria-hidden="true" />
           <span>{connectionText}</span>
         </div>

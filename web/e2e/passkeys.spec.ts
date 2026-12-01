@@ -67,6 +67,10 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   await page.getByTestId('shell.settings').click();
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'idle');
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
+    'The passkey was added. It signs you in and opens your data.',
+  );
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   // the roaming authenticator already holds a passkey of the account
   await page.getByTestId('passkeys.add.other-device').click();
@@ -89,6 +93,10 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   const spare = await addAuthenticator(page, { transport: 'usb' });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'idle');
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
+    'The passkey was added. It signs you in and opens your data.',
+  );
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   expect(await spare.credentials()).toHaveLength(1);
   const now = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });

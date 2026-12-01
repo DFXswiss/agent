@@ -395,12 +395,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
-  minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
-  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
-  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
-  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
-  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
+  minutes is marked old. Without any subscription the card leads to "Add subscription". The provider list inside the
+  card grows to at most 480 px and then scrolls; the heading of the card stays put. The card links the page
+  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
+  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
+  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
   with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
@@ -595,7 +594,7 @@ entry signed by the person (§6.1). The agent tool offers the same (`agent-platf
 ### 4.1 Entry
 
 Right after the first login (and on `/o/:org` whenever the user has no task yet) the home screen shows the composer
-with its suggestions open (at the top of the situation view, §4.0; with tasks the suggestions are behind
+with its suggestions open (in the composer card of the situation view, §4.0; with tasks the suggestions are behind
 "Suggestions") with:
 
 - **Context line:** organization (the invitation's org, else the private org) and workgroup selector preselected to
