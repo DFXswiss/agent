@@ -300,8 +300,9 @@ def test_only_a_prompt_in_the_queue_can_be_withdrawn(desk: Desk) -> None:
     assert withdrawals(desk, task) == [(second, "too_late")]
     response = withdraw(writer, task, second)
     assert (response.status_code, response.json()["error"]) == (409, "version_conflict")
-    # the prompts of a failed session wait for "Retry", they are not in the queue
-    desk.transition(session, "failed", "agent_exited")
+    # the prompts of a failed session wait for "Retry", they are not in the queue (a failure of the session's own
+    # work: one of the platform gets its automatic next attempt, which takes them, HOT-51)
+    desk.transition(session, "failed", "oom")
     assert states(desk, task) == []
     response = withdraw(writer, task, third)
     assert (response.status_code, response.json()["error"]) == (409, "version_conflict")
