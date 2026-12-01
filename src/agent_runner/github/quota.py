@@ -25,7 +25,8 @@ asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered w
 digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to.
 
 **Notes** (`NOTE`): the pipeline sets a fresh `Note` around a pre-check and an executor; the client writes into it how
-long the account's quota stays used up whenever it refuses or GitHub refuses a request for the rate limit (`noted`). The pipeline then holds the operation until that time instead of failing it (`operations.pipeline`).
+long the account's quota stays used up whenever it refuses or GitHub refuses a request for the rate limit (`noted`).
+The pipeline then holds the operation until the reset instead of failing it (`operations.pipeline`).
 """
 
 from __future__ import annotations

@@ -30,7 +30,7 @@ from agent_runner.sessions import records as session_records
 from .conftest import REPO, TOKEN, GitHub
 from .run10_kit import R10, run10
 from .test_client import Sleeps, answering, make, mock_client
-from .test_keeper import Deliverer, guest, item, ready
+from .test_keeper import guest, item, ready
 from .test_merge_base import advance, repo, root_of, world
 
 SHA = "a" * 40
@@ -608,7 +608,7 @@ def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_p
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
+        _sid, deliverer = await ready(r)
         github.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}", **LIMITED})
         await keeper.run_once(deliverer)
         github.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}", "kind": "error", "status": 502, "times": 1})

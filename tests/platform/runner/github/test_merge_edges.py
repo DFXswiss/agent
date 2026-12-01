@@ -17,17 +17,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import (
-    archives,
-    checkout,
-    commit,
-    gitobj,
-    merge3,
-    merge_base,
-    merge_commit,
-    merge_prep,
-    snapshot,
-)
+from agent_runner.github import archives, commit, gitobj, merge3, merge_base, merge_commit, merge_prep, snapshot
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.snapshot import SnapFile, Snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -268,6 +258,7 @@ def test_executor_refusals(
     tmp_path: Path,
     answer: Callable[[httpx.Request], Any],
     code: str,
+    *,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     github = start_github(world=protected_world())
