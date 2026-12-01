@@ -48,15 +48,18 @@ guest (a session's sandbox, not the platform); rewriting the text (the session m
 
 A file without that line, an unreadable file or no file leaves the team rule. The base branch is the binding one, as
 for every rule of a pull request: a pull request that changes `CONTRIBUTING.md` does not change the rule its own
-texts are judged by. The gate tries the team rule first, without a request; only a text it refuses is judged again by
-the repository's rule. Every rule a repository can state lets through what the team rule lets through, so the order
-changes no verdict, only the number of requests: a one-sentence comment costs none.
+texts are judged by. A pull request text is always judged by the repository's rule, because that rule is written for
+it and asks for its labels also when the text is one sentence. A comment is first judged by the team rule, without a
+request; only a comment it refuses is judged again by the repository's rule. For a comment every rule a repository
+can state lets through what the team rule lets through, so that order changes no verdict, only the number of
+requests: a one-sentence comment costs none.
 
 ### 3. What is judged
 
-The **visible part** is the text outside `<details>…</details>` and outside HTML comments. Each non-blank visible line
-counts as at least one sentence; a `.`, `!` or `?` before a space or the line end ends one. A text that is one sentence
-passes every rule and needs no `<details>`. A repository rule needs the labels for more: `EN:` first, optionally
+The **visible part** is the text outside `<details>…</details>` and outside HTML comments; a tag inside inline code or
+a fenced code block is text, not a tag. Each non-blank visible line counts as at least one sentence; a `.`, `!` or
+`?` before a space or the line end ends one. A comment that is one sentence passes every rule and needs no
+`<details>`. A repository rule needs the labels for more, and for a pull request text always: `EN:` first, optionally
 `DE:`, each alone on its own line and once.
 
 The **kind** of a comment comes first:
@@ -68,9 +71,17 @@ The **kind** of a comment comes first:
   in one comment fail with the guard's reason `review runs must be separate comments`.
 - A local CI report: the marker `DFX-LOCAL-CI:v1`. Its block must pass the existing parser
   (`agent_cli.local_ci.parse_comment`); the guard judges the rest when it reads the comment, as before.
-- A text that is shaped like an A38 review comment (its titles `First review …` / `Second review …` and German
-  counterparts, its status line `Ready after N review passes.`, or its lane lines) without the machine block.
-- Everything else is a text and follows the visible rule. A progress note that mentions the word "review" is a text.
+- A text that is shaped like an A38 review comment (its titles `First review with <model>` / `Second review with
+  <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
+  reports a review result, without the machine block. A review result is a clause - a sentence or a part of it up to
+  `;` - that names a review run (`Review 1`, `second review`, `Zweiter Review`) together with a result (`no defects`,
+  `3 findings`, `defects = 0`, `approved`, `passed`, `keine Mängel`), also inside `<details>`, not inside code. A
+  clause that says what was fixed (`fixed`, `addressed`, `behoben`) is progress. Such a text is refused with the
+  guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
+  The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
+  refused this way, also when it hides them in `<details>`.
+- Everything else is a text and follows the visible rule. A progress note that mentions the word "review" without a
+  result ("The second review is running.", "Fixed the 2 findings of the first review.") is a text.
 
 A pull request text is always judged by the visible rule: a review comment or a report in a pull request body does not
 count for the guard.
@@ -88,7 +99,7 @@ sentence names the rule, where it is written, and the fix. Printable ASCII, at m
 | `summary_labels` | `EN:` first, `DE:` optional, each alone on its own line and once, nothing before `EN:` | place the labels |
 | `summary_too_long` | at most the rule's number of English (and German) sentences or lines visible | keep the summary, move the rest into `<details>` |
 | `review_mixed` | the guard: `local CI report and review record must be separate comments` | post them apart |
-| `review_unmarked` | the guard: `review markers missing or duplicated` | post it as docs/a38.md defines it, with `a38_review: true` |
+| `review_unmarked` | the guard: `review markers missing or duplicated` (and `review runs must be separate comments` for both runs) | post each run as its own comment as docs/a38.md defines it, with `a38_review: true` |
 | `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`) | post the generated report unchanged |
 
 The A38 review check keeps its own refusal (`params_invalid`, `The A38 guard would not count this comment …` with the
@@ -106,8 +117,12 @@ listed in `text_gate.GATED`; a test compares that list with every `github.*` typ
 ## Consequences
 
 - A text that breaks the rules never reaches GitHub, and the session learns which rule it broke and how to fix it.
-- A comment of one sentence, an A38 review comment and a local CI report cost no extra request; any other text the
-  team rule refuses costs one to four `GET` requests before it is refused or registered.
+- A comment of one sentence, an A38 review comment and a local CI report cost no extra request; any other comment
+  the team rule refuses and every pull request text cost one to four `GET` requests before they are refused or
+  registered.
+- The review-result test is a pattern over words, not an understanding of the text: an unusual wording of a result
+  passes as a text (then still under the visible rule), and a progress note that pairs a run with a result word in
+  one clause is refused with a message that says how to post it.
 - The rule of a repository is read from one line of its `CONTRIBUTING.md`. A repository that words its rule otherwise
   is judged by the team rule, which is stricter; its refusal names the team rule as the source, so the session sees
   why.

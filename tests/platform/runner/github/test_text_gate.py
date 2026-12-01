@@ -21,7 +21,7 @@ from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
-from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, ONE_SENTENCE, ROUNDS_COMMENT, SECOND_RUN, example
+from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, LONG_NOTE, ONE_SENTENCE, ROUNDS_COMMENT, SECOND_RUN, example
 from .test_executors import precheck_request
 
 REPO = "octo-org/hello"
@@ -119,7 +119,7 @@ def test_every_type_that_writes_a_comment_or_a_pull_request_text_is_gated() -> N
         assert PRECHECKS[op_type].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
 
 
-def test_the_example_comment_is_refused_with_the_rule_of_the_repository(store_dsn: str) -> None:
+def test_the_example_comment_is_refused_as_review_results_without_their_marker(store_dsn: str) -> None:
     github = GitHub()
     github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
 
@@ -127,8 +127,23 @@ def test_the_example_comment_is_refused_with_the_rule_of_the_repository(store_ds
         failed = await refusal(env, "github.comment", comment(ROUNDS_COMMENT))
         assert (failed.code, failed.pointers) == ("params_invalid", ["/params/body"])
         message = str(failed.error()["message"])
+        assert message.startswith("comment_rules=review_unmarked: This text reports review results")
+        assert "review markers missing or duplicated" in message
+        assert "review runs must be separate comments" in message
+        assert github.seen == []  # the kind decides before any rule is read
+
+    with_github(store_dsn, github, body)
+
+
+def test_a_long_note_is_refused_with_the_rule_of_the_repository(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
+
+    async def body(env: Env) -> None:
+        failed = await refusal(env, "github.comment", comment(LONG_NOTE))
+        message = str(failed.error()["message"])
         assert message.startswith("comment_rules=summary_labels,summary_too_long: The labels are wrong")
-        assert "16 English sentences or lines are visible" in message
+        assert "6 English sentences or lines are visible" in message
         assert "CONTRIBUTING.md of octo-org/hello at develop allows 4" in message
         assert github.seen == [PULL, *tried("develop", "CONTRIBUTING.md")]
 
@@ -142,17 +157,23 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str) -> None:
 
     async def body(env: Env) -> None:
         await passes(env, "github.comment", comment(ONE_SENTENCE))
+        await passes(env, "github.comment", comment("Please move the log into a `<details>` block."))
         await passes(env, "github.update_pull_request", {"number": 1, "title": "A new title"})
         await passes(env, "github.create_pull_request", pull(""))
-        await passes(env, "github.create_pull_request", pull(ONE_SENTENCE))
         assert github.seen == []  # the team rule decided: no rule was read
         await passes(env, "github.comment", comment(EN_DE_SUMMARY))
         await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
         await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY))
+        await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE))
         assert github.seen == [
             *[PULL, *tried("develop", "docs/CONTRIBUTING.md")] * 2,
-            *tried("main", "CONTRIBUTING.md"),
+            *tried("main", "CONTRIBUTING.md") * 2,
         ]
+        # the repository's rule labels a pull request text also when it is one sentence
+        github.seen.clear()
+        unlabeled = await refusal(env, "github.create_pull_request", pull(ONE_SENTENCE))
+        assert str(unlabeled.message).startswith("comment_rules=summary_labels:")
+        assert github.seen == tried("main", "CONTRIBUTING.md")
         github.seen.clear()
         for title in (FIRST_RUN, SECOND_RUN):
             await passes(env, "github.comment", comment(example(title), a38_review=True))
@@ -248,7 +269,7 @@ def test_a_rule_that_cannot_be_read_is_an_upstream_error(store_dsn: str, where: 
         github.files[".github/CONTRIBUTING.md@develop"] = answer
 
     async def body(env: Env) -> None:
-        failed = await refusal(env, "github.comment", comment(ROUNDS_COMMENT))
+        failed = await refusal(env, "github.comment", comment(LONG_NOTE))
         assert (failed.code, failed.message) == ("upstream_error", text_gate.UNREADABLE)
 
     with_github(store_dsn, github, body)

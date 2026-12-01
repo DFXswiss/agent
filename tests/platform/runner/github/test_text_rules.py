@@ -84,7 +84,12 @@ def test_a_repository_rule_needs_its_exact_line(line: str, found: tuple[int, int
 
 def test_the_example_comment_of_several_review_rounds_is_refused() -> None:
     assert len(ROUNDS_COMMENT.splitlines()) == 21
-    assert shape(ROUNDS_COMMENT, a38_review=False) == []
+    assert text_rules.reports_review(ROUNDS_COMMENT) == {"first", "second"}
+    broken = shape(ROUNDS_COMMENT, a38_review=False)
+    assert [item.code for item in broken] == ["review_unmarked"]
+    assert broken[0].text.startswith("This text reports review results and the guard says: review markers missing")
+    assert "it names both review runs, and the guard says: review runs must be separate comments" in broken[0].text
+    # the visible rule would refuse it as well
     assert codes(ROUNDS_COMMENT) == ["summary_too_long"]
     assert codes(ROUNDS_COMMENT, REPO_RULE) == ["summary_labels", "summary_too_long"]
     refusal = message(summary(ROUNDS_COMMENT, TEAM))
@@ -99,6 +104,12 @@ def test_one_sentence_needs_no_details_under_every_rule() -> None:
     assert codes(ONE_SENTENCE, REPO_RULE) == []
     assert codes("EN:\n" + ONE_SENTENCE) == []
     assert codes("Looks good to me") == []  # a sentence without its full stop is still one
+
+
+def test_a_pull_request_text_carries_the_labels_of_the_repository_rule_also_for_one_sentence() -> None:
+    assert [item.code for item in summary(ONE_SENTENCE, REPO_RULE, pull=True)] == ["summary_labels"]
+    assert summary("EN:\n" + ONE_SENTENCE, REPO_RULE, pull=True) == []
+    assert summary(ONE_SENTENCE, TEAM, pull=True) == []  # the team rule has no labels
 
 
 def test_an_en_de_summary_with_details_follows_the_repository_rule() -> None:
@@ -227,18 +238,53 @@ def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(tex
 
 
 @pytest.mark.parametrize(
+    ("text", "runs"),
+    [
+        ("Review 1 found no defects.", {"first"}),
+        ("Second review: 2 findings.", {"second"}),
+        ("Der zweite Review: keine Mängel.", {"second"}),
+        ("First review approved.", {"first"}),
+        ("Review run 2 passed.", {"second"}),
+        ("All done.\n<details>\n\n- Review 1: no defects\n\n</details>", {"first"}),
+        ("Review 1 and Review 2 found no defects.", {"first", "second"}),
+        ("Review 1: no defects.\nReview 2: defects = 0", {"first", "second"}),
+    ],
+)
+def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(text: str, runs: set[str]) -> None:
+    assert text_rules.reports_review(text) == runs
+    broken = shape(text, a38_review=False)
+    assert [item.code for item in broken] == ["review_unmarked"]
+    assert broken[0].text.startswith("This text reports review results and the guard says:")
+    assert ("review runs must be separate comments" in broken[0].text) == (len(runs) > 1)
+
+
+@pytest.mark.parametrize(
     "text",
     [
-        "Review 1 found no defects.",
         "The second review with the new prompt is running.",
+        "Second review with the new prompt is running.",
+        "Erster Review mit dem neuen Prompt läuft.",
         "First review of the draft is next.\n<details>\nReview notes.\n</details>",
         "Ready after the review.",
+        "Fixed the 2 findings of the first review.",
+        "Tests passed; the second review starts next.",
+        "The note `Review 1: no defects` is an example.",
+        "Please move the log into a `<details>` block.",
     ],
 )
 def test_a_progress_note_that_mentions_review_is_judged_as_text(text: str) -> None:
     assert kind(text, a38_review=False) == text_rules.TEXT
     assert shape(text, a38_review=False) == []
     assert codes(text) == []
+
+
+def test_code_is_text_not_markup() -> None:
+    assert visible("Use `<details>` here.") == "Use code here."
+    fenced = "One.\n```html\n<details>\n<summary>x</summary>\n```\n~~~\n</details>\n~~~"
+    assert visible(fenced) == "One.\ncode\ncode"
+    assert codes("One.\n```\n<details>\n```") == ["summary_too_long"]
+    # an unclosed fence is no code block: its tag still counts
+    assert codes("One.\n```\n<details>") == ["details_unclosed"]
 
 
 def test_a_local_ci_report_keeps_its_own_format_check() -> None:

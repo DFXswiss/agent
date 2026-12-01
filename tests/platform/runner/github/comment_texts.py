@@ -45,6 +45,16 @@ Next: mark the pull request ready once CI is green.
 """A progress comment of the shape the task names (21 lines, nothing folded, the results of both review runs of
 several rounds in one comment): it breaks the visible rule and is no A38 review comment."""
 
+LONG_NOTE = """## Status
+
+- The gate is in place.
+- The tests pass.
+- Coverage is complete.
+- The docs are updated.
+- The branch is rebased.
+"""
+"""A progress note of six visible lines without a summary or `<details>`; it reports no review result."""
+
 ONE_SENTENCE = "The branch is rebased onto develop and the tests pass."
 
 EN_DE_SUMMARY = """EN:

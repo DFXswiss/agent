@@ -4,15 +4,16 @@
 `checked(request)` runs the repository check of every type with `repo` (`precheck.repo_access`) and then judges the
 text the operation writes (`params.body`; none, or an empty one, is not judged) with `text_rules`:
 
-1. A comment: the refusals of its kind (`text_rules.shape`: report and review in one comment, a review without its
-   machine block, a local CI report whose block does not parse). An A38 review comment and a local CI report then
-   keep their own format check; an A38 review comment is posted only when the guard would count it (`github.a38`).
-2. Every other comment and every pull request text: the visible rule. The team rule (`text_rules.TEAM`) is tried
-   first and needs no GitHub request; only a text it refuses is judged again by the binding rule of the repository:
-   its `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch of the pull request
-   (`params.base` of a new one, `base.ref` of an existing one) or, for an issue, the default branch. A file without
-   a `Visible summary:` rule, or no file, leaves the team rule. Every rule the repository can state lets through what
-   the team rule lets through, so the order changes no verdict, only the number of requests.
+1. A comment: the refusals of its kind (`text_rules.shape`: report and review in one comment, a review or review
+   results without the machine block, a local CI report whose block does not parse). An A38 review comment and a
+   local CI report then keep their own format check; an A38 review comment is posted only when the guard would count
+   it (`github.a38`).
+2. Every other comment and every pull request text: the visible rule of the binding rule of the repository: its
+   `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch of the pull request
+   (`params.base` of a new one, `base.ref` of an existing one) or, for an issue, the default branch. A file without a
+   `Visible summary:` rule, or no file, leaves the team rule (`text_rules.TEAM`). A comment the team rule lets
+   through needs no GitHub request: every rule a repository can state lets the same comment through. A pull request
+   text always reads the rule, because a repository rule asks for its labels also for one sentence.
 
 A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.message`: it is registered as a local
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe
@@ -101,17 +102,18 @@ async def judge(request: PrecheckRequest) -> None:
     body = text_rules.body_of(request.params)
     if body is None:
         return
-    if request.operation.type == COMMENT:
+    pull = request.operation.type != COMMENT
+    if not pull:
         flagged = request.params.get("a38_review") is True
         broken = text_rules.shape(body, a38_review=flagged)
         if broken:
             raise refused(broken)
         if text_rules.exempt(body, a38_review=flagged):
             return
-    if not text_rules.summary(body, text_rules.TEAM):
-        return
+        if not text_rules.summary(body, text_rules.TEAM):
+            return
     rule = await binding_rule(request)
-    broken = text_rules.summary(body, rule)
+    broken = text_rules.summary(body, rule, pull=pull)
     if broken:
         raise refused(broken)
 

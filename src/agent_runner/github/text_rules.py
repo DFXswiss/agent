@@ -3,21 +3,27 @@
 `text_gate` reads the binding rule of the target repository and calls these functions before the operation is
 registered. Every refusal names the broken rules as `CODES` and a sentence with the fix per rule.
 
-**Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`). Each non-blank
-visible line is counted as at least one sentence, and every `.`, `!` or `?` followed by a space or the line end
-ends one (`sentences`). A summary that is one sentence is accepted under every rule and needs no `<details>`.
+**Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`); a tag inside inline
+code or a fenced code block is text, not a tag. Each non-blank visible line is counted as at least one sentence, and
+every `.`, `!` or `?` followed by a space or the line end ends one (`sentences`). A comment that is one sentence is
+accepted under every rule and needs no `<details>`.
 
 **Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) and a rule
 the repository's `CONTRIBUTING.md` states in the line `Visible summary: at most <n> sentences of English, then at most
 <m> sentences of German, labeled `EN:` / `DE:` on their own lines.` (`repo_rule`). A repository rule needs the labels
-`EN:` (first) and optionally `DE:`, each on its own line, once.
+`EN:` (first) and optionally `DE:`, each on its own line, once - for a pull request text always (the rule is the
+repository's rule of the pull request text), for a comment from the second sentence on.
 
 **Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
 by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
 the existing parser of its machine block (`agent_cli.local_ci.parse_comment`); a text carrying both is refused with
-the guard's reason; a text shaped like an A38 review (its titles, status line or lane lines) without the machine
-block is refused with the guard's reason for a missing marker. Every other text follows the visible rule; the word
-"review" alone changes nothing.
+the guard's reason. Without the review marker, a text that has the shape of an A38 review comment (its titles, status
+line or lane lines) or that reports a review result (a clause - a sentence or a part of it up to `;` - naming a
+review run - `Review 1`, `second review`, `Zweiter Review` - together with a result - `no defects`, `3 findings`,
+`approved`, `keine Mängel` -, also inside `<details>`, not inside code) is refused with the guard's reason for a
+missing marker, and with the reason for both runs in one comment when it names both runs (`reports_review`). A clause
+that says what was fixed is progress, not a result. Every
+other text follows the visible rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations
@@ -52,6 +58,8 @@ NUMBERS = {
     for value, word in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)
 }
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.MULTILINE | re.DOTALL)
+_INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 _DETAILS = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
 _LABELED = re.compile(r"^(EN|DE):")
@@ -61,14 +69,26 @@ _REPO_RULE = re.compile(
     re.MULTILINE,
 )
 _REVIEW_SHAPE = re.compile(
-    r"^(?:(?:First|Second) review(?: with .+)?|(?:Erster|Zweiter) Review(?: mit .+)?"
+    r"^(?:(?:First|Second) review(?: with [^.!?]+)?|(?:Erster|Zweiter) Review(?: mit [^.!?]+)?"
     r"|Ready after \d+ review passes\.|Bereit nach \d+ Review-Durchläufen\."
     r"|[*_\s]*Lane `(?:conformity|logic)-[ab]`:.*)$"
 )
+_FIRST_RUN = r"review\s*(?:run\s*)?1|first\s+review|erste[rn]?\s+review"
+_SECOND_RUN = r"review\s*(?:run\s*)?2|second\s+review|zweite[rn]?\s+review"
+_RUN = re.compile(rf"\b(?:(?P<first>{_FIRST_RUN})|(?P<second>{_SECOND_RUN}))\b", re.IGNORECASE)
+_RESULT = re.compile(
+    r"\b(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
+    r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_END = re.compile(r"[;!?]|\.(?=\s|$)")
+_FIXED = re.compile(r"\b(?:fix|fixed|fixes|addressed|resolved|behoben|beheben)\b", re.IGNORECASE)
 GUARD_MIXED = "local CI report and review record must be separate comments"
 """The guard's reason for one comment with both marker pairs (`a38_review.check_comment`)."""
 GUARD_NO_MARKER = "review markers missing or duplicated"
 """The guard's reason for a review comment without its machine block (`a38_review.parse_review_block`)."""
+GUARD_BOTH_RUNS = "review runs must be separate comments"
+"""The guard's reason for both review runs in one comment (`a38_review._validate_lanes`)."""
 
 
 @dataclass(frozen=True)
@@ -120,9 +140,15 @@ def kind(body: str, *, a38_review: bool) -> str:
     return TEXT
 
 
+def without_code(body: str) -> str:
+    """`body` with every fenced code block and inline code span replaced by the word `code` (one line each)."""
+    return _INLINE_CODE.sub("code", _FENCE.sub("code", body))
+
+
 def visible(body: str) -> str | None:
-    """The text outside `<details>` and HTML comments; None when a `<details>` tag has no partner."""
-    text = _COMMENT.sub("", body)
+    """The text outside `<details>` and HTML comments; None when a `<details>` tag has no partner. Code is text
+    (`without_code`), so a tag inside it is no tag."""
+    text = _COMMENT.sub("", without_code(body))
     kept: list[str] = []
     depth = 0
     start = 0
@@ -182,15 +208,16 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     return found
 
 
-def summary(body: str, rule: Rule) -> list[Broken]:
-    """The broken visible rules of `body` under `rule`, empty when it keeps them."""
+def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
+    """The broken visible rules of `body` under `rule`, empty when it keeps them; `pull`: a pull request text, which
+    needs the labels of a rule that has them also for one sentence (module docstring)."""
     shown = visible(body)
     if shown is None:
         return [UNCLOSED]
     lines = [line.strip() for line in shown.splitlines() if line.strip()]
     if not lines:
         return [MISSING]
-    if sentences(lines) == 1 and _LABELED.match(lines[0]) is None:
+    if sentences(lines) == 1 and _LABELED.match(lines[0]) is None and not (pull and rule.labels):
         return []
     if EN in lines or DE in lines:
         return _labeled(lines, rule)
@@ -218,15 +245,32 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
                 )
             ]
         return []
-    if found == TEXT and any(_REVIEW_SHAPE.match(line.strip()) for line in body.splitlines()):
-        return [
-            Broken(
-                "review_unmarked",
-                f"This text has the shape of an A38 review comment and the guard says: {GUARD_NO_MARKER}; post it as"
-                " docs/a38.md and examples/a38-review-comments.md define it, with a38_review: true.",
-            )
-        ]
-    return []
+    if found != TEXT:
+        return []
+    runs = reports_review(body)
+    shaped = any(_REVIEW_SHAPE.match(line.strip()) for line in body.splitlines())
+    if not shaped and not runs:
+        return []
+    what = "has the shape of an A38 review comment" if shaped else "reports review results"
+    both = f"; it names both review runs, and the guard says: {GUARD_BOTH_RUNS}" if len(runs) > 1 else ""
+    return [
+        Broken(
+            "review_unmarked",
+            f"This text {what} and the guard says: {GUARD_NO_MARKER}{both}; post each review run as its own comment"
+            " as docs/a38.md and examples/a38-review-comments.md define it, with a38_review: true.",
+        )
+    ]
+
+
+def reports_review(body: str) -> set[str]:
+    """The review runs (`first`, `second`) that lines of `body` report a result of (module docstring)."""
+    runs: set[str] = set()
+    for line in without_code(body).splitlines():
+        for clause in _CLAUSE_END.split(line):
+            if _RESULT.search(clause) is None or _FIXED.search(clause) is not None:
+                continue
+            runs |= {name for match in _RUN.finditer(clause) for name, text in match.groupdict().items() if text}
+    return runs
 
 
 def exempt(body: str, *, a38_review: bool) -> bool:
