@@ -58,10 +58,7 @@ export function NavBadge({ count, testId }: { readonly count: number; readonly t
   const text = badgeText(count);
   if (text === null) return null;
   return (
-    <span
-      className="dw-count"
-      data-testid={testId}
-    >
+    <span className="dw-count" data-testid={testId}>
       {text}
     </span>
   );

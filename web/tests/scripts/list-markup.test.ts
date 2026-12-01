@@ -1,8 +1,8 @@
 // U-WEB-list-markup (ADR-086 section 1): every list of the web client goes through the shared `WindowedList` or the
-// searchable `Picker` (`src/ui/lists`). This source test finds markup made by `.map(` – any keyed JSX element produced
-// in a map callback (`<option key>`, `<label key>`, `<div key>`, `<Row key>` …), `<li>`/`<tr>` produced in one, or a
-// map inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. Fixed small lists are allowed by name with their
-// number of places and the reason they stay small; a new unbounded list or dialog choice fails here.
+// searchable `Picker` (`src/ui/lists`). This source test finds markup made by `.map(` or `.flatMap(` – any keyed JSX
+// element produced in that callback (`<option key>`, `<label key>`, `<div key>`, `<Row key>` …), `<li>`/`<tr>` produced
+// in one, or such a call inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. Fixed small lists are allowed
+// by name with their number of places and the reason they stay small; a new unbounded list or dialog choice fails here.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -443,15 +443,19 @@ function sources(dir: string): string[] {
 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\n').length;
 
-/** How far after `.map(` a produced element is looked for (a callback of a few lines). */
+/** How far after `.map(` or `.flatMap(` a produced element is looked for (a callback of a few lines). */
 const REACH = 400;
 
-/** Lines of list markup made by `.map(` in `text`. */
+/** `.map(` and `.flatMap(` both produce a JSX list. `.flatMap(` does not contain the substring `.map(`. */
+const MAP_CALL = /\.(?:flatMap|map)\(/;
+
+/** Lines of list markup made by `.map(` or `.flatMap(` in `text`. */
 function listMarkup(text: string): number[] {
   const lines = new Set<number>();
-  for (const map of text.matchAll(/\.map\(/g)) {
+  for (const map of text.matchAll(/\.(?:flatMap|map)\(/g)) {
     const after = text.slice(map.index, map.index + REACH);
-    const next = after.indexOf('.map(', 1);
+    const later = after.slice(1).search(MAP_CALL);
+    const next = later < 0 ? -1 : later + 1;
     const callback = next < 0 ? after : after.slice(0, next);
     // a list item, or any element with a `key` (the mark of a list made by map)
     if (/<(?:li|tr)[\s>]/.test(callback) || /<[A-Za-z][\w.]*\s[^<>]*?\bkey=/.test(callback)) {
@@ -461,7 +465,7 @@ function listMarkup(text: string): number[] {
   for (const open of text.matchAll(/<(ul|ol|tbody)[\s>]/g)) {
     const close = text.indexOf(`</${open[1]}>`, open.index);
     const inner = text.slice(open.index, close < 0 ? undefined : close);
-    const map = inner.indexOf('.map(');
+    const map = inner.search(MAP_CALL);
     if (map >= 0) lines.add(lineOf(text, open.index + map));
   }
   return [...lines].sort((a, b) => a - b);
@@ -485,6 +489,9 @@ describe('list markup', () => {
     expect(listMarkup('rows.map((row) => <label key={row.id} className="x">{row.name}</label>)')).toEqual([1]);
     expect(listMarkup('rows.map((row) => <Fragment key={row}>{row}</Fragment>)')).toEqual([1]);
     expect(listMarkup('rows.map((row) => <ui.Row key={row} />)')).toEqual([1]);
+    // `.flatMap(` produces the same kind of list as `.map(`
+    expect(listMarkup('rows.flatMap((row) => <li key={row}>{row}</li>)')).toEqual([1]);
+    expect(listMarkup('<ul>\n{rows.flatMap((row) => (\n  <li key={row}>{row}</li>\n))}\n</ul>')).toEqual([2]);
     // no element, or an element without a key: not a list
     expect(listMarkup('rows.map((row) => ({ key: row }))')).toEqual([]);
     expect(listMarkup('rows.map((row) => <b>{row}</b>)')).toEqual([]);

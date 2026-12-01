@@ -248,7 +248,8 @@ describe('situation view', () => {
     expect(within(entry('w2')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
     expect(within(entry('w2')).queryByTestId('attention.item.reason')).toBeNull();
     expect(within(entry('w2')).queryByTestId('attention.item.subagents')).toBeNull();
-    // the suggestions are behind a toggle once the organization has tasks
+    // the suggestions are behind a toggle once the organization has tasks; the welcome card is not
+    expect(screen.queryByTestId('home.welcome')).toBeNull();
     expect(screen.queryByTestId('composer.chips')).toBeNull();
     fireEvent.click(screen.getByTestId('home.suggestions'));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();

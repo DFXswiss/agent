@@ -160,7 +160,7 @@ describe('bottom navigation', () => {
     expect(within(sidebar).getByRole('heading', { name: 'Workgroups' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('heading', { name: 'Organisation' })).toBeInTheDocument();
     expect(within(sidebar).getByTestId('shell.settings')).toHaveAttribute('href', '/settings');
-    expect(within(sidebar).getByTestId('shell.sidebar.person')).toHaveTextContent('Ada');
+    await waitFor(() => expect(within(sidebar).getByTestId('shell.sidebar.person')).toHaveTextContent('Ada'));
     const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
     expect(workgroup).toHaveAttribute('aria-current', 'page');
     expect(workgroup).toHaveTextContent(/Default|Unnamed workgroup/);

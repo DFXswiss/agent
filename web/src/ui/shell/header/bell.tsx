@@ -85,10 +85,7 @@ export function Bell() {
           <path d="M10 20a2 2 0 0 0 4 0" />
         </svg>
         {unread > 0 && (
-          <span
-            className="dw-count"
-            data-testid="bell.badge"
-          >
+          <span className="dw-count" data-testid="bell.badge">
             {unread > 99 ? '99+' : unread}
           </span>
         )}

@@ -42,7 +42,8 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   await openTasks(page);
   const nav = page.getByTestId('shell.bottom.tasks').or(page.getByTestId('shell.nav.tasks'));
   await expect(nav.filter({ visible: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current', 'page');
+  const home = page.getByTestId('shell.bottom.home').or(page.getByTestId('shell.nav.home'));
+  await expect(home.filter({ visible: true })).not.toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('tasks.empty')).toContainText('To create a task, open Home');
   await page.getByTestId('tasks.overview.create').click();
   await sendPrompt(page, 'Summarize the open invoices');

@@ -13,7 +13,10 @@ export interface SegProps<K extends string> {
 
 /** A compact segmented control with the pod's travelling selection knob. */
 export function Seg<K extends string>({ options, value, onChange, label }: SegProps<K>) {
-  const selected = Math.max(0, options.findIndex((option) => option.key === value));
+  const selected = Math.max(
+    0,
+    options.findIndex((option) => option.key === value),
+  );
   return (
     <div role="group" aria-label={label} className="dw-seg" data-testid="design.seg">
       {options.length > 0 && (

@@ -23,7 +23,7 @@
 //   line is the one count of the subscriptions on the platform (ADR-091 section 3b); the counter "Subscriptions: n
 //   available · m used up" above it counted other subscriptions under the same name and is gone.
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
@@ -35,6 +35,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { Composer } from '../../composer/Composer';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { Seg } from '../../design/Seg';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
@@ -177,12 +178,89 @@ export function HomeScreen() {
                   onClick={() => setChips(!chips)}
                   data-testid="home.suggestions"
                 >
-                  {t('attention.suggestions')}
-                </button>
-              )}
-              <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
-            </>
+                  {writable.map((id) => (
+                    <option key={id} value={id}>
+                      {wgName(id)}
+                    </option>
+                  ))}
+                </select>
+                {!empty && (
+                  <button
+                    type="button"
+                    className="dw-btn dw-btn-ghost min-h-11"
+                    aria-expanded={chips}
+                    onClick={() => setChips(!chips)}
+                    data-testid="home.suggestions"
+                  >
+                    {t('attention.suggestions')}
+                  </button>
+                )}
+                <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
+              </>
+            )}
+          </div>
+          {wg === undefined ? (
+            <p className="text-gray-700" data-testid="home.read-only">
+              {t('home.read-only')}
+            </p>
+          ) : (
+            <Composer org={org} wg={wg} suggestions={empty || chips} />
           )}
+        </section>
+        <Overview org={org} show={show} onShow={choose} />
+        <div className="dw-cols">
+          <div className="dw-card dw-groups">
+            <div className="flex flex-col gap-1" data-testid="attention.screen">
+              <h2 className="text-xl font-semibold">{t('attention.title')}</h2>
+              <p className="text-sm text-gray-700">{t('attention.intro')}</p>
+              {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
+              <Link
+                className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+                to={`/o/${encodeURIComponent(org)}/tasks`}
+                data-testid="home.dashboard"
+              >
+                {t('home.dashboard')}
+              </Link>
+            </div>
+            {show !== null && (
+              <AttentionGroup
+                key={show}
+                org={org}
+                category={OVERVIEW_LIST[show]}
+                state={state}
+                userId={userId}
+                directory={directory}
+                now={now}
+                count={overviewCount(summary, show)}
+                extra={showAll}
+              />
+            )}
+            {show === null && by === 'person' && (
+              <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
+            )}
+            {show === null &&
+              by === 'situation' &&
+              CATEGORIES.map((category) => (
+                <AttentionGroup
+                  key={category}
+                  org={org}
+                  category={category}
+                  state={state}
+                  userId={userId}
+                  directory={directory}
+                  now={now}
+                  {...(category !== 'done' && { count: counts[category] ?? null })}
+                  {...(category === 'done' && { extra: allTasks })}
+                />
+              ))}
+          </div>
+          <div className="dw-side-col">
+            <QuotaCounter org={org} />
+            <Counters org={org} />
+            <div className="dw-subs">
+              <SubscriptionsCard />
+            </div>
+          </div>
         </div>
         {wg === undefined ? (
           <p className="text-gray-700" data-testid="home.read-only">

@@ -125,7 +125,7 @@ export function PeopleView({ org, state, userId, directory, now }: PeopleViewPro
   );
   return (
     <section
-      className="flex flex-col gap-2"
+      className="dw-grp flex flex-col gap-2"
       aria-labelledby="agents-people"
       data-testid="agents.people"
       data-total={order.length}

@@ -66,12 +66,7 @@ function More({
             </div>
           ))}
       </div>
-      <button
-        type="button"
-        className="dw-btn dw-btn-ghost min-h-11"
-        onClick={onClose}
-        data-testid="shell.more.close"
-      >
+      <button type="button" className="dw-btn dw-btn-ghost min-h-11" onClick={onClose} data-testid="shell.more.close">
         {t('shell.more.close')}
       </button>
     </Sheet>
@@ -143,10 +138,7 @@ export function BottomNav({
       </ul>
       {/* outside the bar's stacking context, so the modal sheet covers toasts too */}
       {more &&
-        createPortal(
-          <More entries={entries} items={header} org={org} onClose={() => setMore(false)} />,
-          document.body,
-        )}
+        createPortal(<More entries={entries} items={header} org={org} onClose={() => setMore(false)} />, document.body)}
     </nav>
   );
 }
