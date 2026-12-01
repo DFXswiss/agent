@@ -1,0 +1,21 @@
+{
+  "record": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930050-0000-7000-8000-000000000050",
+      "owner": "0193000a-0000-7000-8000-00000000000a",
+      "kind": "claude_subscription",
+      "version": 2,
+      "epoch": 1,
+      "author": "0193000a-0000-7000-8000-00000000000a",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+      "nonce": "FhYWFhYWFhYWFhYW"
+    },
+    "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+    "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+  },
+  "expected_version": 1,
+  "account_ref": "3f0c8b1e5d7a9264c1e0f2b3a4d5c6e7f8091a2b"
+}

@@ -3,10 +3,13 @@
 A handler is `handler(item, body)`: `item` is the `ItemContext` of one outbox item inside the push transaction, `body`
 the checked body of its kind (`agent_hub.outbox.bodies`). It applies the item's effect with `item.connection` and
 raises `HubError` to refuse the item for a content reason (`400`/`403`/`404`/`409` codes: the item is acknowledged as
-`rejected`, its savepoint is rolled back and the sequence continues). A `5xx` refusal or any other exception fails the
-whole push, which the runner retries. Effects after the commit are recorded, never sent directly: frames, hints and
-signals in `item.effects` (`agent_hub.sessions.effects.Effects`), other calls in `item.after`. A refused item's
-recorded effects are dropped with its savepoint.
+`rejected`, its savepoint is rolled back and the sequence continues). A check of the item that fails with a
+`ValueError` (e.g. `AuditRowInvalid` of an audit row) or a value the database refuses as data is a content refusal as
+well (`request_invalid`, `agent_hub.outbox.process.DATA_REFUSALS`): one item's content never blocks the device's
+outbox. A `5xx` refusal or any other exception fails the whole push, which the runner retries. Effects after the
+commit are recorded, never sent directly: frames, hints and signals in `item.effects`
+(`agent_hub.sessions.effects.Effects`), other calls in `item.after`. A refused item's recorded effects are dropped with
+its savepoint.
 
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
+from agent_runner.contexts import gittree
 from agent_runner.github import access, gitobj, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -150,9 +151,13 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         raise OperationFailed(code, message="The repository archive was refused.") from None
     finally:
         snapshot.remove(ctx.context, ctx.operation.id)
+    ref = ctx.params.get("ref")
+    branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.end(conn, ctx.session.id, repo)
         await merge_prep.remember(conn, ctx.session.id, target, merge_prep.Known(merge_prep.digest(files.items())))
+        # what git holds of the directory now: checkpoints leave it out (HOT-37)
+        await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(f"runner.github checkout operation_id={ctx.operation.id} files={stats.files} skipped={stats.skipped}")
     return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
 

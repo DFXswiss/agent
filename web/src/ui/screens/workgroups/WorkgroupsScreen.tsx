@@ -276,14 +276,16 @@ function PlacementDialog(props: {
   const { t, error } = useI18n();
   const devices = useWorkgroupDevices(row.id);
   const [picked, setPicked] = useState<{ value: Placement | null } | null>(null);
+  const [perTask, setPerTask] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const value = picked?.value ?? (devices === null ? null : validChoice(devices.devices, devices.placement));
+  const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const save = async () => {
     setBusy(true);
     setCode(null);
     try {
-      await setWorkgroupPlacement(app.tasks, row.id, value);
+      await setWorkgroupPlacement(app.tasks, row.id, value, vmPerTask);
       onSaved();
     } catch (failure) {
       setCode(actionErrorCode(failure));
@@ -304,6 +306,21 @@ function PlacementDialog(props: {
           testId="workgroups.placement"
           disabled={busy}
         />
+      )}
+      {devices !== null && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={vmPerTask}
+            disabled={busy}
+            onChange={(event) => setPerTask(event.target.checked)}
+            data-testid="workgroups.placement.vm_per_task"
+          />
+          <span>
+            <span className="font-medium">{t('workgroups.placement.vm_per_task')}</span>
+            <span className="block text-gray-700">{t('workgroups.placement.vm_per_task_note')}</span>
+          </span>
+        </label>
       )}
       {code !== null && (
         <p role="alert" className="text-red-800" data-testid="workgroups.placement.error" data-code={code}>
@@ -340,6 +357,9 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
   return (
     <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
       {t('workgroups.placement.line', { device: text })}
+      {devices.vmPerTask && (
+        <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
+      )}
     </span>
   );
 }

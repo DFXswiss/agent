@@ -13,6 +13,19 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
 `replace`; a `409 version_conflict` is retried once on the re-read record.
 
+The account (HOT-39, ADR-081 section 8): when the record is about to be written, the tool reads the provider's profile
+endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
+client settings of `agent_runner.quota.reader`) and sends the account it names as `account_ref`
+(`agent_runner.quota.account`) beside the record. A token the endpoint refuses (`401`/`403`) is stored without it; any
+other failure is `claude_account_unreadable` and nothing is stored. A setup token (`claude setup-token`) has no profile
+scope and the usage endpoint refuses it as well: its account is never named, so a setup-token copy of an
+organization's account is neither refused here nor recognised by a measurement - an accepted residual risk (ADR-081
+section 8). When the hub answers `409
+subscription_duplicate_account` (the account is already a subscription of one of the user's organizations) the result
+is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then stores nothing for that
+token or that account (no profile read, no hub write) until Claude Code is signed in with another account; `service
+install` syncs once first and installs nothing for such an account.
+
 `claude setup-token` runs the local program in a pseudo-terminal (`agent_runner.login.pty`); the program opens the
 browser itself and finishes through its own localhost callback, so the user only approves. The token is read from the
 program's screen (`agent_runner.login.setup_token.parse_token`) and never printed.
@@ -22,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -30,9 +44,12 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from agent_platform.account import Account
 from agent_platform.credentials import Guard, put_record
@@ -41,6 +58,9 @@ from agent_platform.state import Home, keychain_available, run_security, securit
 from agent_runner.crypto.encoding import format_time
 from agent_runner.login import setup_token as screen_labels
 from agent_runner.login.pty import PtyProcess, SpawnFailed
+from agent_runner.quota import account as accounts
+from agent_runner.quota.reader import TIMEOUT_S as OAUTH_TIMEOUT_S
+from agent_runner.quota.reader import headers as oauth_headers
 
 KEYCHAIN_ITEM = "Claude Code-credentials"
 KIND = "claude_subscription"
@@ -49,6 +69,9 @@ SETUP_TOKEN = "setup_token"
 _TOKEN_RE = re.compile(r"[!-~]{1,4096}")
 SETUP_TIMEOUT_S = 600.0
 WATCH_INTERVAL_S = 300
+PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
+PROFILE_ENV = "AGENT_PLATFORM_ANTHROPIC_PROFILE_URL"
+DUPLICATE = "subscription_duplicate_account"
 
 
 def credentials_file(environ: Mapping[str, str]) -> Path:
@@ -116,18 +139,109 @@ def _guard(replace: bool, only_changed: bool) -> Guard:
     return decide
 
 
-def store(account: Account, body: dict[str, Any], *, replace: bool, only_changed: bool = False) -> dict[str, Any]:
-    return put_record(account, KIND, body, _guard(replace, only_changed))
+@dataclass(frozen=True)
+class Refusal:
+    """What the hub refused as a duplicate (HOT-39): a digest of the token and the account it named (None: none)."""
+
+    token: str
+    account_ref: str | None
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def profile_client() -> httpx.Client:
+    """The HTTP client of the profile read, with the time window and settings of every request to the provider's OAuth
+    endpoints (`quota.reader`); replaced in tests, they never reach the provider."""
+    return httpx.Client(timeout=OAUTH_TIMEOUT_S, follow_redirects=False, trust_env=False)
+
+
+def read_account(environ: Mapping[str, str], token: str) -> str | None:
+    """`account_ref` of the account behind `token` (module docstring); None when the endpoint refuses the token."""
+    sent = oauth_headers(token)
+    try:
+        with profile_client() as client:
+            response = client.get(environ.get(PROFILE_ENV) or PROFILE_URL, headers=sent)
+    except httpx.HTTPError:
+        raise PlatformError("claude_account_unreadable") from None
+    finally:
+        sent.clear()
+    if response.status_code in (401, 403):
+        return None
+    try:
+        found = accounts.ref_of(response.json()) if response.status_code == 200 else None
+    except ValueError:
+        found = None
+    if found is None:
+        raise PlatformError("claude_account_unreadable")
+    return found
+
+
+def _duplicate(token: str, account_ref: str | None) -> PlatformError:
+    error = PlatformError(DUPLICATE)
+    error.detail["refusal"] = Refusal(token_digest(token), account_ref)
+    return error
+
+
+def store(
+    account: Account,
+    body: dict[str, Any],
+    environ: Mapping[str, str],
+    *,
+    replace: bool,
+    only_changed: bool = False,
+    refused: Refusal | None = None,
+) -> dict[str, Any]:
+    """Write the record with the account behind its token (module docstring); `subscription_duplicate_account` when
+    the hub refuses the account, or when it is the account of `refused` (then the hub is not asked)."""
+    token = str(body["token"])
+    named: list[str | None] = []
+
+    def fields() -> dict[str, Any]:
+        found = read_account(environ, token)
+        named.append(found)
+        if refused is not None and found is not None and found == refused.account_ref:
+            raise _duplicate(token, found)
+        return {} if found is None else {"account_ref": found}
+
+    try:
+        return put_record(account, KIND, body, _guard(replace, only_changed), fields)
+    except PlatformError as error:
+        if error.fields.get("hub_error") != DUPLICATE:
+            raise
+        raise _duplicate(token, named[-1]) from None
 
 
 def login_body(token: str, expires_ms: int) -> dict[str, Any]:
     return {"token": token, "email": None, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires_ms)}
 
 
-def connect(account: Account, environ: Mapping[str, str], *, replace: bool, only_changed: bool) -> dict[str, Any]:
+def connect(
+    account: Account,
+    environ: Mapping[str, str],
+    *,
+    replace: bool,
+    only_changed: bool,
+    refused: Refusal | None = None,
+) -> dict[str, Any]:
     token, expires = current_login(environ, int(time.time() * 1000))
-    result = store(account, login_body(token, expires), replace=replace, only_changed=only_changed)
+    if refused is not None and token_digest(token) == refused.token:
+        raise _duplicate(token, refused.account_ref)  # the same token again: neither the provider nor the hub is asked
+    body = login_body(token, expires)
+    result = store(account, body, environ, replace=replace, only_changed=only_changed, refused=refused)
     return {**result, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
+
+
+def preflight(account: Account, environ: Mapping[str, str]) -> None:
+    """`service install` syncs once first: an account that is an organization's subscription installs nothing; any
+    other failure is left to the service, which tries again."""
+    try:
+        connect(account, environ, replace=False, only_changed=True)
+    except PlatformError as error:
+        if error.code == DUPLICATE:
+            raise
+        return
 
 
 def watch(
@@ -140,8 +254,10 @@ def watch(
     sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
-    than a lost pairing are reported on stderr (codes only)."""
+    than a lost pairing are reported on stderr (codes only). An account the hub refused as a duplicate is reported
+    once; then that token and that account are no longer sent (module docstring)."""
     runs = stored = 0
+    refused: Refusal | None = None
     while iterations is None or runs < iterations:
         if runs:
             (sleep or time.sleep)(interval)
@@ -150,15 +266,28 @@ def watch(
             account = open_account()
             try:
                 upkeep(account)
-                result = connect(account, environ, replace=False, only_changed=True)
+                result = connect(account, environ, replace=False, only_changed=True, refused=refused)
             finally:
                 account.close()
             stored += 1 if result["stored"] else 0
+            refused = None
         except PlatformError as error:
             if error.code in ("agent_revoked", "not_paired", "state_damaged"):
                 raise
-            print(f"agent-platform: claude sync failed: {error.code}", file=sys.stderr)
-    return {"runs": runs, "stored": stored}
+            if error.code != DUPLICATE:
+                print(f"agent-platform: claude sync failed: {error.code}", file=sys.stderr)
+                continue
+            found = error.detail["refusal"]
+            assert isinstance(found, Refusal)
+            if refused is None or found.account_ref != refused.account_ref:
+                print(
+                    f"agent-platform: claude sync stopped ({DUPLICATE}): the account of this computer's Claude Code is"
+                    " already a subscription of one of your organizations; nothing is stored until Claude Code is"
+                    " signed in with another account",
+                    file=sys.stderr,
+                )
+            refused = found
+    return {"runs": runs, "stored": stored, **({"duplicate": True} if refused is not None else {})}
 
 
 # --- background service ---
@@ -276,5 +405,5 @@ def setup_token(account: Account, environ: Mapping[str, str], home: Home) -> dic
     print("agent-platform: `claude setup-token` opens a page; the user clicks Authorize there", file=sys.stderr)
     home.ensure_dir()
     token = asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
-    result = store(account, {"token": token, "email": None, "kind": SETUP_TOKEN}, replace=True)
+    result = store(account, {"token": token, "email": None, "kind": SETUP_TOKEN}, environ, replace=True)
     return {**result, "kind": SETUP_TOKEN}

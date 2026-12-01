@@ -67,6 +67,8 @@ TABLES = {
         "created_at",
         "assigned_at",
         "last_session_at",
+        # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
+        "dedicated_task_id",
     ],
     "session": [
         "id",
@@ -179,6 +181,8 @@ TABLES = {
     "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at"],
     # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
+    # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -290,6 +294,8 @@ TABLES = {
     # 0037 (HOT-24): the switch's attempts and the requests it took over survive restarts
     "golden_switch_attempt": ["vm_id", "kind", "count", "reason", "next_at"],
     "golden_switch_request": ["vm_id", "requested_at"],
+    # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
+    "vm_replace_request": ["vm_id", "requested_at"],
     "context_object": [
         "object_id",
         "task_id",
