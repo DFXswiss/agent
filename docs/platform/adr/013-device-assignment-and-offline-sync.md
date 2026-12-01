@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- KONZEPT: §3, §6, §7, §14.6
+- Deviates from DESIGN.md: yes (via ADR-002)
+- Summary: Device assignment, scheduling and offline sync
+
 ## Context
 - KONZEPT §3: devices are added to organizations and assigned to workgroups; DFX provides servers by default, users may attach own hardware; initial allocation: one DFX machine hosts `agent-core`, another hosts DFX sessions. §6: events stored locally at once and synced with retry after interruptions. §7 (optional): bottleneck warnings and capacity-based task distribution. §14.6: assignment, resource planning, offline/reconnect sync open.
 - Legacy sync: gapless `origin_seq` per device, idempotent push, capped backoff (`agent_cli.store`, `cmd_sync`).

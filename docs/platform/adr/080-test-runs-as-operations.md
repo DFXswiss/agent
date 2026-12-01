@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- KONZEPT: Ideen 27, 39, 46, 47, A6, A8, A9
+- Deviates from DESIGN.md: no
+- Summary: Test runs as platform operations: `test.run` in a fresh VM per run with result, exit code and summary; the complete output kept as an encrypted log object (own labels, reuse of the context object store) for the browser and `agent-platform`; work and run VMs billed; paused sessions stop their VM; closing a task deletes its VMs
+
 ## Context
 - Concept idea 27 ([KONZEPT](../KONZEPT.md#k-idee-27)): lint, formatting, unit and integration tests are requested
   through the platform; every run gets an isolated temporary Lima VM; results, logs and exit codes are kept; the VM

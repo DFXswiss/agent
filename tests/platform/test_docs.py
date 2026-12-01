@@ -70,7 +70,9 @@ LINK_RE = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
 HTML_ANCHOR_RE = re.compile(r"<a\s+(?:name|id)=\"([^\"]+)\"", re.IGNORECASE)
 EXTERNAL_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
-ADR_RE = re.compile(r"^(\d{3})-[a-z0-9-]+\.md$")
+ADR_RE = re.compile(r"^(\d{3,})-[a-z0-9-]+\.md$")
+# The lines below the status line of every ADR (adr/README.md); `Summary:` is optional.
+ADR_HEADER = ("Status: ", "- KONZEPT: ", "- Deviates from DESIGN.md: ")
 # A register row that waits for a correction package: "open defect until KOR-04".
 OPEN_UNTIL_RE = re.compile(r"open defect until ([A-Z]+-\d+)")
 # The closed list of the register's "Handling" column (its status paragraph).
@@ -193,6 +195,19 @@ def unknown_handling(register: str) -> list[str]:
     return problems
 
 
+def adr_headers_missing(directory: Path, names: list[str]) -> list[str]:
+    """`<name>: <line>` for every ADR of `names` whose header (`ADR_HEADER`, after the title and a blank line) lacks a
+    line; the ADR files are the index, so each one carries what the table of adr/README.md held."""
+    problems = []
+    for name in names:
+        lines = (directory / name).read_text("utf-8").splitlines()
+        header = [lines[2], *lines[4:6]] if len(lines) >= 6 else lines[2:3]
+        for index, start in enumerate(ADR_HEADER):
+            if index >= len(header) or not header[index].startswith(start) or not header[index][len(start) :].strip():
+                problems.append(f"{name}: {start.strip()}")
+    return problems
+
+
 def unindexed(directory: Path, names: list[str]) -> list[str]:
     """Names of `directory` that its README.md does not link to."""
     readme = directory / "README.md"
@@ -208,15 +223,15 @@ def test_specification_is_complete() -> None:
     assert sorted(path.name for path in (DOCS / "spec").glob("*.md")) == list(SPEC_FILES)
 
 
-def test_adrs_are_numbered_uniquely_and_indexed() -> None:
-    # Parallel packages reserve ADR numbers (KOR-39 took 064 while 058-062 are on other branches), so a branch may
-    # show a gap until they are merged; numbers stay unique and start at 1.
+def test_adrs_are_numbered_uniquely_and_carry_their_index_lines() -> None:
+    # A new ADR takes the number of its pull request (adr/README.md), so numbers have gaps; they stay unique and start
+    # at 1. There is no table in adr/README.md: each ADR carries its index lines itself.
     names = sorted(path.name for path in (DOCS / "adr").glob("*.md") if path.name != "README.md")
     numbers = [int(match.group(1)) for name in names if (match := ADR_RE.match(name))]
     assert len(numbers) == len(names)
-    assert numbers[0] == 1
+    assert min(numbers) == 1
     assert len(set(numbers)) == len(numbers)
-    assert unindexed(DOCS / "adr", names) == []
+    assert adr_headers_missing(DOCS / "adr", names) == []
 
 
 def test_runbooks_exist_and_are_indexed() -> None:
@@ -305,6 +320,21 @@ def test_check_links_reports_every_kind(tmp_path: Path) -> None:
         "docs/platform/README.md: spec/b.md: no such file",
         "docs/platform/README.md: spec/a.md#nope: no heading #nope",
         "docs/platform/README.md: ../../../x.md: leaves the repository",
+    ]
+
+
+def test_adr_headers_missing_names_each_missing_line(tmp_path: Path) -> None:
+    (tmp_path / "001-a.md").write_text(
+        "# ADR-001: A\n\nStatus: Accepted\n\n- KONZEPT: E-1\n- Deviates from DESIGN.md: no\n\nText\n", "utf-8"
+    )
+    (tmp_path / "002-b.md").write_text("# ADR-002: B\n\nStatus: Accepted\n\n- KONZEPT: \n- Deviates: no\n", "utf-8")
+    (tmp_path / "003-c.md").write_text("# ADR-003: C\n\nProposed\n", "utf-8")
+    assert adr_headers_missing(tmp_path, ["001-a.md", "002-b.md", "003-c.md"]) == [
+        "002-b.md: - KONZEPT:",
+        "002-b.md: - Deviates from DESIGN.md:",
+        "003-c.md: Status:",
+        "003-c.md: - KONZEPT:",
+        "003-c.md: - Deviates from DESIGN.md:",
     ]
 
 

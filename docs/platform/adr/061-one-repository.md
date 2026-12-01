@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- KONZEPT: §5, §6; 07 §3, §4
+- Deviates from DESIGN.md: no
+- Summary: One repository: agent-core is merged into agent (history kept, no path changes); one distribution with a separate `hub` extra; one coverage gate
+
 ## Context
 - The platform was built in two repositories (ADR-001, `00-overview.md` §5): hub, web client, contracts and the E2E
   suite in `agent-core`, runner, guest, doubles, images and the agent tool in `agent`. Both carried the same
