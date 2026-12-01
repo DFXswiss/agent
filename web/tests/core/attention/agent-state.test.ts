@@ -31,6 +31,7 @@ const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'needs_decision/credit_empty': 'question',
   'needs_decision/device_missing': 'question',
   'needs_decision/quota_choice': 'question',
+  'needs_decision/assigned': 'assigned',
   'blocked/session_failed': 'failed',
   'blocked/guest_error': 'failed',
   'blocked/device_unreachable': 'failed',
@@ -125,6 +126,7 @@ describe('the one state of a card', () => {
       return agentDetail(attention, agentState({ attention, task: task('idle'), session: null }));
     };
     expect(detail('needs_decision', 'question')).toBe(false);
+    expect(detail('needs_decision', 'assigned')).toBe(false);
     expect(detail('needs_decision', 'approval')).toBe(true);
     expect(detail('needs_decision', 'connection_missing')).toBe(true);
     expect(detail('blocked', 'device_unreachable')).toBe(true);

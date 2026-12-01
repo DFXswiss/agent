@@ -8,7 +8,9 @@
 //   (helpers work);
 // - `result` "Result ready – waiting for you": the agent ended its turn (`done/idle`, a main session that is idle or
 //   ended);
-// - `question` "Question for you": every record of `needs_decision` (a question, an approval or another decision);
+// - `question` "Question for you": every record of `needs_decision` (a question, an approval or another decision)
+//   except `assigned`;
+// - `assigned` "Waiting for the assigned person": `needs_decision/assigned`, the task waits for its person;
 // - `starting` "Starting": waiting for a computer or starting (`queued`, `starting`, the start states of a session);
 // - `failed` "Failed": every record of `blocked`;
 // - `paused` "Paused": waiting for model quota (`quota_wait`) or a suspended session;
@@ -22,7 +24,17 @@ import type { TaskRow } from '../store/slices/tasks';
 import { REASONS } from './view';
 
 /** The vocabulary of the card (the order of the module comment). */
-export const AGENT_STATES = ['working', 'result', 'question', 'starting', 'failed', 'paused', 'closed', 'none'] as const;
+export const AGENT_STATES = [
+  'working',
+  'result',
+  'question',
+  'assigned',
+  'starting',
+  'failed',
+  'paused',
+  'closed',
+  'none',
+] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
 /** What the state is derived from. */
@@ -79,7 +91,7 @@ export function agentState({ attention, task, session }: AgentStateInput): Agent
   if (task?.state === 'closed') return 'closed';
   switch (attention?.category) {
     case 'needs_decision':
-      return 'question';
+      return attention!.reason === 'assigned' ? 'assigned' : 'question';
     case 'blocked':
       return 'failed';
     case 'done':
@@ -99,7 +111,7 @@ export function agentState({ attention, task, session }: AgentStateInput): Agent
 }
 
 /** Reasons whose words say no more than the state word of their category. */
-const PLAIN: ReadonlySet<string> = new Set(['question', 'idle', 'closed', 'working', 'starting']);
+const PLAIN: ReadonlySet<string> = new Set(['question', 'assigned', 'idle', 'closed', 'working', 'starting']);
 
 /**
  * Whether the card shows the reason's words next to the state word: a known reason of its category that says more

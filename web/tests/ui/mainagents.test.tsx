@@ -275,7 +275,9 @@ describe("a person's agents", () => {
     expect(within(first).getByTestId('agents.item.name')).toHaveAttribute('data-status', 'automatic');
     expect(within(first).getByTestId('agents.item.handle')).toHaveTextContent('#1');
     // one state per card (06-web.md section 4.0): the state word, the reason only where it says more
-    expect(within(first).getByTestId('agents.item.state')).toHaveTextContent(/^Agent is working · Helpers are working$/);
+    expect(within(first).getByTestId('agents.item.state')).toHaveTextContent(
+      /^Agent is working · Helpers are working$/,
+    );
     expect(within(first).getByTestId('agents.item.reason')).toHaveTextContent('Helpers are working');
     expect(within(first).queryByTestId('tasks.row.state')).toBeNull();
     expect(within(first).queryByTestId('tasks.row.status')).toBeNull();
