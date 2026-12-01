@@ -174,6 +174,13 @@ counts as "no limit" (the behaviour before this ADR).
 > - Not chosen: moving a working session (it would end running work), a second move mechanism beside the checkpoint
 >   restore, and a bound on sessions per VM (addendum 2).
 
+> **Addendum 7 (2026-12-01, HOT-50): no VM slots; the real host is the only limit.** Owner: "was ist ein vm platz ???"
+> and "es gibt keine anzahl Test-Computern, CI Runneer, Workspcaes oder so. es wird immer das angelegt was benötigt
+> wird". The slot formula of addenda 2 and 4 (`floor(budget / (VM_MEMORY_MIB + 208))`, one slot per VM) is replaced:
+> a VM is admitted while the memory the host really has free beyond its reserve covers it and the memory promised to
+> all VMs stays within twice the RAM above the reserve; idle VMs give way first. The base need and the host share per VM
+> of addendum 4 stay. Decision, the list of every fixed number that goes and the follow-ups: ADR-364.
+
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
 `vms_running`, `sessions_active`, `work_vms_running` (the work VMs of the runner's other areas, reported through the

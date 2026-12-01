@@ -66,7 +66,15 @@ def snapshot(**overrides: Any) -> Snapshot:
     values = DeviceValues(1.5, 10 * 1024**3, 32 * 1024**3, 100, 1000, 5, 6, 3600, True)
     device = DeviceEntry(
         values=values,
-        capacity=Capacity(budget_mib=65536, used_mib=16384, slots_total=8, slots_free=6, pool_ready=1),
+        capacity=Capacity(
+            budget_mib=65536,
+            used_mib=16384,
+            slots_total=8,
+            slots_free=6,
+            pool_ready=1,
+            room_mib=49152,
+            room_now_mib=49152,
+        ),
         hub_connected=True,
         sync_fatal=False,
         backlog=3,

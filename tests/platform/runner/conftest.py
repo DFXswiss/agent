@@ -29,11 +29,19 @@ from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
 from agent_runner.sync import outbox as runner_outbox
+from agent_runner.vm import capacity as vm_capacity
 from tests.platform.contracts.audit_rows import audit_refusal
 
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
 # A syntactically valid Ed25519 public key (32 bytes, b64u); public test data, not a secret.
 ROOT_KEY = b64u_encode(bytes(range(32)))
+
+
+@pytest.fixture(autouse=True)
+def _host_memory_unmeasured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner's tests do not read the memory of the machine they run on (`vm_stat`, ADR-364): without the probe the
+    capacity counts the promise, so every test sees the same host; a test that measures passes its own reading."""
+    monkeypatch.setattr(vm_capacity, "VM_STAT", "/nonexistent/vm_stat")
 
 
 @pytest.fixture(autouse=True)

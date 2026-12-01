@@ -19,22 +19,22 @@ agent_runner_device_outbox_held 0
 # HELP agent_runner_device_outbox_held_scopes Scopes whose outbox queue waits.
 # TYPE agent_runner_device_outbox_held_scopes gauge
 agent_runner_device_outbox_held_scopes 0
-# HELP agent_runner_device_vm_slots VM slots of the device memory budget (total).
+# HELP agent_runner_device_vm_slots VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).
 # TYPE agent_runner_device_vm_slots gauge
 agent_runner_device_vm_slots 8
-# HELP agent_runner_device_vm_slots_free Free VM slots.
+# HELP agent_runner_device_vm_slots_free VMs of the default size that fit into the really free room now (ADR-364).
 # TYPE agent_runner_device_vm_slots_free gauge
 agent_runner_device_vm_slots_free 6
 # HELP agent_runner_device_vm_memory_budget_bytes Memory budget for VMs.
 # TYPE agent_runner_device_vm_memory_budget_bytes gauge
 agent_runner_device_vm_memory_budget_bytes 68719476736
-# HELP agent_runner_device_vm_memory_used_bytes VM memory in use from the budget.
+# HELP agent_runner_device_vm_memory_used_bytes Memory the host really uses (vm_stat; the promise when unmeasured).
 # TYPE agent_runner_device_vm_memory_used_bytes gauge
 agent_runner_device_vm_memory_used_bytes 17179869184
 # HELP agent_runner_device_pool_ready Warm pool VMs ready for assignment.
 # TYPE agent_runner_device_pool_ready gauge
 agent_runner_device_pool_ready 1
-# HELP agent_runner_device_capacity_low 1 when less than 10 % of the VM slots are free.
+# HELP agent_runner_device_capacity_low 1 when the host is really short: under 10 % of the RAM above the reserve free, or CPU over its bound.
 # TYPE agent_runner_device_capacity_low gauge
 agent_runner_device_capacity_low 0
 # HELP agent_runner_device_vms_broken Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).

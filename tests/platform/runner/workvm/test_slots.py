@@ -576,6 +576,63 @@ def test_work_vms_give_way_to_workgroup_vms_only_when_idle(world: World) -> None
     assert any("gave_way need_mib=24576 released_mib=8192" in line for line in world.logs)
 
 
+def released_into_the_room(world: World, vms: WorkVms) -> None:
+    """What `give_way` stops gives its RAM back to the fake host (the real one measures it)."""
+    give_way = vms.give_way
+
+    async def counted(need_mib: int, *, pool: bool = True) -> int:
+        released = await give_way(need_mib, pool=pool)
+        world.free_mib += released
+        return released
+
+    vms.give_way = counted  # type: ignore[method-assign]
+
+
+def test_an_idle_work_vm_gives_way_before_a_request_waits(world: World) -> None:
+    """HOT-50 (ADR-364): nobody waits or is refused while an idle VM could give the room back. The RAM is short for a
+    new VM; the idle VM of another task is stopped (`idle`, its disk stays) and the request starts at once. Before,
+    the request waited in the queue until it timed out."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        released_into_the_room(world, vms)
+        await vms.request(of(TASK_B), {})
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.free_mib = 1024  # the host is short of a standard VM
+        created = (await vms.request(of(TASK), {}))["created"]
+        return [created, (await vm_of(vms, TASK_B)).state]
+
+    assert world.run(body) == [True, "stopped"]
+    assert [reason for state, reason in states(world) if state == "stopped"] == ["idle"]
+    assert any("gave_way need_mib=7376 released_mib=8192" in line for line in world.logs)
+
+
+def test_the_pressure_pass_stops_idle_vms_while_the_host_is_short(world: World) -> None:
+    """ADR-364: watched while running - when the host's really free memory falls below the reserve, idle work VMs give
+    way (pool first, then least recently used); a VM whose job runs counts as idle in the capacity (no guest call) but
+    is never stopped, and nothing happens while the host has room."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        for task_id in (TASK, TASK_B):
+            await vms.request(of(task_id), {})
+        world.helper.jobs.clear()
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        calm = await vms.pressure_pass()
+        world.helper.jobs["0193000c-0000-7000-8000-000000000002"] = Job(command="sleep 100")  # a job runs in both
+        counted = len(await vms.idle(jobs=False))
+        asked = len(await vms.idle())
+        world.free_mib = -100  # the host is under its reserve
+        busy = await vms.pressure_pass()
+        world.helper.jobs.clear()
+        short = await vms.pressure_pass()
+        return [calm, counted, asked, busy, short]
+
+    assert world.run(body) == [0, 2, 0, 0, 8192]
+    assert any("pressure short_mib=100 released_mib=8192" in line for line in world.logs)
+    assert [state for state, _reason in states(world) if state == "stopped"] == ["stopped"]
+
+
 def test_a_vm_a_working_session_used_seconds_ago_does_not_give_way(world: World) -> None:
     """Review of HOT-32 ("laufende sessions nicht beenden"): a working session between two tool calls keeps its work
     VM - its services, containers and background processes live there. It gives way only once it was not used for

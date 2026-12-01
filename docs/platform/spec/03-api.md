@@ -294,7 +294,11 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 Capacity warning: when `vm_slots_free / vm_slots_total < 0.1` the device carries `capacity_low:true` in all
-device lists (UI badge) and in metrics (alert rule, `08-monitoring.md`).
+device lists (UI badge) and in metrics (alert rule, `08-monitoring.md`). A current runner (ADR-364) derives both
+counters from the bytes of the real host - `vm_slots_total` the VMs of its default size the RAM above the reserve
+holds, `vm_slots_free` those that fit into what is really free now, and 0 while its CPU is over its bound - so the
+warning says that the host is really short, not that a count of slots is used up; `vm_memory_used_mib` is the
+memory the host really uses.
 
 #### 4.6.3 Follow-up prompts
 

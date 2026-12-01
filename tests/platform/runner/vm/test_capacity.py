@@ -1,10 +1,13 @@
-"""U-RUN-vm capacity: slot formulas, heartbeat object, low-capacity flag and LRU choice (05-runner.md section 3.4)."""
+"""U-RUN-vm capacity: the room by the real host (ADR-364), heartbeat object, low-capacity flag and LRU choice
+(05-runner.md section 3.4)."""
 
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 from agent_runner.vm import capacity, pool
 from agent_runner.vm.capacity import Candidate, compute, lru_victim
@@ -50,17 +53,118 @@ def test_in_flight_clones_count_and_free_never_negative() -> None:
     assert (tiny.budget_mib, tiny.slots_total, tiny.slots_free) == (0, 0, 0)
 
 
-def test_capacity_low_threshold() -> None:
-    def low(free: int, total: int) -> bool:
+def test_capacity_low_is_true_only_when_the_host_is_really_short() -> None:
+    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve) and the CPU, not a
+    share of VM slots."""
+
+    def low(room: int, budget: int = 100_000, *, cpu_short: bool = False) -> bool:
         return capacity.Capacity(
-            budget_mib=0, used_mib=0, slots_total=total, slots_free=free, pool_ready=0
+            budget_mib=budget, used_mib=0, slots_total=0, slots_free=0, pool_ready=0, room_mib=room, cpu_short=cpu_short
         ).capacity_low
 
-    assert low(0, 0) is True
-    assert low(1, 10) is False
-    assert low(0, 10) is True
-    assert low(5, 56) is True
-    assert low(6, 56) is False
+    assert low(10_000) is False
+    assert low(9_999) is True
+    assert low(0, 0) is True  # a device without memory for VMs
+    assert low(50_000, cpu_short=True) is True
+
+
+PRODUCTION_MIB = 512 * 1024
+"""The host of the finding (2026-12-01): 512 GiB, 36 CPUs; 134 GiB (26 %) really in use."""
+WORK_MIB = 12 * 8192 + 16384 + 7 * 32768
+"""Its 20 running work VMs: 12 standard, 1 large, 7 xlarge."""
+
+
+def test_slots_all_taken_at_26_percent_real_use_still_admit_a_vm() -> None:
+    """HOT-50: the old count gave 61 slots for 512 GiB; 19 workgroup VMs and the 20 work VMs (42 slots) took them
+    all and other organizations were refused at 26 % real use. Measured, the host admits; without a measurement the
+    promise counts (never more room than before)."""
+    vms = [("running", 8192)] * 19
+    work = capacity.Usage(vms=20, memory_mib=WORK_MIB)
+    found = compute(
+        physical_mib=PRODUCTION_MIB, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work, measured_used_mib=137216
+    )
+    assert found.fits(VM) and found.fits(VM, now=True)
+    assert found.fits(capacity.vm_footprint_mib(32768))  # an xlarge VM as well
+    assert found.room_mib == PRODUCTION_MIB - 137216 - 4096
+    assert found.used_mib == 137216
+    assert found.promised_mib == 19 * VM + WORK_MIB + 20 * HOST
+    assert found.slots_free == found.room_mib // VM > 0
+    assert found.capacity_low is False
+    unmeasured = compute(physical_mib=PRODUCTION_MIB, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work)
+    assert unmeasured.room_mib == found.budget_mib - found.promised_mib
+
+
+def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
+    """ADR-364: the promised memory may exceed the RAM above the reserve up to `MEMORY_OVERCOMMIT` times; and what is
+    really free beyond the reserve must cover the new VM. Either one refuses; the balance says by how much."""
+    host = 4096 + 10 * VM
+    promised = [("running", 8192)] * (10 * capacity.MEMORY_OVERCOMMIT)
+    over = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised, measured_used_mib=0)
+    assert (over.room_mib, over.balance_mib, over.fits(VM)) == (0, 0, False)
+    one_less = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised[1:], measured_used_mib=0)
+    assert one_less.fits(VM) and one_less.room_mib == VM
+    full = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=10 * VM + 1)
+    assert (full.room_mib, full.balance_mib, full.fits(1), full.capacity_low) == (0, -1, False, True)
+    # VMs being cloned are not measured yet: their promise is taken off the real room
+    cloning = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], in_flight=2, measured_used_mib=0)
+    assert cloning.room_mib == 8 * VM
+    # what idle work VMs give back counts for a workgroup VM, not for a speculative start
+    idle = capacity.Usage(vms=2, memory_mib=2 * 8192, yielding_vms=2, yielding_mib=2 * 8192)
+    tight = compute(
+        physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=10 * VM
+    )
+    assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
+    busy = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], cpu_short=True)
+    assert (busy.room_mib, busy.slots_free, busy.balance_mib, busy.capacity_low) == (0, 0, 10 * VM, True)
+
+
+def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
+    """HOT-50, point 4: raising `VM_MEMORY_MIB` from 8 to 32 GiB cut 59 slots to 15, all taken at 21 % real use.
+    The default size only converts the room into VMs of that size for the heartbeat; the room itself, and whether a
+    VM of any size fits, stay the same (`VM_CPUS` is no input of the capacity at all)."""
+    vms = [("running", 8192)] * 30
+    small, large = (
+        compute(
+            physical_mib=PRODUCTION_MIB, reserve_mib=None, vm_memory_mib=size, vms=vms, measured_used_mib=110 * 1024
+        )
+        for size in (8192, 32768)
+    )
+    assert small.room_mib == large.room_mib > 0
+    assert small.fits(VM) and large.fits(VM)
+    assert large.fits(capacity.vm_footprint_mib(32768))
+    assert large.slots_free == large.room_mib // capacity.vm_footprint_mib(32768) > 0
+
+
+def test_the_host_memory_is_read_from_vm_stat() -> None:
+    """The same reading as the device sample: active + wired + compressor pages; None when unreadable."""
+    text = (
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+        "Pages free:                               100.\n"
+        "Pages active:                            1024.\n"
+        "Pages wired down:                         512.\n"
+        "Pages occupied by compressor:             512.\n"
+    )
+    assert capacity.parse_vm_stat_mib(text) == 2048 * 16384 // capacity.MIB == 32
+    assert capacity.parse_vm_stat_mib("garbage") is None
+
+    def answer(code: int, out: str) -> Any:
+        def run(argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+            assert argv == [capacity.VM_STAT]
+            return SimpleNamespace(returncode=code, stdout=out)
+
+        return run
+
+    def raising(error: BaseException) -> Any:
+        def run(_argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+            raise error
+
+        return run
+
+    assert capacity.measured_used_mib(answer(0, text)) == 32
+    assert capacity.measured_used_mib(answer(1, text)) is None
+    assert capacity.measured_used_mib(raising(FileNotFoundError("vm_stat"))) is None
+    assert capacity.measured_used_mib(raising(subprocess.TimeoutExpired("vm_stat", 2.0))) is None
+    assert capacity.measured_used_mib() is None  # the runner's tests read no host (`conftest`)
 
 
 def test_physical_memory_from_sysconf() -> None:
