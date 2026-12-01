@@ -71,7 +71,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host CPU load per core; new VMs only while about 1–2 cores stay free, or up to `CPU_LOAD_MAX_PERCENT`) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`) | gauge | – |
 | `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs) | gauge | `kind` |
 | `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total` | counter | – |
-| `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `refused`) | counter | `reason` |
+| `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `moved` - a full preferred VM left, HOT-48 -, `refused`) | counter | `reason` |
 | `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session) | counter | `result` |
 | `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053) | counter | – |
 | `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned on demand instead of taken from the warm pool), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check; the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7), `agent_runner_workvm_start_failures_total` (work VM starts that failed in Lima or the ready check: new, stopped and pool VMs; HOT-42) | counter | – |
@@ -131,7 +131,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.
 
-Runner alerts outside the textfile: `runner.alert <name>` log lines, some also outbox audit rows
+Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
+a preferred VM without room because something live ties it there or its move found no VM, with the reason `stay=`;
+05-runner.md §3.3.1, HOT-48) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the

@@ -70,6 +70,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 HEALTH_TIMEOUT_S = 5.0
@@ -328,6 +329,7 @@ class Starter:
                 desired.wg_id,
                 session_id=desired.session_id,
                 prefer=prefer,
+                bond=Bond(desired.session_id, desired.task_id, desired.depth),
                 **vm_choice(desired),
             )
         except RunnerError as exc:
