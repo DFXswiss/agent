@@ -565,7 +565,8 @@
         "workvm.state",
         "test.run",
         "browser.action",
-        "browser.state"
+        "browser.state",
+        "mac.state"
       ]
     },
     "credential_kind": {
@@ -575,7 +576,8 @@
         "anthropic_api_key",
         "claude_subscription",
         "mailbox",
-        "dfx_debug"
+        "dfx_debug",
+        "personal_rules"
       ]
     },
     "request_kind": {
@@ -586,7 +588,8 @@
         "credential.check",
         "mailbox.check",
         "github.pull_status",
-        "vnc.open"
+        "vnc.open",
+        "mac.restore"
       ]
     },
     "request_state": {
@@ -640,6 +643,19 @@
           "$ref": "#/$defs/count"
         },
         "vms_max": {
+          "$ref": "#/$defs/count"
+        },
+        "macs_total": {
+          "$ref": "#/$defs/count",
+          "description": "boxes in the stock of dedicated Macs of this device (17-dedicated-mac.md section 9)"
+        },
+        "macs_free": {
+          "$ref": "#/$defs/count"
+        },
+        "macs_assigned": {
+          "$ref": "#/$defs/count"
+        },
+        "macs_erasing": {
           "$ref": "#/$defs/count"
         }
       },
@@ -753,9 +769,10 @@
                 "not_private",
                 "not_platform",
                 "not_running",
-                "not_requested"
+                "not_requested",
+                "orchestrator"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3)"
             }
           },
           "additionalProperties": false
@@ -991,7 +1008,8 @@
             "workvm.state",
             "test.run",
             "browser.action",
-            "browser.state"
+            "browser.state",
+            "mac.state"
           ]
         },
         "ref": {

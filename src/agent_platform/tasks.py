@@ -55,9 +55,9 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 `POST /v1/tasks`; a refusal as `modes.refusal`), and `task show` lists the modes that are on (`modes`, `modes_line`;
 `modes.view`).
 
-The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent (`agent`: `working`,
-`waiting`, `no_agent`, `closed`, `unknown`; from the `attention` record of `GET /v1/tasks/{task}`, `agent_state`) and
-its `last_change` (the later of the last activity and the last state change).
+The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent (`agent_state`:
+`working`, `waiting`, `no_agent`, `closed`, `unknown`; from the `attention` record of `GET /v1/tasks/{task}`,
+`agent_state()`) and its `last_change` (the later of the last activity and the last state change).
 
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
@@ -323,15 +323,14 @@ none."""
 
 def agent_state(row: dict[str, Any], record: object) -> str:
     """The state of the task's agent as the web's tab "Details" names it (`web/src/core/tasks/details.ts`): `closed`
-    for a closed task, else the group of its attention record (`working`, `waiting`, `no_agent`; `done/closed` is
-    `closed`), without a usable record `no_agent` for a task never started and `unknown` otherwise (an older hub)."""
+    only for a closed task row, else the group of its attention record (`working`, `waiting`, `no_agent`). Without a
+    usable record - none (an older hub), another task's, an unknown category, or a `done/closed` record the reopened
+    row has overtaken - `no_agent` for a task never started and `unknown` otherwise."""
     if row.get("state") == "closed":
         return "closed"
     if isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
         category, reason = record.get("category"), record.get("reason")
-        if category == "done" and reason == "closed":
-            return "closed"
-        if isinstance(category, str) and category in OVERVIEW:
+        if isinstance(category, str) and category in OVERVIEW and not (category == "done" and reason == "closed"):
             return OVERVIEW[category]
     return "no_agent" if row.get("main_session_id") is None else "unknown"
 
@@ -476,7 +475,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
-        "agent": agent_state(row, answer.get("attention")),
+        "agent_state": agent_state(row, answer.get("attention")),
         "last_change": last_change(row),
         "waiting": waiting_reason(row),
         "next": task_next(row),

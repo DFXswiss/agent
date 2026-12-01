@@ -33,6 +33,7 @@
   "reason.device_missing": "Dieser Workgroup ist kein Rechner zugewiesen",
   "reason.quota_choice": "Dein Abo ist erschöpft – mit DFX-Zugang weiterarbeiten?",
   "reason.quota_choice.at": "Dein Abo ist bis {time} erschöpft – mit DFX-Zugang weiterarbeiten?",
+  "reason.assigned": "Wartet auf die zugewiesene Person",
   "reason.session_failed": "Der Agent ist mit einem Fehler stehen geblieben",
   "reason.guest_error": "Der Rechner des Agenten hatte ein Problem",
   "reason.device_unreachable": "Der Rechner ist nicht erreichbar",

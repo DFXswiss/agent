@@ -299,6 +299,7 @@ def test_set_task_mode_refuses_arguments_outside_its_schema() -> None:
         assert connector.tool_set_task_mode(arguments, {}) == bad, arguments
 
 
-def test_a_session_may_list_the_modes() -> None:
-    assert not relay.refused_in_session(["modes", "list"])
-    assert not relay.refused_in_session(["task", "mode", "on", "--task", "x", "--mode", "test"])
+def test_the_hosted_orchestrator_neither_lists_nor_switches_modes() -> None:
+    # ADR-320 section 3: in session mode the orchestrator only captures tasks and manages other sessions
+    assert relay.refused_in_session(["modes", "list"])
+    assert relay.refused_in_session(["task", "mode", "on", "--task", "x", "--mode", "test"])

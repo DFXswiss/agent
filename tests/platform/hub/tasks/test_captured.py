@@ -67,15 +67,16 @@ def test_capturing_starts_no_agent(desk: Desk, published: MemoryPublisher) -> No
     assert hints(published) == []
     assert frames(published, "task")[-1]["status"] == "todo"
     assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "captured": True}
-    # its attention record says that no agent works on it ("No agent" of the start page, ADR-108); the main agents
-    # know no agent of it
-    record = "SELECT category, reason FROM hub.task_attention WHERE task_id = %s"
-    assert desk.rows(record, task["task_id"]) == [("done", "idle")]
+    # its attention record says that no agent works on it and it waits for the person it is assigned to (ADR-351;
+    # without another person "No agent" of the start page, ADR-108); the main agents know no agent of it
+    record = "SELECT category, reason, ref_kind, ref_id::text FROM hub.task_attention WHERE task_id = %s"
+    assigned = [("needs_decision", "assigned", "user", desk.scene.reader.id)]
+    assert desk.rows(record, task["task_id"]) == assigned
     assert attention_jobs.backfill(desk.hub) == 0
     # a captured task of before ADR-108 (no record) gets it from the backfill
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", task["task_id"])
     assert attention_jobs.backfill(desk.hub) == 1
-    assert desk.rows(record, task["task_id"]) == [("done", "idle")]
+    assert desk.rows(record, task["task_id"]) == assigned
     people = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/people/agents")
     assert people.status_code == 200, people.text
     assert all(row["owner_id"] != desk.scene.writer.id for row in people.json()["people"])
@@ -282,11 +283,13 @@ def test_the_list_filters_by_the_fields(desk: Desk) -> None:
     assert listed(f"topic={topic}") == [first]
     assert listed("topic=none&status=todo") == [second]
     assert listed("state=idle&urgency=normal") == [second]
-    # the overview of the open tasks (the start page's three groups, ADR-108): captured tasks have no agent
-    assert listed("overview=no_agent") == [second, first]
+    # the overview of the open tasks (the start page's three groups, ADR-108): captured tasks have no agent; the one
+    # captured for another person waits for that person (ADR-351)
+    assert listed("overview=no_agent") == [second]
     assert listed("overview=working") == [third]
-    assert listed("overview=waiting") == []
-    assert listed("overview=no_agent&urgency=high") == [first]
+    assert listed("overview=waiting") == [first]
+    assert listed("overview=waiting&urgency=high") == [first]
+    assert listed("overview=no_agent&urgency=high") == []
     for query, pointer in (
         ("status=done", "/status"),
         ("urgency=x", "/urgency"),
@@ -334,21 +337,22 @@ def test_the_dashboard_counters(desk: Desk) -> None:
     assert everything == {
         "by_status": {"todo": 2, "inProgress": 1, "completed": 1},
         "by_urgency": {"low": 0, "normal": 3, "high": 0, "urgent": 1},
-        # the agent task works; both open captured tasks have no agent; the completed one is not open
-        "by_overview": {"working": 1, "waiting": 0, "no_agent": 2},
+        # the agent task works; the open captured task of the reader waits for the reader (ADR-351), the other one has
+        # no agent; the completed one is not open
+        "by_overview": {"working": 1, "waiting": 1, "no_agent": 1},
         "total": 4,
     }
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
         everything["by_overview"],
-        {"todo": 2, "inProgress": 0, "completed": 0},
-        2,
+        {"todo": 1, "inProgress": 0, "completed": 0},
+        1,
     )
     assert counted("urgency=urgent")["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 1}
-    assert counted("overview=waiting")["total"] == 0
+    assert counted("overview=waiting")["total"] == 1
     # a task without a record yet is in no overview (the backfill derives it)
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", found["agent"])
-    assert counted()["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 2}
+    assert counted()["by_overview"] == {"working": 0, "waiting": 1, "no_agent": 1}
     assert attention_jobs.backfill(desk.hub) == 1
     todo = counted("status=todo")
     assert (todo["by_status"], todo["by_urgency"]["normal"], todo["by_urgency"]["urgent"], todo["total"]) == (

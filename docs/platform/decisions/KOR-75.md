@@ -9,7 +9,7 @@ VM; a session never sees the secret of an access; E-34 to E-36 are the CI runner
 package). Design:
 [ADR-098](../adr/098-working-modes.md) §§1–4 and 8, step 1 of §9; §7 as of the branch `ad5f2026-doc-10` (D1–D6 and
 D8 decided, D7 and D9 open – neither is touched by this package, no access is built here). Specification:
-[17-working-modes.md](../spec/17-working-modes.md).
+[18-working-modes.md](../spec/18-working-modes.md).
 
 ## 1. Cut
 
@@ -21,7 +21,7 @@ D8 decided, D7 and D9 open – neither is touched by this package, no access is 
 | Tool path closed for session agents | an agent whose pairing belongs to a session (`hub.agent.session_id`) gets `403 mode_needs_instruction`, except `inherited` | hub (`modes.choice`) |
 | Record | `hub.task_mode` (migration 0057) + audit `task.mode_on`/`task.mode_off`/`task.mode_driver`/`read.modes` + column classification (04-crypto.md §7, `e2e/platform/checks/hub_columns.py`) + export rule | hub |
 | Rights loss | subscriber of `log.appended`: a chooser without `wg:write` switches the mode off (`chooser_left`) | hub (`modes.signals`) |
-| Device state | section `task_modes {api, tasks}` for the tasks of the device's live sessions, with the last reported driver state | hub, runner (`modes.state`, migration 0052) |
+| Device state | section `task_modes {api, tasks}` for the tasks of the device's live sessions, with the last reported driver state | hub, runner (`modes.state`, migration 0053) |
 | Harness | section "Working modes" and "Working mode: test" in `images/harness/RULES.md`; the runner adds "Working modes of this task: …" to the context block (request amender) | guest rules, runner |
 | Web | task form field "Arbeitsweisen" (empty), chips with "Ausschalten" on the task page, modes in the task list and the situation view, a notice line in the task header | web |
 | Agent tool | `agent-platform modes list`, `task create --mode`, `task mode on|off --task --mode`, `task show` lists modes; MCP `set_task_mode`; rows in `agent-parity.md` | agent tool |

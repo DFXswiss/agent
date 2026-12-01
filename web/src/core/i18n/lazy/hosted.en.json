@@ -1,0 +1,13 @@
+{
+  "title": "Orchestrator",
+  "starting": "Starting the orchestrator…",
+  "step.find": "Looking for your orchestrator",
+  "step.create": "Creating the orchestrator in your private organization",
+  "step.session": "The session is starting",
+  "step.pairing": "Approving the orchestrator",
+  "step.ready": "The orchestrator is ready",
+  "retry": "Try again",
+  "task.title": "Orchestrator",
+  "task.prompt": "You are my orchestrator. Get an overview of my open tasks and report briefly what runs, what waits and what needs a decision.",
+  "label": "My hosted orchestrator"
+}

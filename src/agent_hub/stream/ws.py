@@ -58,9 +58,13 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "work_vms_running",
         "sessions_per_vm",
         "vms_max",
+        "macs_total",
+        "macs_free",
+        "macs_assigned",
+        "macs_erasing",
     }
 )
-"""Counters and settings a runner may add to its capacity (ADR-075 section 2)."""
+"""Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325)."""
 
 SESSION_STATES = frozenset(
     {

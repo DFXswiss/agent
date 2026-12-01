@@ -53,11 +53,15 @@ without the installation permission ``403 Resource not accessible by integration
 token (``gho_``, the device flow of the OAuth App or a seeded one) reaches every repository of its user; an
 organisation's OAuth App restriction and classic-token policy answer ``403`` with GitHub's messages (KOR-65).
 Unknown routes answer ``404``, are journaled and are
-failures; so are invalid JSON bodies, forced ref updates (the runner never forces) and a codeload request that
-carries an ``Authorization`` header (a token forwarded across the redirect).
+failures; so are invalid JSON bodies, forced ref updates outside a fork (the runner forces only the task's own fork
+branch, `github.rebase` of FIX-02; there ``force: true`` moves the branch to any commit, as at GitHub) and a codeload
+request that carries an ``Authorization`` header (a token forwarded across the redirect).
 
 Every API answer carries the rate-limit headers (``x-ratelimit-limit``/``-remaining``/``-used``/``-reset``/
 ``-resource``) per user; faults (`agent_doubles.github.faults`) inject errors, rate limits, delays and disconnects.
+A ``200`` answer of a ``GET`` carries a weak ``ETag`` (a digest of the body, `etag`); a request whose
+``If-None-Match`` names it is answered ``304`` without a body and is not counted against the user's limit, as GitHub
+does (HOT-52).
 
 Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_double/journal``,
 ``POST /_double/reset`` (empties the world, the plan, the device grants, the failures and the journal in memory),
@@ -78,6 +82,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 import threading
@@ -288,6 +293,12 @@ def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, An
     return {"data": {mutation: None}, "errors": [{**error, "path": [mutation]}]}
 
 
+def etag(payload: Any) -> str:
+    """The weak `ETag` of a JSON answer, as GitHub sends one with every `GET` (a digest of the body)."""
+    data = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+    return f'W/"{hashlib.sha256(data).hexdigest()[:40]}"'
+
+
 def match_route(method: str, path: str) -> tuple[Route, dict[str, str]] | None:
     """The route for `method` and the (percent-decoded) `path`, with its parameters."""
     for route in ROUTES:
@@ -469,15 +480,18 @@ class GitHubDouble:
         with self._lock:
             return list(self._failures)
 
-    def rate_headers(self, user: User | None, exhausted_for: int | None = None) -> list[tuple[str, str]]:
-        """Rate-limit headers after counting one request of `user` (anonymous requests share one bucket)."""
+    def rate_headers(
+        self, user: User | None, exhausted_for: int | None = None, *, count: bool = True
+    ) -> list[tuple[str, str]]:
+        """Rate-limit headers after counting one request of `user` (anonymous requests share one bucket); `count`
+        False leaves the request out, as GitHub does for a `304` of a conditional request (HOT-52)."""
         key = user.login.lower() if user else ""
         now = int(self.clock())
         with self._lock:
             if self._reset_at is None or now >= self._reset_at:
                 self._reset_at = now + RATE_WINDOW
                 self._usage.clear()
-            used = self._usage[key] = self._usage.get(key, 0) + 1
+            used = self._usage[key] = self._usage.get(key, 0) + (1 if count else 0)
             reset = self._reset_at
         remaining = max(0, RATE_LIMIT - used)
         if exhausted_for is not None:
@@ -791,10 +805,19 @@ class _Handler(DoubleHandler):
                 call.entry, status, (payload, "text/html; charset=utf-8"), [*sent, *self._api_headers(call)], raw=True
             )
             return
+        if call.route.method == "GET" and status == 200 and call.route.area == "api":
+            tag = etag(payload)
+            if call.headers.get("if-none-match") == tag:
+                # GitHub answers an unchanged resource of a conditional request with 304 and does not count it
+                self._send(
+                    call.entry, 304, (b"", "application/json"), [*sent, *self._api_headers(call, False)], raw=True
+                )
+                return
+            sent.append(("etag", tag))
         sent += self._api_headers(call)
         self._send(call.entry, status, payload, sent)
 
-    def _api_headers(self, call: Call) -> list[tuple[str, str]]:
+    def _api_headers(self, call: Call, count: bool = True) -> list[tuple[str, str]]:
         sent: list[tuple[str, str]] = []
         if call.route.area == "api":
             limited = call.fault is not None and call.fault.kind in {"exhaust", "primary_rate_limit"}
@@ -802,7 +825,7 @@ class _Handler(DoubleHandler):
             sent += [
                 ("x-github-api-version-selected", API_VERSION),
                 ("x-github-media-type", "github.v3; format=json"),
-                *self.double.rate_headers(call.user, exhausted),
+                *self.double.rate_headers(call.user, exhausted, count=count),
             ]
         return sent
 
@@ -1154,13 +1177,14 @@ class _Handler(DoubleHandler):
         body = call.json_body()
         repo = call.the_repo
         name = f"refs/{call.params['ref']}"
-        if body.get("force", False) is not False:
+        forced = body.get("force", False)
+        if forced is not False and (forced is not True or repo.parent is None):
             self.double.fail(f"{call.route.key}: forced ref update of {name}")
             raise unprocessable("Forced updates are refused by the double")
         if name not in repo.refs:
             raise unprocessable("Reference does not exist")
         sha = self._commit_sha(call, body.get("sha"))
-        if repo.refs[name] not in repo.ancestors(sha):
+        if not forced and repo.refs[name] not in repo.ancestors(sha):
             raise unprocessable("Update is not a fast forward")
         repo.refs[name] = sha
         return 200, render.ref(self.double.urls, repo, name, sha), []

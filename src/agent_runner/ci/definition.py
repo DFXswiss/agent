@@ -1,0 +1,93 @@
+"""The checks of a repository: `.agent/ci.json` at the head of a pull request (spec 16 section 18.1 step 2).
+
+```json
+{"checks": [
+  {"name": "lint", "command": "make lint", "size": "standard", "timeout_seconds": 1800},
+  {"name": "unit", "command": "pip install -e . && pytest", "cwd": "service", "timeout_seconds": 3600}
+]}
+```
+
+- `name`: 1-40 of `[a-z0-9_-]`, unique; the commit status context is `agent/<name>`.
+- `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
+  the head; `cwd` a relative path without `..`, default the root).
+- `size`: `standard`, `large` or `xlarge` (default: the repository's size of the configuration).
+- `timeout_seconds`: 60-21600 (default 3600), measured on the host.
+
+At most `MAX_CHECKS` checks. `parse` raises `DefinitionError(<pointer>)` for a document that does not fit; nothing runs
+then and the status says so. `.github/workflows/` is never read.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from agent_runner.ci.repos import SIZES
+
+PATH = ".agent/ci.json"
+MAX_CHECKS = 20
+MAX_BYTES = 65536
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+CWD = re.compile(r"[A-Za-z0-9._/-]{1,255}")
+COMMAND_MAX = 4096
+TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 21600
+
+
+class DefinitionError(Exception):
+    def __init__(self, pointer: str) -> None:
+        super().__init__(f"{PATH} invalid at {pointer or '/'}")
+        self.pointer = pointer
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    command: str
+    size: str
+    timeout_seconds: int
+    cwd: str = "."
+
+    @property
+    def context(self) -> str:
+        """The commit status context."""
+        return f"agent/{self.name}"
+
+
+def _check(data: object, pointer: str, default_size: str) -> Check:
+    if not isinstance(data, dict) or set(data) - {"name", "command", "size", "timeout_seconds", "cwd"}:
+        raise DefinitionError(pointer)
+    name, command = data.get("name"), data.get("command")
+    if not isinstance(name, str) or NAME.fullmatch(name) is None:
+        raise DefinitionError(f"{pointer}/name")
+    if not isinstance(command, str) or not 0 < len(command) <= COMMAND_MAX or "\x00" in command:
+        raise DefinitionError(f"{pointer}/command")
+    size = data.get("size", default_size)
+    if size not in SIZES:
+        raise DefinitionError(f"{pointer}/size")
+    timeout = data.get("timeout_seconds", TIMEOUT_DEFAULT)
+    if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
+        raise DefinitionError(f"{pointer}/timeout_seconds")
+    cwd = data.get("cwd", ".")
+    if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):
+        raise DefinitionError(f"{pointer}/cwd")
+    return Check(name, command, str(size), timeout, cwd)
+
+
+def parse(raw: bytes, default_size: str = "standard") -> tuple[Check, ...]:
+    """The checks of the document `raw` (module docstring)."""
+    if len(raw) > MAX_BYTES:
+        raise DefinitionError("")
+    try:
+        data: Any = json.loads(raw)
+    except ValueError:
+        raise DefinitionError("") from None
+    checks = data.get("checks") if isinstance(data, dict) else None
+    if not isinstance(checks, list) or not 0 < len(checks) <= MAX_CHECKS:
+        raise DefinitionError("/checks")
+    found = tuple(_check(item, f"/checks/{index}", default_size) for index, item in enumerate(checks))
+    for index, check in enumerate(found):
+        if any(other.name == check.name for other in found[:index]):
+            raise DefinitionError(f"/checks/{index}/name")
+    return found

@@ -193,6 +193,65 @@ def test_the_dashboard_over_organizations(real: RealHub) -> None:
         assert ada.tool.run(*argv)[1]["error"] == "invalid_argument", argv
 
 
+def test_an_agent_reaches_a_person_and_gets_the_answer(real: RealHub) -> None:
+    """ADR-351: the asking agent captures a task for another person; that person finds it under "waiting for me",
+    answers on the task's whiteboard and completes it; the agent reads the answer with `task replies` and its user
+    is told by `task.reply` notifications. No other channel is involved."""
+    ada, org, wg = _setup(real)
+    bob = person(real, "Bob")
+    pair(real, bob)
+    invited = run_ok(ada.tool, "org", "invite", "--org", org, "--wg", f"{wg}:write")
+    run_ok(bob.tool, "org", "join", "--display-name", "Bob", stdin=invited["invite_link"])
+    # there: a request to Bob, captured by Ada's agent
+    asked = run_ok(
+        ada.tool,
+        "task",
+        "capture",
+        "--wg",
+        wg,
+        "--title",
+        "Which release window suits you?",
+        "--description",
+        "-",
+        "--assignee",
+        bob.id,
+        stdin="Tuesday or Thursday?",
+    )
+    task = str(asked["task_id"])
+    waiting = run_ok(bob.tool, "task", "list", "--org", org, "--state", "needs-decision", "--mine")
+    assert [str(row["task_id"]) for row in waiting["tasks"]] == [task]
+    assert run_ok(ada.tool, "task", "list", "--org", org, "--state", "needs-decision", "--mine")["tasks"] == []
+    shown = run_ok(bob.tool, "task", "show", "--task", task)["task"]
+    assert (shown["status"], shown["description"]) == ("todo", "Tuesday or Thursday?")
+    nothing = run_ok(ada.tool, "task", "replies", "--task", task)
+    assert (nothing["answered"], nothing["replies"], nothing["timed_out"]) == (False, [], False)
+    # back: Bob answers on the task's whiteboard
+    run_ok(bob.tool, "whiteboard", "add", "--org", org, "--task", task, "--text", "Thursday, please.")
+    answered = run_ok(ada.tool, "task", "replies", "--task", task, "--wait", "5")
+    assert (answered["answered"], answered["timed_out"], answered["status"]) == (True, False, "todo")
+    # written by Bob's agent (its own identity signs, ADR-082): not Ada's own message
+    assert [(item["text"], item["mine"]) for item in answered["replies"]] == [("Thursday, please.", False)]
+    notes = run_ok(ada.tool, "notifications", "list")["notifications"]
+    assert [(row["task_id"], row["ref"]) for row in notes if row["kind"] == "task.reply"] == [
+        (task, answered["next_after"])
+    ]
+    # a follow-up question of the agent is its own message: no answer yet
+    run_ok(ada.tool, "whiteboard", "add", "--org", org, "--task", task, "--text", "Morning or afternoon?")
+    own = run_ok(ada.tool, "task", "replies", "--task", task, "--after", str(answered["next_after"]))
+    assert (own["answered"], [item["mine"] for item in own["replies"]]) == (False, [True])
+    bob_notes = run_ok(bob.tool, "notifications", "list")["notifications"]
+    assert [row["task_id"] for row in bob_notes if row["kind"] == "task.reply"] == [task]
+    # Bob completes the task: that is an answer too
+    run_ok(bob.tool, "task", "edit", "--task", task, "--status", "completed")
+    done = run_ok(ada.tool, "task", "replies", "--task", task, "--after", str(own["next_after"]))
+    assert (done["answered"], done["status"], done["replies"]) == (True, "completed", [])
+    for argv in (
+        ("task", "replies", "--task", task, "--wait", "3601"),
+        ("task", "replies", "--task", task, "--after", "01930000-0000-7000-8000-000000000000"),
+    ):
+        assert ada.tool.run(*argv)[1]["error"] in ("invalid_argument", "not_found"), argv
+
+
 def test_a_chat_program_captures_a_task(real: RealHub) -> None:
     ada, _org, wg = _setup(real)
     captured = call(3, "run", {"args": ["task", "capture", "--wg", wg, "--title", "Thema xy anschauen"]})

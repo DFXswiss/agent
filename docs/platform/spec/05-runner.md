@@ -79,6 +79,8 @@ CPU and disk.
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
 | `STORE_CONNECTIONS` | empty = one per daemon task plus 32 for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), 8 of them a read lane for the sessions' reads (HOT-42); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout` - a peak is a queue, not a failure; session starts and resumes wait for their turn, at most 4 at once (`sessions.gate`, metric `agent_runner_session_starts`; HOT-42); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
+| `MAC_IDLE_SECONDS` / `MAC_QUEUE_SECONDS` / `MAC_LOST_SECONDS` | 3600 / 3600 / 300 | ADR-325: a dedicated Mac without a call and without a running job is released (60–604800), how long `mac.request` waits for a free box (0–86400), a box that does not answer is released `failed` (30–86400; 17-dedicated-mac.md §5) |
+| `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -1193,6 +1195,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
+- Personal rules of the task owner (ADR-344, rule E-48): the request amender `rules.personal` opens the owner's
+  `personal_rules` credential record (cached, else fetched once within 0.5 s) for every session start – main session,
+  subagent, restart – and sends the text as `harness.personal_rules` (guest 0.17.0 and later); the guest renders it
+  verbatim as the last block of the harness file under `# Personal rules of the task owner`, after every block of the
+  platform. An older guest gets it quoted (`  > `) at the end of the context block, left out when the block would pass
+  its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
+  `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
+  of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
@@ -1643,9 +1653,10 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
 
-Root `{kind: "login"|"session", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
+Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
-check, or the open platform browser of a session whose task owner the requester is) is `failed no_screen`. Otherwise:
+check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
+a session, 17-dedicated-mac.md §3) is `failed no_screen`. Otherwise:
 `workvm-vnc start` with a one-time password (`failed upstream_error` when it does not start), response
 `{step:"vnc", key, password, idle_seconds}`, the device's end of the tunnel (`GET /v1/device/vnc/{request}`, signed
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`
@@ -2159,6 +2170,8 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/sessions/{id}/orchestrator/handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{}` (the claim runs in the background); another pairing or no keys `state_conflict`; a repeat of the same handover `{}` |
 | `POST /v1/sessions/{id}/orchestrator/end` | `{pairing_id}` → `{}`; the guest stops the tool and deletes its keys when the session's orchestrator is still that pairing (revoked at the hub, or the session ended while suspended), else nothing |
 | `POST /v1/relay/{id}/answer` | `{status, headers, body}` or `{error}` → `{}`; answers a `relay` pending call (unknown `404 not_found`, a second different answer `409 state_conflict`) |
+| `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4) |
+| `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -2214,6 +2227,24 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it). The runner deletes the row once the session ended, together with a checkpoint still due
 for it. The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
+
+### 17.7 The hosted orchestrator across a pause and a VM switch (ADR-320 §4)
+
+The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
+a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
+`suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
+the agent with the second MCP server between turns.
+
+For a VM switch (ADR-093) the runner keeps the claimed orchestrator's state (`orchestrator.moves`, table
+`runner.orchestrator_state`, migration `0049`): at every reconcile after the claim and before a running VM is stopped or
+deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrator/export`) and seals it as
+`nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
+AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
+(`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
+state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint; once the
+session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
+session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
+device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
 
 ## 18. Local sessions on the own Mac (LCL-01, ADR-308, KONZEPT E-47)
 

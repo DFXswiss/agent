@@ -52,6 +52,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
+    # the hosted orchestrator of a user (ADR-320, migration 0053)
+    "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -290,6 +292,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
+        ("request_operation_id", U),  # ADR-351, migration 0054
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -880,6 +883,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "hosted_orchestrator": ("user_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -1155,7 +1159,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("platform_role", "role", ["inviter", "operator", "support"]),
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
-        ("task_attention", "ref_kind", ["operation", "session"]),
+        ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-351
         ("task_mode", "state", ["on", "off"]),
         ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
         ("task_mode", "reason", ["person", "session", "chooser_left"]),
@@ -1180,14 +1184,29 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.access",
                 "support.people",
                 "subscription.attention",
+                "task.reply",  # ADR-351
             ],
         ),
         (
             "device_request",
             "kind",
-            ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open"],
+            [
+                "github.connect",
+                "claude.login",
+                "credential.check",
+                "mailbox.check",
+                "github.pull_status",
+                "vnc.open",
+                "mac.restore",
+            ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
+        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        (
+            "credential_notice",
+            "kind",
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+        ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),

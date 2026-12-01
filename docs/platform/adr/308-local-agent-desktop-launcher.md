@@ -81,8 +81,10 @@ the user's computer. Sessions in platform VMs keep §6 Punkt 7 and §10 unchange
    - Event kind **`session.input`** (scope wg, author user, header `task` and `session` set like the device's
      `session.*` kinds, `ref` empty; body `{text}` with 1–4096 characters: a text message, no keystrokes).
      `POST /v1/sessions/{session}/input {event}` (`task:write`) stores it when the session is local, on a device and not
-     ended (`409 session_ended`) and the author is the session's `triggered_by` (`403 input_forbidden`); every other
-     reader of the workgroup only reads. The device learns of it with the usual `events` hint and pulls it like every
+     ended (`409 session_ended`) and the author is the session's `triggered_by` or that person's own-identity agent
+     (`403 input_forbidden`; an agent is never more and never less than its user, 11-agent-access.md §6, and the
+     runner of the Mac compares the user of an agent author with the owner as well; the tool's `local input` sends it);
+     every other reader of the workgroup only reads. The device learns of it with the usual `events` hint and pulls it like every
      event; the hub never sees the text in plaintext ([ADR-003](003-zero-knowledge-hub.md)).
    - `POST /v1/sessions/{session}/control`: `interrupt` presses Escape in the pane, `stop` ends the tmux session.
    - A prompt (`POST /v1/tasks/{task}/prompts`) to a task whose local main session has not ended is refused

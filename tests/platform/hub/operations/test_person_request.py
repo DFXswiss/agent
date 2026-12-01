@@ -1,0 +1,161 @@
+"""U-HUB-operations: `person.request` (ADR-351) - a session reaches another person of its organization through the
+platform. The accepted registration captures a task for that person (its `task.meta` sealed by the device), the person
+is told at once (`needs_decision/assigned`, `task.attention`), each answer on the task's whiteboard and its completion
+reach the asking user (`task.reply`) and the asking session (a durable `session_ping` and the `ping` hint to its
+device); requests the hub may not accept are refused."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from agent_hub.notifications import pings, signals
+from agent_hub.stream import publish
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
+from tests.platform.hub.orgs.support import Actor, new_id
+
+TYPE = "person.request"
+
+
+@pytest.fixture
+def published() -> Iterator[publish.MemoryPublisher]:
+    recorder = publish.MemoryPublisher()
+    previous = publish.set_publisher(recorder)
+    yield recorder
+    publish.set_publisher(previous)
+
+
+@pytest.fixture
+def bound(hub: HubHarness) -> Iterator[None]:
+    signals.bind(hub.app.state.hub)
+    yield
+    signals.wait()
+    signals.bind(None)
+
+
+def _meta(ops: Ops, task: str, **header: Any) -> Json:
+    return ops.scene.wg_event(ops.device, "task.meta", task=task, **header)
+
+
+def _body(ops: Ops, session: str, person: str | None, **request: Any) -> tuple[Json, str]:
+    body = ops.request(session, TYPE)
+    task = new_id()
+    if person is not None:
+        body["person_request"] = {"task_id": task, "assignee_id": person, "meta_event": _meta(ops, task), **request}
+    return body, task
+
+
+def _ask(ops: Ops, session: str, person: str | None, **request: Any) -> tuple[Json, str, Json]:
+    body, task = _body(ops, session, person, **request)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    return body, task, dict(response.json())
+
+
+def _notes(actor: Actor, kind: str) -> list[Json]:
+    response = actor.browser.get("/v1/notifications")
+    assert response.status_code == 200, response.text
+    return [row for row in response.json()["notifications"] if row["kind"] == kind]
+
+
+def _pinged(ops: Ops, session: str) -> list[tuple[str, str, str]]:
+    rows = ops.desk.rows("SELECT kind, level, ref FROM hub.session_ping WHERE session_id = %s ORDER BY id", session)
+    return [tuple(row) for row in rows]
+
+
+def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, published: MemoryPublisher) -> None:
+    scene = ops.scene
+    asking_task, session = ops.session()
+    person = scene.admin
+    body, task, answer = _ask(ops, session, person.id, urgency="high")
+    assert answer == {"state": "accepted", "request_task_id": task}
+    row = ops.desk.rows(
+        "SELECT owner_id::text, assignee_id::text, status, state, urgency, request_operation_id::text"
+        " FROM hub.task WHERE id = %s",
+        task,
+    )
+    assert row == [(scene.writer.id, person.id, "todo", "idle", "high", body["operation_id"])]
+    assert ops.desk.rows("SELECT author_id::text, kind FROM hub.event WHERE task_id = %s", task) == [
+        (ops.device.id, "task.meta")
+    ]
+    assert ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task) == [
+        ("needs_decision", "assigned")
+    ]
+    created = ops.desk.rows(
+        "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'task.create' AND task_id = %s", task
+    )
+    assert created == [("main_agent", session, {"origin": "device", "captured": True})]
+    signals.wait()
+    assert [note["task_id"] for note in _notes(person, "task.attention")] == [task]
+    # a repetition answers the same task and captures nothing again
+    again = ops.register(body)
+    assert again.json() == {"state": "accepted", "request_task_id": task, "replayed": True}
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE request_operation_id = %s", body["operation_id"]) == [
+        (1,)
+    ]
+    # back: the person answers on the task's whiteboard
+    published.clear()
+    entry = scene.wg_event(person, "whiteboard.entry", ref=new_id(), task=task)
+    assert scene.post(person, entry, notify=[False]).status_code == 200
+    signals.wait()
+    ref = str(entry["header"]["ref"])
+    assert [note["ref"] for note in _notes(scene.writer, "task.reply")] == [ref]
+    assert _pinged(ops, session) == [("whiteboard.entry", "task", ref)]
+    hints = [item for item in published.items() if item.frame == "ping"]
+    assert [(str(item.audience.id), item.data["task_id"], item.data["entry_id"]) for item in hints] == [
+        (ops.device.id, asking_task, ref)
+    ]
+    with ops.hub.pool.connection() as connection:
+        listed = pings.undelivered(connection, ops.device.id)
+    assert [(item["session_id"], item["ref"]) for item in listed] == [(session, ref)]
+    # the person completes the task: the asking session hears of that too, once
+    done = person.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+    assert done.status_code == 200, done.text
+    signals.wait()
+    signals.on_task_state("task.state", {"task_id": task, "state": "closed"})
+    signals.wait()
+    assert sorted(_pinged(ops, session)) == sorted(
+        [("whiteboard.entry", "task", ref), ("whiteboard.entry", "task", task)]
+    )
+    assert {note["ref"] for note in _notes(scene.writer, "task.reply")} == {ref, "completed"}
+
+
+def test_an_answer_sent_to_every_reader_still_reaches_the_asking_session(ops: Ops, bound: None) -> None:
+    scene = ops.scene
+    _asking, session = ops.session()
+    task = _ask(ops, session, scene.admin.id)[1]
+    entry = scene.wg_event(scene.admin, "whiteboard.entry", ref=new_id(), task=task)
+    assert scene.post(scene.admin, entry, notify=[True]).status_code == 200
+    signals.wait()
+    assert _pinged(ops, session) == [("whiteboard.entry", "task", str(entry["header"]["ref"]))]
+    # an ended session is pinged no more
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    later = scene.wg_event(scene.admin, "whiteboard.entry", ref=new_id(), task=task)
+    assert scene.post(scene.admin, later, notify=[False]).status_code == 200
+    signals.wait()
+    assert len(_pinged(ops, session)) == 1
+
+
+@pytest.mark.parametrize("who", ["none", "self", "stranger", "device"])
+def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
+    scene = ops.scene
+    _task, session = ops.session()
+    person = {"none": None, "self": scene.writer.id, "stranger": scene.stranger.id, "device": ops.device.id}[who]
+    body, task, answer = _ask(ops, session, person)
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+    assert ops.state(str(body["operation_id"])) == "rejected"
+
+
+def test_a_meta_event_of_another_task_is_refused(ops: Ops) -> None:
+    _task, session = ops.session()
+    body, _task_id = _body(ops, session, ops.scene.admin.id)
+    body["person_request"]["meta_event"] = _meta(ops, new_id())
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["pointers"] == ["/person_request/meta_event/header/task"]

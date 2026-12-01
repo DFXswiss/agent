@@ -430,6 +430,10 @@
       "group": "runner"
     },
     {
+      "action": "ci.job",
+      "group": "runner"
+    },
+    {
       "action": "outbox.rejected",
       "group": "outbox"
     },
@@ -575,6 +579,10 @@
     },
     {
       "action": "read.me.agents",
+      "group": "read"
+    },
+    {
+      "action": "read.me.orchestrator",
       "group": "read"
     },
     {

@@ -190,6 +190,8 @@ export interface PreparedTask {
     readonly analysis?: TaskAnalysis;
     /** The working modes the person chose (ADR-098 section 3); absent when none was chosen (never on by default). */
     readonly modes?: readonly string[];
+    /** The user's hosted orchestrator (ADR-320, `core/agents/hosted.ts`); absent for every other task. */
+    readonly orchestrator?: boolean;
   };
 }
 

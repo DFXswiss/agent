@@ -25,7 +25,7 @@ type Status =
   | { readonly step: 'working' }
   | { readonly step: 'recovery'; readonly signIn: SignIn };
 
-const BUTTON = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 
 export function LoginScreen() {
   const { app, credentials, origin } = useAppEnv();

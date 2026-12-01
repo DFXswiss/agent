@@ -1,6 +1,8 @@
 // The monitoring tree as flat rows (06-web.md section 9.1, ADR-086 section 1): device → VM → session → work VM
 // (KOR-29) in today's order, the children of a node only while it is open (the work VMs of a session whenever the
-// session is shown), then the "not linked" group. Each row carries everything it
+// session is shown). The entries not assigned to a listed device or VM (VMs of an unlisted device, sessions without a
+// known VM – mostly paused sessions and sessions being continued) are a part of their own, shown on the subpage
+// `/o/:org/monitoring/unassigned` and only counted on the monitoring page. Each row carries everything it
 // renders (names, title, open flags, staleness), so a memoized row re-renders only when its own content changed; the
 // age of a value is the only thing that changes every second and is counted by the row's time cell itself.
 import {
@@ -17,7 +19,7 @@ import {
 
 interface Base {
   readonly key: string;
-  /** Depth in the tree (0 device or unlinked entry, 1 VM of a device, 2 session of such a VM, 3 its work VM). */
+  /** Depth in the tree (0 device or unassigned entry, 1 VM of a device, 2 session of such a VM, 3 its work VM). */
   readonly level: number;
 }
 
@@ -68,12 +70,16 @@ export interface NoneRow extends Base {
   readonly id: string;
 }
 
-/** The heading of the entries not linked to a listed device or VM. */
-export interface OtherRow extends Base {
-  readonly kind: 'other';
-}
+export type TreeRow = DeviceRow | VmRow | SessionRow | WorkvmRow | NoneRow;
 
-export type TreeRow = DeviceRow | VmRow | SessionRow | WorkvmRow | NoneRow | OtherRow;
+/**
+ * The part of the tree a page shows: `assigned` the devices with their VMs and sessions (`/o/:org/monitoring`),
+ * `unassigned` the entries not assigned to a listed device or VM (`/o/:org/monitoring/unassigned`).
+ */
+export type TreePart = 'assigned' | 'unassigned';
+
+/** Number of the unassigned entries (VMs of an unlisted device, sessions without a known VM). */
+export const unassignedCount = (tree: Tree): number => tree.vms.length + tree.sessions.length;
 
 export interface TreeInput {
   readonly tree: Tree;
@@ -94,7 +100,7 @@ export const vmsKey = (device: string): string => `vms ${device}`;
 export const sessionsKey = (vm: string): string => `sessions ${vm}`;
 export const chartsKey = (kind: 'device' | 'vm' | 'session' | 'workvm', id: string): string => `charts ${kind} ${id}`;
 
-export function treeRows(input: TreeInput): TreeRow[] {
+export function treeRows(input: TreeInput, part: TreePart): TreeRow[] {
   const { tree, opened, now } = input;
   const rows: TreeRow[] = [];
   const stale = (item: Sampled) => freshness(item, now).stale;
@@ -146,6 +152,11 @@ export function treeRows(input: TreeInput): TreeRow[] {
       rows.push({ kind: 'none', key: `ns ${item.vm_id}`, level: level + 1, of: 'vm', id: item.vm_id });
     for (const child of node.sessions) session(child, level + 1);
   };
+  if (part === 'unassigned') {
+    for (const node of tree.vms) vm(node, 0);
+    for (const item of tree.sessions) session(item, 0);
+    return rows;
+  }
   for (const node of tree.devices) {
     const item = node.device;
     const open = opened.has(vmsKey(item.device_id));
@@ -165,9 +176,6 @@ export function treeRows(input: TreeInput): TreeRow[] {
       rows.push({ kind: 'none', key: `nv ${item.device_id}`, level: 1, of: 'device', id: item.device_id });
     for (const child of node.vms) vm(child, 1);
   }
-  if (tree.vms.length + tree.sessions.length > 0) rows.push({ kind: 'other', key: 'other', level: 0 });
-  for (const node of tree.vms) vm(node, 0);
-  for (const item of tree.sessions) session(item, 0);
   return rows;
 }
 

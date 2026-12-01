@@ -150,7 +150,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
-| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`) |
+| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
 | `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; the hub also requires the author to be the session's `triggered_by`) | wg | user | wg write |
@@ -166,10 +166,12 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`}. Bodies (`contracts/credentials/`):
-`github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`, `claude_subscription {token,
-email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from the user's local Claude Code
-login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user, imap_password, email}`. Authors: the
+`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `personal_rules`}. Bodies
+(`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+`claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
+the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
+imap_password, email}`, `personal_rules {text}` (the user's personal harness rules, at most 20 000 characters, loaded
+into every new session of the user; ADR-344 – no secret, but user content the hub must not read). Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 
