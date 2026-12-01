@@ -133,6 +133,7 @@ def test_the_time_limit_never_ends_a_started_import(
         assert op.state == "succeeded", op.answer
         assert (root_of(r, sid) / "docs" / "new.md").read_text() == "new\n"
         monkeypatch.setattr(checkout, "import_tar", real)
+        monkeypatch.setattr(merge_base, "LIMIT_S", 600.0)
         again = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert again.state == "succeeded", again.answer  # the workspace is known: not dirty
 

@@ -480,7 +480,8 @@ async def act(
     except merge_base.TooManyBlobs:
         return BEHIND, None, []
     sha = await merge_commit(client, item.repo, pull, found, signer)
-    return await _merged(deliverer, session, item, client=client, pull=pull, found=found, sha=sha, marker=marker), sha, []
+    outcome = await _merged(deliverer, session, item, client=client, pull=pull, found=found, sha=sha, marker=marker)
+    return outcome, sha, []
 
 
 async def _merged(
@@ -537,9 +538,7 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
         async with _switch(deliverer, session_id, None):
             async with env.transaction() as conn:
                 actor = await acting.turn_actor(conn, session_id)
-                await acting.continuation(
-                    conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE
-                )
+                await acting.continuation(conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
                     env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=text, line=LINE
@@ -708,7 +707,30 @@ async def unnotified(conn: AsyncConnection[Any], item: Candidate) -> tuple[str, 
     return str(found[0]), row
 
 
-async def _keep(deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, about: Round) -> str | None:
+async def _settled(deliverer: Any, item: Candidate, pull: Pull) -> tuple[bool, str | None]:
+    """`(True, outcome)` when the round has nothing to compute: a `merging` row finished, a notice handed over late,
+    the branch up to date or the base tip acted on already; `(False, None)` otherwise."""
+    env: SessionEnv = deliverer.env
+    memory = seen(env.context)
+    if await _open(deliverer, item, pull):
+        return True, STALE
+    async with env.transaction() as conn:
+        waiting = await unnotified(conn, item)
+        acted = await stored(conn, item, pull.base_sha)
+    if waiting is not None:  # a notice that could not be handed over before (a prompt came first, no VM)
+        base_sha, row = waiting
+        await _hand_over(deliverer, item, Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha), row)
+        return True, None
+    if pull.merge_base_sha == pull.base_sha or acted is not None:
+        # up to date, or acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
+        memory[item.key()] = (pull.base_ref, pull.base_sha)
+        return True, None
+    return False, None
+
+
+async def _keep(
+    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, about: Round
+) -> str | None:
     env: SessionEnv = deliverer.env
     if client.low():
         raise Skip("quota_low")  # steps a person waits for keep the rest of the account's quota (HOT-52)
@@ -719,23 +741,9 @@ async def _keep(deliverer: Any, session: LocalSession, item: Candidate, client: 
     if pull is None or protected(pull.branch, about.settings.protected_branches):
         memory.pop(item.key(), None)
         return None
-    if await _open(deliverer, item, pull):
-        return STALE
-    async with env.transaction() as conn:
-        waiting = await unnotified(conn, item)
-    if waiting is not None:  # a notice that could not be handed over before (a prompt came first, no VM)
-        base_sha, row = waiting
-        await _hand_over(deliverer, item, Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha), row)
-        return None
-    if pull.merge_base_sha == pull.base_sha:
-        memory[item.key()] = (pull.base_ref, pull.base_sha)
-        return None
-    async with env.transaction() as conn:
-        row = await stored(conn, item, pull.base_sha)
-    if row is not None:
-        # acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
-        memory[item.key()] = (pull.base_ref, pull.base_sha)
-        return None
+    done, outcome = await _settled(deliverer, item, pull)
+    if done:
+        return outcome
     name = f"keeper-{item.session_id}-{item.number}"
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:

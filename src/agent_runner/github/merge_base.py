@@ -18,9 +18,10 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. The message tells the
    session to replace changes only after the person agreed.
 
-Executor (HOT-43: in a slot of `heavy`, at most `LIMIT_S` seconds, else `timeout`; one log line per phase,
-`Progress`): the trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET
-/git/trees/{tree}?recursive=1`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
+Executor (HOT-43; no slot, nothing waits for a place: everything before the import within `LIMIT_S` seconds, else
+`timeout` with the workspace unchanged - a started import is never cut off; one log line per phase, `Progress`): the
+trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET /git/trees/{tree}?recursive=1`; a
+truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
 directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
@@ -66,7 +67,6 @@ from agent_runner.github import (
     artefacts,
     checkout,
     gitobj,
-    heavy,
     merge3,
     merge_prep,
     ops,
@@ -93,7 +93,9 @@ BLOB_READS_CHEAP = 20
 BLOB_PARALLEL = 8
 LIMIT_S = 600.0
 """The time limit of the executor (HOT-43): a merge that takes longer fails with `timeout` instead of hanging."""
-TIMED_OUT = "The merge took longer than 10 minutes and was stopped; the workspace is unchanged. Call github.merge_base again."
+TIMED_OUT = (
+    "The merge took longer than 10 minutes and was stopped; the workspace is unchanged. Call github.merge_base again."
+)
 NOT_OPEN = "The pull request is not open."
 FORK = "The head branch of the pull request is in another repository (a fork); fixing its conflicts is not supported."
 NO_HISTORY = "The head and the base of the pull request have no common history."
@@ -185,7 +187,7 @@ async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapsho
     context = request.context
     try:
         guest = await snapshot.guest_for(snapshot.env_of(context), request.session)
-        async with guest, heavy.slot(context, "merge_base_export"):
+        async with guest:
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch)
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
@@ -561,7 +563,7 @@ class Computed:
 
 
 async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Computed:
-    """Trees, contents, line merges and the tar to import (module docstring), with phase lines; within the time limit."""
+    """Trees, contents, line merges and the tar to import (module docstring), with phase lines; within the limit."""
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
     o = await tree_files(github, repo, data["merge_base_sha"])

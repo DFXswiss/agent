@@ -8,10 +8,11 @@ repository in the session removes it (`end`): the workspace was replaced. A norm
 session's row of the repository is `pending` or `committed` (`github.commit`).
 
 **Workspace digest** (`runner.workspace_state`): SHA-256 over the sorted `path\\0blob\\n` lines of the regular files
-(without protected names and without build artefacts the tree does not track, `digest`) the runner last imported into a repository directory of the session (`github.checkout`,
-`github.merge_base`) or committed from it (the snapshot of a **succeeded** `github.commit`, with its commit SHA: a
-committed but unpushed state is only clean while the branch head contains that commit). The workspace protection of
-`github.merge_base` compares a fresh export with it.
+(without protected names and without build artefacts the tree does not track, `digest`) the runner last imported
+into a repository directory of the session (`github.checkout`, `github.merge_base`) or committed from it (the
+snapshot of a **succeeded** `github.commit`, with its commit SHA: a committed but unpushed state is only clean while
+the branch head contains that commit). The workspace protection of `github.merge_base` compares a fresh export with
+it.
 
 `prune` (daemon task `retention`): rows older than `KEEP_DAYS` days.
 """

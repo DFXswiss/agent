@@ -13,22 +13,27 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 
-from agent_runner.github import keeper, merge_prep, ops
+from agent_runner.billing import pause as credit
+from agent_runner.credentials import acting
+from agent_runner.github import identity, keeper, merge_base, merge_prep, ops
+from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import Deliverer as RealDeliverer
+from agent_runner.sessions import records
 
 from ..credentials.kit import ALICE
 from .conftest import REPO
 from .run10_kit import R10, PublicHost, run10
-from .test_keeper import SIGNED, Deliverer, guest, item, keyed_world, ready, state
+from .test_keeper import SIGNED, guest, item, keyed_world, opened, ready, state
 from .test_merge_base import advance, repo, root_of, world
 
 
@@ -90,7 +95,9 @@ def two_sided_world() -> dict[str, Any]:
 
 async def rows(r: R10) -> list[tuple[str, bool]]:
     async with r.ok.env.pool.connection() as conn:
-        cur = await conn.execute("SELECT outcome, notified_at IS NOT NULL FROM runner.branch_keeper ORDER BY created_at")
+        cur = await conn.execute(
+            "SELECT outcome, notified_at IS NOT NULL FROM runner.branch_keeper ORDER BY created_at"
+        )
         return [(str(a), bool(b)) for a, b in await cur.fetchall()]
 
 
@@ -182,7 +189,7 @@ def test_interruptions_the_keeper_gives_way_to(
         async def open_rows(_conn: Any, _sid: str) -> list[object]:
             return [object()]
 
-        monkeypatch.setattr(keeper.queue, "open_rows", open_rows)
+        monkeypatch.setattr(queue, "open_rows", open_rows)
         assert await keeper._interrupted(deliverer, sid, None)  # a delivery is open
 
     run10(store_dsn, github, tmp_path, body, guest=files)
@@ -207,7 +214,9 @@ def test_the_deliverer_names_the_sessions_whose_prompt_waits(store_dsn: str, sta
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_candidates_run_side_by_side(store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_candidates_run_side_by_side(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world())
     files = guest(tmp_path)
     running: list[int] = []
@@ -221,8 +230,6 @@ def test_candidates_run_side_by_side(store_dsn: str, start_github: Any, tmp_path
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
-        from .test_keeper import opened  # noqa: PLC0415
-
         await opened(r, sid, 2)
         monkeypatch.setattr(keeper, "keep", slow)
         await keeper.run_once(deliverer)
@@ -286,8 +293,9 @@ def test_a_refused_ref_update_leaves_no_row(store_dsn: str, start_github: Any, t
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
-        intercept(r, github, answering("/git/refs/heads/feature", 422, {"message": "Update is not a fast forward"}, "PATCH"))
-        with pytest.raises(keeper.GitHubError):
+        refused = answering("/git/refs/heads/feature", 422, {"message": "Update is not a fast forward"}, "PATCH")
+        intercept(r, github, refused)
+        with pytest.raises(GitHubError):
             await keeper.keep(deliverer, item(sid))
         assert await rows(r) == []
 
@@ -362,7 +370,7 @@ def test_a_clean_line_merge_uploads_its_blob_and_signs(store_dsn: str, start_git
     [("/git/blobs", "POST", "blob_mismatch"), ("/git/trees", "POST", "tree_mismatch")],
 )
 def test_github_storing_something_else_is_never_merged(
-    store_dsn: str, start_github: Any, tmp_path: Path, path_end: str, method: str, reason: str
+    store_dsn: str, start_github: Any, tmp_path: Path, *, path_end: str, method: str, reason: str
 ) -> None:
     github = start_github(world=two_sided_world())
     clean_line_merge(github)
@@ -416,15 +424,13 @@ def test_a_base_ref_github_should_never_name_is_refused(store_dsn: str, start_gi
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         intercept(r, github, answering("/pulls/1", 200, pull_json(github, base={"ref": "bad..ref"})))
-        with pytest.raises(keeper.GitHubError):
+        with pytest.raises(GitHubError):
             await keeper.keep(deliverer, item(sid))
 
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
-def test_no_common_history_and_a_missing_base_are_left_alone(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
+def test_no_common_history_and_a_missing_base_are_left_alone(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -468,12 +474,12 @@ def test_the_workspace_is_not_the_head(store_dsn: str, start_github: Any, tmp_pa
         sid, deliverer = await ready(r)
         env = deliverer.env
         async with env.transaction() as conn:
-            session = await keeper.records.get(conn, sid)
+            session = await records.get(conn, sid)
         assert session is not None
         head = repo(github).refs["refs/heads/feature"]
         data = await identity_data(env, session)
-        async with keeper.ops.identity_client(env.context, keeper.Stand(ALICE), data) as client:
-            tree = await keeper.merge_base.tree_files(client, REPO, head)
+        async with ops.identity_client(env.context, cast(Any, keeper.Stand(ALICE)), data) as client:
+            tree = await merge_base.tree_files(client, REPO, head)
         scratch = tmp_path / "scratch"
         scratch.mkdir()
         assert await keeper.workspace_is_head(env, session, REPO, tree, scratch)
@@ -484,8 +490,20 @@ def test_the_workspace_is_not_the_head(store_dsn: str, start_github: Any, tmp_pa
         assert not await keeper.workspace_is_head(env, session, REPO, tree, scratch)
         (root_of(r, sid) / "link").unlink()
         prep = merge_prep.Prep(
-            "01930005-0000-7000-8000-0000000000aa", sid, REPO, 1, "feature", head, head, head, {}, {}, {}, {},
-            merge_prep.PENDING, None,
+            id="01930005-0000-7000-8000-0000000000aa",
+            session_id=sid,
+            repo=REPO,
+            number=1,
+            branch="feature",
+            head_sha=head,
+            base_sha=head,
+            merge_base_sha=head,
+            changed={},
+            conflicts={},
+            sides={},
+            markers={},
+            state=merge_prep.PENDING,
+            commit_sha=None,
         )
         async with env.transaction() as conn:
             await merge_prep.save(conn, prep)
@@ -499,7 +517,9 @@ async def identity_data(env: Any, session: Any) -> dict[str, Any]:
     return data
 
 
-def test_notices_that_must_wait(store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_notices_that_must_wait(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world())
     advance(github, "main", {"src/app.py": "x = 3\n"})
     files = guest(tmp_path)
@@ -517,9 +537,9 @@ def test_notices_that_must_wait(store_dsn: str, start_github: Any, tmp_path: Pat
         assert any("notice_failed" in line for line in r.ok.lines)
         del files.fail["register_prompt"]
         # a credit pause, then a session without a running VM: later again
-        monkeypatch.setattr(keeper.credit, "deferred", lambda *_: True)
+        monkeypatch.setattr(credit, "deferred", lambda *_: True)
         assert await keeper.keep(deliverer, item(sid)) is None
-        monkeypatch.setattr(keeper.credit, "deferred", lambda *_: False)
+        monkeypatch.setattr(credit, "deferred", lambda *_: False)
 
         async def no_vm(*_args: Any) -> None:
             return None
@@ -551,17 +571,19 @@ def test_identity_and_connection_refusals_skip_the_round(
             return None
 
         for resolve in (refused, nothing):
-            monkeypatch.setattr(keeper.identity, "resolve", resolve)
+            monkeypatch.setattr(identity, "resolve", resolve)
             with pytest.raises(keeper.Skip, match="identity"):
                 await keeper.keep(deliverer, item(sid))
         monkeypatch.undo()
 
-        @contextlib.asynccontextmanager
-        async def not_connected(*_args: Any) -> AsyncIterator[Any]:
-            raise ops.NotConnected
-            yield  # pragma: no cover - never reached
+        class NotConnected(contextlib.AbstractAsyncContextManager[Any]):
+            async def __aenter__(self) -> Any:
+                raise ops.NotConnected
 
-        monkeypatch.setattr(keeper.ops, "identity_client", not_connected)
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+        monkeypatch.setattr(ops, "identity_client", lambda *_args: NotConnected())
         with pytest.raises(keeper.Skip, match="not_connected"):
             await keeper.keep(deliverer, item(sid))
 
@@ -576,7 +598,7 @@ def test_the_marker_counts_every_prompt(store_dsn: str, start_github: Any, tmp_p
         env = r.ok.kit.session_env
         before = await keeper._marker(env, sid)
         async with env.transaction() as conn:
-            await keeper.acting.continuation(
+            await acting.continuation(
                 conn,
                 session_id=sid,
                 prompt_id="01930005-0000-7000-8000-0000000000bb",
