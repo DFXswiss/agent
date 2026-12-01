@@ -399,6 +399,12 @@ class Estate:
                 " VALUES (%s, %s, false, %s, %s)",
                 (self.subscription, writer.id, Jsonb([org]), now),
             ),
+            # the account behind it (HOT-39)
+            (
+                "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+                " VALUES (%s, %s, %s, %s, 'measured')",
+                (self.subscription, writer.id, "a" * 64, now),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"

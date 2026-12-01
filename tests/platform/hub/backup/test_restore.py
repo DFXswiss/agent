@@ -5,12 +5,23 @@ verified logs, events and audit chains, only projections that equal their source
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import pytest
 
+from agent_hub.backup import restore as restore_module
 from agent_hub.backup.export import line
-from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, _last, owner_string, restore, verify_platform
+from agent_hub.backup.restore import (
+    SESSION_STATEMENTS,
+    RestoreFailed,
+    Source,
+    _last,
+    owner_string,
+    restore,
+    verify_platform,
+)
+from agent_hub.backup.tables import Column, Table
 from agent_hub.config import load_config
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE
@@ -21,7 +32,7 @@ from tests.platform.hub.conftest import HubDatabase, hub_environ
 Change = Callable[[list[Json]], None]
 
 
-def run(target: HubDatabase, files: list[bytes], *, role: str | None = None, **environ: str) -> str:
+def run(target: HubDatabase, files: Sequence[Source], *, role: str | None = None, **environ: str) -> str:
     """Restore and return `restored <n>` or `failed <step>` (as the CLI prints it)."""
     config = load_config(hub_environ(target, **environ))
     login = role or target.owner_role
@@ -80,6 +91,7 @@ def test_a_concurrent_lock_makes_the_restore_wait_and_give_up(exported: list[byt
     ("damage", "step"),
     [
         (lambda data: data[:-1], "file:end"),
+        (lambda _data: b"", "file:end"),
         (lambda data: data.split(b"\n", 1)[0] + b"\n", "file:end"),
         (lambda data: b"[]\n" + data.split(b"\n", 1)[1], "file:line"),
         (lambda data: b'{"a":1,"a":2}\n' + data.split(b"\n", 1)[1], "file:line"),
@@ -199,6 +211,11 @@ def _foreign_log(body: list[Json]) -> None:
     body.insert(index + 1, {"table": "membership_entry", "row": row})
 
 
+def _org_thrice(body: list[Json]) -> None:
+    index = next(i for i, item in enumerate(body) if i and item["table"] == "org")
+    body[index + 1 : index + 1] = [dict(body[index]), dict(body[index])]
+
+
 def _not_prompt(row: Json) -> bool:
     return bool(row["kind"] != "prompt")
 
@@ -221,6 +238,7 @@ SIGNED_DAMAGE: list[tuple[str, Change, str]] = [
     ("table order", _swap_lines("principal", "device"), "file:order"),
     ("value form", _set("principal", "created_at", "yesterday"), "file:value"),
     ("org missing", _drop("org"), "file:org"),
+    ("org three times", _org_thrice, "file:org"),
     ("other org", _header("org_id", "01a20491-a8c7-7645-8beb-c2984e623d82"), "file:org"),
     ("log head differs", _header("log_head", {"seq": 0, "hash": "x"}), "file:heads"),
     ("platform head differs", _header("platform_head", None), "file:heads"),
@@ -363,3 +381,27 @@ def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDat
 def test_a_hub_without_a_platform_log_has_no_platform_head() -> None:
     assert _last([], "seq", "entry_hash") is None
     assert verify_platform([], b"\x00" * 32) is None
+    rows = [{"seq": 2, "entry_hash": "b"}, {"seq": 1, "entry_hash": "a"}]
+    assert _last(rows, "seq", "entry_hash") == {"seq": 2, "hash": "b"}
+
+
+def test_files_are_read_as_paths_line_by_line(
+    estate: Estate, target: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-36: the restore streams files from their paths; the trailer is found from the end in small steps."""
+    monkeypatch.setattr(restore_module, "TAIL_BLOCK", 16)  # the trailer spans many blocks
+    paths = [tmp_path / "org.jsonl", tmp_path / "other.jsonl"]
+    paths[0].write_bytes(estate.export())
+    paths[1].write_bytes(estate.export(estate.other_org))
+    assert run(target, paths).startswith("restored ")
+
+
+def test_a_file_that_cannot_be_read_is_refused(target: HubDatabase, tmp_path: Path) -> None:
+    assert run(target, [tmp_path / "missing.jsonl"]) == "failed file:read"
+    assert empty(target)
+
+
+def test_a_table_without_a_primary_key_cannot_be_merged() -> None:
+    table = Table("loose", (Column("a", "text"),), ())
+    with pytest.raises(RestoreFailed, match="schema"):
+        restore_module.merged_sql(table)

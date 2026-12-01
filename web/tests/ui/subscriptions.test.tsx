@@ -228,8 +228,10 @@ describe('the card of the home page', () => {
     expect(within(provider).getByTestId('subscriptions.provider.summary')).toHaveTextContent('Claude');
     // level 1: seven records and two token files – the line stands for all of them
     expect(within(provider).getByTestId('subscriptions.provider.total')).toHaveTextContent('9 subscriptions');
-    // the hub's states: Team, own sessions, Beta (not readable), Gamma and team-a are usable; the others have no state
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 9');
+    // the hub's states: Team, own sessions, Beta (not readable), Gamma and team-a are usable; the others have no state;
+    // Spare and Delta are only to look at ("measure only"): neither usable nor one of N, counted apart
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 7');
+    expect(within(provider).getByTestId('subscriptions.provider.view-only')).toHaveTextContent('2 view only');
     // no account waits for a release
     expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
     // the mean of the products 5 hours × week of the measured subscriptions: Team 5 (week only), own 80 × 50 = 40,
@@ -575,13 +577,61 @@ describe('what is left of each subscription and the window that binds it', () =>
     const provider = await screen.findByTestId('subscriptions.provider');
     // (25 + 30) / 2: the third only looks
     expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('27.5% free');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 3 of 3');
+    // the one only to look at is neither usable nor one of N; it is counted apart
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 2 of 2');
+    expect(within(provider).getByTestId('subscriptions.provider.view-only')).toHaveTextContent('1 view only');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     expect(figure(id(1)).slice(0, 4)).toEqual(['yes', 'usable', expect.stringMatching(/^resets /), 'net 25% free']);
     expect(figure(id(2))[3]).toBe('net 30% free');
-    expect(figure(id(3))[3]).toBe('net 100% free');
+    expect(within(account(id(2))).queryByTestId('subscriptions.account.view-only')).toBeNull();
+    // marked "view only" in place of "usable", with what is left and when it resets
+    const look = within(account(id(3)));
+    expect(account(id(3)).dataset.usable).toBe('view-only');
+    expect(account(id(3)).dataset.viewOnly).toBe('yes');
+    expect(look.getByTestId('subscriptions.account.view-only')).toHaveTextContent('view only');
+    expect(look.queryByTestId('subscriptions.account.state')).toBeNull();
+    // both windows 100 % free: the later reset of the two (`tightestReset`)
+    expect(look.getByTestId('subscriptions.account.when')).toHaveTextContent(`resets ${clockAt(later)} (in 4 d 0 h)`);
+    expect(look.getByTestId('subscriptions.account.free')).toHaveTextContent('net 100% free');
+    toggle(look.getByTestId('subscriptions.account.details'), true);
+    const windows = await look.findAllByTestId('subscriptions.account.window.free');
+    expect(windows.map((found) => found.textContent)).toEqual(['100% free', '100% free']);
     expect(cells(3)[5]).toHaveTextContent('measure only');
+    expect(cells(3)[8]).toHaveTextContent('100% · view only');
+    expect(cells(1)[8]).toHaveTextContent('25% · usable');
+  });
+
+  it('marks the ones only to look at in German, also one used up, and never as usable or red', async () => {
+    const t = await world();
+    const later = NOW + 2 * 86400_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('five_hour', 100, NOW + 3600_000), win('seven_day', 40, later)]),
+          state: state(false, 'five_hour', NOW + 3600_000),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ansicht' });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).queryByTestId('subscriptions.provider.usable')).toBeNull();
+    expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
+    expect(within(provider).getByTestId('subscriptions.provider.view-only')).toHaveTextContent('1 nur Ansicht');
+    toggle(provider, true);
+    await screen.findByTestId('subscriptions.provider.details');
+    const found = within(account(id(1)));
+    expect(found.getByTestId('subscriptions.account.view-only')).toHaveTextContent('nur Ansicht');
+    expect(found.getByTestId('subscriptions.account.view-only')).toHaveAttribute(
+      'title',
+      'Nur gemessen: keine Sitzung nutzt dieses Abo, es zählt in keiner Summe.',
+    );
+    expect(found.getByTestId('subscriptions.account.summary').className).not.toContain('bg-red-50');
+    expect(found.getByTestId('subscriptions.account.when').textContent).toMatch(/^Reset /);
+    expect(found.getByTestId('subscriptions.account.free')).toHaveTextContent('netto 0% frei');
+    expect(cells(1)[8]).toHaveTextContent('0% · nur Ansicht');
+    expect(cells(1)[9]!.textContent).toMatch(/^Reset /);
   });
 
   it('totals several accounts as the mean of their products: 5 h 100 % × week 0 % and 5 h 0 % × week 100 % is 0 %', async () => {
@@ -961,7 +1011,7 @@ describe('the page', () => {
     ]);
     expect(text(4).slice(2, 12)).toEqual([
       'Beta',
-      'not readable',
+      'not readableLog in now',
       '—',
       'pool',
       'listed',
@@ -1003,10 +1053,17 @@ describe('the page', () => {
       '—',
     ]);
     expect(text('operator:team-b')[7]).toBe('later');
-    // "Log in now" only for a subscription without token, with the agent tool's command
-    expect(within(table).getAllByTestId('subscriptions.row.login')).toHaveLength(1);
+    // "Log in now" for a further subscription without token or whose token is no longer readable, never for the own
+    // one, an unverifiable one or a token file
+    expect(within(table).getAllByTestId('subscriptions.row.login')).toHaveLength(2);
+    expect(within(cells(4)[3]!).getByTestId('subscriptions.row.login')).toBeVisible();
+    expect(within(cells(2)[3]!).queryByTestId('subscriptions.row.login')).toBeNull();
     const spare = cells(3);
     expect(spare[5]).toHaveTextContent('measure only');
+    // measure only without a reading: marked "view only" in place of a figure
+    expect(spare[8]).toHaveTextContent('view only');
+    expect(within(spare[8]!).getByTestId('subscriptions.row.view-only')).toBeVisible();
+    expect(cells(4)[8]).toHaveTextContent('—');
     const login = within(spare[3]!).getByTestId('subscriptions.row.login');
     expect(spare[3]).toHaveTextContent('not logged inLog in now');
     // "Log in now" opens the login of KOR-69 for this record; without a capable device it ends with a message

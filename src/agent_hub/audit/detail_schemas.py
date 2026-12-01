@@ -206,6 +206,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
+                        "subscription_duplicate_account",
                     ],
                 }
             ],
@@ -1348,6 +1349,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
+                        "subscription_duplicate_account",
                     ],
                 }
             ],
@@ -1859,7 +1861,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "session.continued": {
         "properties": {
             "cause": [{"type": "string", "enum": ["credit", "model"]}],
-            "prompt_id": [
+            "continuation_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "triggered_by": [
@@ -1867,7 +1869,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
         },
-        "required": ["cause", "prompt_id", "triggered_by"],
+        "required": ["cause", "continuation_id", "triggered_by"],
     },
     "session.control": {
         "properties": {"action": [{"type": "string", "enum": ["interrupt", "stop", "suspend"]}]},

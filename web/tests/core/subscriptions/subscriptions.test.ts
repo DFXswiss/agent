@@ -873,8 +873,45 @@ describe('providers', () => {
       const group = providerGroups(rows, NOW)[0]!;
       expect(group.headline!.accounts).toBe(3);
       expect(group.headline!.freePercent).toBeCloseTo(55 / 3, 10);
-      expect(group.usable).toBe(3);
+      // "usable now: 2 of 3" – the one only to look at is never usable and not one of N
+      expect(group.usable).toBe(2);
+      expect(group.counted).toBe(3);
+      expect(group.viewOnly).toBe(1);
       expect(group.rows).toHaveLength(4);
+      // nor does it count in the total windows: 5 hours (50 + 0 + 0) / 3 used, week (50 + 70 + 100) / 3 used
+      expect(group.windows.map((total) => [total.window, total.accounts, total.usedPercent])).toEqual([
+        ['five_hour', 3, 50 / 3],
+        ['seven_day', 3, 220 / 3],
+      ]);
+    });
+
+    it('leaves the ones only to look at out of every total, whatever they measured', () => {
+      const exhausted: Usage = { state: 'exhausted', binding: 'seven_day', release: ms(LATER) };
+      const measureOnly = { pool: false, orgs: [] };
+      const used: SubscriptionRow = {
+        ...rowOf('v1', 'claude', [w('five_hour', 100), w('seven_day', 100)], NOW, exhausted),
+        use: measureOnly,
+      };
+      const unreadable: SubscriptionRow = {
+        ...rowOf('v2', 'claude', [], NOW),
+        reading: { windows: [], fetchedAt: NOW, deviceId: null, unreadable: true },
+        use: measureOnly,
+      };
+      const own: SubscriptionRow = {
+        ...rowOf('a', 'claude', [w('five_hour', 20), w('seven_day', 20)], NOW, usable),
+        use: 'own',
+      };
+      const group = providerGroups([used, unreadable, own], NOW)[0]!;
+      expect([group.counted, group.viewOnly, group.usable, group.unreadable]).toEqual([1, 2, 1, 0]);
+      expect(group.nextRelease).toBeNull(); // the used-up one only to look at is no release to wait for
+      expect(group.headline!.freePercent).toBeCloseTo(64, 10);
+      expect(group.windows.every((total) => total.accounts === 1 && total.usedPercent === 20)).toBe(true);
+      // still listed, with its own figure and its release
+      expect(group.rows.map((row) => row.key)).toEqual(['v1', 'v2', 'a']);
+      expect(accountFree(used, NOW)).toEqual({ freePercent: 0, usable: false, at: ms(LATER) });
+      // only to look at alone: nothing counts, nothing is usable
+      const alone = providerGroups([used], NOW)[0]!;
+      expect([alone.counted, alone.viewOnly, alone.usable, alone.headline, alone.windows]).toEqual([0, 1, 0, null, []]);
     });
   });
 

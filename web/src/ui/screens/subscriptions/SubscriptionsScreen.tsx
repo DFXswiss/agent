@@ -19,6 +19,7 @@ import {
   providerGroups,
   providerName,
   type SubscriptionRow,
+  viewOnly,
 } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -29,7 +30,7 @@ import { AddSubscription } from '../../subscriptions/AddSubscription';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
-import { ProviderList, percent, TICK_MS, useTexts, useWhen } from '../../subscriptions/ProviderList';
+import { ProviderList, percent, TICK_MS, useTexts, useWhen, ViewOnlyMark } from '../../subscriptions/ProviderList';
 import { UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
@@ -75,6 +76,7 @@ function Row({
   const [login, setLogin] = useState(false);
   // the one figure; the windows one by one are the third level of the provider list (rule of 2026-11-30)
   const figure = accountFree(row, now);
+  const only = viewOnly(row);
   const cell = 'px-2 py-1';
   return (
     <tr className="border-t border-gray-200 align-top" data-testid="subscriptions.row" data-key={row.key}>
@@ -83,16 +85,20 @@ function Row({
       <td className={cell}>{rowName(row)}</td>
       <td className={cell} data-testid="subscriptions.row.status">
         {t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}
-        {row.status === 'not_logged_in' && row.source === 'record' && !row.primary && !login && (
-          <button
-            type="button"
-            className="ml-2 underline"
-            onClick={() => setLogin(true)}
-            data-testid="subscriptions.row.login"
-          >
-            {t('subscriptions.login')}
-          </button>
-        )}
+        {/* a further subscription without a token or whose token the provider no longer reads logs in again */}
+        {(row.status === 'not_logged_in' || row.status === 'not_readable') &&
+          row.source === 'record' &&
+          !row.primary &&
+          !login && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() => setLogin(true)}
+              data-testid="subscriptions.row.login"
+            >
+              {t('subscriptions.login')}
+            </button>
+          )}
         {login && (
           <SubscriptionLogin
             input={{ subscriptionId: row.key, mode: 'manual' }}
@@ -110,16 +116,24 @@ function Row({
       <td className={cell}>{row.state ?? '—'}</td>
       <td className={cell} data-testid="subscriptions.row.free">
         {figure === null ? (
-          '—'
+          only ? (
+            <ViewOnlyMark testId="subscriptions.row.view-only" />
+          ) : (
+            '—'
+          )
         ) : (
           <span className="block font-semibold whitespace-nowrap" data-testid="subscriptions.row.figure">
             {percent(figure.freePercent)} ·{' '}
-            {t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')}
+            {only ? (
+              <ViewOnlyMark testId="subscriptions.row.view-only" />
+            ) : (
+              t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')
+            )}
           </span>
         )}
       </td>
       <td className={cell} data-testid="subscriptions.row.reset">
-        {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now) || '—'}</span>}
+        {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now, only) || '—'}</span>}
       </td>
       <td className={cell}>
         {row.source === 'operator'

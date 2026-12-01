@@ -150,12 +150,7 @@ def note_quota(context: Any, key: str, reading: reader.Reading) -> None:
     pool = operator.pool_for(context) if key.startswith(limits.OPERATOR) else None
     if pool is None:
         return
-    name = key[len(limits.OPERATOR) :]
-    used = limits.fullest(reading.windows) if reading.readable else None
-    if used is None:
-        pool.quota.pop(name, None)
-    else:
-        pool.quota[name] = used
+    pool.measure(key[len(limits.OPERATOR) :], limits.fullest(reading.windows) if reading.readable else None)
 
 
 async def confirm(env: Any, key: str) -> None:

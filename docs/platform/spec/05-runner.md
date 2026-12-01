@@ -1328,8 +1328,9 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the file's identity), read at start; a row whose `until` passed is released. A `402` of a `platform` session on an
   org device marks `dfxkey:<device_id>` for 120 s.
 - **Order** (`model.access.resolve`): the preference's steps, exhausted accesses skipped; the operator pool picks the
-  file with the lowest known `used_percent` of its fullest window first (unknown after known), then fewest bound
-  sessions, unused longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
+  file with the lowest estimated load first - the known `used_percent` of its fullest window plus 10 points per session
+  bound since that reading and 2 points per older bound session (ADR-081 §3; unknown after known) -, then fewest
+  bound sessions, unused longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
 - **Wait.** No allowed access left: `until` = the earliest release of the skipped accesses (an own credential that
   cannot be used right now: `now + 300 s`), `choice` = a `dfx` access would be available but the crossing rule bars it
   (never while the organization's credit is exhausted). Without any release time (only blocked files): `failed`
@@ -1377,7 +1378,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   session), so `github.*` and every other personal action after the continuation acts as before - also after a
   restart of the daemon. A turn without acting user stays without one. The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
-  `{cause: credit|model, prompt_id, triggered_by}` names the person taken over (null: none).
+  `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
+  `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
   session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,
   provisioning stamp, access label, never a token; log `runner.model access_refused session_id=… access=…` – and holds

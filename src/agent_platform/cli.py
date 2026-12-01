@@ -268,7 +268,11 @@ def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, An
 
 
 def cmd_service_install(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    context.account(args).close()
+    account = context.account(args)
+    try:
+        claude.preflight(account, context.environ)  # HOT-39: no service for an organization's subscription
+    finally:
+        account.close()
     return claude.install_service(context.environ, args.interval, not args.no_load)
 
 
