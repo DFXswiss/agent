@@ -251,11 +251,14 @@ class SessionTransitionBody(Strict):
     """KOR-50, ADR-081 section 4: when a session suspended for `model_quota_exhausted` continues by itself."""
     dfx_choice: bool | None = None
     """KOR-50, ADR-081 section 3: DFX access would be available but the owner's setting does not allow it."""
+    resync: Literal[True] | None = None
+    """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
         _absent_not_null(
-            self, ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice")
+            self,
+            ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice", "resync"),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
@@ -412,10 +415,18 @@ class QuotaLimited(Strict):
     readable: bool
 
 
+class QuotaNeed(Strict):
+    """What the subscription needs before it can be measured again (05-runner.md section 10.6a): the cause and what
+    stops the platform (null: the platform logs it in again by itself)."""
+
+    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed"]
+    blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
+
+
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
-    observed limit (`limited`, KOR-50)."""
+    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`)."""
 
     owner_id: Uuid7
     subscription_id: Uuid7 | None = None
@@ -426,10 +437,12 @@ class QuotaBody(Strict):
     limited: QuotaLimited | None = None
     account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
+    need: QuotaNeed | None = None
+    """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need"))
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`

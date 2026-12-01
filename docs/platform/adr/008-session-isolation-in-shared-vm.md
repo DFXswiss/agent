@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §3, §10, §14.2
+- [KONZEPT](../KONZEPT.md): §3, §10, §14.2
 - Deviates from DESIGN.md: no
 - Summary: Session isolation inside the workgroup VM
 

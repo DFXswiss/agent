@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-01)
 
-- KONZEPT: [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
 - Summary: Merging develop into a task branch took hours on 2026-12-01 (#320). Four causes are removed: the commit limits counted test artefacts of the workspace and the base's cleanly merged files, `github.merge_base` downloaded and rewrote the whole repository twice per call and every whole-repository operation of the runner slowed every other one down, the platform never noticed a moved base by itself, and derived files conflicted in every merge. The runner now leaves untracked build artefacts out of every commit, counts in a merge commit only the session's own changes on top of the prepared merge, takes the head's contents of a merge from the workspace export it already made and reads only what the base changed, bounds the merge to 10 minutes with phase lines in the log and lets at most three whole-repository walks run at once; a branch keeper merges a moved base into the open pull requests of idle tasks itself or tells the task at once which files conflict; the guest's contract digest stands next to its version, the audit actions of the contract test are collected, and the merge lane runs the tests a merge touches before the full suite
 

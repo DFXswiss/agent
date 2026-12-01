@@ -1,5 +1,5 @@
 {
-  "description": "Session states and transitions (02-data-model.md section 2.4.1): requested -> vm_assigning -> vm_ready -> sandbox_ready -> agent_starting -> prompt_delivering -> working <-> idle -> (suspended <-> resuming -> working) -> stopping -> stopped; any non-terminal state -> failed.",
+  "description": "Session states and transitions (02-data-model.md section 2.4.1): requested -> vm_assigning -> vm_ready -> sandbox_ready -> agent_starting -> prompt_delivering -> working <-> idle -> (suspended <-> resuming -> working) -> stopping -> stopped; any non-terminal state -> failed. `transitions` is the one table of the hub (agent_hub.sessions.derive.TRANSITIONS) and the runner (agent_runner.sessions.records.allowed), HOT-44: the start chain only moves forward (steps may be skipped); every state that is not final and not stopping may move to working, idle, suspended, resuming, stopping, stopped and failed; stopping only to stopped and failed; stopped and failed are final.",
   "states": [
     "requested",
     "vm_assigning",
@@ -23,54 +23,103 @@
   "transitions": {
     "requested": [
       "vm_assigning",
+      "vm_ready",
+      "sandbox_ready",
+      "agent_starting",
+      "prompt_delivering",
+      "working",
+      "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "vm_assigning": [
       "vm_ready",
+      "sandbox_ready",
+      "agent_starting",
+      "prompt_delivering",
+      "working",
+      "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "vm_ready": [
       "sandbox_ready",
+      "agent_starting",
+      "prompt_delivering",
+      "working",
+      "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "sandbox_ready": [
       "agent_starting",
+      "prompt_delivering",
+      "working",
+      "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "agent_starting": [
       "prompt_delivering",
+      "working",
+      "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "prompt_delivering": [
       "working",
+      "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "working": [
       "idle",
+      "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "idle": [
       "working",
       "suspended",
+      "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "suspended": [
+      "working",
+      "idle",
       "resuming",
       "stopping",
+      "stopped",
       "failed"
     ],
     "resuming": [
       "working",
+      "idle",
       "suspended",
       "stopping",
+      "stopped",
       "failed"
     ],
     "stopping": [

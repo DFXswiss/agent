@@ -618,6 +618,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("seen_at", TS),
         ("source", T),
     ],
+    # what a subscription needs before it can be measured again (SUB-NEED, migration 0052)
+    "subscription_need": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("cause", T),
+        ("blocker", T),
+        ("since", TS),
+        ("fetched_at", TS),
+        ("device_id", U),
+    ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
         ("owner_id", U),
@@ -1063,6 +1073,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_quota", "(owner_id)"),
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
+        ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
@@ -1168,6 +1179,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.release",
                 "support.access",
                 "support.people",
+                "subscription.attention",
             ],
         ),
         (

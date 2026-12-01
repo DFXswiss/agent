@@ -29,6 +29,8 @@
 //   `GET /v1/orgs/{org}/support`) | the workgroup's settings |
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" (`ref` = `joined:<user>` or
 //   `left:<user>`) | the org's workgroups |
+// | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
+//   now" (no org, `ref` = `<blocker>:<subscription id>:<cause>`, 2026-12-01) | its login on "My subscriptions" |
 //
 // The level of a whiteboard notification follows from the row: a task → task level, else a workgroup → workgroup
 // level, else the org level. Names that are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of
@@ -39,7 +41,7 @@ import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
 import { agentName } from '../store/slices/agents';
-import { ACCOUNT_KIND, OPERATOR_KIND, type NotificationRow } from '../store/slices/notifications';
+import { ACCOUNT_KIND, OPERATOR_KIND, type NotificationRow, SUBSCRIPTION_KIND } from '../store/slices/notifications';
 import type { StoreState } from '../store/store';
 import { boardPath, orgBoard, taskBoard, wgBoard } from '../whiteboards/location';
 
@@ -119,6 +121,12 @@ export function peopleChange(row: Pick<NotificationRow, 'ref'>): 'joined' | 'lef
   return change === 'joined' || change === 'left' ? change : null;
 }
 
+/** Blocker and subscription of a `subscription.attention` row (`ref` = `<blocker>:<subscription id>:<cause>`). */
+export function subscriptionNeedOf(row: Pick<NotificationRow, 'ref'>): { blocker: string; subscription: string } {
+  const [blocker = '', subscription = ''] = (row.ref ?? '').split(':');
+  return { blocker, subscription };
+}
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -185,6 +193,10 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       return { key: 'notifications.text.support.access', params: { subject, wg, org } };
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
+    case SUBSCRIPTION_KIND: {
+      const { blocker } = subscriptionNeedOf(row);
+      return { key: `notifications.text.subscription.${blocker === 'human_check' ? 'check' : 'login'}`, params: {} };
+    }
     case 'model.switched': {
       const switched = switchedOf(row);
       if (switched === null) return { key: 'notifications.text.model.switched', params: { task, org } };
@@ -202,6 +214,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
  * row's organization (a support person is told of releases of organizations it does not belong to).
  */
 export function notificationTarget(row: NotificationRow, member = true): string {
+  if (row.kind === SUBSCRIPTION_KIND) {
+    const { subscription } = subscriptionNeedOf(row);
+    // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
+    return subscription === '' ? '/subscriptions' : `/subscriptions?login=${encodeURIComponent(subscription)}`;
+  }
   if (row.org_id === null) return '/settings';
   if (!member && row.kind.startsWith('support.')) return '/support';
   const org = `/o/${encodeURIComponent(row.org_id)}`;

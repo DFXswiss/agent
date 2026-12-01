@@ -434,6 +434,12 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'measured')",
                 (self.subscription, writer.id, "a" * 64, now),
             ),
+            # what it needs before it can be measured again (SUB-NEED)
+            (
+                "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at,"
+                " device_id) VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
+                (self.subscription, writer.id, now, now, device.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"

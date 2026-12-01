@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §3, §6, §7, §14.6
+- [KONZEPT](../KONZEPT.md): §3, §6, §7, §14.6
 - Deviates from DESIGN.md: yes (via ADR-002)
 - Summary: Device assignment, scheduling and offline sync
 

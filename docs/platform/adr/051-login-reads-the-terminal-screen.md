@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §4
+- [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no
 - Summary: The subscription login reads the terminal screen of `claude setup-token` (cursor positioning, input field, error while running)
 
