@@ -56,12 +56,22 @@ export type Metric =
   | 'disk_used_bytes'
   | 'disk_limit_bytes'
   | 'net_rx_bytes'
-  | 'net_tx_bytes';
+  | 'net_tx_bytes'
+  | 'mem_total_bytes'
+  | 'mem_available_bytes'
+  | 'mem_psi_some_avg10'
+  | 'mem_psi_full_avg10'
+  | 'mem_psi_some_total_usec'
+  | 'mem_psi_full_total_usec'
+  | 'oom_kills_total';
 
-export type ChartUnit = 'cores' | 'bytes' | 'rate';
+/** A series of a chart that is no metric of `GET /v1/monitoring/series`: the bytes of one job (`core/monitoring/job.ts`). */
+export type JobSeries = 'job_bytes';
+
+export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio';
 
 export interface ChartSpec {
-  readonly id: 'cpu' | 'memory' | 'disk' | 'network';
+  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'available' | 'pressure';
   readonly unit: ChartUnit;
   readonly metrics: readonly Metric[];
 }
@@ -72,6 +82,16 @@ export const CHARTS: readonly ChartSpec[] = [
   { id: 'disk', unit: 'bytes', metrics: ['disk_used_bytes', 'disk_limit_bytes'] },
   { id: 'network', unit: 'rate', metrics: ['net_rx_bytes', 'net_tx_bytes'] },
 ];
+
+/** The memory health charts of a VM and a work VM, measured inside the guest (08-monitoring.md section 4.1). */
+export const MEMORY_CHARTS: readonly ChartSpec[] = [
+  { id: 'available', unit: 'bytes', metrics: ['mem_available_bytes', 'mem_total_bytes'] },
+  { id: 'pressure', unit: 'ratio', metrics: ['mem_psi_some_avg10', 'mem_psi_full_avg10'] },
+];
+
+/** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also `MEMORY_CHARTS`. */
+export const chartsOf = (kind: EntityKind): readonly ChartSpec[] =>
+  kind === 'vm' || kind === 'workvm' ? [...CHARTS, ...MEMORY_CHARTS] : CHARTS;
 
 export interface SeriesRequest {
   readonly kind: EntityKind;
@@ -128,7 +148,7 @@ export function counterRates(points: readonly Point[]): Point[] {
 }
 
 export interface ChartSeries {
-  readonly metric: Metric;
+  readonly metric: Metric | JobSeries;
   readonly values: readonly (number | null)[];
 }
 

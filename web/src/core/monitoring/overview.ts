@@ -11,6 +11,9 @@
 //   session), or – while that is not known – to the only VM of its workgroup; anything else is listed separately.
 //   Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they belong to
 //   (device → VM → session → work VM); an older hub sends no `workvms` list (none).
+// - **memory health** of a VM and a work VM (08-monitoring.md sections 1 and 4.1): the guest's MemTotal, MemAvailable,
+//   memory pressure (PSI) and OOM kills in the sample, and the hub's `memory_alerts` of the item; an older hub omits
+//   both (no values, no alerts).
 import { HubError } from '../net/signedFetch';
 import { isCapacity, type Capacity } from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
@@ -32,7 +35,36 @@ export interface MetricSample {
   readonly state: string;
   readonly free_vm_slots: number | null;
   readonly free_mem_bytes: number | null;
+  // memory health measured inside the guest of a VM or work VM; absent from an older hub
+  readonly mem_total_bytes?: number | null;
+  readonly mem_available_bytes?: number | null;
+  /** Share of the last 10 s in which some task waited for memory (0…1). */
+  readonly mem_psi_some_avg10?: number | null;
+  /** Share of the last 10 s in which every task waited for memory (0…1). */
+  readonly mem_psi_full_avg10?: number | null;
+  readonly mem_psi_some_total_usec?: number | null;
+  readonly mem_psi_full_total_usec?: number | null;
+  readonly oom_kills_total?: number | null;
+  /** Whether the guest's memory probe answered (null: not asked). */
+  readonly mem_probe?: MemProbe | null;
 }
+
+export type MemProbe = 'ok' | 'unavailable';
+
+/** The optional memory health fields of a sample (number or null when present). */
+export const MEMORY_FIELDS = [
+  'mem_total_bytes',
+  'mem_available_bytes',
+  'mem_psi_some_avg10',
+  'mem_psi_full_avg10',
+  'mem_psi_some_total_usec',
+  'mem_psi_full_total_usec',
+  'oom_kills_total',
+] as const;
+
+/** The reasons of `memory_alerts` (`contracts/api/monitoring-overview.response.json`). */
+export const MEMORY_ALERTS = ['available_low', 'pressure', 'oom_kill'] as const;
+export type MemoryAlert = (typeof MEMORY_ALERTS)[number];
 
 export const NUMERIC_FIELDS = [
   'cpu_ratio',
@@ -95,6 +127,8 @@ export interface MonitoredVm extends Sampled {
   readonly device_id: string;
   readonly wg_id: string | null;
   readonly state: string;
+  /** What the hub flagged in the VM's memory health (empty: nothing). */
+  readonly memory_alerts: readonly MemoryAlert[];
 }
 
 export interface MonitoredSession extends Sampled {
@@ -112,6 +146,8 @@ export interface MonitoredWorkvm extends Sampled {
   readonly task_id: string;
   readonly wg_id: string;
   readonly state: string;
+  /** What the hub flagged in the work VM's memory health (empty: nothing). */
+  readonly memory_alerts: readonly MemoryAlert[];
 }
 
 export interface Overview {
@@ -141,8 +177,44 @@ export function isSample(value: unknown): value is MetricSample {
     !Number.isNaN(Date.parse(value.ts)) &&
     typeof value.reachable === 'boolean' &&
     isText(value.state) &&
-    NUMERIC_FIELDS.every((field) => isNumberOrNull(value[field]))
+    NUMERIC_FIELDS.every((field) => isNumberOrNull(value[field])) &&
+    MEMORY_FIELDS.every((field) => value[field] === undefined || isNumberOrNull(value[field])) &&
+    (value.mem_probe === undefined || value.mem_probe === null || isMemProbe(value.mem_probe))
   );
+}
+
+const isMemProbe = (value: unknown): value is MemProbe => value === 'ok' || value === 'unavailable';
+
+/** The known reasons of an item's `memory_alerts`, in the contract's order (none when absent or malformed). */
+export function memoryAlerts(value: unknown): MemoryAlert[] {
+  if (!Array.isArray(value)) return [];
+  return MEMORY_ALERTS.filter((alert) => value.includes(alert));
+}
+
+export interface MemoryHealth {
+  readonly total: number | null;
+  readonly available: number | null;
+  /** MemAvailable / MemTotal, null without both. */
+  readonly availableShare: number | null;
+  readonly psiSome: number | null;
+  readonly psiFull: number | null;
+  readonly probe: MemProbe | null;
+}
+
+/** The memory health of a sample, null when it carries none (an older hub, a device or session). */
+export function memoryHealth(sample: MetricSample | null): MemoryHealth | null {
+  if (sample === null) return null;
+  if (sample.mem_probe === undefined && MEMORY_FIELDS.every((field) => sample[field] === undefined)) return null;
+  const total = sample.mem_total_bytes ?? null;
+  const available = sample.mem_available_bytes ?? null;
+  return {
+    total,
+    available,
+    availableShare: available === null || total === null || total <= 0 ? null : available / total,
+    psiSome: sample.mem_psi_some_avg10 ?? null,
+    psiFull: sample.mem_psi_full_avg10 ?? null,
+    probe: sample.mem_probe ?? null,
+  };
 }
 
 export function isUsage(value: unknown): value is Usage {
@@ -185,7 +257,8 @@ function vm(item: unknown): MonitoredVm | null {
   if (item.wg_id !== null && !isText(item.wg_id)) return null;
   const part = sampled(item);
   if (part === null) return null;
-  return { vm_id: item.vm_id, device_id: item.device_id, wg_id: item.wg_id, state: item.state, ...part };
+  const memory_alerts = memoryAlerts(item.memory_alerts);
+  return { vm_id: item.vm_id, device_id: item.device_id, wg_id: item.wg_id, state: item.state, memory_alerts, ...part };
 }
 
 function session(item: unknown): MonitoredSession | null {
@@ -203,7 +276,8 @@ function workvm(item: unknown): MonitoredWorkvm | null {
   const part = sampled(item);
   if (part === null) return null;
   const { workvm_id, device_id, session_id, task_id, wg_id, state } = item;
-  return { workvm_id, device_id, session_id, task_id, wg_id, state, ...part };
+  const memory_alerts = memoryAlerts(item.memory_alerts);
+  return { workvm_id, device_id, session_id, task_id, wg_id, state, memory_alerts, ...part };
 }
 
 function items<T>(value: unknown, parse: (item: unknown) => T | null): T[] {

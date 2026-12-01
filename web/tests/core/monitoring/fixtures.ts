@@ -77,6 +77,33 @@ export function overviewBody(extra: Record<string, unknown> = {}) {
 
 export const ORG = '01930000-0000-7000-8000-0000000000aa';
 
+export const GIB = 1024 ** 3;
+
+/** A `GET /v1/monitoring/job` body (contracts/api/monitoring-job.response.json): one missed point at 10 s. */
+export function jobBody(extra: Record<string, unknown> = {}) {
+  return {
+    job_id: 'tr-0123456789ab',
+    run_id: 'tr-0123456789ab',
+    workvm_id: 'wvm-00000001',
+    session_id: S1,
+    task_id: TASK,
+    wg_id: WG,
+    started_at: iso(T0),
+    ended_at: iso(T0 + 30_000),
+    interval_ms: 1000,
+    step_ms: 10_000,
+    peak_bytes: 3 * GIB,
+    oom_kills: 0,
+    oom_killed: false,
+    samples: [
+      [0, GIB, 6 * GIB, 0, 0],
+      [10_000, null, null, null, null],
+      [20_000, 3 * GIB, 4 * GIB, 0.05, 0.01],
+    ],
+    ...extra,
+  };
+}
+
 /** An audit row as `GET /v1/orgs/{org}/audit` lists it. */
 export function auditRow(seq: number, at: number, extra: Record<string, unknown> = {}) {
   return {

@@ -513,6 +513,99 @@ describe('work VMs (KOR-29)', () => {
   });
 });
 
+describe('memory health of VMs and work VMs', () => {
+  const HEALTH = {
+    mem_total_bytes: 8 * GIB,
+    mem_available_bytes: 0.5 * GIB,
+    mem_psi_some_avg10: 0.025,
+    mem_psi_full_avg10: 0.005,
+    oom_kills_total: 2,
+    mem_probe: 'ok' as const,
+  };
+
+  it('shows the alerts with their reasons, available of total, the pressure and the memory charts', async () => {
+    const t = await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const of = (id: string, extra: Record<string, unknown>) => ({
+          workvm_id: id,
+          device_id: DEV,
+          session_id: S1,
+          task_id: TASK,
+          wg_id: w.world.defaultWg,
+          state: 'running',
+          latest: sample(Date.now(), { mem_probe: 'unavailable' }),
+          stale: false,
+          ...extra,
+        });
+        return {
+          ...body,
+          vms: [
+            {
+              ...body.vms[0],
+              latest: sample(Date.now(), { ...HEALTH, mem_psi_full_avg10: null }),
+              stale: false,
+              memory_alerts: ['available_low', 'pressure'],
+            },
+            { ...body.vms[1], memory_alerts: [] },
+            body.vms[2],
+          ],
+          workvms: [
+            of('wvm-0000000a', { memory_alerts: ['oom_kill'] }),
+            of('wvm-0000000b', { latest: sample(Date.now(), { mem_total_bytes: 0, mem_available_bytes: 0 }) }),
+          ],
+        };
+      },
+    });
+    const metrics: (string | null)[] = [];
+    t.w.client.on('GET /v1/monitoring/series', (_body, target) => {
+      const metric = new URL(target, 'https://hub.example').searchParams.get('metric');
+      metrics.push(metric);
+      if (metric === 'mem_psi_some_avg10') return { points: [[iso(t.now), 0.25]] };
+      if (metric === 'mem_available_bytes') return { points: [[iso(t.now), 2 * GIB]] };
+      return { points: [] };
+    });
+    await screen.findAllByTestId('monitoring.device');
+    fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
+    const first = within(vm('vm-00000001'));
+    const badge = first.getByTestId('monitoring.vm.memory-alerts');
+    expect(badge).toHaveAttribute('data-alerts', 'available_low pressure');
+    expect(badge).toHaveTextContent('Memory alert: less than 10 % of the memory available, memory pressure');
+    expect(first.getByTestId('monitoring.vm.memory-health')).toHaveTextContent('512 MiB of 8.0 GiB (6.3%)');
+    expect(first.getByTestId('monitoring.vm.memory-pressure')).toHaveTextContent('some 2.5% / full –');
+    // no alerts, no sample (and an older hub): neither badge nor values
+    const pool = within(vm('vm-00000002'));
+    expect(pool.queryByTestId('monitoring.vm.memory-alerts')).toBeNull();
+    expect(pool.queryByTestId('monitoring.vm.memory-health')).toBeNull();
+    // the memory charts of the VM: available of total, pressure as a share
+    fireEvent.click(first.getByTestId('monitoring.vm.charts-toggle'));
+    const panel = within(await first.findByTestId('monitoring.charts'));
+    const chart = (id: string) => panel.getAllByTestId('monitoring.chart').find((node) => node.dataset.chart === id)!;
+    await waitFor(() => expect(chart('pressure')).toBeDefined());
+    expect(within(chart('available')).getByRole('heading')).toHaveTextContent('Available memory');
+    expect(within(chart('available')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent(
+      'Available: 2.0 GiB',
+    );
+    expect(within(chart('pressure')).getByRole('heading')).toHaveTextContent('Memory pressure');
+    expect(within(chart('pressure')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Some stalled: 25%');
+    expect(metrics).toEqual(
+      expect.arrayContaining(['mem_available_bytes', 'mem_total_bytes', 'mem_psi_some_avg10', 'mem_psi_full_avg10']),
+    );
+    // the work VMs: an OOM kill, a probe that did not answer, an unknown total
+    await waitFor(() => expect(t.w.store.getState().monitoring.links).toMatchObject({ [S1]: 'vm-00000001' }));
+    fireEvent.click(first.getByTestId('monitoring.vm.sessions-toggle'));
+    const [killed, other] = screen.getAllByTestId('monitoring.workvm').map((node) => within(node));
+    expect(killed!.getByTestId('monitoring.workvm.memory-alerts')).toHaveTextContent(
+      'Memory alert: process ended by the OOM killer',
+    );
+    expect(killed!.getByTestId('monitoring.workvm.memory-health')).toHaveTextContent('Not measurable in the VM');
+    expect(killed!.queryByTestId('monitoring.workvm.memory-pressure')).toBeNull();
+    expect(other!.queryByTestId('monitoring.workvm.memory-alerts')).toBeNull();
+    expect(other!.getByTestId('monitoring.workvm.memory-health')).toHaveTextContent(/^Available memory0 B of 0 B$/);
+    expect(other!.getByTestId('monitoring.workvm.memory-pressure')).toHaveTextContent('some – / full –');
+  });
+});
+
 describe('monitoring tree volume', () => {
   const many = (count: number) => ({
     devices: [],

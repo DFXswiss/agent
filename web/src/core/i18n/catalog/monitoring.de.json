@@ -81,5 +81,20 @@
   "tree.more": "{count} weitere Zeilen – anzeigen",
   "tree.above": "{count} Zeilen darüber – anzeigen",
   "tree.top": "Zurück zum Anfang",
-  "chart.table.cut": "Angezeigt werden die neuesten {shown} von {total} Punkten."
+  "chart.table.cut": "Angezeigt werden die neuesten {shown} von {total} Punkten.",
+  "memory-alerts": "Speicherwarnung: {reasons}",
+  "memory-alert.available_low": "weniger als 10 % des Speichers verfügbar",
+  "memory-alert.pressure": "Speicherdruck",
+  "memory-alert.oom_kill": "Prozess vom OOM-Killer beendet",
+  "memory-available": "Verfügbarer Speicher",
+  "memory-available.value": "{available} von {total}",
+  "memory-pressure": "Speicherdruck (10 s)",
+  "memory-pressure.value": "teilweise {some} / voll {full}",
+  "memory-probe.unavailable": "In der VM nicht messbar",
+  "chart.available": "Verfügbarer Speicher",
+  "chart.pressure": "Speicherdruck",
+  "metric.mem_available_bytes": "Verfügbar",
+  "metric.mem_total_bytes": "Gesamt",
+  "metric.mem_psi_some_avg10": "Teilweise blockiert",
+  "metric.mem_psi_full_avg10": "Voll blockiert"
 }

@@ -59,6 +59,6 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     time: (epochMs) => formatEventTime(epochMs, { locale, timeZone, now: Date.now() }),
     tick: (seconds, spanSeconds) => tickFormat(locale, timeZone, spanSeconds > 86_400).format(seconds * 1000),
   };
-  const byUnit = { bytes: units.bytes, rate: units.rate, cores: units.cores };
+  const byUnit = { bytes: units.bytes, rate: units.rate, cores: units.cores, ratio: units.percent };
   return { ...units, of: (unit) => byUnit[unit] };
 }

@@ -1,0 +1,55 @@
+// The memory health of a VM and a work VM on its row (06-web.md section 9.1, 08-monitoring.md sections 1 and 4.1): the
+// badge of the hub's `memory_alerts` with its reasons, and the values MemAvailable of MemTotal and the memory pressure
+// (PSI some / full over 10 s) measured inside the guest. An older hub sends neither: no badge and no values.
+import { type MemoryAlert, memoryHealth, type Sampled } from '../../../core/monitoring/overview';
+import { useI18n } from '../../i18n';
+import { Metric, orNone } from './parts';
+import { useUnits } from './units';
+
+/** The badge of the memory alerts (nothing while none is flagged). */
+export function MemoryAlerts(props: { readonly alerts: readonly MemoryAlert[]; readonly prefix: string }) {
+  const { t } = useI18n();
+  if (props.alerts.length === 0) return null;
+  return (
+    <span
+      className="rounded bg-red-100 px-2 text-sm text-red-900"
+      data-testid={`${props.prefix}.memory-alerts`}
+      data-alerts={props.alerts.join(' ')}
+    >
+      {t('monitoring.memory-alerts', {
+        reasons: props.alerts.map((alert) => t(`monitoring.memory-alert.${alert}`)).join(', '),
+      })}
+    </span>
+  );
+}
+
+/** MemAvailable of MemTotal and the memory pressure of the newest sample (nothing without memory health). */
+export function MemoryValues(props: { readonly item: Sampled; readonly prefix: string }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const health = memoryHealth(props.item.latest);
+  if (health === null) return null;
+  if (health.probe === 'unavailable')
+    return (
+      <Metric label={t('monitoring.memory-available')} testId={`${props.prefix}.memory-health`}>
+        {t('monitoring.memory-probe.unavailable')}
+      </Metric>
+    );
+  const available = t('monitoring.memory-available.value', {
+    available: orNone(health.available, units.bytes),
+    total: orNone(health.total, units.bytes),
+  });
+  return (
+    <>
+      <Metric label={t('monitoring.memory-available')} testId={`${props.prefix}.memory-health`}>
+        {health.availableShare === null ? available : `${available} (${units.percent(health.availableShare)})`}
+      </Metric>
+      <Metric label={t('monitoring.memory-pressure')} testId={`${props.prefix}.memory-pressure`}>
+        {t('monitoring.memory-pressure.value', {
+          some: orNone(health.psiSome, units.percent),
+          full: orNone(health.psiFull, units.percent),
+        })}
+      </Metric>
+    </>
+  );
+}

@@ -30,5 +30,14 @@
   "tail": "Last output",
   "tail.empty": "No output.",
   "log": "Open log",
-  "panel.runs": "Test runs ({count})"
+  "panel.runs": "Test runs ({count})",
+  "memory.open": "Memory timeline",
+  "memory.title": "Memory of the run",
+  "memory.loading": "Loading the memory timeline…",
+  "memory.none": "No memory timeline for this run.",
+  "memory.failed": "The memory timeline could not be loaded: {reason}",
+  "memory.peak": "Peak {bytes}",
+  "memory.oom": "Killed by the OOM killer",
+  "memory.job": "Run",
+  "memory.available": "Available in the VM"
 }

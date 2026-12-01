@@ -30,5 +30,14 @@
   "tail": "Letzte Ausgabe",
   "tail.empty": "Keine Ausgabe.",
   "log": "Log öffnen",
-  "panel.runs": "Testläufe ({count})"
+  "panel.runs": "Testläufe ({count})",
+  "memory.open": "Speicherverlauf",
+  "memory.title": "Speicher des Laufs",
+  "memory.loading": "Speicherverlauf wird geladen …",
+  "memory.none": "Für diesen Lauf gibt es keinen Speicherverlauf.",
+  "memory.failed": "Der Speicherverlauf konnte nicht geladen werden: {reason}",
+  "memory.peak": "Spitze {bytes}",
+  "memory.oom": "Vom OOM-Killer beendet",
+  "memory.job": "Lauf",
+  "memory.available": "Verfügbar in der VM"
 }

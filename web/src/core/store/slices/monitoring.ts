@@ -5,11 +5,13 @@
 // the overview for a reload (a new VM or session), which the screen does at most every `RELOAD_MS` – an entity that a
 // reload still does not list (the hub samples more than the overview shows, e.g. a deleted VM) is not asked for again.
 // A read keeps the samples the previous overview knew (`carryOver`); only the newest of overlapping reads is applied.
-// `session` frames update the VM link.
+// `session` frames update the VM link. The memory timeline of an ended job (a test run's or a work VM job's) is read
+// only when the user opens it (`loadJob`).
 import type { TasksContext } from '../../tasks/pull';
 import { sendErrorCode } from '../../tasks/send';
 import { isRecord } from '../../registry';
 import { HubError } from '../../net/signedFetch';
+import { jobTarget, type JobTimeline, parseJobTimeline } from '../../monitoring/job';
 import { applySamples, carryOver, frameSamples, lists, type Overview, parseOverview } from '../../monitoring/overview';
 import {
   type ChartData,
@@ -50,9 +52,20 @@ export interface SeriesEntry {
   readonly points: readonly Point[];
 }
 
+/** `missing`: the hub has no memory timeline of the job (`404 not_found`). */
+export type JobStatus = LoadStatus | 'missing';
+
+export interface JobEntry {
+  readonly status: JobStatus;
+  readonly code: string | null;
+  readonly timeline: JobTimeline | null;
+}
+
 export interface MonitoringState {
   readonly orgs: Readonly<Record<string, OrgMonitoring>>;
   readonly series: Readonly<Record<string, SeriesEntry>>;
+  /** Job ID (`tr-…`, `j-…`) → its memory timeline, read when the user opens it; an ended job's timeline stays. */
+  readonly jobs: Readonly<Record<string, JobEntry>>;
   /** Session → `vm_id` of its row (null: none or unreadable). */
   readonly links: Readonly<Record<string, string | null>>;
 }
@@ -65,7 +78,7 @@ declare module '../store' {
 
 export const slice: Slice<'monitoring'> = {
   name: 'monitoring',
-  initial: () => ({ orgs: {}, series: {}, links: {} }),
+  initial: () => ({ orgs: {}, series: {}, jobs: {}, links: {} }),
 };
 
 const EMPTY: OrgMonitoring = {
@@ -153,6 +166,33 @@ export function dropSeries(store: Store, keys: Iterable<string>): void {
     const kept = Object.entries(state.series).filter(([key]) => !gone.has(key));
     return kept.length === Object.keys(state.series).length ? state : { ...state, series: Object.fromEntries(kept) };
   });
+}
+
+const NO_JOB: JobEntry = { status: 'loading', code: null, timeline: null };
+
+/** The memory timeline entry of job `id` (loading before the first read). */
+export const jobEntry = (state: MonitoringState, id: string): JobEntry => state.jobs[id] ?? NO_JOB;
+
+/**
+ * Reads the memory timeline of job `id` (`GET /v1/monitoring/job`) into the slice, once: a loaded or missing timeline
+ * is not read again (the job has ended), a failed read is tried again on the next call.
+ */
+export async function loadJob(context: MonitoringContext, id: string): Promise<void> {
+  const { store } = context;
+  const generation = store.generation;
+  const put = (entry: JobEntry) =>
+    store.update('monitoring', (state) => ({ ...state, jobs: { ...state.jobs, [id]: entry } }));
+  const previous = store.getState().monitoring.jobs[id];
+  if (previous !== undefined && previous.status !== 'error') return;
+  put(NO_JOB);
+  try {
+    const timeline = parseJobTimeline(await context.client.request('GET', jobTarget(id)));
+    if (store.generation === generation) put({ status: 'ready', code: null, timeline });
+  } catch (error) {
+    if (store.generation !== generation) return;
+    const missing = error instanceof HubError && error.code === 'not_found';
+    put({ status: missing ? 'missing' : 'error', code: missing ? null : sendErrorCode(error), timeline: null });
+  }
 }
 
 export interface ChartView {

@@ -81,5 +81,20 @@
   "tree.more": "{count} more rows – show",
   "tree.above": "{count} rows above – show",
   "tree.top": "Back to the top",
-  "chart.table.cut": "Showing the newest {shown} of {total} points."
+  "chart.table.cut": "Showing the newest {shown} of {total} points.",
+  "memory-alerts": "Memory alert: {reasons}",
+  "memory-alert.available_low": "less than 10 % of the memory available",
+  "memory-alert.pressure": "memory pressure",
+  "memory-alert.oom_kill": "process ended by the OOM killer",
+  "memory-available": "Available memory",
+  "memory-available.value": "{available} of {total}",
+  "memory-pressure": "Memory pressure (10 s)",
+  "memory-pressure.value": "some {some} / full {full}",
+  "memory-probe.unavailable": "Not measurable in the VM",
+  "chart.available": "Available memory",
+  "chart.pressure": "Memory pressure",
+  "metric.mem_available_bytes": "Available",
+  "metric.mem_total_bytes": "Total",
+  "metric.mem_psi_some_avg10": "Some stalled",
+  "metric.mem_psi_full_avg10": "Fully stalled"
 }

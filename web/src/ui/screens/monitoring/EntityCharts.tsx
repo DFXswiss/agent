@@ -1,11 +1,12 @@
 // The charts of one device, VM or session (06-web.md section 9.1, 08-monitoring.md section 6): a range switch (15 min,
 // 1 h, 6 h, 24 h from raw samples; 7, 30, 90 days from rollups) and the charts CPU, memory, disk (workspace for a
-// session) and network, each with legend, tooltip and data table. The series are read when the panel opens or the
+// session) and network – for a VM and a work VM also the memory health (available of total, pressure) –, each with
+// legend, tooltip and data table. The series are read when the panel opens or the
 // range changes; the slice keeps only the series of the shown window.
 import { type KeyboardEvent, useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';
 import {
-  CHARTS,
+  chartsOf,
   type ChartSpec,
   DEFAULT_RANGE,
   RANGES,
@@ -73,7 +74,7 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   const window = useMemo(() => seriesWindow(range, app.tasks.now()), [range, app]);
   const requests = useMemo(
     () =>
-      CHARTS.map((spec) => ({
+      chartsOf(props.kind).map((spec) => ({
         spec,
         requests: spec.metrics.map((metric) => ({ kind: props.kind, id: props.id, metric, window })),
       })),
