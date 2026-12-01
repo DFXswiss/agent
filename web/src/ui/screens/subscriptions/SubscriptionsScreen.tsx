@@ -79,10 +79,6 @@ function Row({
   const figure = accountFree(row, now);
   const only = viewOnly(row);
   const cell = 'px-2 py-1';
-  let resetCell: ReactNode = '—';
-  if (figure !== null) {
-    resetCell = <span className="block whitespace-nowrap">{when(figure, now, only, '—')}</span>;
-  }
   return (
     <tr className="border-t border-gray-200 align-top" data-testid="subscriptions.row" data-key={row.key}>
       <td className={cell}>{providerName(row.provider)}</td>
@@ -130,7 +126,7 @@ function Row({
         )}
       </td>
       <td className={cell} data-testid="subscriptions.row.reset">
-        {resetCell}
+        {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now, only) || '—'}</span>}
       </td>
       <td className={cell}>
         {row.source === 'operator'

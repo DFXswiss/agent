@@ -16,7 +16,7 @@
 //    binding one), each with what is left, a bar and its reset as time of day and time to it, and the source and age of
 //    its measurement.
 // Nothing missing is shown as 0 %. Used by the card of the home page and by the full page.
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { freePercent } from '../../core/credentials/quotas';
 import {
   accountFree,
@@ -85,7 +85,7 @@ function useOpen() {
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
   const netText = (free: number): string => t('subscriptions.net', { p: percent(free) });
-  return { t, locale, release, age, windowName, rowName, freeText, netText };
+  return { t, locale, until, release, age, windowName, rowName, freeText, netText };
 }
 
 /** A bar of the share LEFT: filled as far as something is left, coloured by it. */
@@ -125,10 +125,10 @@ export function Bar({
  *  at (`only`, `viewOnly`) is never "usable": its time is when its quota resets. */
 export function useWhen() {
   const { t, release } = useTexts();
-  return (figure: AccountFree, now: number, only = false, empty = ''): string =>
+  return (figure: AccountFree, now: number, only = false): string =>
     figure.at === null
       ? figure.usable || only
-        ? empty
+        ? ''
         : t('subscriptions.again.open')
       : release(figure.usable || only ? 'subscriptions.resets' : 'subscriptions.again', figure.at, now);
 }
@@ -196,44 +196,9 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
   const windows = factors(row.reading?.windows ?? [], now);
   const read = row.reading?.fetchedAt ?? null;
   const name = rowName(row);
+  const old = read !== null && now - read > OLD_MS;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets
   const only = viewOnly(row);
-  let oldMarker: ReactNode = null;
-  let measurement: ReactNode = null;
-  if (read !== null) {
-    const old = now - read > OLD_MS;
-    if (old) {
-      oldMarker = (
-        <span className="font-semibold text-red-800" data-testid="subscriptions.account.old">
-          {' '}
-          · {t('subscriptions.old', { age: age(read, now) })}
-        </span>
-      );
-    }
-    if (open) {
-      measurement = (
-        <span
-          className={`pt-1 pl-10 text-xs ${old ? 'font-semibold text-red-800' : 'text-gray-600'}`}
-          data-testid="subscriptions.account.age"
-          data-old={old ? 'yes' : 'no'}
-        >
-          {t('subscriptions.recorded', { age: age(read, now) })}
-          {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
-        </span>
-      );
-    }
-  }
-  let details: ReactNode = null;
-  if (open) {
-    details = (
-      <div className="flex flex-col pb-2" data-testid="subscriptions.account.windows">
-        {windows.map((window) => (
-          <AccountWindow key={window.window} account={name} window={window} now={now} />
-        ))}
-        {measurement}
-      </div>
-    );
-  }
   return (
     <li
       data-testid="subscriptions.account"
@@ -276,7 +241,12 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
                     <ViewOnlyMark testId="subscriptions.account.view-only" />
                   </>
                 )}
-                {oldMarker}
+                {old && read !== null && (
+                  <span className="font-semibold text-red-800" data-testid="subscriptions.account.old">
+                    {' '}
+                    · {t('subscriptions.old', { age: age(read, now) })}
+                  </span>
+                )}
               </span>
               {figure !== null && only && (
                 <span className="text-gray-700" data-testid="subscriptions.account.when">
@@ -319,7 +289,23 @@ function Account({ row, now }: { readonly row: SubscriptionRow; readonly now: nu
             </>
           )}
         </summary>
-        {details}
+        {open && (
+          <div className="flex flex-col pb-2" data-testid="subscriptions.account.windows">
+            {windows.map((window) => (
+              <AccountWindow key={window.window} account={name} window={window} now={now} />
+            ))}
+            {read !== null && (
+              <span
+                className={`pt-1 pl-10 text-xs ${old ? 'font-semibold text-red-800' : 'text-gray-600'}`}
+                data-testid="subscriptions.account.age"
+                data-old={old ? 'yes' : 'no'}
+              >
+                {t('subscriptions.recorded', { age: age(read, now) })}
+                {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
+              </span>
+            )}
+          </div>
+        )}
       </details>
     </li>
   );
