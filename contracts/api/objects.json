@@ -1001,7 +1001,8 @@
             "prompt.waiting_for_device",
             "support.release",
             "support.access",
-            "support.people"
+            "support.people",
+            "subscription.attention"
           ]
         },
         "org_id": {
@@ -1013,7 +1014,7 @@
               "type": "null"
             }
           ],
-          "description": "null only for agent.account_change (an account-level notification, 11-agent-access.md section 8) and operator.request (a request to the operator, ADR-079)"
+          "description": "null only for agent.account_change (an account-level notification, 11-agent-access.md section 8), operator.request (a request to the operator, ADR-079) and subscription.attention (a subscription of the recipient needs a person, SUB-NEED)"
         },
         "wg_id": {
           "anyOf": [
@@ -1044,7 +1045,7 @@
               "type": "string",
               "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
               "maxLength": 200,
-              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8)"
+              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
             },
             {
               "type": "string",
@@ -2317,6 +2318,17 @@
               "type": "null"
             }
           ]
+        },
+        "need": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_need"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SUB-NEED: what the subscription needs before it can be measured again, null when it needs nothing; absent from an older hub"
         }
       },
       "required": [
@@ -2331,6 +2343,46 @@
       ],
       "additionalProperties": false,
       "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+    },
+    "subscription_need": {
+      "type": "object",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "token_expiring",
+            "token_expired",
+            "token_refused",
+            "renewal_failed"
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "mailbox_missing",
+                "human_check",
+                "login_failed",
+                "manual"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "cause",
+        "blocker",
+        "since"
+      ],
+      "additionalProperties": false
     },
     "subscription_fable_state": {
       "type": "object",

@@ -353,6 +353,8 @@ export class LiveChannel {
     const cursors = this.#options.cursors.query();
     if (cursors !== '') query.set('cursors', cursors);
     if (this.#monitoring) query.set('monitoring', '1');
+    // the user's account notifications (no org) arrive live as well: a subscription that needs its owner (2026-12-01)
+    query.set('account', '1');
     return `/v1/stream?${query.toString()}`;
   }
 

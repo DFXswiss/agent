@@ -471,6 +471,9 @@
               "type": "string",
               "pattern": "^[0-9a-f]{64}$",
               "description": "HOT-39, ADR-081 section 8: the account behind the measured token, the hex SHA-256 of claude-account: and the lower-case account UUID of the provider's profile endpoint; only towards a hub with subscriptions.api >= 3"
+            },
+            "need": {
+              "$ref": "#/$defs/quota_need"
             }
           },
           "required": [
@@ -498,6 +501,9 @@
             },
             "limited": {
               "$ref": "#/$defs/quota_limited"
+            },
+            "need": {
+              "$ref": "#/$defs/quota_need"
             }
           },
           "required": [
@@ -508,6 +514,42 @@
           "additionalProperties": false
         }
       ]
+    },
+    "quota_need": {
+      "type": "object",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "token_expiring",
+            "token_expired",
+            "token_refused",
+            "renewal_failed"
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "mailbox_missing",
+                "human_check",
+                "login_failed",
+                "manual"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cause",
+        "blocker"
+      ],
+      "additionalProperties": false
     },
     "metric_sample": {
       "type": "object",

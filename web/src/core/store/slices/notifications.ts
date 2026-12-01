@@ -26,6 +26,8 @@ export const NOTIFICATION_KINDS = [
   'support.release',
   'support.access',
   'support.people',
+  // a subscription of the user needs a login or a check for humans (2026-12-01)
+  'subscription.attention',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
@@ -33,6 +35,10 @@ export const NOTIFICATION_KINDS = [
 export const ACCOUNT_KIND = 'agent.account_change';
 /** The other account-level kind: a request to the operator (ADR-079); `ref` is `<reason>:<org id>`. */
 export const OPERATOR_KIND = 'operator.request';
+/** An account-level kind as well: a subscription of the user needs its owner; `ref` is
+ *  `<blocker>:<subscription id>:<cause>`. */
+export const SUBSCRIPTION_KIND = 'subscription.attention';
+const ACCOUNT_KINDS: readonly string[] = [ACCOUNT_KIND, OPERATOR_KIND, SUBSCRIPTION_KIND];
 
 /** At most this many toasts at a time (the oldest leaves first). */
 export const MAX_TOASTS = 3;
@@ -41,7 +47,7 @@ export const MAX_TOASTS = 3;
 export interface NotificationRow {
   readonly notification_id: string;
   readonly kind: string;
-  /** Null only for the account-level kind `agent.account_change`. */
+  /** Null only for the account-level kinds (`ACCOUNT_KINDS`). */
   readonly org_id: string | null;
   readonly wg_id: string | null;
   readonly task_id: string | null;
@@ -84,7 +90,7 @@ export function isNotificationRow(value: unknown): value is NotificationRow {
     isRecord(value) &&
     isId(value.notification_id) &&
     isId(value.kind) &&
-    (isId(value.org_id) || (value.org_id === null && (value.kind === ACCOUNT_KIND || value.kind === OPERATOR_KIND))) &&
+    (isId(value.org_id) || (value.org_id === null && ACCOUNT_KINDS.includes(value.kind))) &&
     isIdOrNull(value.wg_id) &&
     isIdOrNull(value.task_id) &&
     isIdOrNull(value.ref) &&
@@ -148,6 +154,16 @@ export function receive(store: Store, data: unknown): void {
     const toasts = [...state.toasts, data.notification_id].slice(-MAX_TOASTS);
     return { ...withUnread(whole, state, 1), rows, toasts };
   });
+}
+
+/** The newest `subscription.attention` row's ID, null without one: a new one makes "My subscriptions" load again at
+ *  once (`ui/subscriptions/useSubscriptions.ts`). */
+export function selectSubscriptionSignal(state: StoreState): string | null {
+  let newest: NotificationRow | null = null;
+  for (const row of Object.values(state.notifications.rows)) {
+    if (row.kind === SUBSCRIPTION_KIND && (newest === null || row.created_at > newest.created_at)) newest = row;
+  }
+  return newest?.notification_id ?? null;
 }
 
 /** Marks rows read (the hub accepted `POST /v1/notifications/read`); the count drops by the rows that were unread. */

@@ -26,10 +26,21 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` the windows item carries
   `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), so the hub
   can tell which own subscriptions duplicate this one.
+- **need** (2026-12-01, `quota.need`; only towards a hub with `subscriptions.api >= 4`): every item of a record that
+  is not measurable, or will not be soon, carries `need {cause, blocker}`; a record without token that must log in
+  again (`relogin`) is reported `unavailable` with its need whenever the need changes. When the platform can sign in
+  (the record's own mailbox or the owner's single one), the device logs the record in again by itself
+  (`login.unattended`, in the background, one login per record at a time): at once for a record that is not
+  measurable, `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
+  record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
+  record is measured again at once, so the hub learns the blocker without waiting for the next poll. `need.Watch`
+  keeps since when each record cannot be measured, for the monitoring (`agent_runner.metrics.textfile`).
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -39,8 +50,9 @@ import httpx
 
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, renewal
+from agent_runner.quota import account, need, renewal
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import (
@@ -55,6 +67,8 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.runtime import runtime
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
+"""Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
 
 
 def api(desired: Mapping[str, Any] | None) -> bool:
@@ -89,6 +103,18 @@ class FurtherPoller:
     refs: dict[str, tuple[int, str]] = field(default_factory=dict)
     """Record ID -> (version, `account_ref` of its token), HOT-39."""
     desired: Mapping[str, Any] | None = None
+    facts: dict[str, tuple[int, need.Facts]] = field(default_factory=dict)
+    """Record ID -> (version, what the judgement of its need reads)."""
+    mailboxes: dict[str, tuple[int, bool, float]] = field(default_factory=dict)
+    """Record ID -> (version, the platform can sign in with a mailbox, when that was read)."""
+    logins: dict[str, tuple[int, asyncio.Task[str]]] = field(default_factory=dict)
+    """Record ID -> (version, the platform's own login running for it)."""
+    failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
+    """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
+    sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
+    """Record ID -> (version, the need last reported for it without a token)."""
+    login: Any = unattended.login
+    """The platform's own login (`login.unattended.login`; tests replace it)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -137,15 +163,121 @@ class FurtherPoller:
                     self.reseal_after[item.id] = now + POLL_S
                 if await self.renew_due(item, now):
                     continue  # measured at the next tick, with the new token
+                if need.api(desired):
+                    await self.attend(item, now)
                 await self.due(item, now)
         self.forget(seen)
 
     def forget(self, seen: set[str]) -> None:
-        """Drop what is kept per record for every record that is no longer listed."""
-        kept: tuple[dict[str, Any], ...] = (self.records, self.reseal_after, self.expiry, self.refs)
+        """Drop what is kept per record for every record that is no longer listed (a running own login is
+        cancelled)."""
+        for record_id, (_version, task) in self.logins.items():
+            if record_id not in seen:
+                task.cancel()
+        kept: tuple[dict[str, Any], ...] = (
+            self.records,
+            self.reseal_after,
+            self.expiry,
+            self.refs,
+            self.facts,
+            self.mailboxes,
+            self.logins,
+            self.failed,
+            self.sent,
+        )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
                 del per_record[record_id]
+        need.watch_for(self.context, "further").keep(seen)
+
+    async def facts_of(self, item: subscriptions.Subscription) -> need.Facts | None:
+        """What the judgement reads of the record version, None when it does not open (logged by the poll)."""
+        known = self.facts.get(item.id)
+        if known is not None and known[0] == item.version:
+            return known[1]
+        try:
+            async with subscriptions.opened(self.context, item) as body:
+                found = need.facts(body)
+        except CredentialUnavailable:
+            return None
+        self.facts[item.id] = (item.version, found)
+        return found
+
+    async def can_sign_in(self, item: subscriptions.Subscription, now: float) -> bool:
+        """The platform holds a mailbox to sign the record in with (read once per version and `POLL_S`)."""
+        known = self.mailboxes.get(item.id)
+        if known is not None and known[0] == item.version and now - known[2] < POLL_S:
+            return known[1]
+        try:
+            found = await unattended.mailbox_of(self.context, item) is not None
+        except CredentialUnavailable:
+            found = False
+        self.mailboxes[item.id] = (item.version, found, now)
+        return found
+
+    def harvest(self, item: subscriptions.Subscription, now: float) -> None:
+        """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
+        blocker of the version it started for; either way the record is measured again at once."""
+        running = self.logins.get(item.id)
+        if running is None or not running[1].done():
+            return
+        del self.logins[item.id]
+        version, task = running
+        outcome = unattended.LOGIN_FAILED if task.cancelled() or task.exception() is not None else task.result()
+        if outcome == unattended.RENEWED:
+            self.failed.pop(item.id, None)
+        else:
+            self.failed[item.id] = (version, outcome, now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED]))
+            self.line(f"own_login_failed id={item.id} blocker={outcome}")
+        state = self.records.setdefault(item.id, OwnerState())
+        state.unavailable_version, state.next_at = None, now
+
+    def blocker(self, item: subscriptions.Subscription) -> str | None:
+        """The blocker of the platform's last own login of this record version, None without one."""
+        known = self.failed.get(item.id)
+        return known[1] if known is not None and known[0] == item.version else None
+
+    async def need_of(self, item: subscriptions.Subscription, now: float, *, refused: bool) -> need.Need | None:
+        """The record's need now (`quota.need`), None without one or when the record does not open."""
+        found = await self.facts_of(item)
+        if found is None or need.cause(found, now, refused=refused) is None:
+            return None
+        mailbox = await self.can_sign_in(item, now)
+        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
+
+    async def attend(self, item: subscriptions.Subscription, now: float) -> None:
+        """Start the platform's own login when it is due and possible, and report a record without token that must
+        log in again (module docstring)."""
+        self.harvest(item, now)
+        state = self.records.setdefault(item.id, OwnerState())
+        refused = state.unavailable_version == item.version
+        found = await self.facts_of(item)
+        if found is None:
+            return
+        wanted = await self.need_of(item, now, refused=refused)
+        if wanted is not None and wanted.blocker != "mailbox_missing" and item.id not in self.logins:
+            known = self.failed.get(item.id)
+            if known is None or known[0] != item.version or now >= known[2]:
+                task = asyncio.create_task(self.login(self.context, item))
+                self.logins[item.id] = (item.version, task)
+        if found.token:
+            return
+        need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
+        if self.sent.get(item.id) == (item.version, wanted):
+            return
+        self.sent[item.id] = (item.version, wanted)
+        if wanted is not None:
+            base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
+            await self.enqueue({**base, "fetched_at": time_text(now), "need": wanted.body()})
+            self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+
+    async def stop(self) -> None:
+        """Cancel every running own login (daemon shutdown)."""
+        for _version, task in self.logins.values():
+            task.cancel()
+        for _version, task in list(self.logins.values()):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
@@ -210,7 +342,7 @@ class FurtherPoller:
             state.unavailable_version = item.version
             state.unavailable_until = now + UNAVAILABLE_S
             self.line(f"quota_unavailable id={item.id} status={status}")
-            await self.enqueue({**base, "unavailable": True, "fetched_at": time_text(now)})
+            await self.enqueue(await self.with_need(item, {**base, "unavailable": True}, now, refused=True))
             return
         if status == 429:
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
@@ -228,12 +360,26 @@ class FurtherPoller:
         if not windows:
             self.line(f"no_windows id={item.id}")
             return
-        reading: dict[str, Any] = {**base, "windows": windows, "fetched_at": time_text(now)}
+        reading: dict[str, Any] = {**base, "windows": windows}
         known = self.refs.get(item.id)
         if known is not None and known[0] == item.version and account.api(self.desired):
             reading["account_ref"] = known[1]
-        await self.enqueue(reading)
+        await self.enqueue(await self.with_need(item, reading, now, refused=False))
         self.line(f"reported id={item.id} windows={len(windows)}")
+
+    async def with_need(
+        self, item: subscriptions.Subscription, reading: dict[str, Any], now: float, *, refused: bool
+    ) -> dict[str, Any]:
+        """The item with its `fetched_at` and, towards a hub that takes it, the record's need (module docstring)."""
+        found = {**reading, "fetched_at": time_text(now)}
+        if not need.api(self.desired):
+            return found
+        wanted = await self.need_of(item, now, refused=refused)
+        need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=not refused)
+        if wanted is not None:
+            found["need"] = wanted.body()
+            self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+        return found
 
     async def enqueue(self, item: dict[str, Any]) -> None:
         sync = runtime(self.context)

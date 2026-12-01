@@ -17,12 +17,15 @@ from agent_monitoring import assets, sample
 
 from agent_runner.metrics import textfile
 from agent_runner.model.operator import STATES, Summary
+from agent_runner.quota.need import Need
 
 from .conftest import MONITORING, REPO
 
 SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
-LABELS = {"server", "vm", "wg", "session", "state", "direction", "window", "__name__"}
+LABELS = {
+    "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
+}  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -159,6 +162,7 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-subscription-unmeasurable": "0m",
 }
 
 
@@ -198,7 +202,9 @@ def runner_metrics() -> set[str]:
     """What the runner's renderer writes for a snapshot with every entity, the daily spend and the operator's
     subscriptions (KOR-23)."""
     operator = Summary(problem=None, states=dict.fromkeys(STATES, 1), sessions={"a": 1}, newest_age_s=1.0)
-    return {metric.name for metric in textfile.metrics_of(sample.snapshot(1.0), spend=sample.SPEND, operator=operator)}
+    lost = [("01930099-0000-7000-8000-0000000000c1", 0.0, Need("token_expired", "human_check"))]
+    found = textfile.metrics_of(sample.snapshot(1.0), spend=sample.SPEND, operator=operator, unmeasurable=lost)
+    return {metric.name for metric in found}
 
 
 def asset_queries() -> list[str]:
@@ -305,6 +311,10 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert evaluator("agent-runner-sync-fatal") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-hub-disconnected") == {"type": "lt", "params": [1]}
+    assert expr("agent-runner-subscription-unmeasurable") == (
+        "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
+    )
+    assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:

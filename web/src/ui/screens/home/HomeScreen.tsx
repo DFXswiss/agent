@@ -15,7 +15,9 @@
 //   organization's subscriptions ("Subscriptions: n available · m used up – next release 14:05", ADR-081 section 6),
 //   then the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`).
 // - The four groups in this order: "Needs your decision", "Stuck", "Running", "Recently finished" (the last links the
-//   default workgroup's full task list), each a windowed list paged by the hub (`AttentionGroup.tsx`).
+//   default workgroup's full task list), each a windowed list paged by the hub (`AttentionGroup.tsx`). "Needs your
+//   decision" starts with the user's subscriptions that need a login or a check for humans (`SubscriptionRequests`,
+//   2026-12-01), counted in its number; they stay until the hub no longer names the need.
 // - The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as `?by=person`, no
 //   navigation entry of its own): by person the counters stay and the groups give way to one row per person with
 //   their main agents (`people/PeopleView.tsx`).
@@ -47,6 +49,9 @@ import { PeopleView } from './people/PeopleView';
 import { useSummary } from './hooks';
 import { QuotaCounter } from './QuotaCounter';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
+import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
+import { useSubscriptions } from '../../subscriptions/useSubscriptions';
+import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 
 /** The counters in their order: the situation of the task overview they open (and test ID suffix), field of the summary. */
 const COUNTERS: readonly [Situation, keyof AttentionSummary][] = [
@@ -140,6 +145,8 @@ export function HomeScreen() {
     app.store,
   );
   const now = useNow(true, 30_000);
+  // loaded once for the card "My subscriptions" and for "Needs your decision"
+  const subscriptions = useSubscriptions();
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -169,8 +176,9 @@ export function HomeScreen() {
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
   const wgName = (id: string) =>
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
+  const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
   const counts: Readonly<Record<string, number | null>> = {
-    needs_decision: summary?.needs_decision ?? null,
+    needs_decision: summary === null ? null : summary.needs_decision + requests,
     blocked: summary?.blocked ?? null,
     working: summary?.working ?? null,
   };
@@ -269,7 +277,7 @@ export function HomeScreen() {
       <GroupSwitch by={by} onChange={group} />
       <Counters org={org} />
       <QuotaCounter org={org} />
-      <SubscriptionsCard />
+      <SubscriptionsCard state={subscriptions} />
       {show === null && by === 'person' && (
         <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
       )}
@@ -286,6 +294,10 @@ export function HomeScreen() {
             now={now}
             {...(category !== 'done' && { count: counts[category] ?? null })}
             {...(category === 'done' && { extra: allTasks })}
+            {...(category === 'needs_decision' && {
+              lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
+              leading: requests,
+            })}
           />
         ))}
     </main>

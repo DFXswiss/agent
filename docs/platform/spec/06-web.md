@@ -312,7 +312,8 @@ The home of an organization shows where people are needed, across all workgroups
   1. per provider ONE line: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
      the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
-     total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
+     total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
+     ("action needed: 1") –, "usable now: X
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
@@ -344,13 +345,26 @@ The home of an organization shows where people are needed, across all workgroups
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
   with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now", not readable with "Log in now" – both
-  for a further subscription –, cannot be opened), note, use, listed (record or token file), plan, free (the one
+  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
+  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
   figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
   reset (its time),
   measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
+  **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
+  be measured, or soon will not be, shows on the card, the page and in the table what is to be done, with its button
+  and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
+  being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
+  platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
+  for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
+  never marked old. The button opens the login on the page: automatic for a subscription with its own mailbox, so the
+  provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
+  in the settings (§8.2). `?login=<id>` opens a login at once (one click from "Needs your decision" or from the
+  notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out. The
+  subscriptions that ask for a login or a check stand at the top of "Needs your decision" on the home page (the
+  longest waiting first, counted in its number) as long as the hub names the need; a `subscription.attention`
+  notification arriving live (the stream is opened with `account=1`) loads them again at once.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
   `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by

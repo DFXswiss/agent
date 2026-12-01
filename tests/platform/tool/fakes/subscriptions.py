@@ -50,6 +50,8 @@ class Subscriptions:
     usage_queries: list[dict[str, str]] = field(default_factory=list)
     duplicates: set[str] = field(default_factory=set)
     """Record IDs the list marks `duplicate` (HOT-39)."""
+    needs: dict[str, Json] = field(default_factory=dict)
+    """Record ID -> the `need` the list names (SUB-NEED)."""
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -90,6 +92,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "updated_at": now_ms_text(),
                 "reading": reading,
                 "duplicate": record["header"]["id"] in found.duplicates,
+                "need": found.needs.get(record["header"]["id"]),
                 "record": record,
             }
             for record, primary, reading in listed

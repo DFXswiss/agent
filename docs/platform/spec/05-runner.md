@@ -1316,6 +1316,27 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   renewal); the only exception is the login's own plaintext store in `tmp/login-<id>` while a full login runs (§11.6),
   removed on every path and, after a crash, at the next start of the daemon.
 
+### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
+
+A subscription is never left "not readable". The device that measures a record judges from the opened record and
+from the usage endpoint's answer (`quota/need.py`):
+
+- **cause** - why it is, or soon will be, not measurable: `token_expiring` (a token without refresh token - a
+  `login_token` of the agent tool, a full login without one - ends within 6 h), `token_expired` (`expires_at` passed),
+  `token_refused` (the endpoint refuses a token that has not ended by its own time), `renewal_failed` (the refresh token
+  was refused - `relogin`, no token any more - or the renewed login is still refused). A full login with a refresh
+  token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
+- **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
+  its owner logs it in).
+
+Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
+record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
+record whose own login just ended is measured again at once. The hub keeps the need until a reading without one,
+names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
+keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
+cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
+
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
 - **Cost classes.** `own`: the owner's subscription or API key; `dfx`: an operator subscription or `platform`
@@ -1691,6 +1712,21 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `scopes` without `user:profile` and `user:inference` → `scope_missing`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
+
+### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+
+The device that measures the owner logs a further subscription in again by itself - without a request and without a
+person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
+(KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`). It runs the full login of §11.6 with
+`--email` (the record's address, else the mailbox's) and the automation of §11.3 in the login's own sandbox (§11.3,
+`LOGIN_SANDBOX`), types the code and writes the login as the record's next version without a request (the measuring
+device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes). A check for humans
+is never answered: the login gives up at once (`human_check`) and the owner is asked (§10.6a); the owner's next
+`claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
+Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
+`login_failed`; without a mailbox nothing starts (`mailbox_missing`). The poller tries again after 6 h (`human_check`)
+or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon. Logged:
+`runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
 
 ## 12. Operations (ADR-012)
 

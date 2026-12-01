@@ -31,6 +31,7 @@ from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
 from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary, pool_for
+from agent_runner.quota import need
 from agent_runner.quota.openrouter import spend_metrics
 from agent_runner.store.pool import reader
 from agent_runner.store.pool import stats as pool_stats
@@ -202,7 +203,12 @@ class Sampler:
                     textfile.write_atomic,
                     directory,
                     textfile.render(
-                        textfile.metrics_of(snap, spend=spend_metrics(self.context), operator=self.operator())
+                        textfile.metrics_of(
+                            snap,
+                            spend=spend_metrics(self.context),
+                            operator=self.operator(),
+                            unmeasurable=need.unmeasurable(self.context),
+                        )
                     ),
                 )
             except OSError as exc:

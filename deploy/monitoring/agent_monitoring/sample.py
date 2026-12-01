@@ -3,10 +3,11 @@
     python -m agent_monitoring.sample --dir DIR [--capacity-low] [--interval S --count N]
 
 The snapshot has one device, a running VM with a working and an ended session, a pool VM whose probe failed, a
-stopped VM and four work VM slots, so every metric of the table of 08-monitoring.md section 3 (with the ADR-042 name
-of the slot total and a daily model spend) has at least one series. `--capacity-low` leaves no VM slot free
-(`agent_runner_device_capacity_low 1`). The file is written like the runner writes it (`write_atomic`: temp file, mode
-0644, `rename`), once, or `--count` times every `--interval` seconds with a fresh timestamp and growing counters.
+stopped VM, four work VM slots and one subscription that cannot be measured, so every metric of the table of
+08-monitoring.md section 3 (with the ADR-042 name of the slot total and a daily model spend) has at least one series.
+`--capacity-low` leaves no VM slot free (`agent_runner_device_capacity_low 1`). The file is written like the runner
+writes it (`write_atomic`: temp file, mode 0644, `rename`), once, or `--count` times every `--interval` seconds with a
+fresh timestamp and growing counters.
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.quota.need import Need
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
 
 WG = "01930002-0000-7000-8000-00000000000a"
+SUBSCRIPTION = "01930099-0000-7000-8000-0000000000c1"
 WORKING = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 ENDED = "01a1ee56-5e00-7003-8f1b-340691d99f04"
 RUNNING_VM, POOL_VM, STOPPED_VM = "vm-0a1b2c3d", "vm-0000beef", "vm-0000dead"
@@ -133,8 +136,13 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
 
 
 def write(directory: Path, wall: float, step: int = 0, capacity_low: bool = False) -> Path:
-    metrics = textfile.metrics_of(snapshot(wall, step, capacity_low), spend=SPEND)
+    metrics = textfile.metrics_of(snapshot(wall, step, capacity_low), spend=SPEND, unmeasurable=unmeasurable(wall))
     return textfile.write_atomic(directory, textfile.render(metrics))
+
+
+def unmeasurable(wall: float) -> list[tuple[str, float, Need]]:
+    """One subscription that has not been measurable for ten minutes: its login waits for a check for humans."""
+    return [(SUBSCRIPTION, wall - 600.0, Need("token_expired", "human_check"))]
 
 
 def run(
