@@ -1767,7 +1767,7 @@ else → `upstream_error` for that pull request. One final response `{step:"done
 repository or a number. The GitHub double computes `mergeable` asynchronously like GitHub (first read after head or
 base moved `null`) and offers `POST /_double/commits` to move a base in tests.
 
-**Migration numbers** (HOT-54, [ADR-382](../adr/382-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
+**Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
 request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
 (`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
 migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number

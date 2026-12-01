@@ -1,4 +1,4 @@
-"""The migration numbers of every open pull request as a commit status (HOT-54, ADR-382 section 2).
+"""The migration numbers of every open pull request as a commit status (HOT-54, ADR-386 section 2).
 
 The CI controller (`controller.Controller.poll`) hands each repository's open pull requests to `MigrationGate.poll`:
 

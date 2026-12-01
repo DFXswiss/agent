@@ -1,4 +1,4 @@
-# ADR-382: Migration numbers of parallel pull requests - checked before the merge, renumbered by the branch
+# ADR-386: Migration numbers of parallel pull requests - checked before the merge, renumbered by the branch
 
 Status: Proposed (2026-12-01). Section 2 is built with this pull request; sections 1 and 3 to 5 are proposed and are
 built in the next stages of HOT-54 once the owner decides them.
@@ -93,7 +93,7 @@ Alternatives:
     each with the number it has to take.
   Any finding blocks. Other open pull requests on the same base whose new migrations take one of the same numbers are
   named as a hint (`overlaps`): only one can be merged first.
-- **Status at the pull request**: the CI controller (`agent_runner.ci.migrations.MigrationGate`, spec 16 §18.1 step 5)
+- **Status at the pull request**: the CI controller (`agent_runner.ci.migrations.MigrationGate`, spec 16 §18.1 step 8)
   posts `agent/migrations` on the head of every open pull request of a declaring base: `failure` "not mergeable:
   runner 0049 is taken on develop, use 0050", or `success` with the numbers and the overlapping pull requests, or
   "no migration" (so the context can be required). It reads names only and runs nothing, so it covers every open pull

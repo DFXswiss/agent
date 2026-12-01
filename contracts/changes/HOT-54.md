@@ -1,6 +1,6 @@
 # HOT-54 – contract changes (migration numbers of parallel pull requests)
 
-ADR-027 section 3 (additive). Decision: ADR-382 section 2.
+ADR-027 section 3 (additive). Decision: ADR-386 section 2.
 
 ## Device requests (`requests/objects.json`)
 - New `migration_check {blocked, findings, added, overlaps}`: `findings` up to 20 `{series, code, file, free}` with

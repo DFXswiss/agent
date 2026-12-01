@@ -1,4 +1,4 @@
-"""Migration numbers of a pull request against its base (HOT-54, ADR-382 section 2).
+"""Migration numbers of a pull request against its base (HOT-54, ADR-386 section 2).
 
 The runner store and the hub load their migrations `NNNN_<name>.sql` only as the gapless series 0001, 0002, ...
 (`agent_runner.store.migrate`, `agent_hub.db.migrate`): two pull requests that each take the next free number of their

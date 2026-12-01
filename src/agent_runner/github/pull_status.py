@@ -33,7 +33,7 @@ everything else (an answer outside the contract, `5xx`, rate limits, network err
 request. The answer is `{step:"done", pulls}`; a failure `{step:"failed", code}` (both final). Log lines name the
 request, the count, the way the identity was chosen and the codes - never a repository or a number.
 
-**Migration numbers** (HOT-54, ADR-382 section 2): an open pull request whose base declares `.agent/migrations.json`
+**Migration numbers** (HOT-54, ADR-386 section 2): an open pull request whose base declares `.agent/migrations.json`
 gets `migrations` (`migration_numbers.body_of`): `blocked` when merging it would leave the base with a migration number
 twice, a gap or a changed migration, with the findings and the number each file has to take, its new migrations, and
 the other pull requests of this request on the same base that take one of its numbers (a hint). The reads use the same

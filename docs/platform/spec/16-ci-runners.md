@@ -1374,7 +1374,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.
-8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-382](../adr/382-migration-numbers-of-parallel-pull-requests.md)
+8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)
    §2): every open pull request of a base that declares `.agent/migrations.json` - also one refused in step 2, since
    this reads names and runs nothing - gets the status `agent/migrations` on its head: `failure` "not mergeable: …"
    with the number to take when a migration number is taken on the base, doubled, leaves a gap or when a migration of

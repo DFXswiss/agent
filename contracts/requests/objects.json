@@ -126,7 +126,7 @@
       "additionalProperties": false
     },
     "migration_check": {
-      "description": "the migration numbers of an open pull request against its base (HOT-54, ADR-382 section 2), present only when the base declares .agent/migrations.json: blocked when merging would leave a series with a number twice, a gap or a changed migration; each finding names the series, the code, the file and the number it has to take (null for changed); added lists the pull request's new migrations; overlaps names other pull requests of the same request and base that take one of these numbers (a hint)",
+      "description": "the migration numbers of an open pull request against its base (HOT-54, ADR-386 section 2), present only when the base declares .agent/migrations.json: blocked when merging would leave a series with a number twice, a gap or a changed migration; each finding names the series, the code, the file and the number it has to take (null for changed); added lists the pull request's new migrations; overlaps names other pull requests of the same request and base that take one of these numbers (a hint)",
       "type": "object",
       "properties": {
         "blocked": {

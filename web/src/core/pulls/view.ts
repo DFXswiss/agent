@@ -12,7 +12,7 @@
 //   and number (https only, never a link the session could choose);
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`);
-// - the migration check of an open or draft pull request (HOT-54, ADR-382 section 2) when the device sent one: blocked
+// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2) when the device sent one: blocked
 //   ("not mergeable") with the findings and the number each file has to take, else its new migrations, and the other
 //   pull requests that take one of its numbers as a hint; null for a closed or merged one and without a check.
 import { httpsUrl } from '../operations/view';
