@@ -563,7 +563,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "metric_rollup_cursor": [("id", SI), ("received_through", TS)],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
-    # what the terminal retention removed per scope (HOT-37, migration 0051, ADR-111 section 2)
+    # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
     "event_pruned": [("scope_id", U), ("events", BI), ("seq_xor", BI), ("bytes", BI), ("updated_at", TS)],
     # the subscription refuses the read of its quotas (KOR-40, migration 0016)
     "quota_unreadable": [("owner_id", U), ("since", TS), ("device_id", U)],

@@ -1,13 +1,13 @@
-"""U-HUB-storage (terminal recording): no terminal recording is kept (rule E-46) - every `session.terminal` event goes
-through `hub.prune_terminal` once the audit job summarised it and is accounted for per scope; nothing else ever leaves
-`hub.event` (HOT-37, ADR-111 section 2)."""
+"""U-HUB-storage (terminal recording): no terminal recording is kept (rule E-46) - every stored `session.terminal`
+event goes through `hub.prune_terminal`, whatever the audit job has looked at and whatever its session, and is
+accounted for per scope; nothing else ever leaves `hub.event` (HOT-37, ADR-111 section 2)."""
 
 from __future__ import annotations
 
-import logging
 from functools import reduce
 from operator import xor
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -43,47 +43,38 @@ def test_every_terminal_event_goes_and_the_conversation_stays(store: Store) -> N
     assert prune(store, session) == Pruned()
 
 
-def test_only_what_the_audit_job_summarised_goes(store: Store) -> None:
-    """ADR-063 section 4: the audit job counts each event once; an event it has not looked at yet stays until the
-    next pass after it did."""
+def test_every_terminal_event_goes_whatever_the_audit_job_has_looked_at(store: Store) -> None:
+    """E-46: the audit job no longer summarises terminal output, so its cover is no condition (an event above it would
+    otherwise stay for ever)."""
     session = store.session()
     seqs = [store.event(session, covered=False) for _ in range(4)]
     store.cover(WG, seqs[1])
-    assert prune(store, session) == Pruned(2, 200)
-    assert store.seqs(session) == seqs[2:]
-    store.cover(WG, seqs[3])
-    assert prune(store, session) == Pruned(2, 200)
+    assert prune(store, session) == Pruned(4, 400)
     assert store.seqs(session) == []
+    assert store.pruned() == (4, reduce(xor, seqs), 400)
 
 
-def test_the_database_function_itself_keeps_what_the_audit_job_has_not_summarised(
-    store: Store, migrated_db: HubDatabase
-) -> None:
-    """Review HOT-37 part 2 no. 2: `hub.prune_terminal` checks the audit cover itself - a writer that names an
-    uncovered seq directly removes nothing, a covered one goes."""
+def test_the_database_function_removes_uncovered_terminal_events(store: Store, migrated_db: HubDatabase) -> None:
+    """`hub.prune_terminal` itself checks only the kind: a writer that names an event above the audit cover, or in a
+    scope the audit job has never looked at, removes it and accounts for it."""
     session = store.session()
     covered = store.event(session)
     uncovered = store.event(session, covered=False)
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
         row = connection.execute(
             "SELECT pruned_events, pruned_bytes FROM hub.prune_terminal(%s, %s::bigint[], %s)",
-            (WG, [uncovered], store.now()),
-        ).fetchone()
-        assert row == (0, 0)
-        row = connection.execute(
-            "SELECT pruned_events, pruned_bytes FROM hub.prune_terminal(%s, %s::bigint[], %s)",
             (WG, [covered, uncovered], store.now()),
         ).fetchone()
-        assert row == (1, 100)
-    assert store.seqs(session) == [uncovered]
-    assert store.pruned() == (1, covered, 100)
-    # a scope the audit job has never looked at keeps everything
+        assert row == (2, 200)
+    assert store.seqs(session) == []
+    assert store.pruned() == (2, covered ^ uncovered, 200)
     other = store.session()
     seq = store.event(other, scope=ORG, covered=False)
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
         assert connection.execute(
             "SELECT pruned_events FROM hub.prune_terminal(%s, %s::bigint[], %s)", (ORG, [seq], store.now())
-        ).fetchone() == (0,)
+        ).fetchone() == (1,)
+    assert store.pruned(ORG) == (1, seq, 100)
 
 
 def test_batches_keep_transactions_short(store: Store) -> None:
@@ -148,22 +139,33 @@ def test_every_session_with_terminal_events_is_found_and_emptied(store: Store) -
         assert terminal.sessions(connection) == []
 
 
-def test_the_job_logs_what_it_removed(store: Store, caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.INFO, logger="agent_hub.storage")
-    context = store.hub.app.state.hub
-    assert jobs.terminal_retention(context) == Pruned()
-    assert caplog.messages == []
-    session = store.session()
-    for _ in range(3):
-        store.event(session)
-    assert jobs.terminal_retention(context) == Pruned(3, 300)
-    assert caplog.messages == ["storage.terminal_retention events=3 bytes=300"]
+def test_events_without_a_known_session_go_as_well(store: Store) -> None:
+    """The pass by session reaches only sessions the hub knows; what is left - no session, or a session the hub does
+    not know - goes in the last step (`rest`), in full batches with a pause after each."""
+    known = store.session()
+    stranger = UUID("01930037-0000-7000-8000-0000000000ff")
+    seqs = [store.event(known), store.event(None), store.event(stranger), store.event(None, covered=False)]
+    kept = store.event(None, "session.output")
+    with store.hub.pool.connection() as connection:
+        assert terminal.sessions(connection) == [known]
+        assert sorted(terminal.rest(connection, batch=10)) == [(WG, seq) for seq in seqs]
+        assert len(terminal.rest(connection, batch=2)) == 2
+        assert terminal.of_session(connection, known) == [(WG, seqs[0])]
+    pauses: list[None] = []
+    assert terminal.prune_all(store.hub.pool, store.now(), batch=1, pause=lambda: pauses.append(None)) == Pruned(4, 400)
+    # batch 1: the session's event (full, pause), its empty look; the rest 1 + 1 + 1 (full, pause each), an empty look
+    assert len(pauses) == 4
+    with store.hub.pool.connection() as connection:
+        assert terminal.rest(connection) == []
+        assert connection.execute("SELECT scope_seq FROM hub.event WHERE scope_id = %s", (WG,)).fetchall() == [(kept,)]
+    assert store.pruned() == (4, reduce(xor, seqs), 400)
 
 
-def test_the_jobs_are_registered(hub: HubHarness) -> None:
+def test_no_job_keeps_deleting(hub: HubHarness) -> None:
+    """E-46: the hub refuses the kind, so nothing new arrives; the stored events go with one cleanup run, which the
+    operator starts (`storage-cleanup --phase terminal`), not a job at the deployment."""
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
+    assert "storage.terminal_retention" not in found
     assert found["storage.context_retention"].interval_seconds == 3600
-    assert found["storage.terminal_retention"].interval_seconds == 600
     assert found["storage.textfile"].interval_seconds == 60
-    names = ["storage.context_retention", "storage.terminal_retention", "storage.textfile"]
-    assert [job.name for job in jobs.JOBS] == names
+    assert [job.name for job in jobs.JOBS] == ["storage.context_retention", "storage.textfile"]

@@ -83,8 +83,8 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     assert "session.terminal" not in after["kinds"]
     assert set(before["tables"]) == set(after["tables"]) >= {"event", "context_chunk"}
     assert before["database"] > 0
-    # gently: a pause after every batch - superseded 2 + 1, closed 1, one per session with terminal output, and one
-    # after each full batch of receipts and samples
+    # gently: a pause after every batch - superseded 2 + 1, closed 1, and one after each full batch of terminal events
+    # (3 at batch 2), receipts and samples
     assert PAUSES == [0.05] * 6
     # a second run finds nothing
     again = io.StringIO()

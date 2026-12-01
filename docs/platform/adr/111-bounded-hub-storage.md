@@ -85,18 +85,22 @@ The owner's rule of 1 December: *what is a copy, derivable or only passing throu
 reads: the conversation (`session.output`), every tool call with its result (`session.tool`) and the file changes
 (`session.file`). The recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
 table, against 10 MB for all conversations. Rule E-46 (merged with #349): no terminal recording is kept, and the stored
-ones are deleted completely. An earlier draft of this part kept a window while the session lived; E-46 replaces it.
-Where the recording stops being produced is the work of the task that removes it from the platform; the hub deletes
-**every** `session.terminal` event, of live and ended sessions alike, as soon as the audit job has summarised it.
-The job `storage.terminal_retention` (every 10 minutes) removes them through `hub.prune_terminal` (hub
-migration 0051), the only way out of the append-only event table: a `SECURITY DEFINER` function that deletes only
-`session.terminal` rows the audit job has summarised (ADR-063 §4) and adds count, XOR of the `scope_seq` and bytes of
-what it removed to `hub.event_pruned`. The trigger `hub.refuse_change` lets exactly that delete through; every other
-change of an append-only row is refused as before. Every kept event keeps its signature. The org export carries
-`event_pruned`, and the restore checks that the kept events of a scope and the pruned count make up its head and that
-the XORs match (`agent_hub.backup.restore.verify_events`): no other event can be missing unnoticed. The web already
-treats a seq it is not given as a terminal chunk of others (`web/src/core/net/sse.ts`), the runner's pull never asks
-for terminal output.
+ones are deleted completely (on 1 December the production hub held about 4.35 million of them, about 8 GB with their
+indexes). Since E-46 (#357) the guest records nothing, the runner forwards nothing and the hub refuses the kind
+(`kind_not_allowed`), so nothing new arrives. An earlier draft of this part kept a window while the session lived; E-46
+replaces it, and no job keeps deleting: the operator removes **every** stored `session.terminal` event, of live and
+ended sessions alike, with one run of `agent-hub storage-cleanup --phase terminal` after the deployment
+(`agent_hub.storage.terminal`: session by session, then whatever has no session the hub knows).
+The run removes them through `hub.prune_terminal` (hub migration 0051), the only way out of the append-only event
+table: a `SECURITY DEFINER` function that deletes only `session.terminal` rows and adds count, XOR of the `scope_seq`
+and bytes of what it removed to `hub.event_pruned`. An earlier draft also required the audit job's cover (ADR-063 §4);
+since E-46 the job no longer summarises the kind, so that condition protected nothing and could keep an event above the
+cover for ever - it is gone, and every stored terminal event is deletable. The trigger `hub.refuse_change` lets exactly
+that delete through; every other change of an append-only row is refused as before. Every kept event keeps its
+signature. The org export carries `event_pruned`, and the restore checks that the kept events of a scope and the
+pruned count make up its head and that the XORs match (`agent_hub.backup.restore.verify_events`): no other event can be
+missing unnoticed. The web treats a seq a pull does not return as an event it does not read
+(`web/src/core/net/sse.ts`), the runner's pull never asks for terminal output.
 
 ### 3. No full copies of outputs; passing-through rows go (part 2)
 - **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
@@ -147,8 +151,8 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
   and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
-- The terminal recording of an ended session is not available after an hour; the session's conversation and tool
-  calls are. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
+- No terminal recording is available any more (E-46); the session's conversation and tool calls are. The deletion
+  cannot be undone except from a backup taken before it. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
   `AGENT_HUB_TEXTFILE_DIR`; new alert rule `agent-hub-database-per-task`.
 - A restore on another device depends on a checkout by the session for the committed files; on the device that took the
   checkpoint nothing changes for the session. The runner keeps encrypted copies of those files, bounded like its cache.

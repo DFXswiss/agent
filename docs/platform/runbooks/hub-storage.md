@@ -9,7 +9,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 | Data | Bound | Where |
 |---|---|---|
 | Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) |
-| Terminal recording (`session.terminal`) | none (rule E-46): every event goes once the audit job summarised it | job `storage.terminal_retention` (10 min), `hub.prune_terminal` |
+| Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
 | Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) |
@@ -18,7 +18,10 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 ## 2. Rollout
 
 1. Migrate the hub (`agent-hub migrate`: migration `0051_storage_bounds`, no lock on the event table) and start the
-   release. The jobs start to bound what is new and work through the backlog in small steps.
+   release. The jobs start to bound what is new and work through the backlog of receipts and samples in small steps;
+   nothing deletes terminal events until the cleanup of section 3 runs. Check first that the migration is in place:
+   `SELECT to_regclass('hub.event_pruned'), to_regprocedure('hub.prune_terminal(uuid,bigint[],timestamptz)');`
+   names both (neither NULL).
 2. Update the runners (the caps of tool, file and run outputs; runner migration `0043_git_tree` came with part 1).
 3. Run the cleanup (section 3) and give the space back (section 4).
 4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5).
@@ -39,6 +42,13 @@ agent-hub storage-cleanup --phase terminal         # one phase (repeatable): con
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, one `{"phase", "removed", "bytes", "seconds"}`
   per phase, `{"after": …}`. Keep the lines in the incident or change record: they are the measurement.
 - Exit codes: 0 done, 2 configuration error, 3 database not reachable.
+- After `--phase terminal`, as the owner or writer role: `SELECT count(*) FROM hub.event WHERE kind =
+  'session.terminal';` is 0, and every scope still adds up -
+  `SELECT h.scope_id FROM hub.scope_head h LEFT JOIN hub.event_pruned p USING (scope_id) WHERE h.seq <> (SELECT
+  count(*) FROM hub.event e WHERE e.scope_id = h.scope_id) + COALESCE(p.events, 0);` returns no row. A restore check of
+  an export (`agent-hub restore` into an empty database) verifies the same with the XOR of the seqs.
+- The deletion cannot be undone: only a backup taken before it still holds the recordings. Remove those backups too
+  when their retention allows, so that no copy of the recordings is kept (rule E-46).
 - The database file does not shrink yet: the freed space is reused by new rows (autovacuum).
 
 ## 4. Giving the space back

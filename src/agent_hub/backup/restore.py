@@ -576,7 +576,7 @@ def verify_events(
     rows: Iterable[Row], heads: Sequence[Row], logs: Mapping[str, VerifiedLog], pruned: Iterable[Row] = ()
 ) -> None:
     """Every event (in primary-key order), and `scope_seq` from 1 per scope up to the scope head without a gap but
-    those the terminal retention accounted for (HOT-37, `hub.event_pruned`): per scope the kept events and the pruned
+    those the terminal cleanup accounted for (HOT-37, `hub.event_pruned`): per scope the kept events and the pruned
     count make up the head, and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head. Holds one
     event and a few counters per scope."""
     counts: dict[str, int] = {}

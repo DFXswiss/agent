@@ -30,11 +30,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- what grows with time: removed by a rule (ADR-111) ---
         "event": (
             "retention",
-            "session.terminal: none kept (rule E-46), every one removed once the audit job summarised it"
-            " (storage.terminal_retention); tool, file and run bodies capped at the source; the rest is the task's"
-            " conversation",
+            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal;"
+            " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
-        "event_pruned": ("latest", "one row per scope: what the terminal retention removed"),
+        "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
