@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24)
 
-- KONZEPT: A15, Idee 36, E-19
+- [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
 - Summary: A personal connection follows the person who gave the instruction: operations use the GitHub connection of the turn's verified prompt author (children inherit it), never the task owner's as such; one module decides; nobody's connection without exactly one such person; the operator's GitHub for exactly one user
 

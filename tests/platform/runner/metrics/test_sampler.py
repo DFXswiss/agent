@@ -91,6 +91,7 @@ def add_session(harness: Harness, session_id: str, vm_id: str | None, state: str
 class FakePusher:
     def __init__(self) -> None:
         self.notified = 0
+        self.rejected = 0  # HOT-44: items the hub rejected (`agent_runner_device_outbox_rejected_total`)
 
     def notify(self) -> None:
         self.notified += 1

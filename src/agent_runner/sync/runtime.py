@@ -91,6 +91,7 @@ def build(context: Any, options: SyncOptions) -> SyncRuntime:
         clock=host.clock,
         sleep=host.sleep,
         backoff=Backoff(random=options.random),
+        wall=options.wall,
         **dict(options.pusher_settings),
     )
     ws = WsClient(

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25)
 
-- KONZEPT: [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
+- [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
 - Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), moving off the token files
 

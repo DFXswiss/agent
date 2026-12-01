@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24)
 
-- KONZEPT: §3, §6
+- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6)
 - Deviates from DESIGN.md: no
 - Summary: The first prompt reaches the agent only after it listed the platform tools (no prompt on the command line; start step `tools_ready`; restart when the tools stay away); connecting MCP methods answered, refused methods named
 

@@ -5,7 +5,7 @@
 // entries, pictures only for rows in the window), refusal, failures, the work VM note, and a record of 5 000 actions
 // with bounded rows and decoded pictures.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import type { BrowserContext } from '../../src/core/browser/watch';
 import type { BrowserListener } from '../../src/core/browser/watchlist';
@@ -38,10 +38,13 @@ afterEach(() => vi.useRealTimers());
 const shownPictures = () => document.querySelectorAll('img[src^="data:image/jpeg;base64,"]').length;
 
 describe('chat item browser.state', () => {
-  /**
-   * The chat item of `body` (its card is a lazy chunk: resolves once it is shown). The first test of the file loads
-   * and transforms the chunk, which takes longer than `waitFor`'s 1 s while the whole suite runs in parallel.
-   */
+  // the card is a lazy chunk: it is loaded once here, so no test waits for the module to be transformed and the
+  // card's `waitFor` keeps its default
+  beforeAll(async () => {
+    await import('../../src/ui/browser/StateCard');
+  });
+
+  /** The chat item of `body` (its card is a lazy chunk: resolves once it is shown). */
   async function card(t: TaskWorld, body: unknown, sessionId: string | null = MAIN, at = START) {
     const { Component } = chatItem;
     const item = { key: 'k', kind: 'browser.state', at, seq: 1, sessionId, author: null, body };
@@ -50,12 +53,10 @@ describe('chat item browser.state', () => {
       [{ path: '/o/:org/t/:task', element: <Component item={item} /> }],
       `/o/${t.org}/t/${TASK}`,
     );
-    await waitFor(
-      () =>
-        expect(
-          document.querySelector('[data-testid="chat.browser.state"], [data-testid="chat.workvm.invalid"]'),
-        ).not.toBeNull(),
-      { timeout: 5000 },
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-testid="chat.browser.state"], [data-testid="chat.workvm.invalid"]'),
+      ).not.toBeNull(),
     );
     return mounted;
   }

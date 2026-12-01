@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30)
 
-- KONZEPT: –
+- [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
 
 Changes the checkpoint content of [ADR-072](072-session-context-resume.md) §2 and §6. Keeps the zero-knowledge hub of
@@ -137,7 +137,7 @@ it, and the browser keeps recording. Whether these pictures go is the owner's de
   1 December at 1/100 and asserts what the cleanup and the reclaim leave.
 
 ### 5. The audit of reads (part 2, a review without a change)
-Every authenticated read writes `read.<resource>` before its answer leaves the hub (03-api.md §1, KONZEPT §8 P6
+Every authenticated read writes `read.<resource>` before its answer leaves the hub (03-api.md §1, [KONZEPT §8 Punkt 6](../KONZEPT.md#k-8-b6)
 "Lesezugriffe protokolliert"), and ADR-063 §3 already counts the repeats of one read key within 300 s in one
 `audit.repeat` row. A summary per reader and hour would drop which pages and filters were read within the hour - the
 query fingerprint is part of the read key on purpose (ADR-063 §3) - and would need a new decision against P6; the

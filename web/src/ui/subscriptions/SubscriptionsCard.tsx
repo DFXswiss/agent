@@ -1,16 +1,27 @@
 // The card "My subscriptions" on the home page (rule E-30, KOR-68): the provider rows of every subscription of the
 // user, measured centrally, collapsed and opened per provider; a link to the full page. Without any subscription it
 // shows the way to add one. Hidden while the first load runs and when the hub cannot answer (an older release has no
-// such route): the situation view stays as it was.
+// such route): the situation view stays as it was. A subscription that needs something says what, with the link to its
+// login and since when (`NeedLine`), never "not readable".
 import { Link } from 'react-router-dom';
 import { forFable, providerGroups } from '../../core/subscriptions/subscriptions';
 import { useNow } from '../countdown/useNow';
 import { ProviderList, TICK_MS, useTexts } from './ProviderList';
-import { useSubscriptions } from './useSubscriptions';
+import { type SubscriptionsState, useSubscriptions } from './useSubscriptions';
 
-export function SubscriptionsCard() {
+/** `state`: the subscriptions the home page loads once for the card and for "Needs your decision"; without it the
+ *  card loads them itself. */
+export function SubscriptionsCard({ state }: { readonly state?: SubscriptionsState }) {
+  return state === undefined ? <OwnCard /> : <Card state={state} />;
+}
+
+function OwnCard() {
+  return <Card state={useSubscriptions()} />;
+}
+
+function Card({ state }: { readonly state: SubscriptionsState }) {
   const { t } = useTexts();
-  const { rows } = useSubscriptions();
+  const { rows } = state;
   const now = useNow(true, TICK_MS);
   if (rows === null) return null;
   return (

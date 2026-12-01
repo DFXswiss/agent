@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §9
+- [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: yes (§19.1, github-accounts)
 - Summary: GitHub App, device flow, REST only
 

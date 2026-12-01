@@ -155,6 +155,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_quota", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
+    TableRule("subscription_need", "owner_id = ANY(%(users)s)"),  # SUB-NEED, 05-runner.md section 10.6a
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3

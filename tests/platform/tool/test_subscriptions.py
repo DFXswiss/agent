@@ -134,6 +134,28 @@ def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, h
     assert "duplicate" not in entries[further]
 
 
+def test_list_says_what_a_subscription_needs_never_not_readable(tool: Tool, hub: HubFake, account: User) -> None:
+    """SUB-NEED: the hub's need becomes what is to be done - a login, a check for humans, or the platform at work."""
+    since = "2026-11-30T19:30:00.000Z"
+    check = add(hub, account.id, sealed(hub, account, body(name="C")), reading(None, unreadable=True))
+    login = add(hub, account.id, sealed(hub, account, body(name="L")), reading(10.0))
+    renewing = add(hub, account.id, sealed(hub, account, body(token=None, name="R")))
+    needs = state_of(hub).needs
+    needs[check] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    needs[login] = {"cause": "token_expiring", "blocker": "mailbox_missing", "since": since}
+    needs[renewing] = {"cause": "renewal_failed", "blocker": None, "since": since}
+    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    assert {key: (entries[key]["status"], entries[key]["since"]) for key in (check, login, renewing)} == {
+        check: ("check_needed", since),
+        login: ("login_needed", since),
+        renewing: ("renewing", since),
+    }
+    assert entries[check]["need"] == {"cause": "token_expired", "blocker": "human_check"}
+    assert entries[check]["next"] == f"agent-platform subscriptions login --id {check}"
+    assert "next" not in entries[renewing]  # the platform is at work
+    assert all(item["status"] != "not_readable" for item in entries.values())
+
+
 def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     primary = sealed(hub, account, body())
@@ -178,7 +200,8 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert entries[out]["next"] == f"agent-platform subscriptions login --id {out}"
     assert entries[out]["use"] == {"pool": False, "orgs": []}
     assert entries[out]["measured_at"] is None
-    assert (entries[refused]["status"], entries[refused]["since"]) == ("not_readable", entries[refused]["measured_at"])
+    # never "not readable" (SUB-NEED): without the hub's need (an older hub) a login is needed since the refusal
+    assert (entries[refused]["status"], entries[refused]["since"]) == ("login_needed", entries[refused]["measured_at"])
     assert entries[refused]["next"] == f"agent-platform subscriptions login --id {refused}"  # a setup token: log in
     assert "next" not in entries[primary["header"]["id"]]
     assert {key: entries[key]["code"] for key in (bad_use, wrong_key, stale, stranger)} == {
