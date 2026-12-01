@@ -43,7 +43,9 @@ SPEC_PLATFORM_TYPES = (
 )
 # 04-crypto.md section 4.4 and 02-data-model.md section 2.7 (device_request.kind).
 SPEC_CREDENTIAL_KINDS = "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules"
-SPEC_REQUEST_KINDS = "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open"
+SPEC_REQUEST_KINDS = (
+    "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore"
+)
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
     "/v1/stream": ("ws/sse/query.json", "ws/sse/frame.json"),
@@ -95,8 +97,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     rows = [e for e in index["endpoints"] if e["owner"] == "CTR-03"]
     # later packages add device rows of their own (KOR-33: context checkpoints; KOR-44: the browser; KOR-57: the
     # orchestrator session; KOR-69: subscriptions; KOR-53: the analysis reads of a workgroup; KOR-74: mailboxes;
-    # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel)
-    owners = ("KOR-33", "KOR-44", "KOR-57", "KOR-69", "KOR-53", "KOR-74", "ATT-01", "ADR-106")
+    # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel; KOR-75: working modes)
+    owners = ("KOR-33", "KOR-44", "KOR-57", "KOR-69", "KOR-53", "KOR-74", "ATT-01", "ADR-106", "KOR-75")
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
         e["path"] for e in index["endpoints"] if e["path"].startswith("/v1/device/")

@@ -524,6 +524,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("updated_at", TS),
     ],
+    # the working modes of tasks (KOR-75, migration 0057, ADR-098)
+    "task_mode": [
+        ("task_id", U),
+        ("mode", T),
+        ("version", INT),
+        ("state", T),
+        ("chosen_by", U),
+        ("way", T),
+        ("op_id", U),
+        ("origin_task", U),
+        ("changed_at", TS),
+        ("changed_by", U),
+        ("reason", T),
+        ("driver_state", J),
+        ("settings_sealed", J),
+    ],
     "device_request": [
         ("id", U),
         ("user_id", U),
@@ -887,6 +903,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "agent_profile": ("scope", "scope_id", "name"),
+    "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "quota_snapshot": ("owner_id", "window"),
@@ -1053,6 +1070,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
         ("task_attention", "(owner_id, category, wg_id)"),
+        ("task_mode", "(chosen_by) WHERE (state = 'on'::text)"),
         ("event", "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)"),
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
@@ -1142,6 +1160,9 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
         ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-351
+        ("task_mode", "state", ["on", "off"]),
+        ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
+        ("task_mode", "reason", ["person", "session", "chooser_left"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1169,7 +1190,15 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         (
             "device_request",
             "kind",
-            ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open"],
+            [
+                "github.connect",
+                "claude.login",
+                "credential.check",
+                "mailbox.check",
+                "github.pull_status",
+                "vnc.open",
+                "mac.restore",
+            ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)

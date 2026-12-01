@@ -17,10 +17,10 @@ from __future__ import annotations
 import asyncio
 import functools
 import re
-from typing import Any, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW
@@ -58,6 +58,9 @@ class CreateTaskRequest(BaseModel):
     placement: Placement | None = None
     github_identity: str | None = None
     analysis: dict[str, Any] | None = None
+    modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(
+        default_factory=list, max_length=16
+    )
     urgency: str | None = None
     assignee_id: str | None = None
     topic_id: str | None = None
@@ -136,6 +139,8 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         github_identity=identity,
         author=actor(principal).id,
         analysis=body.analysis,
+        modes=list(dict.fromkeys(body.modes)),
+        principal=principal,
         ticket=ticket,
         orchestrator=body.orchestrator,
         local=body.local_session,

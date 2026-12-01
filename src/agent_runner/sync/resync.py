@@ -43,8 +43,7 @@ async def body(conn: AsyncConnection[Any], refused: Mapping[str, Any], wall: flo
     if refused.get("resync") is True or not isinstance(session_id, str):
         return None
     cur = await conn.execute(
-        "SELECT state, vm_id, model_access, model_id, claude_session_id IS NOT NULL FROM runner.session"
-        " WHERE id = %s",
+        "SELECT state, vm_id, model_access, model_id, claude_session_id IS NOT NULL FROM runner.session WHERE id = %s",
         (session_id,),
     )
     row = await cur.fetchone()

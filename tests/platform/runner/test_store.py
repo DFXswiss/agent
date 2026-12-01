@@ -31,6 +31,7 @@ from agent_runner.store.cluster import (
     ClusterTools,
     device_tools,
     durable_wal_sync_method,
+    ensure_connections,
     ensure_durable,
     start_store,
     stop_store,
@@ -421,6 +422,64 @@ TABLES = {
     "session_profile": ["session_id", "profile", "created_at"],
     # 0038 (KOR-74, ADR-099 section 3): the newest verified version of each mailbox record (no rollback)
     "mailbox_seen": ["id", "owner_id", "version"],
+    # 0052 (ADR-325): the stock of dedicated Macs, their allocations, mirrors and erasures
+    "mac_box": [
+        "id",
+        "name",
+        "host",
+        "ssh_port",
+        "serial",
+        "model",
+        "chip",
+        "cpus",
+        "memory_gib",
+        "disk_gib",
+        "erase_method",
+        "ecid",
+        "state",
+        "state_since",
+        "host_key",
+        "generation",
+        "problem",
+        "added_at",
+    ],
+    "mac": [
+        "id",
+        "box_id",
+        "scope",
+        "task_id",
+        "session_id",
+        "requested_by",
+        "org_id",
+        "wg_id",
+        "owner_id",
+        "triggered_by",
+        "purpose",
+        "account",
+        "state",
+        "created_at",
+        "last_used_at",
+        "until",
+        "released_at",
+        "release_reason",
+    ],
+    "mac_mirror": ["mac_id", "session_id", "root", "manifest", "updated_at"],
+    "mac_erase": [
+        "id",
+        "box_id",
+        "mac_id",
+        "method",
+        "started_at",
+        "ended_at",
+        "outcome",
+        "mdm_command",
+        "mdm_sent_at",
+        "package_command",
+    ],
+    # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
+    "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
+    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at"],
+    "mode_rate": ["identity", "window_start", "used"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [
@@ -851,6 +910,29 @@ def test_every_start_checks_and_sets_the_wal_sync_method(tmp_path: Path) -> None
         assert ensure_durable(admin, ClusterTools(wal_sync_method="open_sync")) == "set"
     finally:
         stop_store(pg_dir)
+
+
+def test_the_daemons_cluster_gets_the_connections_its_pools_need(tmp_path: Path) -> None:
+    """HOT-42: PostgreSQL's 100 connections of `initdb` capped the daemon's pools below what the host carries. The
+    daemon's start raises `max_connections` once (a restart of its own cluster, before it opens its pools); later
+    starts only check it. Tools of a shared server never change it."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=150)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_connections").fetchone()
+        assert row == ("150",)
+        assert "max_connections = '150'" in (pg_dir / "data" / "postgresql.auto.conf").read_text(encoding="utf-8")
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_connections(admin, pg_dir, 150, tools) == "ok"
+        assert ensure_connections(admin, pg_dir, 120, tools) == "ok"  # more than enough already: never lowered
+        assert ensure_connections(admin, pg_dir, 999, ClusterTools()) == "default"
+        assert start_store(pg_dir, tools, connections=150) == dsn
+    finally:
+        stop_store(pg_dir)
+    assert device_tools().own_server is True
+    assert ClusterTools().own_server is False
 
 
 def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None:

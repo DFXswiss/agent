@@ -34,7 +34,8 @@ TOKEN_FIELDS = {
     "cache_read": "cache_read_tokens",
     "cache_write": "cache_write_tokens",
 }
-SIZES = ("session", "standard", "large", "xlarge")
+SIZES = ("session", "standard", "large", "xlarge", "mac")
+"""Runtime price sizes; `mac` is the hour of a dedicated Mac (ADR-325 section 10)."""
 DEFAULT = "default"
 MAX_PRICE = Decimal(1000)
 MAX_FACTOR = Decimal(100)

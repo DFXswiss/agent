@@ -59,6 +59,7 @@ SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
+MODES_TEST = "AGENT_HUB_MODES_TEST"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -93,6 +94,7 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
         CONTEXT_CLOSED_DAYS,
+        MODES_TEST,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -280,6 +282,8 @@ class HubConfig:
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
     context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
     """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
+    modes_test: bool = False
+    """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -553,6 +557,13 @@ def load_model_catalog(path: Path) -> ModelCatalog:
         raise ConfigError(f"{MODEL_CATALOG} is not a valid model catalog: {error}") from None
 
 
+def _modes_test(environ: Mapping[str, str]) -> bool:
+    value = _value(environ, MODES_TEST)
+    if value not in (None, "0", "1"):
+        raise ConfigError(f"{MODES_TEST} must be 0 or 1")
+    return value == "1"
+
+
 def load_config(environ: Mapping[str, str]) -> HubConfig:
     """The configuration of the hub process from the environment; raises `ConfigError` on the first problem.
 
@@ -642,4 +653,5 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         context_closed_days=_bounded_int(
             environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
+        modes_test=_modes_test(environ),
     )

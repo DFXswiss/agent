@@ -1,0 +1,21 @@
+{
+  "state.waiting": "Waiting for a dedicated Mac (place {position}, {reason})",
+  "state.assigned": "Dedicated Mac assigned",
+  "state.released": "Dedicated Mac released ({reason})",
+  "state.released.plain": "Dedicated Mac released",
+  "reason.all_assigned": "every Mac is in use",
+  "reason.erasing": "a Mac is being erased",
+  "reason.no_stock": "no Mac is ready",
+  "reason.released": "released",
+  "reason.idle": "idle",
+  "reason.expired": "its time ran out",
+  "reason.session_ended": "session ended",
+  "reason.task_closed": "task closed",
+  "reason.credit_exhausted": "credit used up",
+  "reason.failed": "failed",
+  "reason.timeout": "no Mac became free in time",
+  "box": "{box}: {model}, {chip}",
+  "until": "Reserved until",
+  "runtime": "Runtime {runtime}",
+  "erase": "The Mac is erased completely before another task gets it."
+}

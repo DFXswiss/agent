@@ -395,6 +395,8 @@ agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
+agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
+agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
 agent-platform local list                        # the local sessions of this Mac
@@ -409,6 +411,22 @@ agent-platform browser show --session <session_id> [--browser <browser_id>] [--l
 agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
+
+**Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
+way of working to a task (for example `a38`). None is ever on by itself; choose one only when your user asks for it.
+
+```sh
+agent-platform modes list                                         # the catalogue: one line per mode, what it needs
+agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
+agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
+```
+
+`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
+that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
+first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
+the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
 When an operation of a session needs GitHub and your user has no usable GitHub connection, or the connection does not
 reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
@@ -429,6 +447,13 @@ runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelle
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).
+
+A session that needs real Apple hardware orders a **dedicated Mac** (operation `mac.request`, ADR-325): a whole Mac mini
+of the device's stock, only for its task, erased completely before another task gets it. `session mac` gives the
+session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` and `reason`, `assigned` with `box`,
+`model`, `chip` and `until`, or `released` with `reason` and `runtime_ms`) and the runtime of the session's and the
+task's Macs. Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
+`mac_id`).
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
 usage, audit, operations and metrics of the workgroups your user may read and answers with proposals; it changes

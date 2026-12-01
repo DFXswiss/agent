@@ -80,13 +80,38 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_task_is_registered() -> None:
-    assert [TaskSpec("workvm", tasks.run_workvm)] == tasks.TASKS
+    assert [
+        TaskSpec("workvm", tasks.run_workvm),
+        TaskSpec("workvm_health", tasks.run_workvm_health),
+    ] == tasks.TASKS
 
 
 def test_without_work_vms_the_task_ends_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tasks, "workvms_for", lambda context: None)
     context = SimpleNamespace(stopping=None)
     assert asyncio.run(tasks.run_workvm(context)) is None
+    assert asyncio.run(tasks.run_workvm_health(context)) is None
+
+
+def test_the_health_task_asks_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-45: its own task, so the alarm never waits behind the slower passes."""
+    monkeypatch.setattr(tasks, "HEALTH_INTERVAL", 0.01)
+
+    async def run() -> int:
+        stopping = asyncio.Event()
+        passes: list[int] = []
+
+        class Health:
+            async def health_pass(self) -> None:
+                passes.append(1)
+                if len(passes) == 3:
+                    stopping.set()
+
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: Health())
+        await asyncio.wait_for(tasks.run_workvm_health(SimpleNamespace(stopping=stopping)), 5)
+        return len(passes)
+
+    assert asyncio.run(run()) == 3
 
 
 def test_reconcile_then_idle_passes_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:

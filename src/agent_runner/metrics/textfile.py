@@ -35,13 +35,14 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
-`ci`).
+`ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45).
 
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
 queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
-`agent_runner_session_starts{state}` (`running`, `waiting`) and `agent_runner_session_start_wait_seconds_max`.
+`agent_runner_device_session_starts{state}` (`running`, `waiting`) and
+`agent_runner_device_session_start_wait_seconds_max`.
 
 GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper` or `other`;
@@ -213,7 +214,11 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
     for kind, (count, waits) in sorted(slots.kinds.items()):
         active.add((("kind", kind),), count)
         queued.add((("kind", kind),), waits)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued]
+    unresponsive = _gauge(
+        "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
+    )
+    unresponsive.add((), slots.unresponsive)
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:
@@ -237,9 +242,11 @@ def _store(snapshot: Snapshot) -> list[Metric]:
 def _starts(snapshot: Snapshot) -> list[Metric]:
     """The queue of session starts and resumes (HOT-42); without samples before the session service exists."""
     queue = snapshot.starts
-    starts = _gauge("agent_runner_session_starts", "Session starts and resumes running or waiting for their turn.")
+    starts = _gauge(
+        "agent_runner_device_session_starts", "Session starts and resumes running or waiting for their turn."
+    )
     longest = _gauge(
-        "agent_runner_session_start_wait_seconds_max", "Longest wait of a session start or resume for its turn."
+        "agent_runner_device_session_start_wait_seconds_max", "Longest wait of a session start or resume for its turn."
     )
     if queue is not None:
         starts.add((("state", "running"),), queue.running)
