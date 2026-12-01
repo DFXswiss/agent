@@ -11,9 +11,12 @@
 // - the link to GitHub: the device's `url` when it is https, else the pull request's address built from the repository
 //   and number (https only, never a link the session could choose);
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
-//   to the task (`task:write`).
+//   to the task (`task:write`);
+// - the migration check of an open or draft pull request (HOT-54, ADR-382 section 2) when the device sent one: blocked
+//   ("not mergeable") with the findings and the number each file has to take, else its new migrations, and the other
+//   pull requests that take one of its numbers as a hint; null for a closed or merged one and without a check.
 import { httpsUrl } from '../operations/view';
-import type { PullCode } from './checks';
+import type { MigrationCheck, PullCode } from './checks';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
 
@@ -30,6 +33,7 @@ export type PullDisplay =
       readonly title: string;
       readonly headRef: string;
       readonly url: string;
+      readonly migrations: MigrationCheck | null;
     };
 
 /** The display of a pull request from its status (module comment). */
@@ -56,8 +60,12 @@ export function displayOf(ref: PullRef, status: PullStatus | null): PullDisplay 
     title: read.title,
     headRef: read.head_ref,
     url: httpsUrl(read.url) ?? pullUrl(ref),
+    migrations: live ? (read.migrations ?? null) : null,
   };
 }
+
+/** A migration number as the files spell it (four digits). */
+export const migrationNumber = (version: number): string => String(version).padStart(4, '0');
 
 /** Whether "Fix conflicts" is offered (module comment). */
 export const canFix = (display: PullDisplay, writer: boolean): boolean =>

@@ -1374,6 +1374,14 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.
+8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-382](../adr/382-migration-numbers-of-parallel-pull-requests.md)
+   §2): every open pull request of a base that declares `.agent/migrations.json` - also one refused in step 2, since
+   this reads names and runs nothing - gets the status `agent/migrations` on its head: `failure` "not mergeable: …"
+   with the number to take when a migration number is taken on the base, doubled, leaves a gap or when a migration of
+   the base is changed; else `success` with the numbers and the other open pull requests that take the same number, or
+   "no migration". The base's declaration and directories are read on every poll (conditional requests), a pull
+   request's files once per head; a status is posted only when it changes. A read that fails is
+   `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll.
 
 Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
 `:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
@@ -1409,7 +1417,8 @@ operation pipeline (`tests/platform/runner/github/test_merge.py`).
 | Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | removed; the double serves pulls, contents, tarball, codeload and statuses |
 
 ### 18.4 Permissions of the app "agent CI"
-Repository permissions: Pull requests: read; Contents: read (head tarball, `.agent/ci.json`); Commit statuses: write
+Repository permissions: Pull requests: read (also the files of a pull request); Contents: read (head tarball,
+`.agent/ci.json`, the base's `.agent/migrations.json` and migration directories); Commit statuses: write
 (`setup.PERMISSIONS`). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
 events, webhook off.
 

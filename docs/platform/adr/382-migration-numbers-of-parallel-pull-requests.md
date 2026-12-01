@@ -1,0 +1,148 @@
+# ADR-382: Migration numbers of parallel pull requests - checked before the merge, renumbered by the branch
+
+Status: Proposed (2026-12-01). Section 2 is built with this pull request; sections 1 and 3 to 5 are proposed and are
+built in the next stages of HOT-54 once the owner decides them.
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: On 2026-12-01 two pull requests merged three minutes apart each brought runner migration 0049; develop then had the number twice and no runner of it started (`migration_invalid`). GitHub showed both as free of conflicts because the files are named differently, and no test runs at the merge. The gapless numbering stays - checksums, `schema_version`, the restore of backups and the separate runner and hub series rely on it. Instead every open pull request now carries the commit status `agent/migrations` and its state on the platform's "Pull requests" page says "Not mergeable" when its migration number is taken on the base, leaves a gap, is used twice or when it changes a migration the base has - with the number to take - and names other open pull requests that take the same number. Proposed: the status becomes a required check of develop with "up to date before merging", the branch keeper renames a branch's own new migration to the free number when it brings the base in, the harness tells agents how to name migrations and to leave references to merged migrations and ADRs alone, and the CI checks run on the merge result
+
+Implements HOT-54. Builds on ADR-027 §5 (a later migration takes the next free number; duplicates are refused at the
+merge and the rebasing branch renumbers its own unreleased file - the refusal was never built after the merge script
+gave way to pull requests), ADR-352 (the branch keeper of HOT-43), ADR-370 (GitHub's quota: conditional requests) and
+spec 16 §18 (the CI controller and its GitHub App "agent CI", #285).
+
+## Context
+
+- 2026-12-01, 22:04 CET: #320 merged with runner migration `0049_orchestrator_state.sql`; 22:07 CET: #370 merged with
+  runner migration `0049_operation_quota.sql`. `agent_runner.store.migrate.load_migrations` (and
+  `agent_hub.db.migrate.load_migrations` for the hub) require the versions 1..n and raise `migration_invalid`: a runner
+  of develop did not start. Fixed by #380.
+- GitHub showed both pull requests as mergeable: two different file names never conflict. The test that would have
+  found it (`tests/platform/runner/test_store.py`, gapless versions) runs in a branch, not at the merge.
+- At the same time seven open pull requests had migrations whose numbers were taken or doubled: #273 (hub 0052, runner
+  0049), #285 (runner 0050), #325, #344, #371 (hub 0052), #379 (hub 0053, runner 0049). The numbers were given by hand
+  in merge order; while renumbering by hand, references to other migrations and to ADRs slipped (#320, #324, #325) and
+  had to be corrected again.
+- Cause: every task takes the next free number of its branch. With many tasks in parallel a collision is the normal
+  case, and nothing compares a pull request with its base at the merge.
+
+What relies on the gapless series today:
+
+- **Checksums.** Each database stores `(version, name, checksum)` of every applied file; the runner refuses a version it
+  does not know (`migration_unknown`) or whose bytes differ (`migration_checksum_mismatch`), the hub compares the
+  applied rows with the first k files (`pending`).
+- **`schema_version`.** `version integer PRIMARY KEY` in `runner.schema_version` and `hub.schema_version`; "applied"
+  means a prefix 1..k.
+- **Restore.** A hub export carries the checksums of `hub.schema_version` in version order (`backup/export.py`);
+  `restore` accepts it only into a database with exactly that list (`backup/restore.py` `_check_schema`).
+- **Two series.** Runner and hub are numbered apart and deployed apart (hub image, every runner device).
+- **Goldens.** The golden images do not contain the stores; their cache key covers `images/`, `src/agent_guest/`,
+  `contracts/` and `src/agent_runner/vm/` (ADR-027 §7). Migrations do not touch them.
+- **References.** Specifications, ADRs and code comments name migrations by number ("runner migration 0048",
+  `0048_branch_keeper`).
+
+## Decision
+
+### 1. The numbering stays; collisions are refused at the merge and resolved by the branch (proposed)
+
+The series stay `NNNN_<name>.sql`, gapless from 0001, one per store. Merge order decides the numbers: whoever is merged
+first keeps the number, the other branch takes the next free one before it can be merged. Nobody gives numbers by hand:
+
+- the check of section 2 makes a colliding pull request red the moment the base takes its number;
+- **required check**: `agent/migrations` becomes a required status check of `develop` with "Require branches to be up
+  to date before merging" (a setting of the repository, made by the owner). Without "up to date" a status computed
+  before the other merge would still be green - exactly the three minutes between #320 and #370; with it GitHub accepts
+  the merge only of a head that contains the current base, and that head is checked again;
+- **renumbering by the branch** (section 3): when the branch keeper brings the base into a task branch and the merged
+  tree has only `taken`, `duplicate` or `gap` findings of the branch's own new migrations, it renames those files to the
+  free numbers in the same merge commit. The bytes stay the same, so the checksum does; no lasting database has applied
+  a migration that is not merged. References to the old stem `NNNN_<name>` are rewritten only in the files the branch
+  itself adds or changes, never in files of the base.
+
+Alternatives:
+
+- **Names that never collide (time stamp, pull-request number or random ID) with an order the loader derives from the
+  applied rows and the files.** No renaming ever, any merge order. But two databases then apply the same set in
+  different orders: production in merge order, a fresh store, a test database and a restored backup in name order. The
+  migrations of parallel branches were written without knowing each other, so this is correct only when they commute,
+  which nothing can check in general - and a failure appears first on the long-lived stores (the hub, every runner
+  device). It also changes everything listed above at once: `schema_version` gets a text key, migrated on the hub and on
+  every device independently; the prefix rule of the hub, `migration_unknown` of the runner, the export header and the
+  restore check become set rules (old exports keep the list); references change from numbers to names. A large change
+  that cannot be taken back, on a fleet, for a problem that exists only before the merge. ADRs use pull-request numbers
+  (ADR-027 amendment) because an ADR has no order; migrations have one.
+- **Numbers given at the merge (a merge bot or merge queue).** Needs every merge to go through the platform; today the
+  owner merges on GitHub. The rename lands after the review, so verdicts bound to the reviewed head (`review.verdict`)
+  no longer apply, and the bot has to rewrite references at the last moment - where the hand renumbering slipped. It
+  is section 3 at a worse moment.
+- **Keep everything and only warn.** That was the situation on 2026-12-01; a warning does not stop a merge.
+
+### 2. The check (built now)
+
+- `.agent/migrations.json` of the base declares the series: `{"series": [{"name": "runner", "dir":
+  "src/agent_runner/store/migrations"}, {"name": "hub", "dir": "src/agent_hub/db/migrations"}]}`. It is read from the
+  base, so a pull request cannot switch off its own check; a repository without it is not checked.
+- `agent_runner.github.migration_numbers.assess` compares the files a pull request changes (GitHub's
+  `pulls/{n}/files`, merge base to head) with the file names of each directory on the base:
+  - `changed`: a migration the base has is modified, removed or renamed (every store that applied it would refuse to
+    start with `migration_checksum_mismatch`);
+  - `name`: a new `*.sql` that is not `NNNN_<name>.sql`;
+  - the new migrations of a series must take `free`, `free + 1`, ... (`free` one above the base's highest number);
+    numbers already right stay, the others are `taken` (on the base), `duplicate` (twice in the pull request) or `gap`,
+    each with the number it has to take.
+  Any finding blocks. Other open pull requests on the same base whose new migrations take one of the same numbers are
+  named as a hint (`overlaps`): only one can be merged first.
+- **Status at the pull request**: the CI controller (`agent_runner.ci.migrations.MigrationGate`, spec 16 §18.1 step 5)
+  posts `agent/migrations` on the head of every open pull request of a declaring base: `failure` "not mergeable:
+  runner 0049 is taken on develop, use 0050", or `success` with the numbers and the overlapping pull requests, or
+  "no migration" (so the context can be required). It reads names only and runs nothing, so it covers every open pull
+  request, also one the controller refuses to check because no session of the platform created it. The base's
+  directories are read again on every poll while a pull request on it touches a migration: a status turns red as soon
+  as the base takes the number. A status is posted only when it changes.
+- **"Pull requests" page**: `github.pull_status` adds `migrations` to an open pull request of a declaring base
+  (`contracts/requests/objects.json` `migration_check`): `blocked`, the findings with the number to take, the new
+  migrations and the overlaps with the other pull requests of the same request. The web row shows "Not mergeable:
+  migration numbers" with one line per finding, else the new numbers, and the overlaps; the agent tool's `pr show`
+  passes the field on. A read that fails leaves the field out, never the pull request.
+- **Quota**: every read is a `GET` through the client's response cache, asked again with `If-None-Match`; an unchanged
+  declaration, directory or file list is a `304` that GitHub does not count (ADR-370). The CI app keeps one cache for
+  all its calls; a pull request's files are read once per head.
+- The field is optional in the contract; the web client and the agent tool accept answers with and without it, so
+  devices and clients can be updated in any order.
+
+### 3. The branch keeper names the collision (proposed, next stage)
+
+The keeper (ADR-352 §3) assesses the merged tree with the same function before it commits a clean merge. Its notice to
+the task then names the collision and the free number ("runner 0049_operation_quota.sql: 0049 is taken on develop by
+0049_orchestrator_state.sql; rename it to 0050_operation_quota.sql"). With the owner's consent to section 1 it renames
+the branch's own files in the merge commit itself - a deviation from ADR-352 §3 ("carries the base's commits and no
+change of the task") limited to renames of unmerged migrations and the references in the branch's own files.
+
+### 4. Harness rules (proposed, next stage)
+
+The harness tells every session:
+
+- a migration is `NNNN_<name>.sql` with the next free number of its series on the current base; refer to it by its
+  full stem (`0050_operation_quota`) so a rename is mechanical, and take a new number only when the platform says so;
+- a migration on develop is never edited, renamed or removed; a change is a new migration;
+- references to migrations and ADRs that are on develop are never changed while renumbering - only the branch's own
+  new files are renamed and only references to them are updated.
+
+### 5. Tests at the merge (with the CI task, #285)
+
+The real gap is that no test runs at the merge. The CI controller runs `.agent/ci.json` on the head of a pull request;
+proposed for the CI task: run the checks on GitHub's merge result (`refs/pull/<n>/merge`, or the head after the keeper
+brought the base in) and make them required together with "up to date before merging". `tests/platform/runner/
+test_store.py` and the hub's migration test would then have refused #370. The migration check of section 2 stays the
+fast answer: it needs no VM and is red within one poll.
+
+## Consequences
+
+- A pull request whose migration number is taken, doubled or leaves a gap, or that edits a merged migration, is shown
+  as not mergeable on GitHub and on the "Pull requests" page, with the number to take.
+- It blocks the merge on GitHub only once `agent/migrations` is a required check of develop (section 1, a setting of
+  the owner). Until the CI controller runs for the repository the GitHub status is missing; the page works with any
+  device.
+- Nothing changes for the loaders, `schema_version`, backups or goldens.
+- Two open pull requests with the same number are both green until one is merged; each names the other.
