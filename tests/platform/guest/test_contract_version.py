@@ -34,7 +34,8 @@ DIGESTS = {
     # FIX-02: known export, a38_review, stop_error
     "0.12.0": "748478fd2d3aa7a4c84d34f9fea1d18b16b4df7907cfadec06ebd7f2c8d4a8fe",
     "0.13.0": "0818adbbdacf961e22baaafe7cb53834c46f20eed5d4b36c5b0a8ab1e678d83e",  # DBG-01: the tool dfx_debug
-    "0.14.0": "f611c480d9688d62a9acb268df22cbaf6332695d83605f5b00d249e24dd315e6",  # ADR-111: harness.personal_rules
+    # HOT-34: the session failure reason vm_set_aside (journal record; the guest itself never writes it)
+    "0.14.0": "eb3d378f9b8bd85fe4cf496a5a6e3a7eda64f85f8e7c9b2f0174e6d9b5a3de4b",
 }
 """Guest version -> SHA-256 over the sorted `<part> NUL <sha256 of its canonical JSON>` lines of `guest_contracts()`."""
 

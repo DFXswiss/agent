@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21); amended by [ADR-055](055-registration-without-recovery-code-step.md) (2026-11-23): the recovery slot stays mandatory, the code is no longer shown and confirmed at every registration, and a new passkey must deliver PRF.
 
+- KONZEPT: §5, §14.1
+- Deviates from DESIGN.md: no
+- Summary: Passkey-based key management
+
 ## Context
 - KONZEPT §5: a passkey login does not automatically yield an encryption key; derivation, sharing and device distribution are open (§14.1).
 - Spike D: PRF works with the Chromium virtual authenticator (32 stable bytes per credential, also at `create()`); exported passkeys lose PRF; HPKE implementation byte-identical to pyca `hpke.Suite`; 21 key-flow tests incl. a malicious hub; 35 pytest + 9 Playwright tests at 100 % coverage.

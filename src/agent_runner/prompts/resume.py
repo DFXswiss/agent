@@ -5,13 +5,13 @@
 
 1. `resuming` (transition);
 2. a VM of the workgroup is made ready again (`VmManager.ensure_vm` preferring the session's own VM, then the task's
-   chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; a new VM only while the hub allows one,
-   `vm_new_allowed`). On a VM other than the session's (deleted, replaced by a new golden, another VM of the workgroup)
-   the session's directories and transcript are not there: the session moves to that VM and is restored there from its
-   newest context checkpoint by the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not
-   possible - takes the reported emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes
-   only once the guest accepted that `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore
-   sees the move again and restores again instead of sending `--resume` to a VM that never had the transcript;
+   chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; else a new VM). On a VM other than
+   the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
+   transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
+   the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
+   emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes only once the guest accepted that
+   `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
+   again instead of sending `--resume` to a VM that never had the transcript;
 3. guest health assigned to the workgroup, model access and credential as for a start (the owner's preference from
    the desired state - for a session not listed yet that of an entry of the same task and owner, HOT-31 -, else the
    session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; a child that
@@ -54,7 +54,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions
+from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import LocalSession
@@ -72,7 +72,7 @@ MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
 the session fails with that reason."""
 UNEXPECTED = "agent_start_failed"
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted"})
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
@@ -165,9 +165,7 @@ class Resumer:
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
-            row = await env.vms.ensure_vm(
-                session.org_id, session.wg_id, prefer=prefer, new_allowed=desired.vm_new_allowed
-            )
+            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, **vm_choice(desired))
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id

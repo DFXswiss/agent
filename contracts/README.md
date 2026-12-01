@@ -6,11 +6,13 @@ vectors and golden fixtures. The contract packages author this directory in `age
 holds a byte-identical copy that is updated only by `scripts/sync-contracts.sh <agent-core checkout>` (the merge of
 an agent-core change that touches `contracts/` syncs it automatically) and is **never edited by hand**.
 
-`VERSION` is derived: the SHA-256 over the manifest lines `<sha256 of the file>  <path>\n` of every file in this
-directory except `VERSION`, sorted by POSIX path relative to `contracts/` (directories `node_modules`,
-`__pycache__`, `.pytest_cache` and files `.DS_Store` are skipped). `agent-core` regenerates it with
-`make contracts-version`; `tests/platform/test_contracts_version.py` fails in both repositories while it is stale,
-and the end-to-end orchestrator refuses to start when the two checkouts differ (CON-04).
+The contracts version is derived and never stored: the SHA-256 over the manifest lines `<sha256 of the file>  <path>\n`
+of every file in this directory except a file `VERSION` at its root, sorted by POSIX path relative to `contracts/`
+(directories `node_modules`, `__pycache__`, `.pytest_cache` and files `.DS_Store` are skipped).
+`scripts/contracts_version.py` computes it (`make contracts-version` prints it). A committed `contracts/VERSION` would
+conflict with every other pull request that touches `contracts/`, so `tests/platform/test_derived_files.py` fails
+while that file exists. The end-to-end orchestrator computes the version in both checkouts and refuses to start when
+they differ (CON-04).
 
 ## Layout
 

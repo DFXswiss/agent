@@ -94,6 +94,7 @@ HUB_ERROR_CODES = frozenset(
         "signature_missing",
         "size_exceeded",
         "statement_invalid",
+        "subscription_duplicate_account",
         "time_skew",
         "unauthorized",
         "unavailable",

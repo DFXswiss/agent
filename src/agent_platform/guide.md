@@ -234,6 +234,12 @@ encrypted on this computer, in your user's account. The login token lives a few 
 agent-platform claude service install   # checks every five minutes in the background
 ```
 
+Only for an account of your user's own: when Claude Code on this computer is signed in with an account that is
+already a subscription of one of your user's organizations, do not run `claude connect`, `claude sync`, `claude watch`,
+`claude service install` or `claude setup-token` for it. The organization's subscription already serves your user's
+sessions; a copy as an own subscription comes first and spends the same quota twice. The tool refuses such an account
+(`subscription_duplicate_account`); stop there, do not retry and do not use `--replace`.
+
 For a token that lasts a year (recommended), run once:
 
 ```sh
@@ -243,7 +249,12 @@ agent-platform claude setup-token
 This opens a claude.ai page; your user clicks "Authorize" there. No code needs to be copied.
 
 `claude_login_missing`: Claude Code is not logged in on this computer – use `claude setup-token`.
-`claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token`.
+`claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token` (not for an account that
+is already an organization's subscription).
+`subscription_duplicate_account`: the account is already a subscription of one of your user's organizations; nothing
+was stored and nothing needs to be done – do not sync it again. `subscriptions list` marks an older copy `duplicate`;
+remove it with `subscriptions remove --id <id>`.
+`claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 
 ## 3. Set up the rest
 
@@ -252,10 +263,11 @@ agent-platform status                                   # what exists already
 agent-platform settings set --model-access subscription
 agent-platform org list
 agent-platform org create --name "Acme"                 # only when your user wants a team organization
+agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"
-agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name
+agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
 agent-platform wg create --org <org_id> --name "Research"
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)
@@ -551,7 +563,7 @@ printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host ima
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
-agent-platform claude sync                                       # store the local Claude login again if it changed
+agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login                                      # Claude login through a device; then

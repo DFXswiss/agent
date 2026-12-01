@@ -773,6 +773,14 @@
       ],
       "origin": "hub",
       "source": "ADR-082"
+    },
+    {
+      "code": "subscription_duplicate_account",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "ADR-081 §8"
     }
   ]
 }

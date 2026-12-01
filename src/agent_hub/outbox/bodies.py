@@ -420,10 +420,14 @@ class QuotaBody(Strict):
     unavailable: Literal[True] | None = None
     fetched_at: Time
     limited: QuotaLimited | None = None
+    account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref"))
+        if self.account_ref is not None and self.unavailable is not None:
+            raise ValueError("an unavailable quota names no account")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`
         if ("unavailable" in self.model_fields_set) == ("windows" in self.model_fields_set) or (
             self.unavailable is None and not self.windows
@@ -670,7 +674,8 @@ class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
     cause: Literal["credit", "model"]
-    prompt_id: Uuid7
+    continuation_id: Uuid7
+    """The continuation prompt's ID; a detail key never names a prompt (`agent_hub.audit.chain`, HOT-41)."""
     triggered_by: Uuid7 | None
 
 
@@ -725,6 +730,7 @@ class AuditBody(Strict):
         "runner.alert",
         "session.context_restored",
         "session.context_fallback",
+        "runner.operator_github_users",
         "session.model_switched",
         "mail.read",
         "dfx.read",

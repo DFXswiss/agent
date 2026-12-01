@@ -47,7 +47,7 @@ from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.hub import anon_request, refused, segment
-from agent_platform.orgs import PRIVATE_NAMES, genesis, locale, org_join
+from agent_platform.orgs import genesis, org_join, private_name
 from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, hub_config, parse_invite
 from agent_platform.security import recovery_new
 from agent_platform.state import Home
@@ -271,7 +271,7 @@ def _found_or_join(
     account = Account.open(home)
     try:
         if scope == "platform":
-            org = genesis(account, PRIVATE_NAMES[locale(account)]["org"], member, secrets.invite_id)
+            org = genesis(account, private_name(member), member, secrets.invite_id)
             joined: dict[str, Any] = {"org_id": org["org_id"], "default_wg": org["default_wg"]}
         else:
             found = org_join(account, invite, member)

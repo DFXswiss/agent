@@ -2,7 +2,9 @@
 # agent-guest-harden.service (docs/platform/spec/05-runner.md sections 3.1 and 3.2). Runs as root on every boot after
 # cloud-init. Lima re-runs cloud-init on every clone, which restores the default user's unrestricted sudo and the
 # Lima parameters; this script undoes both before the guest services start.
-#  1. The Lima default user is the only member of `agent-ctl` and may only restart the guest services with sudo.
+#  1. The Lima default user is the only member of `agent-ctl` and may only restart the guest services with sudo, plus
+#     the two exact reads Lima's host agent runs at every start (sudoers.in, HOT-34). The rule is written again at
+#     every boot, so a sudoers state lost in between is restored before the guest services start.
 #     A TEST_MODE golden (install.json "test_mode": true) keeps the user's unrestricted sudo for the test hooks of the
 #     E2E suite (ADR-036); a production golden never has it. Session users are not affected either way.
 #  2. The control token handed over by the Lima provisioning step (golden.yaml) is written to

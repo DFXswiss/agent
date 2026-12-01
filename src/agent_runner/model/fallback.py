@@ -33,6 +33,14 @@ suspended until its next prompt, which is then delivered. **Credit first**: whil
 (`billing.pause.credit_holds`) nothing is continued here. **No flapping**: a running session is never moved back;
 the next resume or start resolves anew.
 
+**Removed own access** (ADR-081 section 4 point 9): a `switch` pause without `until` is written by `model.gateways`
+when the owner's own record of a running main session was deleted and another access is allowed; it is carried on
+like any switch, and an interrupted session gets the removal sentence (`REMOVED`) instead of `SWITCHED`.
+
+Each run first repeats the quota reads of the `429` checks the usage endpoint did not answer
+(`model.exhaustion.recheck`, ADR-081 section 2), so an access confirmed used up by such a read is handled by the same
+run.
+
 **Refused access** (HOT-26, `renew`; ADR-092 section 5, ADR-081 section 4 point 7): a main session whose access the
 provider refused (`401` after a renewal revoked the former token, `model.revocation`) holds its prompts from that
 record on. Once its turn has ended (`idle`) and the credit allows it, the run renews its provisioning
@@ -84,7 +92,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.sessions.stop import stop_session
-from agent_runner.sync.outbox import LOCK_ID
+from agent_runner.sync.outbox import order_lock
 
 TICK_S = 5.0
 RUNNING = frozenset({"working", "idle"})
@@ -104,6 +112,10 @@ SWITCHED = (
     " {time}. Continue the interrupted work."
 )
 AVAILABLE = "The model quota is available again. Continue the interrupted work."
+REMOVED = (
+    "The platform switched this session's model access from {source} to {target} because {source} was removed."
+    " Continue the interrupted work."
+)
 LINE = speaker.check(speaker.PLATFORM_MODEL_CONTINUATION)
 """The sender line of the sentences (ADR-083 section 1): the platform, not a person."""
 CAUSE = "model"
@@ -122,10 +134,13 @@ LOCK = "_model_fallback_lock"
 
 
 def sentence(source: str, target: str, until: datetime | None) -> str:
-    """The continuation prompt of a pause (ADR-081 section 5)."""
+    """The continuation prompt of a pause (ADR-081 section 5); a pause without `until` is the move away from a removed
+    own access (`model.gateways`, ADR-081 section 4 point 9)."""
     if source == target:
         return AVAILABLE
-    when = "further notice" if until is None else until.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    if until is None:
+        return REMOVED.format(source=NAMES[source], target=NAMES[target])
+    when = until.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     return SWITCHED.format(source=NAMES[source], target=NAMES[target], time=when)
 
 
@@ -150,7 +165,7 @@ async def suspend(env: SessionEnv, session_id: str, reason: str, extra: dict[str
     """The `suspended` transition with `reason` and the wait fields of ADR-081 (`records.advance` with a body that
     carries `extra`)."""
     async with env.transaction() as conn:
-        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+        await order_lock(conn)
         found = await records.get(conn, session_id, lock=True)
         if found is not None and records.allowed(found.state, "suspended"):
             await records.update(conn, session_id, state="suspended")
@@ -484,6 +499,7 @@ async def run_once(deliverer: Any) -> None:
 
 async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
     await limits.prune(context)
+    await exhaustion.recheck(env)
     async with env.transaction() as conn:
         local = await records.listed(conn)
         open_pauses = {pause.session_id: pause for pause in await pauses.open_pauses(conn)}

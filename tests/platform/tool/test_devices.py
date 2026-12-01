@@ -4,13 +4,17 @@ the new epochs and, once it lost access to the user's credential key, no wrap of
 
 from __future__ import annotations
 
+import contextlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_platform import devices
+from agent_platform.account import Account
+from agent_platform.state import Home
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import b64u_decode, parse_json
@@ -75,6 +79,98 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
     assert everything[0]["devices"][0]["decertified"] is True
     hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = lambda b, r: (200, {"devices": ["x"]})
     assert tool.run("device", "list", "--org", org)[1]["reason"] == "response_invalid"
+
+
+def test_list_names_devices_without_a_label_by_their_hardware_once(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    unnamed, _ = assign(tool, hub, wg)
+    labelled, _ = assign(tool, hub, wg)
+    malformed, _ = assign(tool, hub, wg)
+    extra(hub).name_hints.update({unnamed: " Mac Studio M5 Ultra ", labelled: "Mac mini M4", malformed: "x" * 101})
+    assert tool.run("device", "rename", "--device", labelled, "--name", "Build machine")[1]["label"] == "Build machine"
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert listed["named"] == [unnamed]
+    rows = {row["device_id"]: row for row in listed["devices"]}
+    assert (rows[unnamed]["label"], rows[unnamed]["hub"]["name_hint"]) == ("Mac Studio M5 Ultra", "Mac Studio M5 Ultra")
+    assert rows[labelled]["label"] == "Build machine"  # the label a person set stays
+    assert (rows[malformed]["label"], "name_hint" in rows[malformed]["hub"]) == (None, False)
+    # written into the log: the next list reads it and writes nothing
+    again = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in again
+    labels = {row["device_id"]: row["label"] for row in again["devices"]}
+    assert labels == {unnamed: "Mac Studio M5 Ultra", labelled: "Build machine", malformed: None}
+
+
+def forge_last_event(hub: HubFake, org: str) -> None:
+    """Breaks the ciphertext of the newest stored event of the org scope: it stays stored but no longer verifies."""
+    stored: Any = hub.events[org][-1]
+    stored["event"]["ct"] = stored["event"]["ct"][:-4] + "AAAA"
+
+
+def test_list_never_names_a_device_with_an_unverifiable_label(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    device, _ = assign(tool, hub, hub.orgs[org].log.state.default_wg)
+    assert tool.run("device", "rename", "--device", device, "--name", "Build machine")[1]["label"] == "Build machine"
+    forge_last_event(hub, org)
+    extra(hub).name_hints[device] = "Mac Studio M5 Ultra"
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert ("named" in listed, listed["devices"][0]["label"]) == (False, None)
+    with account_of(tool) as account_now:
+        assert devices.labels(account_now, org) == {}
+        assert devices.labelled(account_now, org) == frozenset({device})
+    # a profile event whose header names no device: no device counts as unnamed
+    hub.events[org][-1]["event"]["header"].pop("ref")
+    assert "named" not in tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    with account_of(tool) as account_now:
+        assert devices.labelled(account_now, org) is None
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        None,
+        {"event": None},
+        {"event": {"header": {"kind": "task.meta", "ref": "x"}}},
+        {"event": {"header": {}}},
+        {"event": {"header": {"kind": "device.profile", "ref": ""}}},
+    ],
+)
+def test_labelled_counts_nothing_as_unnamed_for_an_event_without_a_device(
+    tool: Tool, account: User, monkeypatch: pytest.MonkeyPatch, item: object
+) -> None:
+    good = {"event": {"header": {"kind": "device.profile", "ref": "d1"}}}
+    monkeypatch.setattr(devices, "scope_events", lambda *args: [good])
+    with account_of(tool) as account_now:
+        assert devices.labelled(account_now, "org") == frozenset({"d1"})
+        monkeypatch.setattr(devices, "scope_events", lambda *args: [good, item])
+        assert devices.labelled(account_now, "org") is None
+
+
+@contextlib.contextmanager
+def account_of(tool: Tool) -> Iterator[Account]:
+    found = Account.open(Home.from_env(tool.env))
+    try:
+        yield found
+    finally:
+        found.close()
+
+
+def test_list_names_only_as_an_admin_and_leaves_a_refused_write(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    org = team(tool)
+    grant_platform_access(hub, org)
+    device, _ = assign(tool, hub, hub.orgs[org].log.state.default_wg)
+    extra(hub).name_hints[device] = "Mac Studio M5 Ultra"
+    bob_tool, _ = join(hub, tool, org, tmp_path, "Bob")
+    listed = bob_tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert ("named" in listed, listed["devices"][0]["label"]) == (False, None)
+    hub.hooks[("POST", "/v1/events")] = lambda b, r: (200, {"results": []})
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert ("named" in listed, listed["devices"][0]["label"]) == (False, None)
+    del hub.hooks[("POST", "/v1/events")]
+    assert tool.run("device", "list", "--org", org)[1]["orgs"][0]["named"] == [device]
 
 
 def test_list_without_the_platform_root_key(tool: Tool, hub: HubFake, account: User) -> None:
@@ -188,7 +284,7 @@ def test_device_invite(tool: Tool, hub: HubFake, account: User) -> None:
         (WG, wg): hub.org_key(org, account, WG, wg),
         (WG, default): hub.org_key(org, account, WG, default),
     }
-    assert package["wg_names"] == {wg: "Research", default: "Default"}
+    assert package["wg_names"] == {wg: "Research", default: "Acme"}
     assert "device" in [i["kind"] for i in tool.run("org", "show", "--org", org)[1]["open_invites"]]
 
 

@@ -53,7 +53,8 @@ from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
-from agent_runner.subagents import instructions, results, store, target_checks
+from agent_runner.store.pool import reader
+from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
 
@@ -68,7 +69,7 @@ UNREACHABLE = "The computer of the subagent cannot be reached now."
 REFUSED = "The computer of the subagent refused the instruction."
 WAIT_S = 1.0
 TASK_LOCK = "task:"
-"""Prefix of the lock key that serialises resuming children of one task (running limit, VM room)."""
+"""Prefix of the lock key that serialises resuming children of one task (one resume at a time per task)."""
 
 
 def ping_id(child_session_id: str, instruction_id: str) -> str:
@@ -115,7 +116,7 @@ class Turns:
         """The child's VM runs a guest that knows ADR-088 (read once per child: a child keeps its VM)."""
         found = self.current_of.get(child.id)
         if found is None:
-            found = self.current_of[child.id] = await current_guest(self.env.db, child.vm_id)
+            found = self.current_of[child.id] = await current_guest(reader(self.env.db), child.vm_id)
         return found
 
     def prune(self, watched: set[str]) -> None:
@@ -187,10 +188,7 @@ class Turns:
             return None
         if child.state in SUSPENDED:
             async with self.lock(TASK_LOCK + child.task_id):
-                async with store_session(self.env.db) as conn:
-                    refused = await target_checks.resume_refusal(self.env.context, conn, child)
-                if refused is not None:
-                    raise OperationFailed("limit_exceeded", message=refused)
+                # never refused for room: the child belongs to running work of its task (HOT-32)
                 outcome = await self.resumer.resume(child, self.c.resume_request)
             if outcome == RETRY:
                 raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
@@ -366,8 +364,8 @@ class Turns:
 
     async def view(self, row: LocalSession) -> dict[str, Any] | None:
         """The answer for a child of the caller on a current guest; None for a child without instructions (the
-        former answer applies)."""
-        async with store_session(self.env.db) as conn:
+        former answer applies). Read on the read lane (`store.pool.reader`, HOT-40)."""
+        async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [row.id])).get(row.id)
         if newest is None:
             return None
@@ -405,7 +403,7 @@ class Turns:
     async def _text(self, key: str, row: LocalSession) -> str:
         text = self.texts.get(key)
         if text is None:
-            async with store_session(self.env.db) as conn:
+            async with store_session(reader(self.env.db)) as conn:
                 text = await results.final_text(conn, self.env.storage_key, row)
             self.texts[key] = text
         return text

@@ -1,0 +1,268 @@
+"""U-RUN-vm HOT-38: a workgroup VM whose instance is missing is deleted and rebuilt from the newest golden instead of
+being probed, flushed and "stopped" in a loop (`VmManager._lost`, `rebuild_pass`), and an operator replaces a VM on
+purpose (`agent-runner vm replace`, `replace_pass`): checkpoints, stop, a fresh VM - never while a session works.
+
+Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; the command
+runs end to end through `run_cli` like `test_pool_cli.py`."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.cli import run_cli
+from agent_runner.store.cluster import ClusterTools
+from agent_runner.vm.lifecycle import UNHEALTHY_LIMIT, VmManager
+from agent_runner.vm.lima import LimaNotFound
+from agent_runner.vm.records import VmRow
+
+from .conftest import STATE_ENV, FakeLimactl, install_binary
+from .guests import ORG, WG_A, WG_B, Harness
+from .test_golden_switch import Checkpoints, upgrades
+from .test_lifecycle import settings, stop_vm_of
+
+
+def running_vm(harness: Harness, wg: str = WG_A) -> VmRow:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, wg))
+    return row
+
+
+def lose(harness: Harness, row: VmRow) -> None:
+    """The instance goes away outside the runner (moved aside by hand): its guest stops answering, Lima knows it no
+    more."""
+    assert harness.fake.farm is not None
+    harness.fake.farm.halt(row.lima_name)
+    harness.fake.instances.pop(row.lima_name)
+
+
+# -- a missing instance -------------------------------------------------------------------------------------------
+
+
+def test_a_missing_instance_is_deleted_once_and_rebuilt_from_the_newest_golden(harness: Harness) -> None:
+    old = running_vm(harness)
+    paused = harness.session(old.id, WG_A, "suspended")
+    lose(harness, old)
+
+    async def body(manager: VmManager) -> tuple[list[str], VmRow]:
+        manager._reconciled.set()  # a daemon that runs: the startup reconciliation was before the instance went
+        for _ in range(UNHEALTHY_LIMIT * 4):  # long after the first round of failed probes
+            await manager.health_pass()
+        made = await manager.rebuild_pass()
+        # the session continues on the workgroup's new VM from its checkpoint at its next prompt (`prompts.resume`)
+        chosen = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+        return made, chosen
+
+    made, chosen = harness.run(body, reconcile=False)
+    assert [line[0] for line in harness.logs].count("vm.instance_missing") == 1  # no loop
+    assert "vm.unhealthy_restart" not in [line[0] for line in harness.logs]  # gone: rebuilt, never restarted
+    assert harness.unreachable == []  # its sessions are not failed `guest_unreachable` (`on_lost` instead)
+    [new] = made
+    assert chosen.id == new
+    assert chosen.golden_version == "g1"
+    assert harness.sql("SELECT old_vm_id, new_vm_id FROM runner.golden_switch") == [
+        {"old_vm_id": old.id, "new_vm_id": new}
+    ]
+    assert {(row["id"], row["state"]) for row in harness.vms()} == {(old.id, "deleted"), (new, "running")}
+    assert harness.sql("SELECT vm_id FROM runner.session WHERE id = %s", (paused,)) == [{"vm_id": old.id}]
+    assert ("vm.rebuilt", {"vm_id": old.id, "new_vm_id": new, "golden_version": "g1"}) in harness.logs
+
+
+def test_a_rebuild_waits_for_a_golden_and_a_free_slot(harness: Harness) -> None:
+    old = running_vm(harness)
+    harness.physical_mib = 32768 + 2 * 8400  # two slots (each VM with its host share)
+    harness.run(lambda manager: manager.ensure_vm(ORG, WG_B))  # takes the other one
+    lose(harness, old)
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str], list[str]]:
+        manager._reconciled.set()  # a daemon that runs (see above)
+        for _ in range(UNHEALTHY_LIMIT):
+            await manager.health_pass()
+        harness.sql("UPDATE runner.golden SET state = 'retired'")
+        no_golden = await manager.rebuild_pass()
+        harness.sql("UPDATE runner.golden SET state = 'ready'")
+        # one slot is free again (the lost VM's), but another workgroup took it meanwhile
+        await manager.ensure_vm(ORG, "01930002-0000-7000-8000-00000000000c")
+        no_slot = await manager.rebuild_pass()
+        harness.sql("UPDATE runner.vm SET state = 'deleted' WHERE wg_id = '01930002-0000-7000-8000-00000000000c'")
+        return no_golden, no_slot, await manager.rebuild_pass()
+
+    no_golden, no_slot, made = harness.run(body, reconcile=False)
+    assert (no_golden, no_slot) == ([], [])
+    assert ("vm.rebuild_waiting", {"vm_id": old.id, "code": "capacity_exhausted"}) in harness.logs
+    assert len(made) == 1
+
+
+def test_a_vm_of_a_test_task_is_not_rebuilt_and_a_stop_without_instance_never_loops(harness: Harness) -> None:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    task = "01930003-0000-7000-8000-000000000001"
+    own: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, dedicated=task))
+    lose(harness, own)
+
+    async def body(manager: VmManager) -> tuple[str, VmRow | None, list[str]]:
+        code = ""
+        try:
+            await manager.stop_vm(own.id)  # e.g. the idle stop
+        except LimaNotFound as missing:
+            code = missing.code
+        again = await manager.stop_vm(own.id)  # deleted: nothing to stop, no second round
+        return code, again, await manager.rebuild_pass()
+
+    code, again, made = harness.run(body, reconcile=False)
+    assert (code, again, made) == ("lima_instance_missing", None, [])  # its task gets a fresh VM of its own anyway
+    assert [row["state"] for row in harness.vms() if row["id"] == own.id] == ["deleted"]
+
+
+def test_a_failing_limactl_is_no_missing_instance_and_a_vm_deleted_meanwhile_is_left(harness: Harness) -> None:
+    old = running_vm(harness)
+
+    async def body(manager: VmManager) -> None:
+        manager._reconciled.set()
+        # `limactl list` fails: nothing says the instance is gone - the probe's restart path as before
+        harness.fake.fail["list"] = (1, "", "boom\n")
+        assert await manager._gone(old) is False
+        # the instance is gone, but the VM was deleted by another task meanwhile: nothing more to do
+        lose(harness, old)
+        harness.sql("UPDATE runner.vm SET state = 'deleted' WHERE id = %s", (old.id,))
+        await manager._unhealthy(old)
+
+    harness.run(body, reconcile=False)
+    assert "vm.instance_missing" not in [line[0] for line in harness.logs]
+    assert harness.unreachable == []
+
+
+# -- `agent-runner vm replace` --------------------------------------------------------------------------------------
+
+
+def request(harness: Harness, vm_id: str) -> None:
+    harness.sql(
+        "INSERT INTO runner.vm_replace_request (vm_id, requested_at) VALUES (%s, %s)",
+        (vm_id, datetime(2026, 11, 30, 15, 20, tzinfo=UTC)),
+    )
+
+
+def replace(harness: Harness, hook: Checkpoints) -> list[str]:
+    async def body(manager: VmManager) -> list[str]:
+        manager.retire = hook.retire()
+        manager.golden_switch.hub_reads_status = True
+        return await manager.replace_pass()
+
+    return harness.run(body)
+
+
+def test_an_operator_replaces_a_vm_with_checkpoints_never_while_a_session_works(harness: Harness) -> None:
+    old = running_vm(harness)
+    working = harness.session(old.id, WG_A, "working")
+    idle = harness.session(old.id, WG_A, "idle")
+    hook = Checkpoints(harness)
+    hook.pausable.add(idle)
+    request(harness, old.id)
+
+    assert replace(harness, hook) == []  # a session works: nothing happens
+    assert (hook.paused, hook.flushed) == ([], [])
+    assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "running")]
+    assert harness.sql("SELECT vm_id FROM runner.vm_replace_request") == [{"vm_id": old.id}]
+
+    harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (working,))
+    assert replace(harness, hook) == [old.id]
+    assert hook.paused == [[idle]]
+    assert hook.flushed == [(old.id, "running")]  # the final checkpoints, then the stop
+    [new] = harness.live()
+    assert (new["golden_version"], new["state"]) == ("g1", "running")
+    assert harness.sql("SELECT * FROM runner.vm_replace_request") == []
+    assert upgrades(harness, old.id) == []  # no "new version waits" for a VM on the newest golden
+    assert ("vm.replaced", {"vm_id": old.id}) in harness.logs
+
+
+def test_a_request_for_a_vm_that_is_gone_ends_and_one_without_golden_waits(harness: Harness) -> None:
+    stopped = stop_vm_of(harness_with_golden(harness))
+    request(harness, "vm-0000dead")
+    request(harness, stopped.id)
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+    assert replace(harness, Checkpoints(harness)) == []
+    assert ("vm.replace_ended", {"vm_id": "vm-0000dead"}) in harness.logs
+    assert harness.sql("SELECT vm_id FROM runner.vm_replace_request") == [{"vm_id": stopped.id}]
+
+    async def stopping(manager: VmManager) -> list[str]:
+        manager.env.stopping = lambda: True
+        return await manager.replace_pass()
+
+    assert harness.run(stopping) == []
+
+
+def harness_with_golden(harness: Harness) -> Harness:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    return harness
+
+
+# -- the command ----------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def command(
+    make_host: Callable[..., Any], store_dsn: str, runner_home: Path, tmp_path: Path
+) -> Callable[..., tuple[int, str, str]]:
+    fake = FakeLimactl(lima_dir=tmp_path / "lima")
+    state = tmp_path / "limactl.json"
+    install_binary(tmp_path / "bin")
+
+    def call(*argv: str, exists: bool = True) -> tuple[int, str, str]:
+        fake.save(state)
+        tools = ClusterTools(
+            ensure=lambda path: "postgresql://unused",
+            stop=lambda path: None,
+            create_database=lambda admin, name: store_dsn,
+            exists=lambda path: exists,
+        )
+        values = {
+            "AGENT_RUNNER_HOME": str(runner_home),
+            "AGENT_RUNNER_VM_PREFIX": "wp-cli-",
+            "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin",
+            STATE_ENV: str(state),
+        }
+        captured = make_host(values, cluster=tools)
+        code = run_cli(["vm", "replace", *argv], captured.host)
+        return code, captured.stdout.getvalue(), captured.stderr.getvalue()
+
+    return call
+
+
+def test_the_command_stores_the_request_and_says_what_waits(command: Any, store_dsn: str) -> None:
+    import psycopg  # noqa: PLC0415
+
+    def sql(query: str, *params: object) -> list[tuple[Any, ...]]:
+        with psycopg.connect(store_dsn, autocommit=True) as conn:
+            cursor = conn.execute(query, params or None)
+            return list(cursor.fetchall()) if cursor.description else []
+
+    sql(
+        "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
+        " memory_mib, created_at, dedicated_task_id) VALUES"
+        " ('vm-0000000a', 'wp-cli-arp-0000000a', 'g1', %s, %s, 'running', 'x', 4, 8192, now(), NULL),"
+        " ('vm-0000000b', 'wp-cli-arp-0000000b', 'g1', NULL, NULL, 'pool', 'x', 4, 8192, now(), NULL),"
+        " ('vm-0000000c', 'wp-cli-arp-0000000c', 'g1', %s, %s, 'running', 'x', 4, 8192, now(), %s)",
+        WG_A, ORG, WG_A, ORG, "01930003-0000-7000-8000-000000000001",
+    )  # fmt: skip
+    for state in ("working", "idle", "suspended", "stopped"):
+        sql(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state, created_at)"
+            " VALUES (gen_random_uuid(), gen_random_uuid(), %s, %s, 'vm-0000000a', %s, now())",
+            ORG, WG_A, state,
+        )  # fmt: skip
+    code, out, err = command("vm-0000000a")
+    assert (code, err) == (0, "")
+    assert out == "runner.vm.replace vm_id=vm-0000000a state=requested working=1 paused=2\n"
+    assert command("vm-0000000a")[0] == 0  # asked again: one request, the newer time
+    assert sql("SELECT vm_id FROM runner.vm_replace_request") == [("vm-0000000a",)]
+    for vm_id in ("vm-0000000b", "vm-0000000c", "vm-0000ffff"):
+        code, _, err = command(vm_id)
+        assert (code, err) == (1, f"runner.error code=vm_not_replaceable name={vm_id}\n")
+    assert command("nope")[2] == "runner.error code=vm_id_invalid\n"
+    assert command("vm-0000000a", exists=False)[2] == "runner.error code=store_unavailable\n"
