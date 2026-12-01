@@ -1,12 +1,13 @@
 # ADR-105: A task looks like Claude Code started locally
 
-Status: Accepted (2026-11-27; revised the same evening for the client's acceptance criterion); section 3 ("Nothing
-reaches the terminal as a keystroke") superseded for local sessions by [ADR-308](308-local-agent-desktop-launcher.md)
-(2026-11-30)
+Status: Accepted (2026-11-27; revised the same evening for the client's acceptance criterion)
 
 - KONZEPT: [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7)
 - Deviates from DESIGN.md: no
 - Summary: The task page opens on "Claude Code", indistinguishable from the local terminal: the main session's real TUI over the whole page, the TUI's own input box replaced in place by the web input in its exact look (one input only), the TUI's status line below it; Enter sends a signed prompt, Esc interrupts; no keystroke reaches the pane; the chat is the second tab; view type `task.terminal`
+
+Section 3 ("Nothing reaches the terminal as a keystroke") is superseded for local sessions by
+[ADR-308](308-local-agent-desktop-launcher.md) (2026-11-30).
 
 Decision for [E-43](../KONZEPT.md#e-43). Changes the default view of [§6 Punkt 6](../KONZEPT.md#k-6-b6); keeps
 [§6 Punkt 7](../KONZEPT.md#k-6-b7) (the terminal view is read-only) and [ADR-016](016-stored-read-only-terminal.md)

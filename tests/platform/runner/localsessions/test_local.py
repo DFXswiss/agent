@@ -384,6 +384,8 @@ def test_the_step_the_consumer_and_the_task_reach_the_manager(tmp_path: Path) ->
 
     asyncio.run(run())
     assert adopt.manager_for(context) is found
+    assert adopt.existing(context) is found
+    assert adopt.existing(object()) is None
 
 
 def test_the_task_pumps_until_the_daemon_stops(tmp_path: Path) -> None:

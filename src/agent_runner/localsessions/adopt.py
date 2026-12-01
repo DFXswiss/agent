@@ -313,6 +313,13 @@ def build(context: Any) -> LocalSessions | None:
     return LocalSessions(service.env, terminal, Path(config.home) / "local", Path(config.tmp_dir) / "local")
 
 
+def existing(context: Any) -> LocalSessions | None:
+    """The manager the daemon already built for `context` (the reconcile step and the daemon task build it), else
+    None: a hint never builds one."""
+    found = getattr(context, ATTRIBUTE, None)
+    return found if isinstance(found, LocalSessions) else None
+
+
 def manager_for(context: Any) -> LocalSessions | None:
     found = getattr(context, ATTRIBUTE, None)
     if isinstance(found, LocalSessions):
