@@ -429,7 +429,7 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
 async def _marked(
     github: GitHubClient, repo: str, scratch: Any, merged: merge_commit.MergePlan, *, prep: merge_prep.Prep, sides: Any
 ) -> None:
-    bad, suspects = await bulkio.run(merge_commit.marked,scratch, merged, prep)
+    bad, suspects = await bulkio.run(merge_commit.marked, scratch, merged, prep)
     merge_commit.refuse_marked(bad)
     if not suspects:
         return
@@ -440,7 +440,7 @@ async def _marked(
             if path in files:
                 lines |= merge3.marker_lines(await merge_base.blob(github, repo, files[path][1]))
         known[path] = frozenset(lines)
-    bad, _ = await bulkio.run(merge_commit.marked,scratch, merged, prep, known)
+    bad, _ = await bulkio.run(merge_commit.marked, scratch, merged, prep, known)
     merge_commit.refuse_marked(bad)
 
 
