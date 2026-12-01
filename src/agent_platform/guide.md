@@ -626,6 +626,22 @@ with `hub_error: peer_outdated` names the execution `devices` that need a newer 
 `task operations` names the account each operation acted with (`github_account`) and who triggered it
 (`triggered_by`).
 
+**Personal rules**
+
+```sh
+agent-platform rules show                                        # the rules every new session of your user reads
+agent-platform rules set < rules.md                              # Markdown on stdin, at most 20000 characters
+agent-platform rules clear
+agent-platform rules sync                                        # the copy for Claude Code on this computer
+```
+
+Personal rules (ADR-344, rule E-48): your user's standing instructions, like a personal `CLAUDE.md`, sealed under your
+user's credential key as the record `personal_rules`; the hub never reads them. Every new session of your user has
+them in its context: on DFX devices and own devices the runner puts them into the harness, and `rules sync` writes
+them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of
+every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
+A running session keeps the rules it started with.
+
 **Mailboxes**
 
 ```sh

@@ -571,7 +571,8 @@
         "anthropic_api_key",
         "claude_subscription",
         "mailbox",
-        "dfx_debug"
+        "dfx_debug",
+        "personal_rules"
       ]
     },
     "request_kind": {

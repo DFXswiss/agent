@@ -178,6 +178,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The workgroup is already released to DFX support with this access (`access`): see `wg support list`; "
         "`wg support grant` with the other access changes it, `wg support revoke` ends it."
     ),
+    ("invalid_argument", "rules_invalid"): (
+        "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
+        "characters, no NUL character (`agent-platform rules set < rules.md`)."
+    ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
         "time zone, `since` before `until`, at most 92 days."
