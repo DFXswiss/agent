@@ -7,6 +7,11 @@
   another pairing, no keys, or another handover)
 * ``POST /v1/sessions/{id}/orchestrator/end`` - ``{}``; ends the orchestrator of the session when it is still that
   pairing (revoked at the hub, or the session ended while suspended); otherwise nothing changes
+* ``POST /v1/sessions/{id}/orchestrator/export`` - ``{pairing_id, files}`` of the claimed orchestrator
+  (``state_conflict`` otherwise, ``unavailable`` when its state cannot be read); ADR-320 section 4
+* ``POST /v1/sessions/{id}/orchestrator/import`` - ``{}``; the state exported from the session's previous VM
+  (``not_found`` unknown or ended session, ``state_conflict`` not a running main session or another orchestrator,
+  ``request_invalid`` a path outside the state directory, ``unavailable`` the tool failed)
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -33,6 +38,8 @@ from agent_guest.state import StateError
 
 UUID = {"id": "common.json#/$defs/uuid"}
 RELAY_ANSWER_MAX_BODY = 12 * 1024 * 1024
+IMPORT_MAX_BODY = 2 * 1024 * 1024
+"""An imported state of at most 1 MiB as b64u with its frame (``orchestrator.STATE_MAX_BYTES``)."""
 
 
 def keys(context: ControlContext, request: Request) -> Response:
@@ -53,6 +60,22 @@ def handover(context: ControlContext, request: Request) -> Response:
 
 def end(context: ControlContext, request: Request) -> Response:
     orchestrator.orchestrator(context).end_pairing(request.params["id"], request.data["pairing_id"])
+    return json_response({})
+
+
+def export(context: ControlContext, request: Request) -> Response:
+    try:
+        result = orchestrator.orchestrator(context).export(request.params["id"])
+    except OrchestratorError as error:
+        raise HttpError(error.code) from None
+    return json_response(result)
+
+
+def import_state(context: ControlContext, request: Request) -> Response:
+    try:
+        orchestrator.orchestrator(context).import_state(request.params["id"], request.data)
+    except OrchestratorError as error:
+        raise HttpError(error.code) from None
     return json_response({})
 
 
@@ -127,6 +150,21 @@ ROUTES = [
         end,
         request_schema="guest/orchestrator-end.request.json",
         path_params=UUID,
+    ),
+    Route(
+        "POST",
+        "/v1/sessions/{id}/orchestrator/export",
+        export,
+        request_schema="guest/orchestrator-export.request.json",
+        path_params=UUID,
+    ),
+    Route(
+        "POST",
+        "/v1/sessions/{id}/orchestrator/import",
+        import_state,
+        request_schema="guest/orchestrator-import.request.json",
+        path_params=UUID,
+        max_body=IMPORT_MAX_BODY,
     ),
     Route(
         "POST",

@@ -167,6 +167,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device_request",
         "read.me",
         "read.me.agents",
+        "read.me.orchestrator",
         "read.me.audit",
         "read.me.bundles.recovery",
         "read.me.credential",

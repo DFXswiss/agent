@@ -57,7 +57,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -110,7 +110,18 @@ class Failed(Exception):
         self.code = code
 
 
-def _line(flow: Flow, text: str) -> None:
+class LoginJob(Protocol):
+    """What the sandbox of a login reads of its flow: a request flow, or the platform's own login
+    (`login.unattended.Job`)."""
+
+    @property
+    def context(self) -> Any: ...
+
+    @property
+    def id(self) -> str: ...
+
+
+def _line(flow: LoginJob, text: str) -> None:
     flow.context.log.write(f"runner.login {text} request_id={flow.id}\n")
     flow.context.log.flush()
 
@@ -304,7 +315,7 @@ def _fraction(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
 
 
-async def _sandbox(flow: Flow, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
+async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
     """The login's own sandbox (`LOGIN_SANDBOX`, ADR-100 section 3)."""
     if opts.sandbox is not None:
         made: Sandbox = await opts.sandbox(flow, url, workdir)

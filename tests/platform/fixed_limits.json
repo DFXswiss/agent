@@ -709,6 +709,10 @@
    "MAX_PAGES": "external",
    "MESSAGE_LIMIT": "size"
   },
+  "src/agent_runner/github/archives.py": {
+   "ARCHIVE_LIMIT": "page",
+   "CONTENT_LIMITS": "size"
+  },
   "src/agent_runner/github/checkout.py": {
    "ARCHIVE_LIMIT": "page",
    "CONTENT_LIMITS": "size"
@@ -778,6 +782,9 @@
   },
   "src/agent_runner/github/repos.py": {
    "MAX_REPOSITORIES": "page"
+  },
+  "src/agent_runner/github/quota.py": {
+   "limit": "size"
   },
   "src/agent_runner/github/snapshot.py": {
    "MAX_EXPORT_BYTES": "size",

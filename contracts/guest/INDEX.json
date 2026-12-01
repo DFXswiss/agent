@@ -225,6 +225,32 @@
     },
     {
       "method": "POST",
+      "path": "/v1/sessions/{id}/orchestrator/export",
+      "name": "orchestrator-export",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/orchestrator-export.request.json",
+      "response_kind": "json",
+      "response": "guest/orchestrator-export.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/orchestrator/import",
+      "name": "orchestrator-import",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/orchestrator-import.request.json",
+      "response_kind": "json",
+      "response": "guest/orchestrator-import.response.json"
+    },
+    {
+      "method": "POST",
       "path": "/v1/relay/{id}/answer",
       "name": "relay-answer",
       "section": "7.1",

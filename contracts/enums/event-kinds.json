@@ -221,7 +221,7 @@
         "session": "empty",
         "ref": "empty"
       },
-      "note": "only as result of the operation task.set_title"
+      "note": "only as result of the operation task.set_title or person.request"
     },
     {
       "kind": "task.agent_name",
