@@ -111,6 +111,7 @@ describe('boot', () => {
     languages: ['en'],
     credentials: new FakeAuthenticator(),
     storage: null,
+    longTasks: () => undefined,
   };
 
   it('shows the unsupported-browser page without the platform features or without IndexedDB', async () => {
@@ -136,8 +137,10 @@ describe('boot', () => {
   it('restores into the given store', async () => {
     const store = createStore();
     const container = document.createElement('div');
+    const longTasks = vi.fn();
     window.history.replaceState(null, '', '/login');
-    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store });
+    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store, longTasks });
+    expect(longTasks).toHaveBeenCalledOnce();
     expect(store.getState().session.phase).toBe('anonymous');
     expect(store.getState().config.config).toEqual(CONFIG);
     await waitFor(() => expect(container.textContent).toContain('Sign in with passkey'));
