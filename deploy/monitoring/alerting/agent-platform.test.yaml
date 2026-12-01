@@ -276,3 +276,20 @@ tests:
         alertname: agent-runner-hub-disconnected
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
+  # never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_database_bytes_per_active_task{server="hub-host"}'
+        values: '60000000x160'
+      - series: 'agent_hub_database_bytes_per_active_task{server="healthy-hub"}'
+        values: '1000000x160'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: agent-hub-database-per-task
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: agent-hub-database-per-task
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }

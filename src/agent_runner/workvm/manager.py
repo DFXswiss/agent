@@ -155,7 +155,9 @@ START_CANCELLED = "The start of the work VM was cancelled. Call the tool again t
 START_PHASES = ("queue", "clone", "boot", "ready")
 """Measured phases of a VM start: waiting in the capacity queue, clone (with the slot's base), boot, ready check."""
 RUN_COMMAND_LIMIT = 4096
-RUN_OUTPUT_LIMIT = 65536
+RUN_OUTPUT_LIMIT = 8192
+"""Characters of a job's output its `workvm.run` event keeps (HOT-37: head and tail; a longer output is captured as a
+log object)."""
 BROWSE_COMMAND = "/usr/local/bin/workvm-browse"
 BROWSE_TIMEOUT = 120
 CAPTURE_TIMEOUT = 300.0
@@ -294,8 +296,17 @@ class Deps:
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
 
 
-def _tail(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[-limit:]
+RUN_HEAD = 2048
+"""Characters of the start of a long output the event keeps before its end (HOT-37: head and tail, not a full copy)."""
+RUN_CUT = "\n[... the middle of the output is in its log ...]\n"
+
+
+def _ends(text: str, limit: int) -> str:
+    """The output as the event keeps it: whole up to `limit`, else its first `RUN_HEAD` characters, a marker and its
+    end; together at most `limit` characters (the whole output is in the run's log object)."""
+    if len(text) <= limit:
+        return text
+    return text[:RUN_HEAD] + RUN_CUT + text[-(limit - RUN_HEAD - len(RUN_CUT)) :]
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -1118,7 +1129,7 @@ class WorkVms:
             "started_at": _iso(run.started_at),
             "ended_at": _iso(self.deps.now()) if final else None,
             "duration_ms": view.duration_ms,
-            "output": _tail(view.output, RUN_OUTPUT_LIMIT),
+            "output": _ends(view.output, RUN_OUTPUT_LIMIT),
             "output_bytes": view.output_bytes,
         }
         if log is not None:
