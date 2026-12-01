@@ -2,7 +2,7 @@
 // exports `routes: RouteObject[]`, ADR-027 section 4). The optional app shell `src/ui/shell/layout.tsx` (export
 // `Layout`, renders an `<Outlet />`) wraps every screen.
 import type { ComponentType } from 'react';
-import { createBrowserRouter, Outlet, ScrollRestoration, type RouteObject } from 'react-router-dom';
+import { createBrowserRouter, Outlet, type RouteObject } from 'react-router-dom';
 import { collect, hasShape, isRecord, type ModuleMap } from '../core/registry';
 import { RouteError } from './app/RouteError';
 
@@ -28,18 +28,7 @@ export function screenRoutes(modules: ModuleMap = screenModules): RouteObject[] 
 
 export function appRoutes(screens: ModuleMap = screenModules, layouts: ModuleMap = layoutModules): RouteObject[] {
   const Layout = collect(layouts, 'Layout', isLayout)[0]?.value ?? Outlet;
-  return [
-    {
-      element: (
-        <>
-          <Layout />
-          <ScrollRestoration />
-        </>
-      ),
-      errorElement: <RouteError />,
-      children: screenRoutes(screens),
-    },
-  ];
+  return [{ element: <Layout />, errorElement: <RouteError />, children: screenRoutes(screens) }];
 }
 
 export function createAppRouter(routes: RouteObject[] = appRoutes()) {
