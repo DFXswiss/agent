@@ -72,6 +72,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs) | gauge | `kind` |
 | `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total` | counter | – |
 | `agent_runner_device_start_timeouts_total` (session starts that timed out, `agent_start_timeout`: no progress of the agent or too long; the runner sets a main session's start up again on another VM; HOT-42) | counter | – |
+| `agent_runner_device_outbox_rejected_total` (outbox items the hub acknowledged as `rejected`; the log line `runner.sync item_rejected` names kind and code, for a session transition also the hub's and the reported state; HOT-44, `05-runner.md` §2.3) | counter | – |
 | `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `moved` - a full preferred VM left, HOT-48 -, `refused`) | counter | `reason` |
 | `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session) | counter | `result` |
 | `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053) | counter | – |
@@ -81,6 +82,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `exhausted`, `blocked`, `deferred`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052, `exhausted` ADR-081) | gauge | `state` |
 | `agent_runner_operator_subscription_sessions` (sessions bound to a token file) | gauge | `file` (file name without `.token`, chosen by the operator) |
 | `agent_runner_operator_subscription_newest_change_age_seconds` (since the newest change of a token file) | gauge | – |
+| `agent_runner_subscription_unmeasurable_seconds` (since a subscription this device measures could last not be measured; only while it cannot, 05-runner.md section 10.6a) | gauge | `subscription` (record ID), `cause`, `blocker` (`none` while the platform logs it in itself) |
 | `agent_runner_vm_probe_ok` | gauge | `vm`, `wg` |
 | `agent_runner_vm_state` | gauge (1 for the current state) | `vm`, `wg`, `state` |
 | `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds` | gauge | `vm`, `wg` |
@@ -132,6 +134,8 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-store-pool-timeouts` (HOT-42) | `sum by (server)(increase(agent_runner_store_connection_timeouts_total[10m])) > 0` | 0m |
 | `agent-runner-vm-start-failed` (HOT-42) | `sum by (server)(increase(agent_runner_vm_start_failures_total[15m])) + sum by (server)(increase(agent_runner_workvm_start_failures_total[15m])) > 0` (the runner log names the reason) | 0m |
 | `agent-runner-agent-start-timeout` (HOT-42) | `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session) | 0m |
+| `agent-runner-outbox-rejected` | `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44) | 0m |
+| `agent-runner-subscription-unmeasurable` | `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age) | 0m |
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.

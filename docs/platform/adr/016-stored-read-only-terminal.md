@@ -2,7 +2,7 @@
 
 Status: Superseded by [E-46](../KONZEPT.md#e-46) (2026-12-01; accepted 2026-11-21)
 
-- KONZEPT: §6, §13, [E-46](../KONZEPT.md#e-46)
+- [KONZEPT](../KONZEPT.md): §6, §13, [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: yes (§17, §19.4, §23, §25.9, §25.10)
 
 > **Superseded (E-46, 2026-12-01).** The platform stores and transmits text only. The terminal recording of this ADR

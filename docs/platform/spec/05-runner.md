@@ -65,7 +65,7 @@ CPU and disk.
 | `HOME` | `~/.local/share/agent-runner` | 0700 |
 | `HUB_URL` | required | `https://` (tests: `http://127.0.0.1…` allowed only with `AGENT_RUNNER_TEST_MODE=1`) |
 | `PLATFORM_ROOT_KEY` | required | b64u Ed25519 public key |
-| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the one size of every new workgroup VM: small and the same for all, more need means more VMs (§3.3.2, HOT-32); a change applies to new VMs only, a running VM keeps its size and its sessions |
+| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the one size of every new workgroup VM: small and the same for all, more need means more VMs (§3.3.2, HOT-32); a change applies to new VMs only, a running VM keeps its size and its sessions. Recommended on the platform device (36 CPUs, 512 GiB; HOT-42: 13 working sessions in one VM of 4 vCPU / 8 GiB on 1 December): `VM_CPUS=8`, `VM_MEMORY_MIB=32768` - room for about seven sessions with their sandbox limit of 4 GiB each, 15 such VMs on the device |
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
@@ -78,7 +78,7 @@ CPU and disk.
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
-| `STORE_CONNECTIONS` | empty = one per daemon task plus one per GiB of the host's memory (at least 32) for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), a quarter of them (at least 8) a read lane for the sessions' reads (HOT-42); no fixed share - the platform device of 512 GiB takes 512 for the sessions, and the daemon starts its own cluster with the `max_connections` this needs (one restart of the cluster at the daemon's start, `store.cluster.ensure_connections`); 8 writer connections stay open while quiet, and a request waits up to 120 s for a connection (20 s on the read lane) before `PoolTimeout`, which raises the alert; session starts and resumes are counted, never held back (`sessions.gate`, metric `agent_runner_device_session_starts`; HOT-42, owner 2026-12-01: a wait for a place while the host has reserves is a bug); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
+| `STORE_CONNECTIONS` | empty = one per daemon task plus one per GiB of the host's memory (at least 32) for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), a quarter of them (at least 8) a read lane for the sessions' reads (HOT-42); no fixed share - the platform device of 512 GiB takes 512 for the sessions, and the daemon starts its own cluster with the `max_connections` this needs (one restart of the cluster at the daemon's start, `store.cluster.ensure_connections`); 8 writer connections stay open while quiet, and a request waits up to 30 s for a connection (20 s on the read lane; no queue, a wait is a bug) before `PoolTimeout`, which raises the alert; session starts and resumes are counted, never held back (`sessions.gate`, metric `agent_runner_device_session_starts`; HOT-42, owner 2026-12-01: a wait for a place while the host has reserves is a bug); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
 | `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each task is always kept), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
@@ -228,7 +228,14 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
   keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
-  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped.
+  (`agent-runner doctor` explains). `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
+  item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
+  to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
+  `agent_runner_device_outbox_rejected_total`, alert `agent-runner-outbox-rejected`). After a refused
+  `session_transition` the runner reports the session's full current state from `runner.session` as a
+  `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
+  session), which the hub takes from every state that has not begun to end. Hub and runner allow the same
+  transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
   with the highest `origin_seq` always stays; nothing while the hub's position is unknown); `prompt_event` rows whose
   delivery is final and unchanged for 24 h are deleted.
@@ -653,8 +660,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order they came in. A request goes when every
-  request before it is a stopped VM whose own slot another VM holds (it could not start now anyway); a request that got
-  its slot keeps the ones behind it waiting until its VM runs. Every slot, RAM or place in the queue that becomes free
+  request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
+  A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
+  slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
+  Every slot, RAM or place in the queue that becomes free
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only.
@@ -1377,6 +1386,27 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   renewal); the only exception is the login's own plaintext store in `tmp/login-<id>` while a full login runs (§11.6),
   removed on every path and, after a crash, at the next start of the daemon.
 
+### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
+
+A subscription is never left "not readable". The device that measures a record judges from the opened record and
+from the usage endpoint's answer (`quota/need.py`):
+
+- **cause** - why it is, or soon will be, not measurable: `token_expiring` (a token without refresh token - a
+  `login_token` of the agent tool, a full login without one - ends within 6 h), `token_expired` (`expires_at` passed),
+  `token_refused` (the endpoint refuses a token that has not ended by its own time), `renewal_failed` (the refresh token
+  was refused - `relogin`, no token any more - or the renewed login is still refused). A full login with a refresh
+  token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
+- **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
+  its owner logs it in).
+
+Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
+record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
+record whose own login just ended is measured again at once. The hub keeps the need until a reading without one,
+names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
+keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
+cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
+
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
 - **Cost classes.** `own`: the owner's subscription or API key; `dfx`: an operator subscription or `platform`
@@ -1752,6 +1782,21 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `scopes` without `user:profile` and `user:inference` → `scope_missing`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
+
+### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+
+The device that measures the owner logs a further subscription in again by itself - without a request and without a
+person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
+(KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`). It runs the full login of §11.6 with
+`--email` (the record's address, else the mailbox's) and the automation of §11.3 in the login's own sandbox (§11.3,
+`LOGIN_SANDBOX`), types the code and writes the login as the record's next version without a request (the measuring
+device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes). A check for humans
+is never answered: the login gives up at once (`human_check`) and the owner is asked (§10.6a); the owner's next
+`claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
+Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
+`login_failed`; without a mailbox nothing starts (`mailbox_missing`). The poller tries again after 6 h (`human_check`)
+or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon. Logged:
+`runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
 
 ## 12. Operations (ADR-012)
 

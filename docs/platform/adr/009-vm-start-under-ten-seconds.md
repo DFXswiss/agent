@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §3, §14.3
+- [KONZEPT](../KONZEPT.md): §3, §14.3
 - Deviates from DESIGN.md: no
 - Summary: VM start below ten seconds
 

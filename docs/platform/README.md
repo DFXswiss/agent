@@ -37,8 +37,7 @@ differ, the register [spec-deviations.md](spec-deviations.md) says which one hol
 
 ## Rules for these documents
 
-- Both repositories are public: no host names, internal addresses, accounts or secrets; devices are named by role
+- The repository is public: no host names, internal addresses, accounts or secrets; devices are named by role
   (hub device, runner device, second device). `tests/platform/test_hygiene.py` scans this directory.
-- Every relative link resolves and every ADR, runbook and manual check is listed in its index
-  (`tests/platform/test_docs.py`).
-- `spec/` and `adr/` are kept identical in both repositories; a change is made in both in the same work package.
+- Every relative link resolves, every runbook and manual check is listed in its index, and every ADR carries its index
+  lines below its status paragraph (`tests/platform/test_docs.py`, `adr/README.md`).
