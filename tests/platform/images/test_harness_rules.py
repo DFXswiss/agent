@@ -67,6 +67,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     ),
     # ADR-110 (DBG-01)
     "dfx.debug": ({"table", "select", "limit"}, {"where", "groupBy", "orderBy", "offset"}),
+    # FIX-02
+    "github.rebase": ({"repo", "branch", "onto"}, {"upstream", "expected_sha"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",
@@ -90,6 +92,8 @@ MANDATORY = [
     'For an A38 review comment add `"a38_review": true`',
     "posts it only if the guard would count it, otherwise the operation fails with the guard's reasons",
     "one call, no format check of your own",
+    # FIX-02: the task's own fork branch is rebased by the platform, with a lease
+    "moves the branch with force only while it is still where it was read",
     "An answer `pending` for a GitHub operation means the platform is waiting for the task owner",
     "wait for it with get_operation and do not request it again or explain what is missing.",
     'The newest issue is the first entry of `{"repo": "example-org/example-repo"}`',

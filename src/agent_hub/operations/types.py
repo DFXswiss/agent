@@ -51,6 +51,7 @@ OPERATION_TYPES = frozenset(
         "github.merge",
         "mail.find",
         "dfx.debug",
+        "github.rebase",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"
