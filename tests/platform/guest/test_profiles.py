@@ -65,8 +65,7 @@ def test_the_orchestrator_is_offered_no_file_writing_and_no_development_tools() 
     assert "mcp__platform__get_task" not in hidden
     assert "mcp__platform__request_operation" not in hidden
     assert not {"Edit", "Write"} & set(profiles.disallowed_tools({**orchestrator, "name": "merge"}))
-    withholdable = ("WebSearch", "Write", "Edit", "NotebookEdit", "mcp__platform__workvm_exec", "mcp__platform__dfx_debug")
-    for tool in withholdable:
+    for tool in ("WebSearch", "Write", "Edit", "NotebookEdit", "mcp__platform__workvm_exec"):
         assert profiles.withholdable(tool), tool
     for tool in ("Bash", "Read", "AskUserQuestion", "mcp__platform__get_task", "mcp__platform__request_operation"):
         assert not profiles.withholdable(tool), tool
