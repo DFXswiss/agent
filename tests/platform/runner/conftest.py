@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -27,6 +28,8 @@ from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cl
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
+from agent_runner.sync import outbox as runner_outbox
+from tests.platform.contracts.audit_rows import audit_refusal
 
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
 # A syntactically valid Ed25519 public key (32 bytes, b64u); public test data, not a secret.
@@ -197,6 +200,27 @@ def area_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[d
         return name
 
     return make
+
+
+@pytest.fixture(autouse=True)
+def audit_rows_the_hub_stores(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every audit body the runner enqueues in a test is one the hub stores as it is (HOT-41): its outbox model and
+    the audit chain's row check with the plaintext guard (`tests.platform.contracts.audit_rows`). A refusal is
+    collected and fails the test at its end, also when the code under test swallowed an error of the enqueue."""
+    refused: list[str] = []
+    checked = runner_outbox.check_item
+
+    def check(item_kind: str, body: object) -> dict[str, Any]:
+        found = checked(item_kind, body)
+        if item_kind == "audit":
+            reason = audit_refusal(found)
+            if reason is not None:
+                refused.append(f"{found.get('action')}: {reason} (detail keys {sorted(found.get('detail') or {})})")
+        return found
+
+    monkeypatch.setattr(runner_outbox, "check_item", check)
+    yield
+    assert refused == [], f"the runner enqueued audit rows the hub refuses: {refused}"
 
 
 @pytest.fixture

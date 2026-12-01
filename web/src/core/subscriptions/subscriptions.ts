@@ -24,7 +24,8 @@
 //   its counted windows (5 hours × week), 0 % while the hub counts it as not usable, and when it is usable again or its
 //   binding window resets. The headline is the mean of those figures (unreadable ones are left out and counted apart,
 //   one without a figure and one only to look at – `viewOnly`, "measure only" – are left out), with "usable
-//   now: X of N" and the next release over the hub's states of its rows (counted here, as the summary of ADR-081
+//   now: X of N" and the next release over the hub's states of its rows (one only to look at counts in none of these
+//   totals, nor in the total windows; it is listed and marked "view only"; counted here, as the summary of ADR-081
 //   section 6 counts them: only the browser knows which rows are listed – names are sealed, a token file named like a
 //   record is that record); the details are the total windows, then every account with all its windows.
 //
@@ -545,8 +546,10 @@ export function accountFree(row: SubscriptionRow, now: number): AccountFree | nu
     : { freePercent: 0, usable: false, at: null };
 }
 
-/** A subscription only to look at (use "measure only": no own sessions, no pool, no organization): it is shown, but
- *  never counted in the provider's total (2026-11-30). */
+/** A subscription only to look at (use "measure only": no own sessions, no pool, no organization): it is shown, with
+ *  its windows and their resets, and marked "view only", but never counted in the provider's totals – the headline, the
+ *  total windows, "usable now: X of N", the unreadable ones and the next release (2026-11-30). No session ever uses
+ *  it: the runner binds only what the sealed use allows (ADR-090 section 3). */
 export const viewOnly = (row: SubscriptionRow): boolean =>
   row.use !== null && row.use !== 'own' && !row.use.pool && row.use.orgs.length === 0;
 
@@ -636,14 +639,19 @@ export interface ProviderGroup {
   readonly name: string;
   /** The mean of what its subscriptions have left in their binding windows (`bindingFree`); null when none counts. */
   readonly headline: Headline | null;
-  /** How many of its subscriptions are not readable (they are left out of the headline). */
+  /** How many of its counted subscriptions are not readable (they are left out of the headline). */
   readonly unreadable: number;
   /** Unix ms of the oldest reading the headline counts, null without a headline. */
   readonly headlineAt: number | null;
-  /** Each window as the total of the accounts that measured it, ordered. */
+  /** Each window as the total of the counted accounts that measured it, ordered. */
   readonly windows: readonly TotalWindow[];
+  /** Every subscription of the provider, the ones only to look at included. */
   readonly rows: readonly SubscriptionRow[];
-  /** How many of its accounts the hub counts as usable now (`Usage`, ADR-081 section 6). */
+  /** How many of its subscriptions count – every one but those only to look at (`viewOnly`). */
+  readonly counted: number;
+  /** How many of its subscriptions are only to look at (`viewOnly`): shown, never counted. */
+  readonly viewOnly: number;
+  /** How many of its counted accounts the hub counts as usable now (`Usage`, ADR-081 section 6). */
   readonly usable: number;
   /** Unix ms of the next release: the earliest future release among its exhausted accounts (as the summary of ADR-081
    *  section 6 names it); null when none waits for a known one. */
@@ -658,10 +666,12 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
   const groups = new Map<string, SubscriptionRow[]>();
   for (const row of rows) groups.set(row.provider, [...(groups.get(row.provider) ?? []), row]);
   const made = [...groups.entries()].map(([provider, members]): ProviderGroup => {
-    const windows = totalWindows(members, now);
+    // the totals count every subscription but the ones only to look at; those are listed with the others
+    const counted = members.filter((row) => !viewOnly(row));
+    const windows = totalWindows(counted, now);
     const headline = headlineOf(members, now);
     const reads = members.flatMap((row) => (row.reading === null ? [] : [row.reading.fetchedAt]));
-    const releases = members.flatMap((row) =>
+    const releases = counted.flatMap((row) =>
       row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
         ? [row.usage.release]
         : [],
@@ -671,10 +681,12 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
       name: providerName(provider),
       headline,
       headlineAt: headline?.measuredAt ?? null,
-      unreadable: members.filter((row) => row.reading?.unreadable === true).length,
+      unreadable: counted.filter((row) => row.reading?.unreadable === true).length,
       windows,
       rows: members,
-      usable: members.filter((row) => row.usage?.state === 'usable').length,
+      counted: counted.length,
+      viewOnly: members.length - counted.length,
+      usable: counted.filter((row) => row.usage?.state === 'usable').length,
       nextRelease: releases.length === 0 ? null : Math.min(...releases),
       newest: reads.length === 0 ? null : Math.max(...reads),
     };

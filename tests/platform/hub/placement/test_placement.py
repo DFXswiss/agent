@@ -78,9 +78,11 @@ def test_nobody_chooses_a_device_that_is_not_assigned(
 
 def test_the_workgroup_default_applies_to_new_tasks(desk: Desk) -> None:
     other = desk.scene.other_device.id
-    assert desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/placement").json() == {"placement": None}
+    found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/placement").json()
+    assert found == {"placement": None, "vm_per_task": False}
     vm = desk.vm(desk.scene.other_device, "running")
-    assert put_default(desk, other, vm).json() == {"placement": {"device_id": other, "vm_id": vm}}
+    stored = put_default(desk, other, vm).json()
+    assert stored == {"placement": {"device_id": other, "vm_id": vm}, "vm_per_task": False}
     assert desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()["placement"] == {
         "device_id": other,
         "vm_id": vm,
@@ -95,8 +97,32 @@ def test_the_workgroup_default_applies_to_new_tasks(desk: Desk) -> None:
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE device_id = %s", other)
     assert "placement" not in create(desk, None).json()["task"]
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = NULL WHERE device_id = %s", other)
-    assert put_default(desk, None, None).json() == {"placement": None}
+    assert put_default(desk, None, None).json() == {"placement": None, "vm_per_task": False}
     assert "placement" not in create(desk, None).json()["task"]
+
+
+def test_a_test_workgroup_runs_every_task_in_a_vm_of_its_own(desk: Desk) -> None:
+    """ADR-112: `vm_per_task` with the workgroup default (absent: unchanged), shown wherever the default is, audited
+    with it; a writer only."""
+    other = desk.scene.other_device.id
+    target = f"/v1/workgroups/{desk.wg}/placement"
+    marked = desk.scene.writer.browser.put(target, json={"device_id": None, "vm_id": None, "vm_per_task": True})
+    assert marked.json() == {"placement": None, "vm_per_task": True}
+    assert desk.scene.reader.browser.get(target).json() == {"placement": None, "vm_per_task": True}
+    assert desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()["vm_per_task"] is True
+    # a change of the default device alone keeps the mark
+    kept = put_default(desk, other, None).json()
+    assert kept == {"placement": {"device_id": other, "vm_id": None}, "vm_per_task": True}
+    off = desk.scene.writer.browser.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": False})
+    assert off.json()["vm_per_task"] is False
+    details = [row[3]["vm_per_task"] for row in audit_rows(desk, "wg.placement")]
+    assert details == [True, True, False]
+    refused = desk.scene.reader.browser.put(target, json={"device_id": None, "vm_id": None, "vm_per_task": True})
+    assert refused.status_code == 403
+    wrong = desk.scene.writer.browser.put(
+        target, json={"device_id": None, "vm_id": None, "vm_per_task": "maybe"}, extensions={"contract": False}
+    )
+    assert wrong.status_code == 400
 
 
 @pytest.mark.parametrize(

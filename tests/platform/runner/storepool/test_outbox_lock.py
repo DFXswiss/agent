@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import uuid
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any
@@ -32,15 +33,22 @@ QUICK_S = 2.0
 """A writer that is not held up by another transaction's work ends far within this time."""
 
 
+LABELS: dict[str, str] = {}
+"""The audit items' `target_id` -> the label a test gave the item."""
+
+
 def audit(label: str) -> dict[str, Any]:
+    """A valid audit item the hub takes; `label` travels as its target ID (`written` reads it back)."""
+    target = str(uuid.uuid5(uuid.NAMESPACE_URL, f"hot40/{label}"))
+    LABELS[target] = label
     return {
         "action": "session.prompt_refused",
         "result": "rejected",
         "task_id": TASK,
         "session_id": session_id(),
         "target_kind": "session",
-        "target_id": session_id(),
-        "detail": {"reason": label},
+        "target_id": target,
+        "detail": {"reason": "unregistered"},
     }
 
 
@@ -53,12 +61,12 @@ async def holders(env: Env) -> list[int]:
 
 
 async def written(env: Env) -> list[tuple[int, str]]:
-    """`(origin_seq, detail.reason)` of the audit items, in their order."""
+    """`(origin_seq, label)` of the audit items, in their order."""
     rows = await env.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
     found = []
     for seq, kind, blob in rows:
         body = outbox.open_item(env.sync.storage_key, seq, kind, bytes(blob))
-        found.append((int(seq), str(body["detail"]["reason"])))
+        found.append((int(seq), LABELS[str(body["target_id"])]))
     return found
 
 

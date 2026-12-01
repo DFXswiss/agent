@@ -14,6 +14,10 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   outbox lock (`pg_locks`: exactly the key `sync.outbox.LOCK_ID`, no other advisory lock); value
   `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
 - `golden`: ok with a `ready` golden image; fail `no_golden`.
+- `guest_stand` (HOT-38): ok `supported` (value: the VMs); warn `guest_unsupported` (value: the VMs whose guest is
+  below the runner's minimum while the current golden reaches it, `vm.guest_stand`).
+- `golden_disk` (HOT-38): ok `measured` (value: MiB of all golden instances); warn `unused` (value: the goldens the
+  clean-up removes: neither current nor previous, no VM, not being built).
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
   11.2), looked up with the login's own `relay.resolve` in the daemon's `PATH` (the `PATH` of the installed
@@ -92,6 +96,7 @@ from agent_runner.store import pool as store_pool
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
+from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import volume
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
@@ -101,6 +106,7 @@ WARN = "warn"
 FAIL = "fail"
 MAX_SKEW_S = 5
 MIN_LANDLOCK_ABI = 4
+MIB = 1024 * 1024
 STATE_TARGET = "/v1/device/state"
 OPERATOR_KEYS = ("sync_fatal", "platform_stopped")
 ORG_STOPPED = "org_stopped_"
@@ -162,6 +168,8 @@ class StoreFacts:
     state: dict[str, str] = field(default_factory=dict)
     connections: dict[str, tuple[int, int]] = field(default_factory=dict)
     """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
+    goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
+    """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
 
 
 def check_os(platform: str) -> Check:
@@ -193,7 +201,8 @@ def check_vz(limactl: lima_module.LimactlRun) -> Check:
     return Check("vz", FAIL, "vz_unavailable")
 
 
-def read_store(dsn: str | None) -> StoreFacts:
+def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
+    """The facts of the store; the golden figures only with the Lima home of the instances (`lima_home`)."""
     if dsn is None:
         return StoreFacts(exists=False)
     try:
@@ -215,9 +224,16 @@ def read_store(dsn: str | None) -> StoreFacts:
                     (OUTBOX_LOCK_ID,),
                 )
             }
+            goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
     except psycopg.Error:
         return StoreFacts()
-    return StoreFacts(reachable=True, golden=None if row is None else str(row[0]), state=state, connections=connections)
+    return StoreFacts(
+        reachable=True,
+        golden=None if row is None else str(row[0]),
+        state=state,
+        connections=connections,
+        goldens=goldens,
+    )
 
 
 def check_store(facts: StoreFacts) -> Check:
@@ -248,6 +264,28 @@ def check_golden(facts: StoreFacts) -> Check:
     if facts.golden is None:
         return Check("golden", FAIL, "no_golden")
     return Check("golden", OK, "ready", facts.golden)
+
+
+def check_guest_stand(facts: StoreFacts) -> Check:
+    """`guest_stand` (HOT-38): ok `supported` (value: the VMs) when no VM runs a guest below the runner's minimum while
+    the current golden reaches it; warn `guest_unsupported` (value: those VMs) otherwise. The switch replaces such VMs
+    once their sessions are paused; until then no session starts on them."""
+    current = next((use for use in facts.goldens if use.current), None)
+    enforced = current is not None and current.supported
+    below = sum(use.vms for use in facts.goldens if not use.supported) if enforced else 0
+    if below:
+        return Check("guest_stand", WARN, "guest_unsupported", below)
+    return Check("guest_stand", OK, "supported", sum(use.vms for use in facts.goldens))
+
+
+def check_golden_disk(facts: StoreFacts) -> Check:
+    """`golden_disk` (HOT-38): ok `measured` (value: the MiB of all golden instances) while no golden is unused; warn
+    `unused` (value: their number) when goldens wait for the clean-up (the daemon removes them every 10 min; a release
+    in progress keeps them)."""
+    unused = sum(1 for use in facts.goldens if use.unused)
+    if unused:
+        return Check("golden_disk", WARN, "unused", unused)
+    return Check("golden_disk", OK, "measured", sum(use.bytes or 0 for use in facts.goldens) // MIB)
 
 
 def check_landlock(facts: StoreFacts, records: Path) -> Check:

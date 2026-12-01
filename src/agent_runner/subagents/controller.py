@@ -70,7 +70,7 @@ import functools
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -249,6 +249,9 @@ class Subagents:
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
         desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"))
+        if await self._in_task_vm(parent):
+            # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
+            desired = replace(desired, vm_dedicated=True)
         refused = await model_refusal(self.env, desired)
         if refused is not None:
             code, message = refused
@@ -274,6 +277,11 @@ class Subagents:
         self.line(f"started child_session_id={child} parent_session_id={parent.id} operation_id={op.id}")
         self.wake()
         return {"session_id": child}
+
+    async def _in_task_vm(self, parent: LocalSession) -> bool:
+        """The parent runs in a VM made for its task (`runner.vm.dedicated_task_id`, ADR-112)."""
+        row = None if parent.vm_id is None else await vm_records.get(self.env.db, parent.vm_id)
+        return row is not None and row.dedicated_task_id == parent.task_id
 
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""

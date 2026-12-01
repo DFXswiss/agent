@@ -1,4 +1,4 @@
-"""HOT-40: the archive check of a checkpoint never runs in the daemon's process.
+"""HOT-40: the archive walks of a checkpoint (check, git reduction and expansion) never run in the daemon's process.
 
 `archive.inspect` walks an archive member by member in Python. In a thread of the daemon (before HOT-40) it held the
 interpreter lock the event loop needs: with archives of tens of thousands of files the loop got its turn only every
@@ -17,13 +17,14 @@ from typing import Any
 
 import pytest
 
-from agent_runner.contexts import archive, offload, shutdown
+from agent_runner.contexts import archive, gitpart, offload, shutdown
 from agent_runner.contexts.checkpoint import Checkpointer
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from .kit import archive as make_archive
 from .test_checkpoint import due_now, objects, prepared
+from .test_gitpart import LIMITS, base, blobs, files_of, workspace, write
 
 
 def in_this_process(*_args: Any, **_kwargs: Any) -> archive.Context:
@@ -41,6 +42,29 @@ def test_a_checkpoint_checks_its_archive_outside_the_daemon_process(rig: Rig, mo
         assert not any("checkpoint_error" in line for line in ck.lines)
 
     run(rig, body)
+
+
+def test_the_git_reduction_and_expansion_run_outside_the_daemon_process(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`gitpart.reduce` / `gitpart.expand` (HOT-37) walk the archive like the check: in the worker process, with the
+    daemon's blob store (its shared lock holds across processes)."""
+    source = write(tmp_path, "full.tar", workspace())
+    reduced, full = tmp_path / "reduced.tar", tmp_path / "full-again.tar"
+    store = blobs(tmp_path)
+    monkeypatch.setattr(gitpart, "reduce", in_this_process)
+    monkeypatch.setattr(gitpart, "expand", in_this_process)
+
+    async def walk() -> tuple[Any, Any]:
+        measured = await offload.reduce(source, reduced, [base()], store, LIMITS)
+        expanded = await offload.expand(reduced, full, store, LIMITS)
+        return measured, expanded
+
+    measured, expanded = asyncio.run(walk())
+    assert (measured.git_files, measured.stored_files) == (5, 0)
+    assert expanded is not None
+    assert [found.dir for found in expanded.bases] == [base().dir]
+    assert files_of(full) == {f"work/{path}": data for path, data in workspace().items()}
 
 
 def test_a_refused_archive_is_refused_from_the_worker(tmp_path: Any) -> None:

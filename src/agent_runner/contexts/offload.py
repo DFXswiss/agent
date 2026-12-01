@@ -1,29 +1,34 @@
-"""The archive check of the context checkpoints in a process of its own (HOT-40).
+"""The archive walks of the context checkpoints in a process of their own (HOT-40).
 
-`archive.inspect` walks an archive member by member in Python (`tarfile`): seconds of CPU for a workspace with tens of
-thousands of files. Run in a thread of the daemon, as before, it held the interpreter lock (GIL) the daemon's event
-loop needs after every socket operation; with four checkpoints at once (`checkpoint.EXPORTS_AT_ONCE`) the loop got
-its turn only every few seconds. Every task stood still meanwhile - also a transaction that held the outbox lock
-(measured: idle in its transaction for seconds while holding it; on the device 27 s), so every outbox writer of the
-daemon waited behind it.
+`archive.inspect` (the check of every checkpoint and restore) and `gitpart.reduce` / `gitpart.expand` (what git holds,
+HOT-37) walk an archive member by member in Python (`tarfile`): seconds of CPU for a workspace with tens of thousands
+of files. Run in a thread of the daemon, as before, they held the interpreter lock (GIL) the daemon's event loop needs
+after every socket operation; with four checkpoints at once (`checkpoint.EXPORTS_AT_ONCE`) the loop got its turn only
+every few seconds. Every task stood still meanwhile - also a transaction that held the outbox lock (reproduced: idle
+in its transaction for 3.4 s while holding it; on the device 27 s), so every outbox writer of the daemon waited
+behind it.
 
-`inspect(path, limits)` therefore runs `archive.inspect` in a worker process (`spawn`: a fresh interpreter, no copy
-of the daemon's threads or connections). The pool has `WORKERS` processes, is started at its first use and is
-started anew after a worker died (`BrokenProcessPool`, the check of that archive fails and is retried by its
-caller). Only the path of the scratch file and the limits go to the worker; it opens the file itself and returns the
-checked `archive.Context` or raises `archive.ArchiveInvalid`.
+They run in worker processes now (`spawn`: a fresh interpreter, no copy of the daemon's threads or connections). The
+pool has `WORKERS` processes, is started at its first use and anew after a worker died (`BrokenProcessPool`: that
+walk fails and its caller retries it as any failed checkpoint or restore). The worker gets paths, limits and plain
+values and opens the files itself. The blob store (`gitpart.Blobs`) is opened in the worker with the root, key and
+limit of the daemon's store; its shared file lock (`in_use`) holds across processes, so the daemon's `evict` still
+removes nothing while a worker reads or writes blobs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import multiprocessing
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
-from agent_runner.contexts import archive
+from agent_runner.contexts import archive, gitpart
+from agent_runner.contexts.gittree import Base
 
 WORKERS = 2
 
@@ -36,6 +41,20 @@ def check_file(path: Path, limits: Any) -> archive.Context:
         return archive.inspect(source, limits)
 
 
+def reduce_file(
+    source: Path, target: Path, *, bases: Sequence[Base], root: Path, key: bytes, limit: int, limits: Any
+) -> gitpart.Reduction:
+    """`gitpart.reduce` with the daemon's blob store (runs in the worker process)."""
+    return gitpart.reduce(source, target, bases, gitpart.Blobs(root, key, limit), limits)
+
+
+def expand_file(
+    source: Path, target: Path, *, root: Path, key: bytes, limit: int, limits: Any
+) -> gitpart.Expanded | None:
+    """`gitpart.expand` with the daemon's blob store (runs in the worker process)."""
+    return gitpart.expand(source, target, gitpart.Blobs(root, key, limit), limits)
+
+
 def pool() -> ProcessPoolExecutor:
     global _pool  # noqa: PLW0603 - one pool per daemon process
     if _pool is None:
@@ -44,18 +63,35 @@ def pool() -> ProcessPoolExecutor:
 
 
 def shutdown() -> None:
-    """End the worker processes (the daemon's stop, `contexts/shutdown.py`); the next check starts them again."""
+    """End the worker processes (the daemon's stop, `contexts/shutdown.py`); the next walk starts them again."""
     global _pool
     found, _pool = _pool, None
     if found is not None:
         found.shutdown(wait=True, cancel_futures=True)
 
 
-async def inspect(path: Path, limits: Any) -> archive.Context:
-    """The checked context of the archive at `path`, from a worker process (module docstring)."""
+async def _run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
     global _pool  # noqa: PLW0603
     try:
-        return await asyncio.get_running_loop().run_in_executor(pool(), check_file, path, limits)
+        return await asyncio.get_running_loop().run_in_executor(pool(), functools.partial(work, *args, **keywords))
     except BrokenProcessPool:
         _pool = None
         raise
+
+
+async def inspect(path: Path, limits: Any) -> archive.Context:
+    """The checked context of the archive at `path` (module docstring)."""
+    return await _run(check_file, path, limits)
+
+
+async def reduce(
+    source: Path, target: Path, bases: Sequence[Base], blobs: gitpart.Blobs, limits: Any
+) -> gitpart.Reduction:
+    """`gitpart.reduce` in a worker process (module docstring)."""
+    store = {"root": blobs.root, "key": blobs.key, "limit": blobs.limit}
+    return await _run(reduce_file, source, target, bases=list(bases), limits=limits, **store)
+
+
+async def expand(source: Path, target: Path, blobs: gitpart.Blobs, limits: Any) -> gitpart.Expanded | None:
+    """`gitpart.expand` in a worker process (module docstring)."""
+    return await _run(expand_file, source, target, root=blobs.root, key=blobs.key, limit=blobs.limit, limits=limits)
