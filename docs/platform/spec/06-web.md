@@ -847,40 +847,38 @@ will ich den task, nicht claude code"; ADR-105 addendum): a person chooses it, a
 composer (WEB-04), an analysis or the hosted orchestrator started an agent. The plain link of a task opens Details
 (§5.2b).
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac and is text only on this page
-([E-46](../KONZEPT.md#e-46)): the tab shows no screen and no `ClaudeInput`, only a line – for the starter
-`task.terminal.local-session.reopen` (text log and input in the chat, `agent-platform local open <session>` reopens it
-locally), for every other reader `task.terminal.local-session.read-only`. The chat (§5.2) is the session's text log
-(`session.output`, `session.tool`; the starter's messages as `session.input` items shown like prompts). While the
-session has not ended, the chat composer of its starter sends text messages instead of prompts (`chat.composer`
-with `data-local`, placeholder `task.chat.local-session.placeholder`, no files): one `session.input` event per message
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters), which the runner writes into the
-session with Enter; Stop and End session as for every session. Every other reader sees `chat.local-session` instead of
-the composer. After the session ended the tabs are as for every task (a prompt starts a platform session).
-
-The page is indistinguishable from Claude Code started locally (acceptance of E-43):
+The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
+"ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
+tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
+the look of Claude Code started locally.
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the terminal of the main session (§5.5, read-only, always Follow; no label, no mode
-  controls; history and replay stay in the session detail). It follows a new main session after a resume or failover.
-  Theme, terminal font and line height 1 as a local terminal (`core/terminal/screen.ts` `THEME`, `xterm.ts`
-  `FONT_FAMILY`); the font fits 160 × 48 into the window, on a phone (< 768 px) the rows into its height, at least 9 px,
-  the columns scrolling inside the terminal.
-- **One input:** the TUI's input box is found on the screen after every write (the guest's rule: last `❯` row below a
-  `─` rule, up to the next rule). The input (`terminal.input`, `data-placement="box"`, `data-box="<top>-<bottom>"`) lies
-  exactly over these rows – rules and marker in the colours copied from the screen, text in the cell grid, growing
-  upwards with the text – so the TUI's status line below it stays visible and the page never shows two inputs. While
-  the screen has no box the same input is docked below the screen (`data-placement="docked"`). The text area covers the
-  box and at least 44 px (touch target); on a phone its text stays in view while the columns scroll.
-- **Keys:** Enter sends the same signed `prompt` as the chat; Shift+Enter and Alt+Enter start a line; Enter while an IME
-  composes is the IME's; Esc anywhere interrupts the turn (`interrupt`). A refused send or control and "offline" are
-  lines above the box (`⎿ …`, failures as alert). What stays different from local: ADR-105.
-- **Start:** until the main session works, and after its start failed, the start as terminal lines above the screen
-  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps;
-  the catalog error and "Retry" for writers); before the main session exists the input is docked below.
-- Model access card and queue as in §5.2; readers see the TUI with its own box, no input, and a quiet "You have read
-  access".
+  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`): dark, terminal font,
+  Claude Code's colours and markers (`ui/task-tabs/terminal/theme.ts`), real selectable and searchable text, newest at
+  the bottom, earlier pages on demand. It follows a new main session after a resume or failover and grows live with the
+  events of the stream.
+- **Full view:** prompts, the assistant's messages, every tool call (folded; expanded: its input and result, long text
+  `CLIP_CHARS` at a time with "Show more" and "Download" of the whole text the event holds), file changes with their
+  patch, status and error lines, the start, and - unlike the chat, which shows only `deny` - every hook decision and the
+  summaries of the routine hook calls (`selectTimeline(..., full = true)`, `chat.hook` with `data-decision`).
+- **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
+  chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
+  turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
+- **Start:** until the main session works, and after its start failed, the start as lines above the protocol
+  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps; the
+  catalog error and "Retry" for writers).
+- Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
+
+**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
+main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
+the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
+sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
+(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
+sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
+starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
@@ -1147,6 +1145,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
+- **Review verdict.** "Review passed on …" / "Review rejected on …" with the short head from the newest succeeded
+  `review.verdict` of the task on that pull request (repository and number of the device's result,
+  `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
+  commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -1813,8 +1815,9 @@ The Tailwind `gray` scale maps to the DFX neutrals: `50 #f6f8fc`, `100 #eef3fa`,
 The `blue` scale is `50 #e6f0ff`, `100 #d4e5ff`, `200 #b3d1ff`, `300 #5fa8ff`, `400 #3d8bfa`,
 `500 #1e6ef7`, `600 #1e6ef7`, `700 #1e6ef7`, `800 #0b57cf`, `900 #0a4080`, and `950 #081e3a`.
 Existing `bg-blue-700` primary buttons therefore use `#1e6ef7`, which has 4.55:1 contrast with white.
-Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the terminal, and command blocks stay
-dark.
+Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the text protocol of the task tab
+"Claude Code" (`.claude-protocol` in `src/index.css`, fixed colours that do not follow these scales), and command blocks
+stay dark.
 Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
 The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
 Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
@@ -1836,8 +1839,7 @@ composition, and every pod primitive is scoped below a `dw-` class so existing c
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
-VM or session start indicator prohibited by principle 5. The local dashboard in `src/agent_cli/static/` uses the same
-DFX Work design.
+VM or session start indicator prohibited by principle 5.
 
 ### 12.3b One presentation per piece of information
 

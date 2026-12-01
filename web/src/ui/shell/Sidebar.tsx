@@ -11,6 +11,7 @@ import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useConnectionStatus } from './ConnectionBanner';
 import { useAppEnv } from './context';
+import { DfxLogo } from './DfxLogo';
 import { NavBadge, navTarget } from './Nav';
 
 function SideLinks({ entries, org }: { readonly entries: readonly NavEntry[]; readonly org: string | null }) {
@@ -76,7 +77,7 @@ export function Sidebar({
     <aside className="dw-side" data-testid="shell.sidebar">
       <div className="dw-brand">
         <Link className="flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
-          <span className="dw-logo" role="img" aria-label={t('shell.logo.alt')} />
+          <DfxLogo label={t('shell.logo.alt')} />
           <span>{t('shell.brand')}</span>
         </Link>
         <div className="ml-auto flex items-center">
