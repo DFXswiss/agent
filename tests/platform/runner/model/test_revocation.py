@@ -22,13 +22,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.model import access, fallback, gateways, operator, pauses, policy, revocation
 from agent_runner.model.operator import Entry, Use
 from agent_runner.quota import renewal
+from agent_runner.vm import records as vm_records
 
+from ..credentials.continued import continued_audits, continued_request, set_turn
+from ..credentials.kit import BOB
 from ..sessions.kit import desired, session_id
 from .fallback_kit import FKit, entry, fallback_kit, state
 from .kit import ALICE, TOKEN, api_key_body, model_env, store_record, subscription_body
@@ -198,6 +203,38 @@ def test_the_renewed_record_of_the_own_subscription(store_dsn: str) -> None:
         assert (audit["detail"]["from_access"], audit["detail"]["to_access"]) == ("subscription", "subscription")
 
     run(store_dsn, None, body, desired_state=current())
+
+
+@pytest.mark.parametrize("actor", [BOB, None])
+def test_the_renewal_keeps_the_person_of_the_interrupted_turn(store_dsn: str, tmp_path: Path, actor: str | None) -> None:
+    """HOT-51 point 7 (task "PRD-Betrieb der Passkey-Wallet", 2026-12-01): bob instructs the turn in alice's task; the
+    provider revokes the session's token in the middle of it ("OAuth token revoked"), the turn ends, and the platform
+    continues it on the renewed access. The renewal sentence carries the platform's sender line, but a `github.*` step
+    after it acts for bob - it is not refused with `github_not_connected` and nobody writes the instruction again. A
+    turn without a person stays without one. The audit `session.continued` names the person."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        await set_turn(found.env.pool, sid, actor)
+        upstream = Upstream(token(2))  # the file `a` was revoked and never replaced
+        found.clock.now += operator.GRACE_S + 1
+        assert await request(found, upstream, sid) == 401
+        await found.state(sid, "idle")  # the turn ended with the error; `idle` closes it, the person stays
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.RENEWED]
+        assert found.guest.speakers() == [fallback.LINE]
+        (prompt_id,) = found.guest.sent()
+        row = await vm_records.get(found.env.pool, "vm-00000001")
+        assert row is not None
+        op = await continued_request(found.kit.session_env, row, sid, prompt_id, op_type="github.create_branch")
+        assert op.actor_id == actor
+        assert continued_audits(await found.env.audits()) == [
+            {"cause": "model", "continuation_id": prompt_id, "triggered_by": actor}
+        ]
+        assert f"cause=renewed acting={actor or '-'}" in found.log()
+        await found.env.sync.pusher.drain()  # the contract-checking hub takes both audit rows
+
+    run(store_dsn, tmp_path, body, own=False, desired_state=current())
 
 
 def test_without_a_valid_access_in_time_the_error_stays(store_dsn: str) -> None:

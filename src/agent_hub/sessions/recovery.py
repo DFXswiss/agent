@@ -1,0 +1,243 @@
+"""The platform starts a session again that failed for a reason of its own (HOT-51 point 1, ADR-368).
+
+The owner's rule (2026-12-01): "wenn es irgendwo zu überlastungen kommt dann ist es ein bug" - and a person who has to
+restart stuck agents one by one is the same bug. A main session that ends `failed` with a reason the platform is
+responsible for (`CAUSES`: its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the
+prompt did not reach it, the hub's watchdog ended it in a transitional state, `agent_hub.failover.watchdog`) is
+started again by the hub, with the instruction it had not finished, without anybody writing again. Only when that does
+not help either does the task count as stuck (it stays `failed` with the reason, attention `blocked`, "Retry").
+
+`planned(connection, task, session_id, cause, was=..., now=...)` runs in the transaction that stores the failure
+(`agent_hub.sessions.transitions.apply`, before the failure is stored; the watchdog after it ended the session) and
+decides; `start(...)` creates the attempt after the failure is stored:
+
+- **When.** The failed session is the newest main session of an open task, not a local session on its starter's own
+  Mac (ADR-308: that Mac is no platform resource), and no user stopped it (audit `session.control` `stop`) and it was
+  not `stopping`. `model_access_unavailable` counts only when the owner holds a model credential (then the platform
+  could not use it: a lost or unreadable model sign-in); without one the owner must connect one first and the
+  existing attempt after the owner's credential write applies (`agent_hub.sessions.model_retry`, ADR-079).
+- **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
+  undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
+  accepted prompt again first - stored once as `redeliver_event_id` of the failed session, and the attempt is marked
+  `failover_of` that session with the newest checkpoint of the task pinned (`restore_object`), so the runner hands that
+  prompt over once more and does not wait for a final checkpoint of a session whose VM may be gone. Nothing to take
+  and no turn running: no attempt (the next follow-up starts a session that restores the context, as before).
+- **Limit against loops** (count and spacing). The attempts in a row since the last session a person caused (a
+  session whose first transition `requested` has no reason) are counted; the hub's other attempts in between
+  (capacity, model access, device failure) do not count but do not break the row either. Attempt `n` (1-based) waits
+  `BACKOFF_SECONDS[n - 1]` (`session.not_before`, honoured by `agent_hub.scheduler.reschedule`); the task meanwhile
+  is `scheduling` with the reason `recovering`; a person who writes meanwhile ends the wait (`hurry`, the prompt goes
+  to the attempt). After `MAX_ATTEMPTS` the hub gives up: audit
+  `session.recovery_exhausted {cause, attempts}` on the failed session, the task stays `failed` - now it is stuck.
+- **Visible note.** The attempt's first transition `requested` carries the reason `platform_recovery` (it takes over
+  the prompts of the failed session like the hub's other attempts, `agent_hub.sessions.prompts.RETRY_REASONS`), the
+  session row names `recovery_of`, `recovery_cause` and `recovery_attempt` (the web shows one line: why the platform
+  started the session again, attempt n of `MAX_ATTEMPTS`), and the audit row `session.recovered {from_session, cause,
+  attempt, attempts, not_before}` by the hub. The attempt acts for the author of the first prompt it takes (its
+  `triggered_by`; the runner makes the author of each delivered prompt the acting user of its turn), so GitHub actions
+  of that instruction are not refused after the restart (HOT-51 point 7).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.contexts import store as contexts
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.scheduler.core import NoPlacement
+from agent_hub.sessions import failover, prompts, rows
+from agent_hub.sessions.derive import STOPPING, WORKING
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit
+
+Connection = psycopg.Connection[Any]
+REASON = prompts.RECOVERY_REASON
+"""The reason of the attempt's first transition `requested`."""
+WAITING = "recovering"
+"""The task's scheduling reason while the attempt waits for its time (`task-states.json`, category `interrupted`)."""
+STALLED = "stalled"
+"""The failure reason of a session the hub's watchdog ended in a transitional state (`agent_hub.failover.watchdog`)."""
+MODEL_ACCESS = "model_access_unavailable"
+CAUSES = frozenset(
+    {
+        "vm_start_failed",
+        "guest_unreachable",
+        "sandbox_failed",
+        "agent_start_failed",
+        "agent_exited",
+        "delivery_failed",
+        "device_offline",
+        "device_shutdown",
+        "hook_unavailable",
+        "vm_set_aside",
+        MODEL_ACCESS,
+        STALLED,
+    }
+)
+"""Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`). Not
+here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
+`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`), what has its own next attempt
+(`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
+MAX_ATTEMPTS = 3
+"""Automatic attempts in a row before the task counts as stuck (module docstring)."""
+BACKOFF_SECONDS = (30, 120, 600)
+"""The wait before attempt n (index n - 1): a short outage of the runner is over, a lasting one is not hammered."""
+RECOVERED = "session.recovered"
+EXHAUSTED = "session.recovery_exhausted"
+MODEL_KINDS = ("claude_subscription", "anthropic_api_key")
+
+
+@dataclass(frozen=True)
+class Plan:
+    """The next attempt: why, which one, what it takes."""
+
+    cause: str
+    attempt: int
+    again: tuple[prompts.Prompt, ...]
+    """The interrupted instruction delivered once more (at most one)."""
+    pending: tuple[prompts.Prompt, ...]
+    triggered_by: UUID | None
+
+
+def _session(connection: Connection, session_id: UUID) -> tuple[bool, UUID | None]:
+    """`(eligible, triggered_by)`: the session is the newest main session of its task and not a local session."""
+    row = cast(
+        tuple[bool, UUID | None],
+        connection.execute(
+            "SELECT s.depth = 0 AND NOT s.local_session AND s.id = (SELECT n.id FROM hub.session n"
+            " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1),"
+            " s.triggered_by FROM hub.session s WHERE s.id = %s",
+            (session_id,),
+        ).fetchone(),
+    )
+    return bool(row[0]), row[1]
+
+
+def _model_credential(connection: Connection, owner: UUID) -> bool:
+    found = connection.execute(
+        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", (owner, list(MODEL_KINDS))
+    ).fetchone()
+    return found is not None
+
+
+def attempt_number(connection: Connection, task_id: UUID) -> int:
+    """The number the next attempt of the task gets: 1 + the number of the last attempt in the current row (module
+    docstring, "Limit against loops")."""
+    for reason, attempt in connection.execute(
+        "SELECT (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1),"
+        " s.recovery_attempt FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
+        " ORDER BY s.created_at DESC, s.id DESC",
+        (task_id,),
+    ).fetchall():
+        if reason == REASON:
+            return int(attempt or 0) + 1
+        if reason not in prompts.RETRY_REASONS:
+            return 1
+    return 1
+
+
+def planned(
+    connection: Connection, task: TaskRow, session_id: UUID, cause: str | None, *, was: str, now: datetime
+) -> Plan | None:
+    """The next attempt after `session_id` of the locked task failed with `cause` in state `was`, None when none is
+    due; at the limit the hub gives up and records it (module docstring)."""
+    if task.state == "closed" or cause not in CAUSES:
+        return None
+    eligible, triggered_by = _session(connection, session_id)
+    if not eligible or (cause == MODEL_ACCESS and not _model_credential(connection, task.owner_id)):
+        return None
+    stopped, interrupted = failover.held(connection, session_id)
+    if stopped or was == STOPPING:
+        return None
+    routed = prompts.routing(connection, [task.id])[str(session_id)]
+    again = routed.delivered[-1:] if was == WORKING and not interrupted else ()
+    if not again and not routed.pending and (was not in failover.TURN or interrupted):
+        return None
+    attempt = attempt_number(connection, task.id)
+    if attempt > MAX_ATTEMPTS:
+        audit(
+            connection,
+            HUB,
+            EXHAUSTED,
+            task,
+            now,
+            detail={"cause": cause, "attempts": MAX_ATTEMPTS},
+            session_id=session_id,
+            target=("session", session_id),
+        )
+        return None
+    return Plan(cause, attempt, tuple(again), routed.pending, triggered_by)
+
+
+def hurry(connection: Connection, session_id: UUID) -> None:
+    """A person wrote in the task while its automatic attempt waits for its time: it waits no longer (the next run of
+    `agent_hub.scheduler.reschedule` places it). Any other waiting session is left as it is."""
+    connection.execute(
+        "UPDATE hub.session SET not_before = NULL WHERE id = %s AND recovery_of IS NOT NULL AND device_id IS NULL",
+        (session_id,),
+    )
+
+
+def start(
+    connection: Connection, task: TaskRow, failed: UUID, plan: Plan, *, now: datetime, effects: Effects
+) -> UUID:
+    """Create the attempt after the failure of `failed` is stored (module docstring); its ID. It waits unplaced until
+    its time; the scheduler places it then (`agent_hub.scheduler.reschedule`)."""
+    takes = (*plan.again, *plan.pending)
+    if plan.again:
+        connection.execute(
+            "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (plan.again[0].event_id, failed)
+        )
+    created = max(now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes))
+    session_id = UUID(uuid7(int(created.timestamp() * 1000)))
+    not_before = created + timedelta(seconds=BACKOFF_SECONDS[plan.attempt - 1])
+    create_main_session(
+        connection,
+        task,
+        session_id,
+        NoPlacement(WAITING),
+        created,
+        actor=HUB,
+        effects=effects,
+        reason=REASON,
+        triggered_by=prompts.first_author(takes) if takes else plan.triggered_by,
+    )
+    pinned = contexts.newest(connection, str(task.id)) if plan.again else None
+    connection.execute(
+        "UPDATE hub.session SET not_before = %s, recovery_of = %s, recovery_cause = %s, recovery_attempt = %s,"
+        " failover_of = %s, restore_object = %s WHERE id = %s",
+        (
+            not_before,
+            failed,
+            plan.cause,
+            plan.attempt,
+            failed if plan.again else None,
+            None if pinned is None else pinned["object_id"],
+            session_id,
+        ),
+    )
+    audit(
+        connection,
+        HUB,
+        RECOVERED,
+        task,
+        created,
+        detail={
+            "from_session": str(failed),
+            "cause": plan.cause,
+            "attempt": plan.attempt,
+            "attempts": MAX_ATTEMPTS,
+            "not_before": format_time(not_before),
+        },
+        session_id=session_id,
+        target=("session", session_id),
+    )
+    effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
+    return session_id

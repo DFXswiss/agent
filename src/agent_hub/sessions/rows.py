@@ -11,7 +11,9 @@ for the session (ADR-078 section 3, null without a choice); `triggered_by` who t
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise;
 an ended session keeps it), `failover_of` names, for a session the hub started on another device after a device
-failure, the lost session it continues (ADR-087 section 3). `agent_profile` is the rights profile snapshot of a task
+failure, the lost session it continues (ADR-087 section 3); `recovery_of`, `recovery_cause` and `recovery_attempt`
+name, for the hub's automatic next attempt after a failure the platform is responsible for, the failed session, its
+failure reason and the number of the attempt (ADR-368). `agent_profile` is the rights profile snapshot of a task
 (for its main sessions) or of a child started with a profile of its own (`{name, operations, reads}`, null without;
 ADR-094 section 1): a child without one works with what its parent has. The handles of ADR-095 section 1 (KOR-52): a
 task row names the task's `number` in its organization and `name_event_id`, the newest `task.agent_name` event of the
@@ -99,13 +101,16 @@ SESSION_FIELDS = (
     "agent_profile",
     "agent_path",
     "local_session",
+    "recovery_of",
+    "recovery_cause",
+    "recovery_attempt",
 )
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     " CASE WHEN interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at THEN interrupted_at END,"
-    " failover_of, agent_profile, agent_path, local_session"
+    " failover_of, agent_profile, agent_path, local_session, recovery_of, recovery_cause, recovery_attempt"
 )
 USAGE_FIELDS = (
     "requests",

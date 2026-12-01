@@ -982,6 +982,14 @@
       "group": "session"
     },
     {
+      "action": "session.recovered",
+      "group": "session"
+    },
+    {
+      "action": "session.recovery_exhausted",
+      "group": "session"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },

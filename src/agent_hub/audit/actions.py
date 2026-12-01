@@ -41,6 +41,8 @@ AUDIT_ACTIONS = frozenset(
         "session.continued",
         "session.interrupted",
         "session.interruption_ended",
+        "session.recovered",
+        "session.recovery_exhausted",
         "read.org.quotas",
         "github.primary",
         "github.default",

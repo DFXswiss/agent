@@ -562,6 +562,40 @@
           ],
           "description": "the lost session this one continues after a device failure (ADR-087 section 3). Absent from older hubs."
         },
+        "recovery_of": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the failed session this one continues as the hub's automatic next attempt after a failure the platform is responsible for (ADR-368). Absent from older hubs."
+        },
+        "recovery_cause": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/session_failure_reason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the failure reason of recovery_of (ADR-368). Absent from older hubs."
+        },
+        "recovery_attempt": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the number of this automatic attempt in its row (ADR-368). Absent from older hubs."
+        },
         "agent_profile": {
           "anyOf": [
             {

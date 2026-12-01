@@ -32,7 +32,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
    ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the owner's next credential write creates it); a
    `failed` with `device_shutdown` or `guest_unreachable` of a main session interrupted by a device failure (a device
-   back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3).
+   back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3); every
+   other `failed` with a reason the platform is responsible for gets the hub's automatic next attempt, within its
+   limit (`agent_hub.sessions.recovery`, HOT-51), decided before step 4 like the capacity attempt.
 
 The caller sends the effects with `Applied.effects.flush()` **after its commit**. `hub_transition` is the same step for
 changes the hub makes itself (closing a task, stopping a session without device).
@@ -52,7 +54,7 @@ from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, model_retry, prompts, retry, rows
+from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
     FAILED,
@@ -92,6 +94,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "model_quota_exhausted",
         "device_failed",
         "vm_set_aside",
+        "stalled",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""
@@ -327,6 +330,9 @@ def apply(
     lost, author = (False, None)
     if state == FAILED and checked in failover.REBOOT_REASONS:
         lost, author = failover.interrupted_main(connection, task, session.id)
+    plan = None
+    if state == FAILED and attempt is None and not lost:
+        plan = recovery.planned(connection, task, session.id, checked, was=session.state, now=received_at)
     record(
         connection,
         task,
@@ -338,13 +344,15 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=attempt is None and not lost,
+        derive=attempt is None and not lost and plan is None,
         wait=wait,
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)
     if lost:
         _continue(connection, task, session, author, now=received_at, effects=applied.effects)
+    if plan is not None:
+        recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
     if state == STOPPED:
         prompts.carry_over(
             connection, cast(TaskRow, lock_task(connection, task.id)), session.id, received_at, applied.effects

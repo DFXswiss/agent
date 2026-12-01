@@ -123,6 +123,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),
         # the main session's device failed (ADR-087): it continues there or on another device by itself
         "device_failed": (BLOCKED, "device_failed"),
+        # the platform starts the failed session again by itself (ADR-368): nobody must act yet
+        "recovering": (WORKING, "starting"),
         # waiting for capacity or for the key of an organization device: quiet, it goes on by itself
         "capacity_exhausted": (WORKING, "queued"),
         "wg_vm_limit": (WORKING, "queued"),
