@@ -654,7 +654,9 @@ the task keeps working.
   it read-only. On this tab the panel is not repeated below the page header.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
-  it: the metadata stays visible, the sealed values (title, description) show as loading.
+  it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
+  organisation, repository) as "–", as the panel shows them on the other tabs; the pull requests show the line in their
+  place and are read once the key is there.
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)

@@ -28,6 +28,7 @@ import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
+import { Unlocking } from '../../unlock/Unlocking';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
 const HIDDEN = new Set(['forbidden', 'not_found']);
@@ -210,7 +211,10 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
         <h2 id={pullsId} className="font-semibold">
           {t('pulls.tab')}
         </h2>
-        <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
+        {/* the links are sealed: read once the workgroup's key is there (the page names the wait above the tab) */}
+        <Unlocking org={orgId} wg={row.wg_id}>
+          <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
+        </Unlocking>
       </section>
     </div>
   );

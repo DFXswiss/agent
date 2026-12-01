@@ -55,6 +55,8 @@ interface Options {
   readonly charges?: () => unknown;
   readonly locale?: 'en' | 'de';
   readonly search?: string;
+  /** Open the page while the workgroup's key is missing. */
+  readonly locked?: boolean;
 }
 
 /** The task page of a task with a title, a named owner and workgroup and one linked pull request. */
@@ -99,10 +101,22 @@ async function detailsPage(options: Options = {}) {
       { seq: 1 },
     ),
   ]);
+  // without the workgroup's key (ADR-058 section 2): `unlock()` gives it back
+  const keys = t.store.getState().orgs.byId[t.org]!.keys;
+  const setKeys = (value: typeof keys) =>
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: value } },
+    }));
+  if (options.locked) {
+    setKeys(new Map());
+    setQueue(t.store, t.org, SETTLED);
+  }
+  const unlock = () => act(() => setKeys(keys));
   const search = options.search ?? '?tab=details';
   const mounted = mount(t, [{ path: PAGE, element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}${search}`, options.locale);
   await screen.findByTestId('task.screen');
-  return { t, row, ...mounted };
+  return { t, row, unlock, ...mounted };
 }
 
 const field = (id: string) => screen.getByTestId(`task.details.${id}`);
@@ -197,23 +211,32 @@ describe('the tab Details', () => {
   });
 
   it('shows the tab with the "being unlocked" line above it while the key of the workgroup is missing', async () => {
-    const { t, router } = await detailsPage();
-    act(() => {
-      t.store.update('orgs', (orgs) => ({
-        ...orgs,
-        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
-      }));
-      setQueue(t.store, t.org, SETTLED);
-    });
-    // (the dead-end variant: in this world nobody else holds the key)
-    expect(screen.getByTestId('unlocking')).toHaveAttribute('data-status', 'lost');
+    const { t, router, unlock } = await detailsPage({ locked: true });
+    const links = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
+    // the line above the tab (the dead-end variant: in this world nobody else holds the key) and in place of the
+    // sealed pull requests, which are not read yet
+    const [page, pulls] = screen.getAllByTestId('unlocking');
+    expect(page).toHaveAttribute('data-status', 'lost');
+    expect(page!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(screen.getByTestId('task.details.pulls')).toContainElement(pulls!);
+    expect(screen.queryByTestId('pulls.list')).toBeNull();
+    expect(links()).toBe(0);
     // the metadata stays: number, agent, fields of the hub
     expect(field('number')).toHaveTextContent('#42');
     expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
-    expect(
-      screen.getByTestId('unlocking').compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
-    // another tab still waits for the key instead of its content
+    // the key arrives: the pull requests are read now and verified
+    unlock();
+    expect(screen.queryByTestId('unlocking')).toBeNull();
+    const item = await screen.findByTestId('pulls.item');
+    expect(item).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(links()).toBe(1);
+    // another tab waits for the key instead of its content
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
+      })),
+    );
     await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=sessions`));
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('sessions')).toBeNull();
