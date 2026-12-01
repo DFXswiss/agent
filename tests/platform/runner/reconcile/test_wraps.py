@@ -66,6 +66,28 @@ def test_wraps_are_verified_unwrapped_and_stored_sealed(rig: Rig) -> None:
     asyncio.run(body())
 
 
+def test_the_inbox_fetches_wraps_on_the_connection_it_holds(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of HOT-42: the inbox holds its connection while it verifies an event and fetches the wraps for a missing
+    key; they are stored on that connection, no second one of the pool is asked for."""
+
+    def no_second(_pool: Any) -> Any:
+        raise AssertionError("a second store connection was asked for while one is held")
+
+    async def body() -> None:
+        world = standard_world("a")
+        spec = next(iter(world.orgs.values()))
+        async with rig.env(world) as env:
+            run = await once(env)
+            async with session(env.pool) as conn:
+                await conn.execute("DELETE FROM runner.scope_key")
+                with monkeypatch.context() as patched:
+                    patched.setattr(wraps, "session", no_second)
+                    assert await wraps.sync_wraps(run, held=conn) == 2
+            assert await held(env) == [("org", spec.org, 1, "wrap"), ("wg", spec.default_wg, 1, "wrap")]
+
+    asyncio.run(body())
+
+
 def forged_for_other_key(spec_wg: str) -> dict[str, Any]:
     """A wrap with a valid signature by alice whose ciphertext is sealed to another device's key."""
     sealed = wrap_format.wrap_key(

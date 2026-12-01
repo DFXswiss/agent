@@ -179,7 +179,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None
         provisioned = stamp.operator[1] if stamp is not None and stamp.operator is not None else None
-        bound = await operator.observed(context, session.id, counted, provisioned)
+        bound = await operator.observed(context, session.id, counted, provisioned, conn)
     key = exhaustion.access_key(journal.env, session, None if bound is None else bound[0])
     exhaustion.observe(journal.env, counted, key, True if bound is None else bound[1])
     if session.model_access == "subscription":

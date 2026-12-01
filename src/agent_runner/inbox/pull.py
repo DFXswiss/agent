@@ -329,7 +329,7 @@ class Inbox:
         key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
         if key is None and not refreshed[0]:
             refreshed[0] = True
-            await wraps.sync_wraps(run)
+            await wraps.sync_wraps(run, held=conn)  # on the inbox's connection, never a second one (review of HOT-42)
             key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
         if key is None and run.book.device_id in log.epoch_holders(scope, item.scope_id, epoch):
             self.line(f"key_waiting scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")

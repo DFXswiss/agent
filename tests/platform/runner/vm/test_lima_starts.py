@@ -86,6 +86,50 @@ def test_a_failed_stop_before_the_next_try_does_not_end_the_start() -> None:
     assert answers.ops() == ["start -y", "stop -f", "start -y"]
 
 
+def test_an_instance_deleted_while_its_start_waited_is_never_started() -> None:
+    """Review of HOT-42: a cancelled work VM start deletes the VM while the thread of `Lima.start` still waits for the
+    gate; `limactl start -y NAME` of a missing instance would create a new one from template:default. The instance is
+    checked after the wait, before every attempt."""
+
+    class Gone(Answers):
+        listed = True
+
+        def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            if argv[0] == "list" and not self.listed:
+                self.calls.append(list(argv))
+                return subprocess.CompletedProcess(list(argv), 0, "", "")
+            return super().__call__(argv, timeout)
+
+    gate = threading.BoundedSemaphore(1)
+    answers = Gone((1, SLOW))
+    home = Lima(answers, prefix=PREFIX, start_gate=gate, pause=lambda _s: None)
+    refused: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            home.start("wp-test-a")
+        except lima.LimaNotFound as exc:
+            refused.append(exc)
+
+    gate.acquire()  # another start holds the gate
+    waiting = threading.Thread(target=start)
+    waiting.start()
+    answers.listed = False  # deleted meanwhile
+    gate.release()
+    waiting.join(5)
+    assert len(refused) == 1
+    assert "start -y" not in answers.ops()
+    # deleted between two attempts: the second attempt is not made either
+    again = Gone((1, SLOW))
+
+    def delete_on_pause(_seconds: float) -> None:
+        again.listed = False
+
+    with pytest.raises(lima.LimaNotFound):
+        Lima(again, prefix=PREFIX, start_gate=threading.BoundedSemaphore(1), pause=delete_on_pause).start("wp-test-a")
+    assert again.ops() == ["start -y", "stop -f"]
+
+
 def test_reasons_are_closed_values_without_paths() -> None:
     assert lima.start_reason(SLOW) == "hostagent_slow"
     assert lima.start_reason(KILLED) == "hostagent_exited"

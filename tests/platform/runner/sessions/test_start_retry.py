@@ -1,4 +1,4 @@
-"""HOT-42, 1 December, vm-39b49870: two starts of a new task failed `agent_start_failed` (`agent_start_timeout`) while
+"""HOT-42, 1 December, one workgroup VM: two starts of a new task failed `agent_start_failed` (`agent_start_timeout`) while
 their agents were still starting - `tools_ready` came after 130-551 s, once after the start had been failed. A start
 never fails at a VM while another attempt is possible: an agent that makes progress keeps its start, and one that
 makes none is set up again by the runner itself on another VM.

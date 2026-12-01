@@ -998,6 +998,11 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 
 ### 6.1 Start (main session) – steps, states, budget
 
+Every start and every resume (§6.3) is counted in the daemon's queue of starts and resumes (`sessions.gate`, HOT-42:
+gauges `agent_runner_device_session_starts{state}` and `agent_runner_device_session_start_wait_seconds_max`). It has
+no bound: a start never waits for a turn while the host has reserves. A bound is only possible as a brake for the time
+until a cause is fixed; while it holds, a waiting start is logged (`start_queued`, `start_admitted waited_ms=`).
+
 | Step | State pushed (`session_transition`) | Action | Budget |
 |---|---|---|---|
 | 1 | `vm_assigning` | ensure VM (same order as `03-api.md` §4.6.2 / ADR-009): running VM of the wg → none; stopped VM of the wg → restart (unless the golden replacement of §3.5 applies: delete it, then continue); pool → assign; else clone | pool 0.1 s / restart ≤ 6 s / clone ≤ 6 s |

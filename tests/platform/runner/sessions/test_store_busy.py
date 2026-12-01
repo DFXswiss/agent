@@ -9,7 +9,7 @@ from typing import Any
 
 from psycopg_pool import PoolTimeout
 
-from agent_runner.prompts.resume import Resumer
+from agent_runner.prompts.resume import MAX_ATTEMPTS, Resumer
 from agent_runner.sessions import service
 from agent_runner.sessions.gate import QueueState
 from agent_runner.sessions.service import SessionService, start_queue
@@ -59,6 +59,30 @@ def test_a_start_that_found_the_store_busy_takes_its_steps_up_again(rig: Rig) ->
     run(rig, body)
 
 
+def test_a_start_taken_up_again_keeps_the_path_of_its_first_run(rig: Rig) -> None:
+    """Review of HOT-42: the store was busy after the VM was chosen (here: at the guest's health check); the second run
+    finds the VM booked and running, but the start came the way the first run found (a new VM), not `running`."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        real = found.guest.health
+        busy = [True]
+
+        async def health(**kwargs: Any) -> Any:
+            if busy[0]:
+                busy[0] = False
+                raise PoolTimeout()
+            return await real(**kwargs)
+
+        found.guest.health = health
+        report = await Starter(found.session_env).start(desired())
+        assert report.started
+        assert any("start_deferred" in line for line in found.lines)
+        assert report.path == "clone"  # the kit made a new VM in the first run; before: `running`
+
+    run(rig, body)
+
+
 def test_a_store_that_stays_busy_fails_the_start_in_the_end(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await kit(env)
@@ -89,10 +113,46 @@ def test_a_resume_that_found_the_store_busy_is_tried_again(rig: Rig) -> None:
         resumer = Resumer(pk.kit.session_env)
         pk.kit.vms.error = PoolTimeout()
         assert await resumer.resume(await pk.session(sid)) == "retry"
-        assert f"runner.session resume_deferred session_id={sid} reason=store_busy" in pk.lines
-        assert resumer.attempts == {}  # a busy store is no failed attempt
+        assert (
+            f"runner.session resume_deferred session_id={sid} reason=store_busy attempt=1 guest_stopped=0" in pk.lines
+        )
         pk.kit.vms.error = None
         assert await resumer.resume(await pk.session(sid)) == "resumed"
+        assert resumer.attempts == {}
+
+    run(rig, body)
+
+
+def test_a_busy_store_after_the_guest_took_the_resume_stops_that_guest_session_first(rig: Rig) -> None:
+    """Review of HOT-42: the store timed out after the guest created the session and its credential started the agent.
+    The guest session is stopped before the resume is tried again, so no agent runs on while the session says
+    `resuming` and the next attempt creates nothing twice."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        resumer = Resumer(pk.kit.session_env)
+        pk.kit.guest.fail["put_credential"] = PoolTimeout()
+        assert await resumer.resume(await pk.session(sid)) == "retry"
+        assert ("control", (sid, "stop")) in pk.kit.guest.calls
+        assert any(f"resume_deferred session_id={sid}" in line and "guest_stopped=1" in line for line in pk.lines)
+        del pk.kit.guest.fail["put_credential"]
+        assert await resumer.resume(await pk.session(sid)) == "resumed"
+
+    run(rig, body)
+
+
+def test_a_store_that_stays_busy_fails_the_resume_in_the_end(rig: Rig) -> None:
+    """`resume_deferred` is bounded: after `MAX_ATTEMPTS` busy rounds the session fails instead of retrying forever."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        resumer = Resumer(pk.kit.session_env)
+        pk.kit.vms.error = PoolTimeout()
+        answers = [await resumer.resume(await pk.session(sid)) for _ in range(MAX_ATTEMPTS)]
+        assert answers == ["retry"] * (MAX_ATTEMPTS - 1) + ["agent_start_failed"]
+        assert any("resume_error" in line and "error=PoolTimeout" in line for line in pk.lines)
 
     run(rig, body)
 
