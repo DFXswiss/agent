@@ -43,6 +43,50 @@ test('a new customer registers with a passkey and lands in the private organizat
   expect(traffic).not.toContain('/v1/me/recovery/begin');
 });
 
+test('the active organization shell changes at both responsive boundaries without reloading', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await addAuthenticator(page);
+  const done = await onboard(page, { origin: baseURL!, code: false });
+  const header = page.getByTestId('shell.header');
+  const nav = page.getByTestId('shell.nav');
+  const bottom = page.getByTestId('shell.bottom');
+  await expect(header).toBeVisible();
+  await expect(header.getByTestId('org-switcher')).toBeVisible();
+  await expect(header.getByTestId('bell.link')).toBeVisible();
+  await expect(nav).toBeVisible();
+  await expect(nav.getByTestId('shell.nav.home')).toBeVisible();
+  await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(bottom).toHaveCount(1);
+  await expect(bottom).toBeHidden();
+
+  let navigations = 0;
+  const countNavigation = (frame: ReturnType<typeof page.mainFrame>) => {
+    if (frame === page.mainFrame()) navigations += 1;
+  };
+  page.on('framenavigated', countNavigation);
+  await page.setViewportSize({ width: 767, height: 800 });
+  await expect(page.getByTestId('shell.header')).toBeVisible();
+  await expect(page.getByTestId('shell.nav')).toHaveCount(0);
+  await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(bottom).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(page.getByTestId('shell.header')).toHaveCount(0);
+  const sidebar = page.getByTestId('shell.sidebar');
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.getByTestId('shell.nav')).toBeVisible();
+  await expect(page.getByTestId('shell.nav')).toHaveCount(1);
+  await expect(bottom).toHaveCount(1);
+  await expect(bottom).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
+  expect(navigations).toBe(0);
+  page.off('framenavigated', countNavigation);
+});
+
 test('the same invitation cannot be used twice', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });

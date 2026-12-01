@@ -138,9 +138,7 @@ export function Layout() {
           {unlocked && <ConnectionBanner />}
           {unlocked && <RemoteAgentBanner />}
           <RenewalNotice />
-          {namingFailure === namingAttempt && org !== null && unlocked && member && (
-            <NamingUnavailable />
-          )}
+          {namingFailure === namingAttempt && org !== null && unlocked && member && <NamingUnavailable />}
           {unlocked && viewport.medium && !viewport.desktop && <Nav />}
           <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
             {block === null ? <Outlet /> : <BlockedOrg block={block} />}

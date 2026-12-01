@@ -157,7 +157,26 @@ describe('lazy screens', () => {
         <NamingUnavailable />
       </I18nProvider>,
     );
-    // jsdom cannot navigate; the default handler still runs without failing, as it does for ScreenUnavailable above
-    expect(() => fireEvent.click(screen.getByTestId('shell.naming.reload'))).not.toThrow();
+    const jsdom = (
+      globalThis as typeof globalThis & {
+        jsdom: {
+          virtualConsole: {
+            on(event: 'jsdomError', listener: (error: { readonly message?: string }) => void): void;
+            off(event: 'jsdomError', listener: (error: { readonly message?: string }) => void): void;
+          };
+        };
+      }
+    ).jsdom;
+    const navigationErrors: { readonly message?: string }[] = [];
+    const onError = (error: { readonly message?: string }) => {
+      if (error.message === 'Not implemented: navigation to another Document') navigationErrors.push(error);
+    };
+    jsdom.virtualConsole.on('jsdomError', onError);
+    try {
+      fireEvent.click(screen.getByTestId('shell.naming.reload'));
+      expect(navigationErrors).toHaveLength(1);
+    } finally {
+      jsdom.virtualConsole.off('jsdomError', onError);
+    }
   });
 });
