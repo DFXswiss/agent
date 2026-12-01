@@ -21,7 +21,8 @@ guest moves there only after the tools arrived and the TUI is up) and `working` 
 (`sessions/journal.py`). Every transition carries the
 device time. Failures end the session `failed` with the reason of `session-failure-reasons.json`:
 
-- VM could not be made ready (clone/start/restart): `vm_start_failed`;
+- VM could not be made ready (clone/start/restart): `vm_start_failed`; the workgroup's VM was set aside after a
+  failed restart and no replacement could be made (HOT-34): `vm_set_aside`;
 - no slot free and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
 - guest not reachable, not healthy or not assigned to the workgroup: `guest_unreachable`;
 - no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
@@ -72,7 +73,7 @@ STEP_BUDGET_S = {"model": 0.05, "sandbox": 0.3}
 TOOLS_BUDGET_S = 2.0
 TUI_BUDGET_S = 2.0
 ACCEPT_BUDGET_S = 0.5
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted"})
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 REFRESH_TIMEOUT_S = 0.5
 UNEXPECTED = "agent_start_failed"
 MEASURED = ("vm", "vm_ready", "model", "sandbox", "agent_starting", "tools_ready", "prompt_delivering", "working")

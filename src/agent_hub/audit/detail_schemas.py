@@ -1900,6 +1900,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "hook_unavailable",
                         "model_quota_exhausted",
                         "device_failed",
+                        "vm_set_aside",
                     ],
                 }
             ],

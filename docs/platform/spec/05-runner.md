@@ -335,6 +335,17 @@ point 9).
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
 - Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: sessions → `failed`
   (`guest_unreachable`), VM restarted once; repeated failure → VM `stopped` and reported.
+- Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
+  never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`). It stays `stopped`
+  with its instance and disk for the analysis and is never chosen again (no preference, no restart, no golden switch
+  that would delete it). The request that hit the failure goes on with the next step of the order below, so the
+  session starts on another VM of the workgroup or on a new one (pool, else clone; logged and counted as a placement
+  `new_vm`, §3.3.1). Paused sessions of the
+  VM move with their next prompt and continue from their checkpoints (§6.3, ADR-072). A failed replacement ends the
+  session `vm_set_aside`; no slot or no ready golden stays `capacity_exhausted`. Alert: log line
+  `runner.alert vm_broken vm_id=… code=… sessions=…` once per VM, gauge `agent_runner_device_vms_broken`, Grafana
+  rule `agent-runner-vm-broken` (08-monitoring.md). After the analysis the operator deletes the instance
+  (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
   lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
