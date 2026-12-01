@@ -325,7 +325,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture |
 | `PUT /v1/tasks/{task}/fields` | task-fields |
 | `GET /v1/tasks/{task}` | task-view, task-runtime, task-details |
-| `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person |
+| `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
 | `POST /v1/tasks/{task}/close` | task-close |
 | `GET /v1/tasks/{task}/logs/{object}` | test-runs |
 | `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` | test-runs |
@@ -349,7 +349,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/vms/{vm}/switch` | wg-vm-switch |
 | `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard |
-| `GET /v1/workgroups/{wg}/pr-links` | pr-view |
+| `GET /v1/workgroups/{wg}/pr-links` | pr-view, task-details |
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |

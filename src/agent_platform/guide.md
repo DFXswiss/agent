@@ -406,7 +406,9 @@ for `github_access` the `action` and its link `url` (`install_app`, `approve_app
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
 it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`).
+the session's `runtime_s` and whether the hub reaches its device (`device_reachable`). `task show` names the state of
+the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
+`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
 Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
