@@ -63,6 +63,16 @@ test('settings opened directly show the quotas of an organization without a furt
   await expect(page.getByTestId('quotas.intro')).toBeVisible();
 });
 
+test('the welcome subscription link opens its settings heading', async ({ page, baseURL }) => {
+  await addAuthenticator(page);
+  await onboard(page, { origin: baseURL! });
+  await page.getByTestId('home.welcome.subscription').click();
+  await expect(page).toHaveURL(/\/settings#settings-subscription-logins$/);
+  const heading = page.locator('#settings-subscription-logins');
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+});
+
 test('the exhausted credit presentation has readable contrast', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
