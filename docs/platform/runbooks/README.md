@@ -15,6 +15,7 @@ device, runner device, second device. The cutover to production is a separate pl
 | [hub-operation.md](hub-operation.md) | Hub process (one per database), configuration, migrations, rate limits behind NAT, audit verification |
 | [monitoring-patch-handover.md](monitoring-patch-handover.md) | Rendering and handing over the monitoring patch for the infrastructure repository |
 | [export-restore.md](export-restore.md) | Org export and restore, projection rebuild, runner store wipe (DR-01) |
+| [hub-storage.md](hub-storage.md) | Storage bounds of the hub's checkpoints, the one-time cleanup of the backlog, giving space back (ADR-111) |
 | [local-development-and-tests.md](local-development-and-tests.md) | Setup, `make platform-ci`, `make platform-ci-linux`, `e2e/platform/run.sh` |
 | [operator-github.md](operator-github.md) | The operator's GitHub token on a platform device: setup, atomic replacement, approving and withdrawing users |
 | [agent-account-takeover.md](agent-account-takeover.md) | Account taken over through a stolen agent key: disconnect all, security activity, operator-assisted recovery (ADR-056) |
