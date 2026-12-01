@@ -57,3 +57,36 @@ def test_a_healthy_loop_logs_nothing_and_the_task_is_registered() -> None:
     context.stopping.set()
     asyncio.run(loopwatch.run(context))  # stops at once
     assert log.getvalue() == ""
+
+
+def test_a_stall_above_one_second_raises_one_alert_per_stall() -> None:
+    """HOT-49: a beat older than one tick plus one second is a stall above 1 s: one `runner.alert loop_stalled` line
+    per stall, before and beside the `runner.loop stalled` line of `STALL_S`."""
+    log = io.StringIO()
+    now = [10.0]
+    watch = loopwatch.LoopWatch(log, threading.get_ident(), clock=lambda: now[0])
+    assert (watch.alert_s, watch.stall_s) == (loopwatch.TICK_S + 1.0, loopwatch.STALL_S)
+    watch.beat = 10.0
+    now[0] = 11.4  # one tick and 0.9 s: no alert
+    watch.check()
+    assert log.getvalue() == ""
+    now[0] = 11.6
+    watch.check()
+    now[0] = 11.9  # the same stall
+    watch.check()
+    [alert] = log.getvalue().splitlines()
+    assert alert.startswith("runner.alert loop_stalled seconds=1.6 at=")
+    assert "test_loopwatch.py:" in alert
+    now[0] = 12.5  # the stall goes on past STALL_S: the stall line, no second alert
+    watch.check()
+    now[0] = watch.beat = 12.6  # the loop beats again
+    watch.check()
+    now[0] = 14.2  # a new stall: a new alert
+    watch.check()
+    lines = log.getvalue().splitlines()
+    assert [line.split(" ", 2)[:2] for line in lines] == [
+        ["runner.alert", "loop_stalled"],
+        ["runner.loop", "stalled"],
+        ["runner.loop", "resumed"],
+        ["runner.alert", "loop_stalled"],
+    ]

@@ -170,8 +170,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-waiting | screens/task (held operations: the waiting card that asks the person who gave the instruction to connect GitHub, ADR-066, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
-| session-terminal | screens/session (terminal) | `session terminal --session --after` | done |
+| session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
+| local-session-input | screens/task (Claude Code of a local session: its starter's keys and paste into the screen, E-47, ADR-308 §8) | `local open` (on the session's Mac the keys go straight into its terminal, as the line below the web's screen says) | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
@@ -212,6 +213,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
 | task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-107 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
 | task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-107 §5) | `task start --task --text` | done |
+| task-details | screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total, the ticket fields and the linked pull requests; 06-web.md §5.2b) | `task show --task`, `task edit --task`, `task charges --task`, `pr list --task` | done |
 | task-topics | screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3) | `topic list --org`, `topic create --org --name --topic` | done |
 | tasks-filters | screens/tasks (filters of the task lists by person, topic, GitHub organisation, repository, urgency and status; ADR-107 §5) | `task list --wg --status --urgency --assignee --topic --github-org --repo` | done |
 
@@ -316,12 +318,13 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/session/renew` | stay-signed-in |
 | `GET /v1/sessions/{session}` | session-view, monitoring, session-workvm, task-runtime, triggered-by |
 | `POST /v1/sessions/{session}/control` | session-control |
+| `POST /v1/sessions/{session}/input` | local-session-input |
 | `GET /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
 | `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture |
 | `PUT /v1/tasks/{task}/fields` | task-fields |
-| `GET /v1/tasks/{task}` | task-view, task-runtime |
+| `GET /v1/tasks/{task}` | task-view, task-runtime, task-details |
 | `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person |
 | `POST /v1/tasks/{task}/close` | task-close |
 | `GET /v1/tasks/{task}/logs/{object}` | test-runs |

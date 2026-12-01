@@ -10,10 +10,12 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_vm_start_failures_total` | `VmEnv.start_failures` of the shared VM manager (VM-02), else 0 |
 | `agent_runner_vm_placements_total{reason}` | `VmEnv.placements` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
+| `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
 | `agent_runner_workvm_cold_starts_total` | `WorkVms.start_times.cold` (`metrics.workvm`) |
+| `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 
 Session counters come from the guest's `GET /v1/metrics` (cgroup and journal counts of the guest, contracts/changes/
@@ -32,6 +34,7 @@ from typing import Any
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
+from agent_runner.sessions import readwatch
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.workvm.manager import START_PHASES
 
@@ -97,6 +100,10 @@ ROOM_RESULTS = ("room", "full", "unmeasured", "size")
 answer, no room), an older size (takes no new session)."""
 
 
+def _reads_slow(context: Any, _dropped: int) -> int:
+    return readwatch.watch_for(context).slow
+
+
 def _operator_connects(context: Any, _dropped: int) -> int:
     return operator_github.state_for(context).connects
 
@@ -150,6 +157,11 @@ DEVICE_COUNTERS = (
         _operator_failures,
     ),
     DeviceCounter(
+        "agent_runner_device_reads_slow_total",
+        "Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.",
+        _reads_slow,
+    ),
+    DeviceCounter(
         "agent_runner_workvm_starts_total",
         "Work VMs started (from the warm pool or cloned on demand).",
         workvm.starts,
@@ -158,6 +170,11 @@ DEVICE_COUNTERS = (
         "agent_runner_workvm_cold_starts_total",
         "Work VMs cloned and booted on demand (not from the warm pool).",
         workvm.cold_starts,
+    ),
+    DeviceCounter(
+        "agent_runner_workvm_start_failures_total",
+        "Work VM starts that failed in Lima or in the ready check (new, stopped and pool VMs).",
+        workvm.start_failures,
     ),
     *(
         DeviceCounter(

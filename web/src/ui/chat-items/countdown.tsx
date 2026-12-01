@@ -12,6 +12,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useOrgView } from '../screens/tasks/hooks';
+import '../../core/i18n/lazy/countdown';
 
 function Countdown({ item }: ChatItemProps) {
   const { sessionId, body } = item as TimelineItem;

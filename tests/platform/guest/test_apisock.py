@@ -207,6 +207,53 @@ def test_client_refuses_broken_answers(short_tmp: Path, reply: bytes) -> None:
     thread.join(5)
 
 
+def gone(*, half: bool, keep: list[socket.socket]) -> apisock._Connection:
+    """A pooled connection whose other end went away while it was idle: closed (broken pipe on the next request) or,
+    with `half`, closed for writing only (end of file instead of an answer)."""
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    if half:
+        theirs.shutdown(socket.SHUT_WR)
+        keep.append(theirs)
+    else:
+        theirs.close()
+    connection = object.__new__(apisock._Connection)
+    connection.socket = ours
+    connection.reader = ours.makefile("rb")
+    return connection
+
+
+def test_a_restarted_control_process_fails_no_call_of_the_pool(sock_path: str) -> None:
+    """HOT-42: the other end of the pooled connections started again (the `hook_handler_failed` series): the call goes
+    through on a new connection, the dead ones leave the pool."""
+    keep: list[socket.socket] = []
+    client = ApiClient(sock_path, timeout=5)
+    try:
+        for n, half in enumerate((False, True)):
+            client.close()
+            client._release(gone(half=not half, keep=keep))
+            client._release(gone(half=half, keep=keep))  # taken first: the pool hands out its newest connection
+            assert client.call("echo", {"n": n})["args"] == {"n": n}
+            assert len(client._idle) == 1  # the other dead one went with the emptied pool
+    finally:
+        client.close()
+        for other in keep:
+            other.close()
+
+
+def test_a_new_connection_that_breaks_is_not_tried_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = ApiClient(sock_path, timeout=5)
+
+    def broken(self: socket.socket, data: bytes) -> None:
+        raise BrokenPipeError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(socket.socket, "sendall", broken)
+        with pytest.raises(ApiSockError) as error:
+            client.call("echo")
+    assert error.value.code == "unavailable"
+    assert client._idle == []
+
+
 def test_token_sha256() -> None:
     assert token_sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 

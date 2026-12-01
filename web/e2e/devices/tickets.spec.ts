@@ -17,10 +17,13 @@ async function openTasks(page: Page): Promise<void> {
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
-/** Opens the task's fields: they are in the header of every tab but "Claude Code", the first one (KONZEPT E-43). */
-async function openFields(page: Page): Promise<void> {
-  await page.getByTestId('task.tabs.chat').click();
-  await expect(page.getByTestId('task.fields')).toBeVisible();
+/** The page 375 px wide (a small phone): no layout problem and no horizontal scroll; then the size of before. */
+async function fitsAt375(page: Page): Promise<void> {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 375, height: size.height });
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.setViewportSize(size);
 }
 
 interface Ticket {
@@ -117,10 +120,16 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(2);
 
-  // the task page: the fields, "Edit", the status choice and "Start agent"
+  // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
   await rows.filter({ hasText: 'Review the invoices' }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${invoices}$`));
-  await openFields(page);
+  await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
+  await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'no_agent');
+  await expect(page.getByTestId('task.details.title')).toHaveText('Review the invoices');
+  await expect(page.getByTestId('task.details.created-by')).toHaveText('Ada Lovelace');
+  await expect(page.getByTestId('task.details.charges.link')).toBeVisible();
+  await expect(page.getByTestId('task.fields')).toHaveCount(1);
+  expect(await layoutProblems(page)).toEqual([]);
+  await fitsAt375(page);
   const fields = page.getByTestId('task.fields');
   await expect(fields.getByTestId('task.fields.status')).toHaveValue('todo');
   await expect(fields.getByTestId('task.fields.person')).toHaveText('Ada Lovelace');
@@ -130,6 +139,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
   await fields.getByTestId('task.fields.edit').click();
   expect(await layoutProblems(page)).toEqual([]);
+  await fitsAt375(page);
   await fields.getByTestId('task.fields.form.title').fill('Review the invoices of October');
   await fields.getByTestId('task.fields.form.urgency').selectOption('urgent');
   await fields.getByTestId('task.fields.form.person').selectOption('');
@@ -163,7 +173,6 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(launchRow).toHaveAttribute('data-task', launch);
   const wg = (await launchRow.getByTestId('tasks.row.wg').getAttribute('data-wg'))!;
   await launchRow.click();
-  await openFields(page);
   await expect(page.getByTestId('task.start')).toBeVisible();
   await expect(page.getByTestId('task.fields.github-org')).toHaveText('acme');
   // the workgroup's list is a link of its own: a reload unlocks again with the passkey

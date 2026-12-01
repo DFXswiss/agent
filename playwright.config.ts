@@ -34,7 +34,8 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   timeout: 60000,
   use: {
-    trace: 'retain-on-failure',
+    // E-46: the trace keeps DOM snapshots and actions as text, never a screencast
+    trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: true },
     screenshot: 'only-on-failure',
     timezoneId: 'UTC',
     locale: 'en-US',

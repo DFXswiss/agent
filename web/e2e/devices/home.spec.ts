@@ -15,29 +15,33 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('home.screen')).toBeVisible();
   await expect(page.getByTestId('home.org')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('home.wg')).toHaveValue(/.+/);
-  // a new organization: every group of the situation view is empty and the suggestions are open
-  await expect(page.getByTestId('attention.empty')).toHaveCount(4);
+  // a new organization: the overview counts no task, its first list is empty and the suggestions are open
+  await expect(page.getByTestId('overview.total')).toHaveAttribute('data-count', '0');
+  await expect(page.getByTestId('attention.empty')).toHaveCount(1);
   await expect(page.getByTestId('composer.chips')).toBeVisible();
   const task = await sendPrompt(page, 'What is 2+2?', 'terminal');
   expect(posts).toEqual(expect.arrayContaining([`/v1/orgs/${user.org}/log`, '/v1/wraps', '/v1/tasks']));
   expect(posts.indexOf(`/v1/orgs/${user.org}/log`)).toBeLessThan(posts.indexOf('/v1/tasks'));
   await expect(page.getByTestId('task.title')).toHaveText('What is 2+2?');
-  // the task opens on "Claude Code" (KONZEPT E-43): the start as terminal lines, the Claude Code input below
+  // the task opens on "Claude Code" (KONZEPT E-43, E-46): the start as lines of the TUI, the Claude Code input below
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('terminal.start.step.requested')).toBeVisible();
   await expect(page.getByTestId('terminal.input')).toBeVisible();
   const session = await mainSession(task);
   expect(session.device_id).toBe(user.device);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 50 });
-  // once the session works, the start gives way to its terminal
-  await expect(page.getByTestId('terminal')).toBeVisible();
+  // once the session works, the start gives way to its text protocol
   await expect(page.getByTestId('terminal.start')).toHaveCount(0);
+  await expect(page.getByTestId('task.terminal.protocol')).toContainText('What is 2+2?');
   // the chat keeps the prompt and the summary of the start
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat.prompt.text')).toHaveText('What is 2+2?');
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
   // the second task needs no assignment
   await page.getByTestId('shell.nav.home').click();
+  // the task runs: the overview counts it under "Running", whose list shows it
+  await expect(page.getByTestId('overview.count.working')).toHaveAttribute('data-count', '1');
+  await page.getByTestId('overview.count.working').click();
   await expect(page.getByTestId('attention.item')).toHaveCount(1);
   await expect(page.getByTestId('attention.item').getByTestId('tasks.row.title')).toHaveText('What is 2+2?');
   // with a task the suggestions wait behind their toggle

@@ -8,6 +8,9 @@ followed by the marker `[clipped: <n> more characters]` (a field that cannot mak
 that is shorter, and the next field is clipped); an output also gets `truncated: true`. A body that fits, a
 kind without clippable fields, or a body that is no JSON object of strings is returned unchanged (the seal checks then
 decide as before). The full content stays in the session's transcript in the guest.
+
+`cap(kind, body)` (HOT-37) bounds what is stored at all: a tool's `input`, `result_summary` and `input_summary` and a
+file's `patch` keep at most `FIELD_CAP` characters (the cut ones end with the same marker), whatever the event bound.
 """
 
 from __future__ import annotations
@@ -26,6 +29,28 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "session.output": ("text",),
 }
 MARKER = "\n[clipped: {n} more characters]"
+FIELD_CAP = 8192
+"""Characters a tool's input and result and a file's patch keep in the event (HOT-37, ADR-111 section 3): the view
+shows what was done, the full content stays in the session's transcript, its workspace and git."""
+CAPPED: Mapping[str, tuple[str, ...]] = {
+    "session.tool": ("input", "result_summary", "input_summary"),
+    "session.file": ("patch",),
+}
+
+
+def cap(kind: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """`body`, or a copy whose capped text fields (`CAPPED`) are cut to `FIELD_CAP` characters with the marker."""
+    names = [name for name in CAPPED.get(kind, ()) if isinstance(body.get(name), str) and len(body[name]) > FIELD_CAP]
+    if not names:
+        return body
+    out = dict(body)
+    for name in names:
+        value: str = out[name]
+        keep = FIELD_CAP - len(MARKER.format(n=len(value)))
+        while len(_marked(value, keep + 1)) <= FIELD_CAP:  # fewer digits in the count leave room for more text
+            keep += 1
+        out[name] = _marked(value, keep)
+    return out
 
 
 def _size(body: Mapping[str, Any]) -> int | None:
