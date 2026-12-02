@@ -219,9 +219,7 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
     for vm in vms:
         named_by[vm["device_id"]].append(vm["org_id"])
     referenced = [
-        org
-        for device in devices
-        for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
+        org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
     ]
     orgs, orgs_cut = _orgs(connection, referenced)
     return {

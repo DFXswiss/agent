@@ -294,7 +294,9 @@ def test_the_memory_inside_vms_reaches_the_hub_and_the_textfile() -> None:
     samples (against the contract) and as the gauges the alert rule watches; a VM without it has neither."""
     snap = snapshot()
     running, pool, stopped = snap.vms
-    tight = memory.judge(memory.VmMemory(8 * 1024**3, 512 * 1024**2, psi_some_avg60=0.13, oom_kills=0), False)
+    tight = memory.judge(
+        memory.VmMemory(8 * 1024**3, 512 * 1024**2, psi_some_avg60=0.13, psi_full_avg60=0.05, oom_kills=0), False
+    )
     calm = memory.judge(memory.VmMemory(8 * 1024**3, 5 * 1024**3, swap_total_bytes=0), False)
     work = WorkvmEntry("wvm-0a1b2c3d", S1, "running", 0.5, None, 8 * 1024**3, None, 50 * 1024**3, 60, None, None, 4)
     found = replace(snap, vms=(replace(running, memory=tight), pool, stopped), workvms=(replace(work, memory=calm),))
@@ -309,7 +311,7 @@ def test_the_memory_inside_vms_reaches_the_hub_and_the_textfile() -> None:
         "mem_psi_some_avg10": None,
         "mem_psi_some_avg60": 0.13,
         "mem_psi_full_avg10": None,
-        "mem_psi_full_avg60": None,
+        "mem_psi_full_avg60": 0.05,
         "oom_kills": 0,
         "mem_state": "full",
         "mem_alarms": ["reserve", "pressure"],
@@ -322,6 +324,7 @@ def test_the_memory_inside_vms_reaches_the_hub_and_the_textfile() -> None:
     assert 'agent_runner_vm_guest_memory_reserve_bytes{vm="wvm-0a1b2c3d",kind="work"} 859832320' in text
     pressure = 'agent_runner_vm_memory_pressure_percent{vm="vm-0a1b2c3d",kind="agent",level="some",window="60s"}'
     assert f"{pressure} 0.13" in text
+    assert f"{pressure.replace('some', 'full')} 0.05" in text
     assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="full"} 1' in text
     assert 'agent_runner_vm_memory_alarm{vm="vm-0a1b2c3d",kind="agent"} 1' in text
     assert 'agent_runner_vm_memory_alarm{vm="wvm-0a1b2c3d",kind="work"} 0' in text
