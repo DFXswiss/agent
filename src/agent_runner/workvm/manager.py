@@ -109,6 +109,8 @@ POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
 QUEUE_POLL = 2.0
+WAIT_LOG_S = 30.0
+"""A waiting request logs why it waits when it starts waiting and then every this many seconds (`_log_wait`)."""
 CALL_MARGIN = 5.0
 # The guest waits for a work VM answer at most `GUEST_MARGIN + wait_seconds`, capped at `GUEST_MAX` seconds
 # (`agent_guest.mcp_tools._forward`); the runner keeps `ANSWER_RESERVE` of that budget for its own answer.
@@ -273,6 +275,10 @@ class SlotState:
     """The device's admission: `{kind: (active instances, waiting requests)}` (05-runner.md section 3.8)."""
     unresponsive: int = 0
     """Running work VMs that have not answered for `UNRESPONSIVE_SECONDS` (the alarm, HOT-45)."""
+    cpu_idle_cores: float | None = None
+    """The idle cores of the admission's last CPU measurement (None before the first)."""
+    waited_s: Mapping[str, float] = field(default_factory=dict)
+    """The longest wait per kind with a waiting request (the alarm `agent-runner-admission-wait`)."""
 
 
 class _Gone(Exception):
@@ -631,7 +637,9 @@ class WorkVms:
                     if slot is not None and fits and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
-                        return await self._insert(row)
+                        inserted = await self._insert(row)
+                        await self.deps.admission.started(kind)  # it boots: the next one sees its cores taken
+                        return inserted
                 if await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
                     continue
                 if not disk and await self._drop_one_stopped():
@@ -674,6 +682,7 @@ class WorkVms:
         self.queue.append(waiter)
         _mark_queued(waiter.ticket)
         deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        began, logged = self.deps.now(), None
         try:
             await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
             async with self.deps.admission.waits(waiter.kind, memory_mib) as admit:
@@ -681,11 +690,15 @@ class WorkVms:
                 while True:
                     # taken before the look: a slot freed while the request looks wakes the pause below at once
                     released = self.released
-                    if await self._turn(waiter):
+                    turn = await self._turn(waiter)
+                    if turn:
                         found = await attempt()
                         if found is not None:
                             waiter.granted = True
                             return found
+                    if logged is None or (self.deps.now() - logged).total_seconds() >= WAIT_LOG_S:
+                        logged = self.deps.now()
+                        self._log_wait(waiter, turn, (logged - began).total_seconds())
                     if self.deps.now() >= deadline:
                         raise OperationFailed(
                             "timeout", message="No capacity for a work VM became free in time; request again."
@@ -694,6 +707,22 @@ class WorkVms:
         except BaseException:
             await self._leave(waiter)
             raise
+
+    def _log_wait(self, waiter: Waiter, turn: bool, waited_s: float) -> None:
+        """Why the request still waits, with the numbers (Release 44: 55 requests waited up to 13 minutes and no line
+        said why): its place in the queue, else the admission's last refusal of its kind."""
+        refusal = self.deps.admission.refusals.get(waiter.kind)
+        if not turn:
+            reason, numbers = "queue", {}
+        elif refusal is not None:
+            reason, numbers = str(refusal.reason), dict(refusal.numbers)
+        else:
+            reason, numbers = "slot", {}  # no slot, disk or RAM after the idle VMs gave way
+        detail = "".join(f" {key}={value}" for key, value in numbers.items())
+        self.deps.log(
+            f"runner.workvm admission_wait ticket={waiter.ticket} kind={waiter.kind} waited_s={int(waited_s)}"
+            f" reason={reason}{detail}"
+        )
 
     async def _turn(self, waiter: Waiter) -> bool:
         """FIFO: the waiter goes when every request before it that has not got its VM yet is a stopped VM whose own
@@ -806,6 +835,8 @@ class WorkVms:
             disk_used_gib=await records.disk_in_use(self.deps.db, SIZES[POOL_SIZE][2]),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
+            cpu_idle_cores=None if self.deps.admission.sample is None else self.deps.admission.sample.idle_cores,
+            waited_s=self.deps.admission.oldest_wait(),
         )
 
     def _row(
@@ -1379,6 +1410,7 @@ class WorkVms:
                     if current is None:
                         raise _Gone
                     if fits:
+                        await self.deps.admission.started(waiter.kind)  # it boots: the next one sees its cores taken
                         return current
                 if await self._drop_pooled_in(vm.slot) or await self._drop_one_pooled(
                     free_mib=free, need_mib=vm.memory_mib, disk_short=False

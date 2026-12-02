@@ -19,9 +19,26 @@ one kind its own queue keeps the order (work VMs: FIFO); requests of one kind th
 organisation and class) follow the same rule between the groups (`counters` keyed by the group).
 
 Running work is never ended by the admission. The verdict names the first reason that refuses (`cpu`, `memory`,
-`disk`, `macos`, `turn`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session on
-another device where it fits). The waiting requests are mirrored in `runner.workvm_wait` with their kind for
-`agent-runner status` (`mirror`, display only).
+`disk`, `macos`, `turn`) with the numbers it was decided with (`Verdict.numbers`, the last refusal per kind in
+`refusals`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session on another
+device where it fits). The waiting requests are mirrored in `runner.workvm_wait` with their kind for `agent-runner
+status` (`mirror`, display only); `oldest_wait` gives the longest wait per kind (metric and alert).
+
+**CPU** (Release 44, 2026-12-02): the admission decides by the CPU time that is really free, not by the load average.
+At 02:18 UTC the 1-minute load of a 36-core host was 38.1 (over the bound of 34) while `top` showed 18 % idle - macOS
+counts briefly waiting threads of the virtualisation in the load - and the average lags a minute, so the admission
+stayed shut for 13 minutes and then let four starts through in three seconds; work VMs waited up to 13 minutes and a
+person's session was refused. Now:
+
+- `cpu_sample` measures the idle cores (`top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores, as
+  the device sample does; without `top` - not macOS, a failed probe - the cores less the 1-minute load), one
+  measurement for `CPU_SAMPLE_S`, shared by every caller.
+- Every VM admitted holds `START_CORES` for `START_S` (`started`, its boot): the waiting requests are admitted one by
+  one, each with the effect of the ones just started, never all at once on one measurement.
+- A session (`SESSION`, also the warm pool of workgroup VMs) needs `START_CORES` of the idle cores left after the
+  starts; a work, browser, test or CI VM needs the same above the host's reserve (`CPU_LOAD_MAX_PERCENT`, else about
+  1-2 cores) and `SESSION_CORES` for the start of a session: when the CPU is short the work VMs wait first, and a
+  person's session is refused for CPU only when no core is idle at all.
 """
 
 from __future__ import annotations
@@ -37,6 +54,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent_runner.metrics.parsers import ProbeError, parse_top_idle
 from agent_runner.vm.capacity import cpu_load_per_core, host_cpu_ratio
 
 SESSION = "session"
@@ -48,6 +66,54 @@ MACOS_VMS_MAX = 2
 REFUSAL_HOLD_S = 120.0
 """How long a session refused for lack of capacity keeps its place (the hub retries it)."""
 ATTRIBUTE = "_admission"
+TOP_ARGV = ("/usr/bin/top", "-l", "2", "-n", "0", "-s", "1")
+TOP_TIMEOUT_S = 5.0
+CPU_SAMPLE_S = 5.0
+"""How long one CPU measurement serves every check (`top` itself takes a second)."""
+START_CORES = 1.0
+"""Cores a VM just admitted takes while it boots (clone 0.2 s, boot about 9 s, then its agents start, 2026-12-02)."""
+START_S = 30.0
+"""How long an admitted VM counts as booting (`START_CORES`)."""
+SESSION_CORES = 1.0
+"""Idle cores a work, browser, test or CI VM leaves for sessions above the host's reserve - the start of one more
+session stays possible, also on a small device: work VMs wait first."""
+
+
+@dataclass(frozen=True)
+class CpuSample:
+    """The host's CPU now: idle cores (`source` `top`: measured; `load`: the cores less the 1-minute load)."""
+
+    idle_cores: float
+    cores: int
+    source: str
+
+
+async def host_cpu_sample(
+    argv: tuple[str, ...] = TOP_ARGV,
+    cores: Callable[[], int | None] = os.cpu_count,
+    loadavg: Callable[[], tuple[float, float, float]] = os.getloadavg,
+    timeout: float = TOP_TIMEOUT_S,
+) -> CpuSample:
+    """Idle cores from `top` (module docstring), else from the load average."""
+    count = max(cores() or 1, 1)
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+        )
+    except OSError:
+        process = None
+    if process is not None:
+        try:
+            out, _ = await asyncio.wait_for(process.communicate(), timeout)
+            if process.returncode == 0:
+                return CpuSample(round(parse_top_idle(out.decode(errors="replace")) / 100 * count, 2), count, "top")
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+        except ProbeError:
+            pass
+    return CpuSample(round(max(count - loadavg()[0], 0.0), 2), count, "load")
 
 
 @dataclass(frozen=True)
@@ -76,6 +142,8 @@ class Device:
 class Verdict:
     admitted: bool
     reason: str | None = None
+    numbers: Mapping[str, float | int | str] = field(default_factory=dict, compare=False)
+    """What a refusal was decided with (the log names them); not part of the verdict itself."""
 
 
 @dataclass
@@ -106,12 +174,25 @@ class Admission:
         cpu_load: Callable[[], Awaitable[float]] = host_cpu_load,
         cpu_load_max: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
+        cpu_sample: Callable[[], Awaitable[CpuSample]] | None = None,
     ) -> None:
         self.lock = asyncio.Lock()
         """The one transaction of the device: held from a check to its claim by every area."""
         self.cpu_load = cpu_load
+        """The 1-minute load per core: shown (`agent-runner status`, metrics), no longer what admits (`cpu_ok`)."""
         self.cpu_load_max = cpu_load_max
+        """The share of the cores that may be busy (`CPU_LOAD_MAX_PERCENT`); the rest is the host's reserve."""
         self.clock = clock
+        self.cpu_sample = cpu_sample
+        """The measurement of the idle cores (the daemon: `host_cpu_sample`); None: the former rule by `cpu_load`."""
+        self.sample: CpuSample | None = None
+        """The last CPU measurement (`cpu`), None before the first."""
+        self.sampled_at = 0.0
+        self.sampling = asyncio.Lock()
+        self.starts: list[float] = []
+        """When the VMs of the last `START_S` were admitted (`started`)."""
+        self.refusals: dict[str, Verdict] = {}
+        """The last refusal per kind (log and status)."""
         self.tickets: list[Ticket] = []
         self.counters: dict[str, Callable[[], Awaitable[int]]] = {}
         """Active instances per kind (or group) on this device, registered by the areas."""
@@ -154,6 +235,9 @@ class Admission:
         await self.mirror()
 
     async def started(self, kind: str) -> None:
+        """A VM of `kind` was admitted: it holds `START_CORES` while it boots, and a session's hold ends."""
+        self.starts.append(self.clock())
+        self.refusals.pop(kind, None)
         found = self.hold(kind)
         if found is not None:
             self.tickets.remove(found)
@@ -210,19 +294,75 @@ class Admission:
             ahead += ticket.memory_mib if first else 0
         return ahead
 
-    async def cpu_ok(self) -> bool:
-        return await self.cpu_load() <= self.cpu_load_max
+    async def cpu(self) -> CpuSample:
+        """The CPU now (`cpu_sample`): one measurement for `CPU_SAMPLE_S`, taken once for every caller that asks
+        meanwhile."""
+        assert self.cpu_sample is not None
+        async with self.sampling:
+            if self.sample is None or self.clock() - self.sampled_at >= CPU_SAMPLE_S:
+                self.sample = await self.cpu_sample()
+                self.sampled_at = self.clock()
+            return self.sample
+
+    def starting(self) -> float:
+        """The cores held by the VMs admitted in the last `START_S` (they boot)."""
+        now = self.clock()
+        self.starts = [at for at in self.starts if now - at < START_S]
+        return len(self.starts) * START_CORES
+
+    async def cpu_numbers(self, kind: str = SESSION) -> dict[str, float | int | str]:
+        """The CPU check of `kind` (module docstring): idle cores, those of the VMs booting, the host's reserve, what
+        `kind` needs of what is left, and where the idle cores come from. Without `cpu_sample` (a caller that measures
+        nothing, the tests of other areas) the former rule: the load per core and its bound."""
+        if self.cpu_sample is None:
+            load = await self.cpu_load()
+            return {"load_pct": round(load * 100), "max_pct": round(self.cpu_load_max * 100), "source": "load"}
+        sample = await self.cpu()
+        reserve = sample.cores * (1 - self.cpu_load_max)
+        above = 0.0 if kind == SESSION else reserve + SESSION_CORES
+        return {
+            "idle_cores": sample.idle_cores,
+            "starting_cores": self.starting(),
+            "reserve_cores": round(above, 2),
+            "need_cores": START_CORES,
+            "cores": sample.cores,
+            "source": sample.source,
+        }
+
+    async def cpu_ok(self, kind: str = SESSION) -> bool:
+        """Whether a VM of `kind` may start for the CPU (module docstring; without `cpu_sample` the former rule)."""
+        if self.cpu_sample is None:
+            return await self.cpu_load() <= self.cpu_load_max
+        found = await self.cpu_numbers(kind)
+        left = float(found["idle_cores"]) - float(found["starting_cores"]) - float(found["reserve_cores"])
+        return left >= START_CORES
 
     async def judge(self, demand: Demand, device: Device, own: Ticket | None = None) -> Verdict:
-        """Whether `demand` may start now on `device` (module docstring); call it under `lock`."""
-        if not await self.cpu_ok():
-            return Verdict(False, "cpu")
+        """Whether `demand` may start now on `device` (module docstring); call it under `lock`. A refusal names its
+        numbers and is kept as the kind's last one (`refusals`)."""
+        verdict = await self._judge(demand, device, own)
+        if not verdict.admitted:
+            self.refusals[demand.kind] = verdict
+        return verdict
+
+    async def _judge(self, demand: Demand, device: Device, own: Ticket | None) -> Verdict:
+        if not await self.cpu_ok(demand.kind):
+            return Verdict(False, "cpu", await self.cpu_numbers(demand.kind))
         short = self.short(demand, device)
+        memory = {"free_mib": device.free_mib, "need_mib": demand.memory_mib}
         if short is not None:
-            return Verdict(False, short)
-        if device.free_mib - await self.ahead_mib(demand, own) < demand.memory_mib:
-            return Verdict(False, "turn")
+            return Verdict(False, short, memory | {"disk_free_gib": device.disk_free_gib or 0})
+        ahead = await self.ahead_mib(demand, own)
+        if device.free_mib - ahead < demand.memory_mib:
+            return Verdict(False, "turn", memory | {"ahead_mib": ahead})
         return Verdict(True)
+
+    def oldest_wait(self) -> dict[str, float]:
+        """The longest wait per kind with a waiting request or hold, in seconds (metric and alert)."""
+        now, found = self.clock(), dict[str, float]()
+        for ticket in self.live():
+            found[ticket.kind] = max(found.get(ticket.kind, 0.0), round(now - ticket.since, 1))
+        return found
 
     @staticmethod
     def short(demand: Demand, device: Device) -> str | None:
@@ -252,6 +392,6 @@ def of(context: Any) -> Admission:
     found = vars(context).get(ATTRIBUTE)
     if isinstance(found, Admission):
         return found
-    created = Admission(cpu_load_max=cpu_load_max(context.config.cpu_load_max_percent))
+    created = Admission(cpu_load_max=cpu_load_max(context.config.cpu_load_max_percent), cpu_sample=host_cpu_sample)
     vars(context)[ATTRIBUTE] = created
     return created

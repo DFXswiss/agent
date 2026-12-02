@@ -241,14 +241,15 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    and 16 session units, its two guest services held 2.1 GiB, and new subagents were still placed there
 >    (`reason=preferred … fits=unknown passed_over=none stay=subagent`, the code before this addendum). The instruction
 >    of that night: a start in a VM without reserve must not happen any more, and when a subagent has to go to another
->    VM than its main session for that, it must work. The review of this addendum found three ways the first version
->    still did it, all closed now (`vm.lifecycle`, 05-runner.md §3.3.1):
+>    VM than its main session for that, it must work. Five review rounds of this addendum found these ways the first
+>    version still did it, all closed now (`vm.lifecycle`, `vm.room`, 05-runner.md §3.3.1):
 >    - A session whose move off a full VM found no other VM stayed there (`stay=capacity_exhausted`). A new session
 >      is now refused with that code (the hub places the next attempt of a main session); a resume waits.
 >    - Another session of the task working on the VM kept even a new main session there (`stay=task_active`). Only a
 >      resume on its own VM is tied now; a new session always leaves.
->    - A resume tied to its VM (`subagent_resume`, `task_active`, a checkpoint not complete) was started there whatever
->      the VM had left. Its task is on the VM already and counted in what is used, so it needs room for itself only:
+>    - A resume tied to its VM (a resumed subagent, `subagent_resume`; a main session without a complete checkpoint,
+>      `task_active` or the checkpoint's hold) was started there whatever the VM had left. A main session with a
+>      complete checkpoint now moves, also away from working sessions of its task, unless its own VM has room for it. Its task is on the VM already and counted in what is used, so it needs room for itself only:
 >      512 MiB above the reserve and no memory pressure (`vm.room.Room.takes_resume`; judging it like a new task would
 >      count its own task twice and keep a main session from its own subagents). Without that it is refused with
 >      `vm_full` and waits for room. The resume places the session before any transition, so a waiting session stays
@@ -257,12 +258,18 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >      it): the prompt stays queued (`resume_deferred reason=vm_full`, not counted as an attempt; a child's instruction
 >      fails retryable), alert line `runner.alert vm_full_wait`. Only a lack of room
 >      (`capacity_exhausted`) is such a wait; a real failure of a resume that left its VM fails it.
+>    - Concurrent placements all saw the same room: a resume keeps its row's VM until its guest took it, and the guest
+>      reports a starting session before its agent uses memory. A resume placed on a VM now holds room there
+>      (`VmEnv.held`, at most 5 minutes), and a session the guest reports while it still starts below 512 MiB counts as
+>      not started yet (`vm.room.judge`).
 >    A guest that does not answer its metrics within 2 s (`fits=unknown`) counts as no room for all of these. A subagent
 >    on another VM than its parent works: placement, workspace, guest, credential, tools, instructions, pings and
->    resume all go by the child's own VM. What failed was a stalled start: the start guard set up again only main
->    sessions and ended a child `agent_start_failed`. A new child's start is now set up again on another VM the same
->    way, with its request kept until its agent started (`subagents.controller.forget_started`). The one exception left
->    is a test workgroup's task VM (ADR-112), which gets no room check yet.
+>    resume all go by the child's own VM. What failed at 01:28: the subagent area refused a child placed off its
+>    parent's VM (the request named the parent's VM, `subagent_not_requested`, ending `agent_start_failed`) - that
+>    check is gone -, and the start guard set up again only stalled main sessions. A new child's stalled start is now
+>    set up again on another VM the same way, with its request kept until its agent started
+>    (`subagents.controller.forget_started`). The one exception left is a test workgroup's task VM (ADR-112), which gets
+>    no room check yet.
 
 ## Consequences
 

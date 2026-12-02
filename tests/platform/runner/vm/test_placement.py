@@ -421,5 +421,12 @@ def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
 
     assert harness.run(body) == ("capacity_exhausted", {"refused": 1})
     assert placements(harness) == [
-        {"wg_id": WG_A, "vm_id": "none", "reason": "refused", "passed_over": "none", "code": "capacity_exhausted"}
+        {
+            "wg_id": WG_A,
+            "vm_id": "none",
+            "reason": "refused",
+            "passed_over": "none",
+            "code": "capacity_exhausted",
+            "detail": "golden",  # the reason of the refusal (Release 44)
+        }
     ]

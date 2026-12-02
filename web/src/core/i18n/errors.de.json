@@ -60,8 +60,8 @@
     "action": "Erhöhe das Budget oder warte auf die nächste Periode."
   },
   "capacity_exhausted": {
-    "title": "Geräte ausgelastet",
-    "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
+    "title": "Wartet auf ein freies Gerät",
+    "body": "Kein Ausführungsgerät konnte die Sitzung gerade starten (Arbeitsspeicher, CPU oder Platte belegt) – die Plattform startet den Task erneut, sobald wieder Platz ist.",
     "action": "Keine Aktion nötig."
   },
   "ceremony_invalid": {

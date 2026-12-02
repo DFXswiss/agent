@@ -68,6 +68,12 @@
 # kernel reports memory pressure: agent_runner_vm_memory_state is low or
 # critical (ADR-364 addendum 1). The VM takes no new session meanwhile.
 #
+# agent-runner-admission-wait (warning, 0m). A request waited more than two
+# minutes in the device's admission: agent_runner_admission_wait_seconds of a
+# kind (session, work, ci) is over 120. The runner log line
+# runner.workvm admission_wait (or runner.vm.slot_refused) names the reason
+# and its numbers (Release 44).
+#
 # agent-runner-vm-oom-kill (critical, 0m). The kernel of a VM ended a process
 # for lack of memory: agent_runner_vm_oom_kills_total rose within 10 minutes.
 #
@@ -889,6 +895,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-admission-wait
+        title: Agent runner requests wait for admission
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A request waits more than two minutes for the admission of a runner device
+          description: >-
+            agent_runner_admission_wait_seconds of a kind is over 120: a
+            session, work, browser, test or CI VM waits for the device's
+            admission. The runner log lines runner.workvm admission_wait and
+            runner.vm.slot_refused name the reason (cpu, memory, disk, turn,
+            queue, slot) and its numbers; agent-runner status shows the waits.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, kind) (agent_runner_admission_wait_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [120] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

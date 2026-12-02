@@ -29,9 +29,11 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
     # session starts and the start timeouts (HOT-42) + the late platform calls (HOT-46) + the rejected outbox items
     # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
-    # + the memory inside each VM (six, ADR-364 addendum 1)
-    assert len(names) == 78
+    # + the memory inside each VM (six, ADR-364 addendum 1) + the admission's longest wait and idle cores (Release 44)
+    assert len(names) == 80
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
+    assert values(text, "agent_runner_admission_wait_seconds") == [0, 0, 0]
+    assert values(text, "agent_runner_admission_cpu_idle_cores") == [6.5]
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
     assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text
     assert values(text, "agent_runner_device_vms_broken") == [0]

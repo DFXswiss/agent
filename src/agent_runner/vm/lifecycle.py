@@ -12,16 +12,18 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    main session of a task, a new subagent with its own empty workspace) leaves it for the next preference or the
    steps below - a running VM with room, a stopped VM, a new VM -, also when sessions of its task work there; so does
    a resume of a main session with a complete checkpoint (`Retire.checkpoints`, the rule of the golden switch; it
-   continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). A resume tied to its own VM (`Bond`,
-   `_stays`: `subagent_resume` for a resumed subagent, whose conversation exists only there, `task_active`, the
-   checkpoint's hold such as `checkpoint_due`) needs room for itself only, its task being there already
-   (`Room.takes_resume`: `PENDING_MIB` above the reserve, no memory pressure): then it resumes there (`stay=`), and so
-   does a resume with a complete checkpoint that would otherwise leave (no move and restore while its VM has room for
-   it);
-   without that it is refused with `vm_full` and the reason as `stay=`, and `prompts.resume` waits for room (before
-   any transition: the session stays `suspended`, the prompt queued). A resume that left its own VM
-   and found no room anywhere (`capacity_exhausted`) waits the same way (`vm_full`); a new session that found none is
-   refused with the code (e.g. `capacity_exhausted`, the hub places the next attempt), and so is every real failure;
+   continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34), also away from working sessions of its
+   task. A resume tied to its own VM (`Bond`, `_stays`: `subagent_resume` for a resumed subagent, whose conversation
+   exists only there; a main session without a complete checkpoint - `task_active` when another session of its task
+   works there, else the checkpoint's hold such as `checkpoint_due`) needs room for itself only, its task being there
+   already (`Room.takes_resume`: `PENDING_MIB` above the reserve, no memory pressure): then it resumes there (`stay=`),
+   and so does a resume with a complete checkpoint that would otherwise leave (no move and restore while its VM has
+   room for it); without that it is refused with `vm_full` and the reason as `stay=`, and `prompts.resume` waits for
+   room (before any transition: the session stays `suspended`, the prompt queued). A resume placed on a VM holds room
+   there until its guest runs it (`VmEnv.held`, `room.held`, at most `room.HOLD_S`), so concurrent placements see it;
+   a hold of its own earlier attempt never counts against it. A resume that left its own VM and found no room
+   anywhere (`capacity_exhausted`) waits the same way (`vm_full`); a new session that found none is refused with the
+   code (e.g. `capacity_exhausted`, the hub places the next attempt), and so is every real failure;
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
@@ -149,7 +151,7 @@ from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
 from agent_runner.vm.records import GoldenRef, VmRow
-from agent_runner.vm.room import Room
+from agent_runner.vm.room import HOLD_S, Room
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
@@ -171,6 +173,14 @@ AGENT_UNIT_RE = re.compile(
 RECONCILE_WAIT_S = 60.0
 # A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
 # it but not yet named it on the session row never loses it.
+PASSING = frozenset({"cpu", "disk", "turn"})
+"""Refusals of a slot that pass on their own within a minute (`_slot`): the CPU's 1-minute load average after a peak
+such as a golden build, disk freed by a finished build, the turn of a request of another kind. Memory is not among them:
+its refusal comes only after idle VMs were asked to give room back."""
+SLOT_WAIT_S = 60.0
+"""How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: the
+1-minute load average falls below its bound within about a minute of the peak's end (Release 44: 32 s)."""
+SLOT_WAIT_STEP_S = 2.0
 DEDICATED_GRACE_S = 300.0
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
@@ -360,21 +370,35 @@ class VmManager:
             raise RunnerError("vm_start_failed", "reconcile") from None
         placement = Placement()
         logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
+        resume = session_id is None and bond is not None and bond.vm_id is not None
         async with self.lock(wg_id):
+            if resume:
+                self._release(str(logged))  # a hold of an earlier attempt never counts against the session itself
             try:
                 if dedicated is None:
                     row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
                 else:
                     row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
             except RunnerError as exc:
-                self._placed(wg_id, logged, None, placement, code=exc.code)
+                self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
                 raise
             if session_id is not None:
                 await records.assign_session(self.env.db, session_id, row.id)
-            elif bond is not None and bond.vm_id is not None:
-                self.env.held.setdefault(row.id, {})[bond.session_id] = self.env.clock()
+            elif resume:
+                self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
             self._placed(wg_id, logged, row, placement)
             return row
+
+    def _release(self, session_id: str) -> None:
+        """Drop the hold of `session_id` (`VmEnv.held`) and every hold older than `room.HOLD_S`, also on VMs no
+        longer measured (a VM deleted or stopped would otherwise keep them)."""
+        now, held = self.env.clock(), self.env.held
+        for vm_id in list(held):
+            found = held[vm_id]
+            for sid in [sid for sid, since in found.items() if sid == session_id or now - since >= HOLD_S]:
+                del found[sid]
+            if not found:
+                del held[vm_id]
 
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
@@ -627,7 +651,14 @@ class VmManager:
         return kept
 
     def _placed(
-        self, wg_id: str, session_id: str | None, row: VmRow | None, placement: Placement, *, code: str | None = None
+        self,
+        wg_id: str,
+        session_id: str | None,
+        row: VmRow | None,
+        placement: Placement,
+        *,
+        code: str | None = None,
+        detail: str | None = None,
     ) -> None:
         """Log and count one placement: the chosen VM, the room measured there, the VMs passed over and the reason
         (`preferred`, `room`, `restart`, `replaced`, `new_vm`, `moved` from a full preferred VM; `refused` with the
@@ -652,6 +683,8 @@ class VmManager:
             fields["stay"] = placement.stay
         if code is not None:
             fields["code"] = code
+        if detail is not None:
+            fields["detail"] = detail  # e.g. `cpu`: `vm.slot_refused` before it names the numbers
         env.log("vm.placement", fields)
         if code == "vm_full":
             # both places that refuse with `vm_full` name the VM and its room (`_preferred`, `_choose`)
@@ -684,8 +717,12 @@ class VmManager:
         try:
             return await self.replacement(golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=True)
         except RunnerError as exc:
-            # the session goes on on the old golden; the switch tries again later
-            env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code})
+            env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code, "reason": exc.name or "none"})
+            if exc.code == "capacity_exhausted":
+                # the restart needs the same slot the replacement was refused (`_take_slot`, after its wait for a
+                # passing peak): a second check would only refuse again at once (Release 44)
+                raise
+            # a failed clone: the session goes on on the old golden; the switch tries again later
             return await self._restart(row)
 
     async def _new_vm(self, golden: GoldenRef, org_id: str, wg_id: str, *, evict: bool = True) -> VmRow:
@@ -880,10 +917,24 @@ class VmManager:
         its reservation to the end (a `stopping` row it restarts counts twice meanwhile, on the safe side).
         """
         # Check and claim under the pool's slot lock (the check awaits the store): a concurrent clone, restart or
-        # refill sees the slot as used.
-        async with self.pool.slot_lock:
-            await self._free_slot(wg_id, evict=evict)
-            self.reserved += 1
+        # refill sees the slot as used. A session start (`evict`) refused for a passing peak - the CPU's 1-minute load,
+        # the disk, the turn of another kind - checks again outside the lock for up to `SLOT_WAIT_S` before it is
+        # refused (Release 44: the load of a golden build refused three starts for 30 s with the RAM two-thirds free).
+        waited = 0.0
+        while True:
+            try:
+                async with self.pool.slot_lock:
+                    await self._free_slot(wg_id, evict=evict)
+                    self.reserved += 1
+                break
+            except RunnerError as exc:
+                if not evict or exc.name not in PASSING or waited >= SLOT_WAIT_S:
+                    raise
+                self.env.log(
+                    "vm.slot_wait", {"wg_id": wg_id or "none", "reason": str(exc.name), "waited_s": int(waited)}
+                )
+                await self.env.sleep(SLOT_WAIT_STEP_S)
+                waited += SLOT_WAIT_STEP_S
         held = True
 
         def release() -> None:
@@ -911,19 +962,37 @@ class VmManager:
         """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""
         return len(await records.live(self.env.db, "assigning", "running", "stopping"))
 
+    def _refuse(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
+        """Refuse a slot with `capacity_exhausted` and the reason, and log the numbers the refusal was decided with
+        (`vm.slot_refused`; Release 44: three starts were refused with 337 GiB really free and no line said why)."""
+        fields: dict[str, str | int] = {"wg_id": wg_id or "none", "reason": reason}
+        fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
+        self.env.log("vm.slot_refused", fields)
+        raise RunnerError("capacity_exhausted", reason)
+
     async def _take_slot(self, wg_id: str | None, *, evict: bool) -> None:
         env = self.env
-        if not await env.admission.cpu_ok():
-            raise RunnerError("capacity_exhausted", "cpu")
+        need = vm_footprint_mib(env.settings.memory_mib)  # with its host share
+        if not await env.admission.cpu_ok(SESSION):
+            self._refuse(wg_id, "cpu", **await env.admission.cpu_numbers(SESSION))
         disk = env.disk_free_mib()
         if disk is not None and disk < env.settings.disk_gib * 1024:
-            raise RunnerError("capacity_exhausted", "disk")
+            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=env.settings.disk_gib * 1024)
         capacity = await self.capacity()
+        numbers = {
+            "need_mib": need,
+            "room_mib": capacity.room_mib,
+            "room_now_mib": capacity.room_now_mib,
+            "used_mib": capacity.used_mib,
+            "promised_mib": capacity.promised_mib,
+            "budget_mib": capacity.budget_mib,
+            "in_flight": self.pool.filling + self.reserved,
+        }
         # fewest active first: waiting requests of another kind that go first keep the RAM they need
-        demand = Demand(SESSION, vm_footprint_mib(env.settings.memory_mib))  # with its host share
+        demand = Demand(SESSION, need)
         ahead = await env.admission.ahead_mib(demand, env.admission.hold(SESSION))
         if ahead and capacity.room_now_mib - ahead < demand.memory_mib:
-            raise RunnerError("capacity_exhausted", "turn")
+            self._refuse(wg_id, "turn", ahead_mib=ahead, **numbers)
         # the real host decides, no count of slots (ADR-364): the VM fits into the measured room
         if capacity.fits(demand.memory_mib):
             if not capacity.fits(demand.memory_mib, now=True):  # idle work VMs hold the room: they give way
@@ -940,7 +1009,7 @@ class VmManager:
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
         if not evict:
-            raise RunnerError("capacity_exhausted", "memory")
+            self._refuse(wg_id, "memory", released_mib=released, **numbers)
         victim = lru_victim(
             await records.usage(env.db), exclude_wg=wg_id, now=env.now(), idle_seconds=env.settings.vm_idle_seconds
         )
@@ -956,7 +1025,7 @@ class VmManager:
                             await self._stop(current)
                         return
         # the host is really full: nothing idle gave room back (ADR-364)
-        raise RunnerError("capacity_exhausted", "memory")
+        self._refuse(wg_id, "memory", released_mib=released, **numbers)
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 

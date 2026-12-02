@@ -27,7 +27,10 @@ prefers the VM of its task and leaves it like any new session when it has no roo
   workgroup lock is released, long before its guest starts and reports it. Every session of `tasks` the guest does
   not report yet holds one more largest task - at least `PENDING_MIB` and a load of `PENDING_LOAD` - off the RAM and
   the load above, so a burst of new tasks of one workgroup does not land in one VM before any of them is measured
-  (`pending=` in the log).
+  (`pending=` in the log). So does a session the guest reports while it still starts (`STARTING`) below `PENDING_MIB`
+  (its agent has not loaded yet), and every resume placed on the VM that its guest does not run yet (`held`,
+  `VmEnv.held`: a resume keeps its row's VM until its guest took it; at most `HOLD_S`) - ADR-364 addendum 1: no burst
+  of starts or resumes takes a VM below its reserve before any of them is measured.
 
 So the number of tasks a VM takes follows its size and what its tasks really use. A running VM does not grow (its
 memory is fixed when it boots, the balloon is not exposed: ADR-075 addendum 3); when no running VM has room, the order
@@ -88,6 +91,10 @@ HOLD_S = 300.0
 a minute; by then it runs (its memory is measured) or it failed."""
 GUEST_TIMEOUT_S = 2.0
 ENDED = frozenset({"stopped", "failed"})
+STARTING = frozenset(
+    {"requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "resuming"}
+)
+"""States in which a session's agent may not have loaded yet (`judge`: below `PENDING_MIB` it holds its room)."""
 
 TasksOf = Callable[[VmRow], Awaitable[Mapping[str, str]]]
 """The task of each session on a VM that has not ended (`records.session_tasks`)."""
@@ -204,7 +211,15 @@ def judge(
         memory[task] = memory.get(task, 0) + (session.values.get("mem_current_bytes") or 0)
         count[task] = count.get(task, 0) + 1
     reported = {session.session_id for session in metrics.sessions}
-    pending = sum(1 for session_id in known if session_id not in reported) + held
+    # a session the guest reports while it still starts and below `PENDING_MIB` has not loaded its agent yet
+    # (`sandbox_ready` comes before the agent's unit, review of ADR-364 addendum 1): it holds its room like an
+    # unreported one
+    loading = sum(
+        1
+        for session in metrics.sessions
+        if session.state in STARTING and (session.values.get("mem_current_bytes") or 0) < PENDING_MIB * MIB
+    )
+    pending = sum(1 for session_id in known if session_id not in reported) + loading + held
     largest = max(memory, key=lambda task: (memory[task], count[task]), default=None)
     need = 0 if largest is None else memory[largest]
     share = 0.0 if largest is None else metrics.load1 / sum(count.values()) * count[largest]
@@ -250,9 +265,9 @@ def checker(env: Any, *, load_max: float, tasks_of: TasksOf) -> Callable[[VmRow]
 
 
 def held(env: Any, vm_id: str, metrics: GuestMetrics) -> int:
-    """The resumes placed on the VM that its guest does not run yet (`VmEnv.held`); a resume the guest reports in a
-    state other than `suspended` uses measured memory now and one older than `HOLD_S` has started or ended - both are
-    dropped."""
+    """The resumes placed on the VM that its guest does not run yet (`VmEnv.held`). A resume the guest reports in a
+    state other than `suspended` is dropped - while it still starts and is small `judge` counts it as loading, after
+    that its memory is measured -, and so is one older than `HOLD_S` (started or ended)."""
     found = env.held.get(vm_id)
     if not found:
         return 0

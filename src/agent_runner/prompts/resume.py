@@ -149,6 +149,7 @@ class Resumer:
         ended with; `amend` completes the request of a child session (module docstring). It runs in its turn of the
         daemon's queue of starts and resumes (`sessions.gate`, HOT-42)."""
         async with self.env.turn("resume", session.id):
+            self.waiting.discard(session.id)
             if await self._gone(session.id):
                 return ENDED
             made: list[str] = []
@@ -186,7 +187,6 @@ class Resumer:
     async def _resume_once(self, session: LocalSession, amend: Amend | None, made: list[str]) -> str:
         env = self.env
         sid = session.id
-        self.waiting.discard(sid)
         desired = await self._child_model(desired_of(env, session))
         placed: VmRow | Exception
         try:

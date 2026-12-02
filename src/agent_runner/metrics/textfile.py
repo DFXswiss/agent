@@ -240,7 +240,16 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive]
+    waited = _gauge(
+        "agent_runner_admission_wait_seconds",
+        "Longest wait per kind of a request in the device's admission (0: none waits).",
+    )
+    for kind in sorted(slots.kinds):
+        waited.add((("kind", kind),), slots.waited_s.get(kind, 0.0))
+    idle = _gauge("agent_runner_admission_cpu_idle_cores", "Idle cores of the admission's last CPU measurement.")
+    if slots.cpu_idle_cores is not None:
+        idle.add((), slots.cpu_idle_cores)
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, waited, idle]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:

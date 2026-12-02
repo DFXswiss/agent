@@ -321,6 +321,32 @@ def test_a_resume_with_a_complete_checkpoint_moves_away_from_its_working_task_an
     assert (line["reason"], line["session_id"]) == ("moved", session)
 
 
+def test_a_resume_drops_its_own_earlier_hold_and_old_holds_expire(harness: Harness) -> None:
+    """Fifth review of ADR-364 addendum 1: a hold of an earlier attempt of the same resume never counts against it,
+    and holds older than `HOLD_S` go at the next placement, also on VMs no longer measured."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        full, other = await two_vms(harness, rooms)(manager)
+        rooms[full] = Room(False, 3584, 3584, 0.25, 0.5, 0, 2048)  # room for the resume itself
+        session = paused(harness, full)
+        now = manager.env.clock()
+        manager.env.held = {
+            full: {session: now},  # its own earlier attempt
+            "vm-0000dead": {"old": now - room.HOLD_S},  # a VM no longer measured
+            other: {"fresh": now},
+        }
+        await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=resume_bond(harness, session))
+        return full, other, session, {vm: set(found) for vm, found in manager.env.held.items()}
+
+    full, other, session, held = harness.run(body)
+    assert held == {full: {session}, other: {"fresh"}}
+    line = placements(harness)[-1]
+    assert (line["reason"], line["vm_id"], line["session_id"]) == ("preferred", full, session)
+
+
 def test_only_a_lack_of_room_makes_a_resume_that_left_its_vm_wait(harness: Harness) -> None:
     """Review of ADR-364 addendum 1 point 7: a resume that left its own VM waits (`vm_full`) only when no VM has room
     (`capacity_exhausted`); a real failure on the way (a clone that failed) fails it as before, never an endless

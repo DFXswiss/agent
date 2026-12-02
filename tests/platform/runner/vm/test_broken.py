@@ -185,7 +185,7 @@ def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
         admission = manager.env.admission
         allowed = iter([True])  # the restart gets its slot, the replacement does not
 
-        async def cpu_ok() -> bool:
+        async def cpu_ok(kind: str = "session") -> bool:
             return next(allowed, False)
 
         admission.cpu_ok = cpu_ok  # type: ignore[method-assign]

@@ -12,12 +12,14 @@ from dataclasses import replace
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner.admission import Admission
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -150,6 +152,24 @@ def test_a_request_waits_in_the_queue_until_capacity_is_free(world: World) -> No
     assert result["created"] is True
     assert world.sleeps == [2.0, 2.0]
     assert result["ready_ms"] == 4000
+    # Release 44: the request says once why it waits, with the numbers of the admission's refusal (then every 30 s)
+    waits = [line for line in world.logs if "admission_wait" in line]
+    assert len(waits) == 1
+    assert " kind=work waited_s=0 reason=memory free_mib=0 need_mib=" in waits[0]
+
+
+def test_a_waiting_request_names_its_turn_or_the_missing_slot() -> None:
+    """The reason of a wait: its turn in the queue, or no slot, disk or RAM after the idle VMs gave way (no refusal of
+    the admission)."""
+    lines: list[str] = []
+    vms: Any = SimpleNamespace(deps=SimpleNamespace(admission=Admission(), log=lines.append))
+    waiter = Waiter("00000000000000ab")
+    manager_module.WorkVms._log_wait(vms, waiter, False, 3.0)
+    manager_module.WorkVms._log_wait(vms, waiter, True, 31.0)
+    assert lines == [
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=3 reason=queue",
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=31 reason=slot",
+    ]
 
 
 def test_a_request_gives_up_after_the_queue_time(world: World) -> None:

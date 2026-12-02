@@ -59,7 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.admission import Admission
+from agent_runner.admission import SESSION, Admission
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
@@ -525,6 +525,10 @@ class Pool:
             return 0
         ready = len(await records.live(self.env.db, "pool"))
         wanted = self.env.settings.pool_size - ready - self.filling
+        if wanted > 0 and not await self.env.admission.cpu_ok(SESSION):
+            return (
+                0  # a warm VM for sessions starts by the sessions' CPU rule, never into a saturated host (Release 44)
+            )
         capacity = await self.env.capacity(self.filling + self._reserved())
         # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)

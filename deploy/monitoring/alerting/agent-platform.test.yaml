@@ -284,6 +284,26 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-0000000c }
 
+  # Requests wait for admission (Release 44): no `for`, fires once the longest wait of a kind is over 120 s and clears
+  # when it is admitted; a kind whose requests are admitted at once never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_admission_wait_seconds{server="test-device",kind="work"}'
+        values: '0x4 30+15x10 0x20'
+      - series: 'agent_runner_admission_wait_seconds{server="test-device",kind="session"}'
+        values: '0x36'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: agent-runner-admission-wait
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-admission-wait
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, kind: work }
+      - eval_time: 5m
+        alertname: agent-runner-admission-wait
+        exp_alerts: []
+
   # OOM kill inside a VM: no `for`, fires as soon as the counter rose and clears once the increase has left the
   # 10-minute window; a VM whose counter stays never fires.
   - interval: 15s

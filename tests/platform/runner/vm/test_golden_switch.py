@@ -475,7 +475,7 @@ def test_a_failed_clone_at_a_start_keeps_the_old_vm(harness: Harness) -> None:
     with pytest.raises(RunnerError):
         harness.run(body)  # the new VM does not start, then the old one (restarted instead) does not either
     assert [item["id"] for item in harness.live()] == [old.id]
-    assert ("vm.golden_replace_failed", {"vm_id": old.id, "code": "vm_start_failed"}) in harness.logs
+    assert ("vm.golden_replace_failed", {"vm_id": old.id, "code": "vm_start_failed", "reason": "none"}) in harness.logs
 
 
 def test_a_failed_delete_reuses_the_recorded_successor(harness: Harness) -> None:

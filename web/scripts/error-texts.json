@@ -145,13 +145,13 @@
   },
   "capacity_exhausted": {
     "en": {
-      "title": "Devices fully used",
-      "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
+      "title": "Waiting for a free device",
+      "body": "No execution device could start the session just now (memory, CPU or disk busy) – the platform starts the task again as soon as there is room.",
       "action": "No action needed."
     },
     "de": {
-      "title": "Geräte ausgelastet",
-      "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
+      "title": "Wartet auf ein freies Gerät",
+      "body": "Kein Ausführungsgerät konnte die Sitzung gerade starten (Arbeitsspeicher, CPU oder Platte belegt) – die Plattform startet den Task erneut, sobald wieder Platz ist.",
       "action": "Keine Aktion nötig."
     }
   },

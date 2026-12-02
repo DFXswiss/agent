@@ -35,6 +35,7 @@ UIDS = [
     "agent-runner-agent-start-timeout",
     "agent-runner-vm-memory-short",
     "agent-runner-vm-oom-kill",
+    "agent-runner-admission-wait",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",

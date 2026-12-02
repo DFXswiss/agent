@@ -305,6 +305,22 @@ def test_the_pool_is_one_vm_and_is_refilled_to_one(harness: Harness) -> None:
     assert sorted(row["state"] for row in harness.vms()) == ["pool", "running"]
 
 
+def test_the_pool_waits_while_no_core_is_free_for_a_session(harness: Harness) -> None:
+    """Release 44: the warm VM is filled by the sessions' CPU rule - never into a host where not even a session could
+    start (before it was not looked at the CPU at all, while sessions were refused)."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        async def busy(kind: str = "session") -> bool:
+            return False
+
+        manager.env.admission.cpu_ok = busy  # type: ignore[method-assign]
+        return await manager.refill()
+
+    assert harness.run(body) == 0
+    assert harness.vms() == []
+
+
 def test_refill_fills_up_to_pool_size_two_in_parallel(harness: Harness) -> None:
     # A larger size than the runner ever uses (it is fixed at 1), only to see the two clones in flight.
     harness.add_golden()

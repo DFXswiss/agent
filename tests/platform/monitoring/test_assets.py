@@ -24,7 +24,8 @@ from .conftest import MONITORING, REPO
 SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
-    "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
+    "server", "vm", "wg", "session", "state", "kind", "direction", "window", "subscription", "cause", "blocker",
+    "__name__",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -167,6 +168,7 @@ SPEC_RULES = {
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-runner-vm-memory-short": "5m",  # ADR-364 addendum 1
     "agent-runner-vm-oom-kill": "0m",  # ADR-364 addendum 1
+    "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -332,6 +334,9 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert expr("agent-runner-vm-memory-short") == 'max by (server, vm) (agent_runner_vm_memory_state{state!="ok"})'
     assert evaluator("agent-runner-vm-memory-short") == {"type": "gt", "params": [0]}
     assert "increase(agent_runner_vm_oom_kills_total[10m])" in expr("agent-runner-vm-oom-kill")
+    # Release 44: requests waiting for the device's admission
+    assert expr("agent-runner-admission-wait") == "max by (server, kind) (agent_runner_admission_wait_seconds)"
+    assert evaluator("agent-runner-admission-wait") == {"type": "gt", "params": [120]}
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:

@@ -96,11 +96,14 @@ seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 
 ADMISSION = (
     "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
     " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s)) ELSE 0 END),"
-    " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"
+    " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now())),"
+    " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(w.since))::int, 0) FROM runner.workvm_wait w"
+    " WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"
     " FROM unnest(%s::text[]) AS k(kind)"
 )
 """Per kind of the device's admission (05-runner.md section 3.8): the active instances (workgroup VMs that hold a slot,
-work VMs that are not stopped; CI is not built) and the waiting requests (the mirror `runner.workvm_wait`)."""
+work VMs that are not stopped; CI is not built), the waiting requests and the longest wait in seconds (the mirror
+`runner.workvm_wait`; Release 44: the reason and its numbers are in the runner log, `runner.workvm admission_wait`)."""
 ACTIVE_VM_STATES = ["assigning", "running", "stopping"]
 ACTIVE_WORKVM_STATES = ["starting", "running", "stopping", "deleting"]
 
@@ -159,7 +162,7 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
         "vms": vms,
         "sessions": sessions,
         "workvm": tuple(int(value) for value in slots),
-        "kinds": [(str(kind), int(active), int(waiting)) for kind, active, waiting in kinds],
+        "kinds": [(str(kind), int(active), int(waiting), int(waited)) for kind, active, waiting, waited in kinds],
         "goldens": goldens,
     }
 
@@ -242,8 +245,8 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     if found["workvm"] is not None:
         workgroup = sum(capacity_module.vm_footprint_mib(memory) for state, memory in slots if state in held)
         _workvm_fact(out, config, found["workvm"], physical, workgroup)
-    for kind, active, waiting in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
-        out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting})
+    for kind, active, waiting, waited in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
+        out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting, "waited_s": waited})
     return EXIT_OK
 
 

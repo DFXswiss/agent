@@ -228,6 +228,17 @@ def test_a_placed_resume_holds_room_until_its_guest_runs_it() -> None:
     assert room.held(env, "vm-0000000a", suspended) == 0
 
 
+def test_a_session_that_has_not_loaded_its_agent_yet_holds_its_room() -> None:
+    """Fifth review of ADR-364 addendum 1: the guest reports a starting session from `sandbox_ready` on, before its
+    agent's unit uses memory. Reported in a start state below `PENDING_MIB` it still holds its room (`pending`); once it
+    uses that much, or works, its measured memory counts instead."""
+    loading = measured(4, 1.0, {"sandbox_ready": 0, "agent_starting": 100 * MIB})
+    judged = room.judge(loading, cpus=4, load_max=0.85)
+    assert (judged.pending, judged.available_mib) == (2, 4 * 1024 - 2 * 512)
+    loaded = measured(4, 1.0, {"agent_starting": 600 * MIB, "working": 100 * MIB})
+    assert room.judge(loaded, cpus=4, load_max=0.85).pending == 0
+
+
 def test_the_finding_of_2026_11_27_is_full() -> None:
     """11 sessions in one VM of 4 vCPU and 8 GiB, load 4.3: 108 % per vCPU is above `VM_LOAD_MAX_PERCENT` 85, so the
     next session goes to another VM - even with RAM left."""

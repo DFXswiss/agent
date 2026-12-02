@@ -115,7 +115,11 @@ def test_only_what_is_physically_free_is_admitted() -> None:
         return 0.9
 
     gate.cpu_load, gate.cpu_load_max = busy, 0.85
-    assert judge(gate, Demand(WORK, 1), Device(free_mib=8)) == Verdict(False, "cpu")
+    refused = judge(gate, Demand(WORK, 1), Device(free_mib=8))
+    assert (refused.admitted, refused.reason, dict(refused.numbers)) == (
+        False, "cpu", {"load_pct": 90, "max_pct": 85, "source": "load"},
+    )  # fmt: skip
+    assert gate.refusals[WORK] == refused
 
 
 class Store:
@@ -162,6 +166,99 @@ def test_a_refused_session_keeps_its_age_until_it_starts_or_its_hold_ends() -> N
     gate.store = Store(broken=True)
     asyncio.run(gate.refused(SESSION, VM))  # the mirror is for display only
     asyncio.run(Admission(cpu_load=idle).mirror())  # no store: nothing to mirror
+
+
+def measured(idle_cores: float, cores: int = 36) -> Callable[[], Awaitable[admission.CpuSample]]:
+    """A CPU measurement with `idle_cores` idle; counts how often it is taken."""
+
+    async def sample() -> admission.CpuSample:
+        sample.calls += 1  # type: ignore[attr-defined]
+        return admission.CpuSample(idle_cores, cores, "top")
+
+    sample.calls = 0  # type: ignore[attr-defined]
+    return sample
+
+
+def test_the_cpu_is_judged_by_idle_cores_not_by_the_load_average() -> None:
+    """Release 44, 02:18 UTC: 36 cores, load 38.1 (over the bound of 34), but 18 % idle - 6.5 cores. The load average
+    refused every start; the idle cores admit them: a session needs 1 core, a work VM the host's reserve (2 cores of
+    36 at the default bound) and 1 core for a session's start above that."""
+    now = [0.0]
+    gate = Admission(cpu_load_max=34 / 36, clock=lambda: now[0], cpu_sample=measured(6.5))
+    assert asyncio.run(gate.cpu_ok(SESSION)) is True
+    assert asyncio.run(gate.cpu_ok(WORK)) is True
+    numbers = asyncio.run(gate.cpu_numbers(WORK))
+    assert numbers == {
+        "idle_cores": 6.5,
+        "starting_cores": 0.0,
+        "reserve_cores": 3.0,
+        "need_cores": 1.0,
+        "cores": 36,
+        "source": "top",
+    }
+    gate.cpu_sample, gate.sample = measured(3.5), None
+    assert (asyncio.run(gate.cpu_ok(SESSION)), asyncio.run(gate.cpu_ok(WORK))) == (True, False)  # work VMs wait first
+    gate.cpu_sample, gate.sample = measured(0.5), None
+    assert asyncio.run(gate.cpu_ok(SESSION)) is False  # no core idle at all
+
+
+def test_waiting_requests_are_admitted_one_by_one_with_the_ones_just_started() -> None:
+    """Release 44, 02:13:54: after 13 minutes of silence four starts in three seconds. Every VM admitted holds a core
+    for `START_S` (it boots), so on one measurement of 5.5 idle cores the work VMs are admitted one by one - here two,
+    the third waits - and a session still gets one; after `START_S` the cores are counted free again. One measurement
+    serves `CPU_SAMPLE_S`."""
+    now = [0.0]
+    sample = measured(5.5)
+    gate = Admission(cpu_load_max=34 / 36, clock=lambda: now[0], cpu_sample=sample)
+
+    async def body() -> list[bool]:
+        found = []
+        for _ in range(3):
+            admitted = await gate.cpu_ok(WORK)
+            found.append(admitted)
+            if admitted:
+                await gate.started(WORK)
+        found.append(await gate.cpu_ok(SESSION))
+        return found
+
+    assert asyncio.run(body()) == [True, True, False, True]
+    assert sample.calls == 1  # type: ignore[attr-defined]
+    assert gate.starting() == 2 * admission.START_CORES
+    now[0] += admission.START_S
+    assert gate.starting() == 0.0
+    assert asyncio.run(gate.cpu_ok(WORK)) is True
+    assert sample.calls == 2  # type: ignore[attr-defined]
+
+
+def test_the_longest_wait_per_kind() -> None:
+    now = [100.0]
+    gate = gate_at(now)
+
+    async def body() -> dict[str, float]:
+        async with gate.waits(WORK, VM), gate.waits(WORK, VM):
+            await gate.refused(SESSION, VM)
+            now[0] += 100
+            async with gate.waits(CI, VM):
+                return gate.oldest_wait()
+
+    assert asyncio.run(body()) == {WORK: 100.0, SESSION: 100.0, CI: 0.0}
+    assert gate.oldest_wait() == {SESSION: 100.0}  # the session's hold stays until its next attempt
+
+
+def test_the_host_cpu_sample_from_top_or_the_load_average() -> None:
+    """`top -l 2`: the idle share of the last sample times the cores; without it - another system, a failing or slow
+    probe, an output it does not know - the cores less the 1-minute load."""
+    top = ("sh", "-c", "printf 'CPU usage: 9.0%% user, 9.0%% sys, 50.00%% idle\\nCPU usage: 45.0%% user, "
+           "37.0%% sys, 18.00%% idle\\n'")  # fmt: skip
+    cores, load = (lambda: 36), (lambda: (38.1, 30.0, 20.0))
+    assert asyncio.run(admission.host_cpu_sample(top, cores, load)) == admission.CpuSample(6.48, 36, "top")
+    fallback = admission.CpuSample(0.0, 36, "load")
+    assert asyncio.run(admission.host_cpu_sample(("false",), cores, load)) == fallback
+    assert asyncio.run(admission.host_cpu_sample(("/nonexistent/top",), cores, load)) == fallback
+    assert asyncio.run(admission.host_cpu_sample(("sleep", "5"), cores, load, timeout=0.1)) == fallback
+    assert asyncio.run(admission.host_cpu_sample(("echo", "nothing"), lambda: None, lambda: (0.5, 0, 0))) == (
+        admission.CpuSample(0.5, 1, "load")
+    )
 
 
 def test_one_admission_per_device_with_its_cpu_bound() -> None:
