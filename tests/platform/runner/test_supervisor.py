@@ -255,12 +255,59 @@ def test_a_quick_alarm_waits_for_the_hour_while_the_hours_count_holds() -> None:
     clock = Clock()
     sup, log = make([], clock)
     state = _TaskState(TaskSpec("t", failing_until(clock, 0, []).run), recent=[0.0] * 21, alerted=True)
-    sup._settled(state)
-    assert (state.alerted, state.alert_window) == (True, 3600.0)
+
+    async def scenario() -> tuple[bool, float, bool]:
+        sup._settled(state)
+        deferred = (state.alerted, state.alert_window, state.watch is not None)
+        sup._unwatch(state)
+        return deferred
+
+    assert asyncio.run(scenario()) == (True, 3600.0, True)
     clock.now = 3600.0
     sup._settled(state)
     assert state.alerted is False
     assert "runner.alert task_recovered name=t" in log.getvalue()
+
+
+def test_a_deferred_quick_alarm_ends_when_the_task_then_runs_without_failing() -> None:
+    """Final review of HOT-59: the quick alarm deferred for the hour's count was never checked again, so a task that
+    then ran for good kept its alarm for ever."""
+
+    async def scenario() -> tuple[list[str], list[str], str]:
+        state = {"n": 0}
+        log = io.StringIO()
+
+        async def task(_ctx: object) -> None:
+            state["n"] += 1
+            if state["n"] <= 3:
+                raise Boom
+            await asyncio.Event().wait()
+
+        async def no_wait(_s: float) -> None:
+            await asyncio.sleep(0)
+
+        sup = Supervisor(
+            [TaskSpec("t", task)],
+            policy=SupervisorPolicy(restart_limit=1, restart_window=0.05, long_limit=2, long_window=0.2),
+            clock=time.monotonic,
+            sleep=no_wait,
+            log=log,
+            install_signals=False,
+        )
+        run = asyncio.ensure_future(sup.run(Ctx()))
+        while state["n"] < 4:
+            await asyncio.sleep(0.01)
+        during = sup.failing
+        await asyncio.sleep(0.6)
+        after = sup.failing
+        sup.request_stop()
+        await run
+        return during, after, log.getvalue()
+
+    during, after, text = asyncio.run(scenario())
+    assert during == ["t"]
+    assert after == [], text
+    assert text.count("runner.alert task_recovered name=t") == 1
 
 
 def test_the_restarts_kept_stay_bounded_while_a_task_keeps_failing() -> None:

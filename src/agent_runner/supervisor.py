@@ -79,6 +79,8 @@ class _TaskState:
     """Failure times on the wall clock within `long_window` (at most `long_limit + 1`)."""
     alert_window: float = RESTART_WINDOW_S
     """How long the task must run without failing to end its alarm: the window of the rule that raised it."""
+    watch: asyncio.TimerHandle | None = None
+    """The pending check that ends the alarm of a task that runs without failing (`_settled`)."""
 
 
 class Supervisor:
@@ -124,11 +126,21 @@ class Supervisor:
     def _settled(self, state: _TaskState) -> None:
         """The task in alarm ran the window of its alarm without failing: recovered - unless the hour's count still
         holds (a quick alarm of a task that failed more than 20 times this hour): then its alarm waits for the hour."""
+        state.watch = None
         now = self._clock()
         if len([t for t in state.recent if now - t < self.policy.long_window]) > self.policy.long_limit:
+            # the watch is set again for the hour: a task that now runs without failing still recovers (review of
+            # HOT-59: the deferred alarm stayed raised for ever)
             state.alert_window = self.policy.long_window
+            state.watch = asyncio.get_running_loop().call_later(self.policy.long_window, self._settled, state)
             return
         self._recovered(state)
+
+    @staticmethod
+    def _unwatch(state: _TaskState) -> None:
+        if state.watch is not None:
+            state.watch.cancel()
+            state.watch = None
 
     @property
     def running(self) -> list[str]:
@@ -172,12 +184,12 @@ class Supervisor:
         while True:
             started = self._clock()
             # a task in alarm that now runs the window of its alarm without failing has recovered (the loop's clock)
-            watch = loop.call_later(state.alert_window, self._settled, state) if state.alerted else None
+            if state.alerted:
+                state.watch = loop.call_later(state.alert_window, self._settled, state)
             try:
                 await state.spec.run(self._context)
             except Exception as exc:
-                if watch is not None:  # the run failed: no recovery may be reported during the backoff below
-                    watch.cancel()
+                self._unwatch(state)  # the run failed: no recovery may be reported during the backoff below
                 if self._stopping.is_set():
                     return
                 ended = self._clock()
@@ -212,8 +224,7 @@ class Supervisor:
                     return
                 continue
             finally:
-                if watch is not None:
-                    watch.cancel()
+                self._unwatch(state)
             self._recovered(state)
             self._line(f"task_finished name={state.spec.name}")
             return
