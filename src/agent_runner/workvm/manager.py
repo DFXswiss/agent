@@ -2087,8 +2087,9 @@ class WorkVms:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
             self.last_call[vm.id] = self.deps.now()
             # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`); only a job
-            # (`workvm_exec`) records it, another tool leaves the mark for the job
-            marked = self.enlarged.pop(vm.id, None) if tool == "workvm_exec" else None
+            # (`workvm_exec`) records it, another tool leaves the mark for the job, and `_exec` drops it only once
+            # the job started (a failed mirror or start keeps it for the next job)
+            marked = self.enlarged.get(vm.id) if tool == "workvm_exec" else None
             ran = self._ran(need, vm, marked or previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
@@ -2149,8 +2150,18 @@ class WorkVms:
         join the start in flight (its `starting` answer while it goes on) - with the size of `choice` (`workvm_exec`,
         ADR-390; else standard); the other tools wait for no start. A VM smaller than `choice`, in whatever state, is
         `TooSmall` (the caller replaces it, or says it is in use) - except the implicit start in flight, which
-        `_implicit` starts again larger."""
-        vm = await self._vm_of(session)
+        `_implicit` starts again larger. After a replacement (`scope`, ADR-390) only the VM of the replaced VM's scope
+        counts: a main session whose own VM was replaced does not fall back to the task VM - also in a later call while
+        the start of its own replacement is still in flight (it has no row before the capacity queue grants a slot) or
+        failed while no call waited for it (`_implicit` answers that failure first)."""
+        own_key = _start_key(session, "session")
+        if scope is None and session.parent_id is None and (own_key in self.starting or own_key in self.start_failed):
+            scope = "session"
+        if scope is None:
+            vm = await self._vm_of(session)
+        else:
+            own = session.id if scope == "session" else None
+            vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if (
             choice is not None
             and vm is not None
@@ -2391,6 +2402,8 @@ class WorkVms:
             timeout=arguments.get("timeout_seconds"),
             resources=body,
         )
+        if choice.reason == resources.ENLARGED:
+            self.enlarged.pop(vm.id, None)  # the first job on the replacement VM started: the mark is used
         wait = _remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
         view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait}, command)
         await self._record(job_id, view)

@@ -152,9 +152,11 @@ NEXT: dict[str, str] = {
     ),
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
-        "done. `kas_<code>`: the provider refused the new password, the mailbox is unchanged. `store_failed`: the "
-        "password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` or "
-        "`check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
+        "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+        "provider may have replaced it already, run the command again with `--id` to set a known one. `store_failed`: "
+        "the password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` "
+        "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
         "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
 }
@@ -222,8 +224,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "set-kas --login <login>`, then run the command again."
     ),
     ("invalid_argument", "kas_target"): (
-        "Name exactly one target of `--from-kas`: `--id <subscription_id>` or `--all-missing`; no other mailbox "
-        "option, `--clear` or `--check` goes with it."
+        "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
+        "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
     ),
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
