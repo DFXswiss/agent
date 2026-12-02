@@ -234,11 +234,14 @@ async def get_pull(
     root = context.config.platform_root_key
     names = None if selected is None else selected.split(",")
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> pull.PullPage:
         view = device_view(connection, device, root)
-        return pull.pull(connection, view, cursors, kinds=names, limit=size)
+        return pull.pull_page(connection, view, cursors, kinds=names, limit=size)
 
-    return await _read(context, work)
+    page = await _read(context, work)
+    if cursors and names is None:  # the runner's form: its drained scopes count for the scheduler
+        await _write(context, lambda connection: pull.record_drained(connection, device, page.drained))
+    return page.answer
 
 
 @router.get(

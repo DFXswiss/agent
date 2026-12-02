@@ -151,6 +151,12 @@ function testSubject(params: Readonly<Record<string, unknown>>): string | null {
   return `${text(params.kind) ?? 'custom'}: ${shortened(command)}`;
 }
 
+/** The start of the `command` a `workvm.request` is for, or null without one. */
+function commandOf(params: Readonly<Record<string, unknown>>): string | null {
+  const command = text(params.command);
+  return command === null ? null : shortened(command);
+}
+
 /** A short description of the parameters (module comment). */
 export function subjectOf(type: string, params: Readonly<Record<string, unknown>>): string | null {
   if (type === 'subagent.request') return text(params.purpose);
@@ -160,7 +166,8 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   }
   if (type === 'subagent.stop') return text(params.session_id);
   if (type === 'task.set_title') return text(params.title);
-  if (type === 'workvm.request') return text(params.size) ?? 'standard';
+  // ADR-390: a request for a command gets the size its script declares, not `size`
+  if (type === 'workvm.request') return commandOf(params) ?? text(params.size) ?? 'standard';
   if (type === 'workvm.release') return text(params.scope) ?? 'task';
   if (type === 'mac.request') return text(params.purpose);
   if (type === 'mac.release') return text(params.scope) ?? 'task';
