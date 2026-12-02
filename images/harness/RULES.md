@@ -176,13 +176,17 @@ Operation types and parameter examples:
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
 - `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only):
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
-- `github.create_pull_request` – open a pull request (`body` and `draft` optional):
+- `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
+  for, a pull request without one is refused):
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
 - `github.comment` – comment on an issue or a pull request. For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
-  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Put the
-  finished text into `body` directly, not into a file of the work VM. A comment carries content of the pull request or
-  issue only, never a message to a person (`person.request`):
+  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Every
+  comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
+  `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
+  `<details>`; a text that breaks them is refused with `params_invalid` and a message `comment_rules=<codes>: ...`
+  naming each rule and its fix - correct the text and send it again. Put the finished text into `body` directly, not into a file of the work VM. A
+  comment carries content of the pull request or issue only, never a message to a person (`person.request`):
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
 - `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
   `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and

@@ -27,6 +27,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
+from .comment_texts import FIRST_RUN, SECOND_RUN, example
 
 SCHEMAS = SchemaSet(CONTRACTS)
 HEAD = "a" * 40
@@ -253,6 +254,70 @@ def test_without_a38_review_the_comment_is_posted_unchecked(store_dsn: str) -> N
         result = await EXECUTORS["github.comment"](context_for(env, params("Done.", a38_review=False)))
         assert "a38" not in result
         assert github.seen == [f"POST /repos/{REPO}/issues/1/comments"]
+
+    with_github(store_dsn, github, body)
+
+
+def test_the_review_marker_alone_makes_the_guard_judge_the_comment(store_dsn: str) -> None:
+    # ADR-382: a body with the A38 review marker is a review comment, with or without the flag
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        for values in (params(first_run_body(defects=1), a38_review=False), {"repo": REPO, "number": 1}):
+            values["body"] = first_run_body(defects=1)
+            failed = await fails(env, values)
+            assert failed.code == "params_invalid"
+            assert "review defects must be 0" in str(failed.message)
+        assert github.posted == []
+        unflagged = {"repo": REPO, "number": 1, "body": first_run_body()}
+        result = await EXECUTORS["github.comment"](context_for(env, unflagged))
+        assert result["a38"]["run"] == "first"
+        assert len(github.posted) == 1
+
+    with_github(store_dsn, github, body)
+
+
+def test_the_worked_examples_are_counted_by_the_guard(store_dsn: str) -> None:
+    # ADR-382: the comments of examples/a38-review-comments.md pass the gate and the guard's check
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        first = await EXECUTORS["github.comment"](context_for(env, params(example(FIRST_RUN, head=HEAD))))
+        assert first["a38"]["run"] == "first"
+        second = await EXECUTORS["github.comment"](context_for(env, params(example(SECOND_RUN, head=HEAD))))
+        assert (second["a38"]["run"], second["a38"]["signal"]) == ("second", "clear")
+        assert github.posted == [example(FIRST_RUN, head=HEAD), example(SECOND_RUN, head=HEAD)]
+
+    with_github(store_dsn, github, body)
+
+
+def both_runs_body() -> str:
+    """One comment with both review runs (the first run's visible text): never a review comment for the guard."""
+    ids = ("conformity-a", "logic-a", "conformity-b", "logic-b")
+    lanes = [{"id": lane, "result": "pass", "status": "complete"} for lane in ids]
+    payload: dict[str, Any] = {"schema": "a38-review/v1", "head": HEAD, "passes": 2, "defects": 0, "lanes": lanes}
+    shown = copy.deepcopy(payload)
+    shown["lanes"] = [
+        {**lane, "provider": "Acme", "model": "Acme model", "model_number": "acme-1", "prompt": "Review this in full."}
+        for lane in lanes
+    ]
+    return (
+        "EN:\nFirst review with Acme model\nReady after 2 review passes.\nThe change is covered.\n\n"
+        "DE:\nErster Review mit Acme model\nBereit nach 2 Review-Durchläufen.\nDie Änderung ist abgedeckt.\n\n"
+        "<details>\n<summary>Details</summary>\n\n"
+        + render_review_record(shown, rules_bound=False)
+        + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}\n</details>\n"
+    )
+
+
+def test_both_runs_in_one_comment_are_refused_with_the_guard_reason(store_dsn: str) -> None:
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, params(both_runs_body()))
+        assert failed.code == "params_invalid"
+        assert "review runs must be separate comments" in str(failed.message)
+        assert github.posted == []
 
     with_github(store_dsn, github, body)
 
