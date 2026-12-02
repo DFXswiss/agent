@@ -235,6 +235,9 @@ class Capture:
         self.scans = Ticker("agent-guest-scanner", inotify=False)
         self.hints = Ticker("agent-guest-hints", inotify=False)
         self._hinting = False
+        self._hinted = threading.Condition()
+        self._hinting_capture: SessionCapture | None = None
+        """The capture whose taken hints the hint job checks now (``_hint_pass``)."""
         self.follows = Ticker("agent-guest-transcript")
 
     def _session(self, session_id: str) -> Session:
@@ -399,24 +402,30 @@ class Capture:
     def _hint_pass(self) -> float:
         """One tick of the hint job (``hints``): the file hints of every session are checked now. A scanner that a walk
         or an import holds is not waited for, and a check that fails is logged: that session's hints stay queued for
-        the next tick, and the other sessions are served all the same."""
+        the next tick (or for its last pass, which waits for this check when the session ends meanwhile), and the other
+        sessions are served all the same."""
         # ``dict.copy`` is one operation under the interpreter lock (like the lookup of ``running_capture``): no wait
         # for ``_lock``.
         for capture in self.sessions.copy().values():
             session = capture.session
-            if self.sessions.get(session.id) is not capture:
-                continue  # ended meanwhile: its last pass takes the hints
-            paths = FILE_HINTS.take(session.id)
-            if not paths:
-                continue
-            checked = False
+            with self._hinted:
+                if self.sessions.get(session.id) is not capture:
+                    continue  # ended meanwhile: its last pass takes the hints
+                self._hinting_capture = capture  # a last pass of the session waits for this check (``agent_ended``)
             try:
-                checked = capture.scanner.check_hints(_relative(session, paths))
-            except Exception:
-                sys.stderr.write("agent-guest-control: file hints failed\n")
-                traceback.print_exc(file=sys.stderr)
-            if not checked and self.sessions.get(session.id) is capture:
-                FILE_HINTS.put_back(session.id, paths)
+                paths = FILE_HINTS.take(session.id)
+                checked = not paths
+                try:
+                    checked = checked or capture.scanner.check_hints(_relative(session, paths))
+                except Exception:
+                    sys.stderr.write("agent-guest-control: file hints failed\n")
+                    traceback.print_exc(file=sys.stderr)
+                if not checked:
+                    FILE_HINTS.put_back(session.id, paths)  # the next tick or the session's last pass takes them
+            finally:
+                with self._hinted:
+                    self._hinting_capture = None
+                    self._hinted.notify_all()
         return self.scan_seconds
 
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
@@ -468,6 +477,10 @@ class Capture:
         try:
             self.walks.wake()  # a reconciliation of the session that waits for its turn gives up (``_scan_pass``)
             self._stop_run(capture)
+            with self._hinted:
+                # A check of the session's hints that runs now ends first (it never waits for a walk): the hints it
+                # took are checked or put back before the last pass takes them.
+                self._hinted.wait_for(lambda: self._hinting_capture is not capture)
             # The last pass takes its turn before every waiting reconciliation (module docstring), then ends the
             # session's job: a pass of it that runs now ends without walking, as it cannot get the turn.
             with self.walks.turn(urgent=True):

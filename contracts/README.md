@@ -41,6 +41,13 @@ they differ (CON-04).
 | `tools/validate.mjs`, `package.json` | TypeScript-side harness (Ajv) | CTR-01 |
 | `changes/<package id>.md` | note of every later contract change (ADR-027 section 3) | the changing package |
 
+A change of the contracts the guest validates against (below `guest/` and `mcp/`, and the parts of other files they
+reference) also adds `src/agent_guest/contract_changes/<NAME>.json` with `python scripts/guest_version.py --record
+<NAME> --summary "<one sentence>"`: the guest version is derived from these files, and the runner gives the new fields
+only to guests with the change (`guest_features.Change("<NAME>")`, ADR-491). NAME is the ticket or ADR of the change,
+with a suffix when one ticket has several pull requests (`HOT-52-waiting`), so two pull requests never add the same
+file.
+
 ## Rules
 
 - JSON Schema **Draft 2020-12**. Every schema file starts with `$schema`, `$id` (`https://agent.dfx.swiss/contracts/`

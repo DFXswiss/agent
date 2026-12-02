@@ -1,6 +1,7 @@
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { GUIDE_FILE, GUIDE_SOURCE } from '../../build/guide.ts';
 import { writeManifest } from '../../build/manifest.ts';
 import { addAssetIntegrity, addIntegrity, listAssets, readFrom } from '../../build/sri.ts';
 import {
@@ -8,6 +9,7 @@ import {
   bundleProblems,
   check,
   compareTrees,
+  guideProblems,
   manifestProblems,
 } from '../../scripts/build-check.mjs';
 import { releaseCheck, releaseProblems, WEB } from '../../scripts/build.mjs';
@@ -26,6 +28,7 @@ function output(js = 'export const a = `cannot tell which chunk the import loads
   const html = '<html><head><script type="module" src="/assets/a.js"></script></head><body></body></html>';
   const sealed = addAssetIntegrity(addIntegrity(html, readFrom(dir)), listAssets(dir), readFrom(dir));
   writeFileSync(join(dir, 'index.html'), sealed);
+  writeFileSync(join(dir, GUIDE_FILE), readFileSync(GUIDE_SOURCE));
   writeManifest(dir, { version: '1.0.0', commit: COMMIT, rootKey: ROOT_KEY });
   return dir;
 }
@@ -74,6 +77,19 @@ describe('build check', () => {
       'assets/a.js: assigns a global (globalThis.n ??=)',
       'assets/a.js: assigns a global (Object.defineProperty(window)',
     ]);
+  });
+
+  it('requires agents.md to be the exact bytes of src/agent_platform/guide.md (ADR-492)', () => {
+    const dir = output();
+    expect(guideProblems(dir)).toEqual([]);
+    const source = join(dir, 'other-guide.md');
+    writeFileSync(source, 'another text\n');
+    expect(guideProblems(dir, source)).toEqual(['agents.md differs from src/agent_platform/guide.md']);
+    writeFileSync(join(dir, GUIDE_FILE), Buffer.concat([readFileSync(GUIDE_SOURCE), Buffer.from('\n')]));
+    expect(guideProblems(dir)).toEqual(['agents.md differs from src/agent_platform/guide.md']);
+    rmSync(join(dir, GUIDE_FILE));
+    writeManifest(dir, { version: '1.0.0', commit: COMMIT, rootKey: ROOT_KEY });
+    expect(check(dir, ROOT_KEY)).toEqual(['agents.md is missing from the output']);
   });
 
   it('checks the manifest against the output and the key', () => {
