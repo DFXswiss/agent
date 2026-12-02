@@ -102,6 +102,9 @@ def test_set_password_sends_the_login_the_password_and_the_kept_autologin(fake: 
     with pytest.raises(KasError) as unknown:
         client.set_password(MailAccount("m0000003", (), None), "New-Password-3")
     assert unknown.value.code == "mail_login_not_found"
+    with pytest.raises(KasError) as too_long:
+        client.set_password(MailAccount("m0000002", ("ben@example.org",), None), "x" * 31)
+    assert too_long.value.code == "password_syntax_incorrect"
     fake.raw["update_mailaccount"] = [(200, answer({"Response": {"KasFloodDelay": 0, "ReturnInfo": "FALSE"}}))]
     with pytest.raises(KasError) as unread:
         client.set_password(mail, "New-Password-4")
@@ -126,6 +129,21 @@ def test_a_refused_session_names_its_code(fake: KasFake, raw: tuple[int, bytes],
         Kas(LOGIN, PASSWORD).mail_accounts()
     assert refused.value.code == code
     assert PASSWORD not in str(refused.value)
+
+
+@pytest.mark.parametrize("code", sorted(kas.FAULTS - {kas.FLOOD, kas.SESSION_INVALID}))
+def test_every_fault_the_client_knows_is_passed_on(fake: KasFake, code: str) -> None:
+    """Each fault string of `FAULTS` (the two the client handles itself are tested above), answered to `KasAuth` and to
+    a `KasApi` call, reaches the caller as its code."""
+    fake.faults["KasAuth"] = [code]
+    with pytest.raises(KasError) as refused:
+        Kas(LOGIN, PASSWORD).mail_accounts()
+    assert refused.value.code == code
+    fake.faults["get_mailaccounts"] = [code]
+    with pytest.raises(KasError) as answered:
+        Kas(LOGIN, PASSWORD).mail_accounts()
+    assert answered.value.code == code
+    assert fake.actions() == ["KasAuth", "KasAuth", "get_mailaccounts"]
 
 
 ENVELOPE = b'<E:Envelope xmlns:E="http://schemas.xmlsoap.org/soap/envelope/"><E:Body>%s</E:Body></E:Envelope>'

@@ -57,7 +57,8 @@ from agent_platform.kas import Kas, KasError, MailAccount
 
 IMAP_PORT = subscriptions.IMAP_PORT
 IMAP_DOMAIN = "kasserver.com"
-PASSWORD_LENGTH = 32
+PASSWORD_LENGTH = 30
+"""The longest mailbox password the provider takes (10 to 30 characters); 30 letters and digits are about 178 bits."""
 ALPHABET = string.ascii_letters + string.digits
 UNKNOWN_OUTCOME = frozenset({"unreachable", "response_invalid"})
 """Failures of `update_mailaccount` after which the provider may have replaced the password (module docstring)."""

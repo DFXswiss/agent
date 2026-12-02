@@ -3,7 +3,8 @@ SOAP 1.1 behind an `httpx.MockTransport`, so no test reaches the provider.
 
 - `KasAuth` answers the session token for the right login and password, else the fault `kas_password_incorrect`.
 - `KasApi` needs that token: `get_mailaccounts` answers `accounts`, `update_mailaccount` records the new password per
-  mail login in `passwords` (an unknown login is the fault `mail_login_not_found`). Every answer carries
+  mail login in `passwords` (an unknown login is the fault `mail_login_not_found`, a password outside the provider's
+  10 to 30 characters `password_syntax_incorrect`). Every answer carries
   `KasFloodDelay` `delay` in the provider's encoding (maps of `item`/`key`/`value`, arrays of `item`).
 - `faults` lets the next calls of an action fail with a fault string (in order); `raw` answers the next call of an
   action with exactly these bytes and status.
@@ -134,6 +135,9 @@ class KasFake:
             by_login = {item["mail_login"]: item for item in self.accounts}
             if given.get("mail_login") not in by_login:
                 return httpx.Response(500, content=fault("mail_login_not_found"))
+            if not 10 <= len(given["mail_new_password"]) <= 30:
+                # the provider takes a mailbox password of 10 to 30 characters
+                return httpx.Response(500, content=fault("password_syntax_incorrect"))
             current = by_login[given["mail_login"]]
             # nothing but the password changes: the autologin switch goes back as it was read, nothing else is sent
             kept = {"webmail_autologin": current["webmail_autologin"]} if "webmail_autologin" in current else {}

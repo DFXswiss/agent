@@ -427,6 +427,10 @@ def test_an_answer_that_does_not_arrive_or_read_leaves_the_password_unknown(
     store_kas(tool)
     kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
     ada = subscription(hub, account, "ada@example.org", name="Ada")
+    # a fault is an answer: the provider changed nothing, whatever the fault says
+    kas_api.faults["update_mailaccount"] = ["in_progress"]
+    (row,) = tool.run(*TAKE, "--id", ada)[1]["subscriptions"]
+    assert (row["reason"], row["password_replaced"]) == ("kas_in_progress", False)
     kas_api.raw["update_mailaccount"] = [(200, b"<not-soap/>")]
     code, answer = tool.run(*TAKE, "--id", ada)
     assert code == 1
@@ -551,6 +555,8 @@ def test_new_passwords_are_long_random_and_mixed(monkeypatch: pytest.MonkeyPatch
         assert any(c.isupper() for c in value)
         assert any(c.isdigit() for c in value)
     # a draw without one of the three kinds is drawn again
-    draws = iter(["a"] * 32 + list("aB1" + "x" * 29))
+    length = kas_mailbox.PASSWORD_LENGTH
+    draws = iter(["a"] * length + list("aB1" + "x" * (length - 3)))
     monkeypatch.setattr(secrets, "choice", lambda _alphabet: next(draws))
-    assert kas_mailbox.new_password() == "aB1" + "x" * 29
+    assert kas_mailbox.new_password() == "aB1" + "x" * (length - 3)
+    assert 10 <= length <= 30  # the provider's limits of a mailbox password

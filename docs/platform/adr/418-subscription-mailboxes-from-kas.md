@@ -52,7 +52,7 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   `records_unverifiable`, and the answer names those records (`unverifiable`) to repair or remove first.
 - `--dry-run` ends here: each match is `planned` with the mail account's login and the IMAP host. Nothing is written.
 - Otherwise a device that checks mailboxes (`subscriptions.parallel`) is chosen before anything changes (none:
-  `no_device`, nothing changed). Then one subscription at a time: a new password of 32 random letters and digits
+  `no_device`, nothing changed). Then one subscription at a time: a new password of 30 random letters and digits
   (`secrets`), `update_mailaccount` with `mail_login`, `mail_new_password` and the mail account's own
   `webmail_autologin` as read (the provider resets that switch to `Y` when a call that sets a password leaves it out),
   nothing else; the own mailbox stored through `subscriptions.change` (IMAP host `<KAS login>.kasserver.com`, the host
