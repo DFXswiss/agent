@@ -178,39 +178,36 @@ def capture(
     scratch: str | None = None,
 ) -> bytes:
     """Profile ``pid`` once and return py-spy's output (speedscope JSON of a ``record``, the text of a ``dump``);
-    ``binary`` defaults to ``PY_SPY``."""
+    ``binary`` defaults to ``PY_SPY``. Both go to a file of a private folder first (a record by ``--output``, a dump
+    as standard output), so the output is size-checked before it is read."""
     binary = PY_SPY if binary is None else binary
     if not os.access(binary, os.X_OK):
         raise ProfileError("binary_missing")
     folder = tempfile.mkdtemp(prefix="profile-", dir=scratch)
     try:
-        output = os.path.join(folder, "profile.json")
+        output = os.path.join(folder, "profile.out")
         command = argv(binary, pid, options, output if options.mode == "record" else None)
-        try:
-            done = run(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE if options.mode == "dump" else subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout_of(options),
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise ProfileError("timeout") from None
-        except OSError:
-            raise ProfileError("failed") from None
-        if done.returncode != 0:
-            raise ProfileError("failed")
-        if options.mode == "dump":
-            data = bytes(done.stdout or b"")
-        else:
+        with open(output, "wb") as sink:
             try:
-                if os.path.getsize(output) > MAX_OUTPUT_BYTES:
-                    raise ProfileError("too_large")
-                with open(output, "rb") as handle:
-                    data = handle.read(MAX_OUTPUT_BYTES + 1)
+                done = run(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=sink if options.mode == "dump" else subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=timeout_of(options),
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                raise ProfileError("timeout") from None
             except OSError:
                 raise ProfileError("failed") from None
+        size = os.path.getsize(output)
+        if done.returncode != 0 or (options.mode == "record" and size == 0):
+            raise ProfileError("failed")
+        if size > MAX_OUTPUT_BYTES:
+            raise ProfileError("too_large")
+        with open(output, "rb") as handle:
+            data = handle.read(MAX_OUTPUT_BYTES + 1)
         if len(data) > MAX_OUTPUT_BYTES:
             raise ProfileError("too_large")
         return data

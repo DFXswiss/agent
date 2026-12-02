@@ -183,6 +183,12 @@ def test_a_failed_py_spy_is_failed(
     assert code_of(lambda: profiler.capture(1, Options("record", 1), binary=str(fake[0]))) == code
 
 
+def test_an_empty_dump_is_an_answer(fake: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """py-spy writes nothing for a process without Python threads; only an empty record is a failure."""
+    monkeypatch.setenv("FAKE_PYSPY_MODE", "nooutput")
+    assert profiler.capture(1, Options("dump"), binary=str(fake[0])) == b""
+
+
 def test_a_py_spy_that_does_not_end_is_a_timeout(fake: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_PYSPY_MODE", "sleep")
     monkeypatch.setattr(profiler, "GRACE_SECONDS", 0.5)
@@ -216,7 +222,7 @@ def test_a_record_that_grows_after_its_size_was_read_is_too_large(
 
     def size_then_lower(path: str) -> int:
         monkeypatch.setattr(profiler, "MAX_OUTPUT_BYTES", 1)  # the size check passed; the read finds more
-        return 0
+        return 1
 
     monkeypatch.setattr(os.path, "getsize", size_then_lower)
     assert code_of(lambda: profiler.capture(1, Options("record", 1), binary=str(fake[0]), run=grows)) == "too_large"

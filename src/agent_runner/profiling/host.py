@@ -64,7 +64,8 @@ async def capture(options: profiler.Options, *, run: Spawn = spawn, wrapper: str
         raise profiler.ProfileError("timeout") from None
     finally:
         if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
+            # sudo forwards the signal to the wrapper; one that cannot be sent (already gone) changes nothing
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 process.kill()
             await process.wait()
     if code != 0:

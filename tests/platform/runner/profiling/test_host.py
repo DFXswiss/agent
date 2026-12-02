@@ -41,7 +41,9 @@ class Stream:
 
 
 class Process:
-    def __init__(self, parts: Sequence[bytes], code: int = 0, delay: float = 0.0, kill_error: bool = False) -> None:
+    def __init__(
+        self, parts: Sequence[bytes], code: int = 0, delay: float = 0.0, kill_error: type[Exception] | None = None
+    ) -> None:
         self.stdout = Stream(parts, delay)
         self.code = code
         self.returncode: int | None = None
@@ -54,8 +56,8 @@ class Process:
 
     def kill(self) -> None:
         self.killed = True
-        if self.kill_error:
-            raise ProcessLookupError
+        if self.kill_error is not None:
+            raise self.kill_error
 
 
 def spawning(process: Process | Exception) -> tuple[Any, list[list[str]]]:
@@ -90,8 +92,10 @@ def test_a_wrapper_that_fails_or_cannot_start_is_failed(process: Any, code: str)
     assert raised.value.code == code
 
 
-@pytest.mark.parametrize("kill_error", [False, True])
-def test_a_wrapper_that_does_not_end_is_killed(monkeypatch: pytest.MonkeyPatch, kill_error: bool) -> None:
+@pytest.mark.parametrize("kill_error", [None, ProcessLookupError, PermissionError])
+def test_a_wrapper_that_does_not_end_is_killed(
+    monkeypatch: pytest.MonkeyPatch, kill_error: type[Exception] | None
+) -> None:
     monkeypatch.setattr(profiler, "GRACE_SECONDS", 0.05)
     process = Process([b"x"], delay=1.0, kill_error=kill_error)
     run, _seen = spawning(process)
