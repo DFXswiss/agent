@@ -2103,21 +2103,28 @@ class WorkVms:
             # (`workvm_exec`) records it, another tool leaves the mark for the job, and `_exec` drops it only once
             # the job started (a failed mirror or start keeps it for the next job). One call claims it at a time: a
             # concurrent job is not the first one
-            marked = None
-            if tool == "workvm_exec" and vm.id not in self.claimed:
-                marked = self.enlarged.get(vm.id)
-            if marked is not None:
-                self.claimed.add(vm.id)
+            marked = self._claim(vm.id) if tool == "workvm_exec" else None
             ran = self._ran(need, vm, marked or previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:
-                if marked is not None:
-                    self.claimed.discard(vm.id)
+                self._unclaim(vm.id, marked)
                 self.last_call[vm.id] = self.deps.now()
         finally:
             self.calls -= Counter({found.id: 1})  # drops the entry at zero
         return await self._for_guest(session, result)
+
+    def _claim(self, workvm_id: str) -> str | None:
+        """The `enlarged` mark of the VM for the job of this call, unless another call's job claimed it (`claimed`)."""
+        marked = None if workvm_id in self.claimed else self.enlarged.get(workvm_id)
+        if marked is not None:
+            self.claimed.add(workvm_id)
+        return marked
+
+    def _unclaim(self, workvm_id: str, marked: str | None) -> None:
+        """The call that claimed the mark ended: `_exec` dropped it once the job started, else the next job takes it."""
+        if marked is not None:
+            self.claimed.discard(workvm_id)
 
     async def _for_guest(self, session: LocalSession, answer: dict[str, Any]) -> dict[str, Any]:
         """The answer without `resources` for a guest before `RESOURCES` (its contracts do not know the field)."""
@@ -2217,9 +2224,12 @@ class WorkVms:
         own VM was replaced (`own_scope`, ADR-390) - also while the start of its replacement is still in flight (it has
         no row before the capacity queue grants a slot) or after it failed, answered or not -, else None (`_vm_of`)."""
         own_key = _start_key(session, "session")
-        if scope is None and session.parent_id is None:
-            if session.id in self.own_scope or own_key in self.starting or own_key in self.start_failed:
-                return "session"
+        if (
+            scope is None
+            and session.parent_id is None
+            and (session.id in self.own_scope or own_key in self.starting or own_key in self.start_failed)
+        ):
+            return "session"
         return scope
 
     async def _scoped_vm(self, session: LocalSession, scope: str | None = None) -> WorkVm | None:

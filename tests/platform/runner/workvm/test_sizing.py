@@ -402,7 +402,8 @@ def test_every_tool_and_the_status_look_at_the_own_scope_until_the_task_vm_is_re
             await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})
         task_vm = await vms.request(session(), {})
         await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})  # it reaches the task VM again
-        assert vms.start_failed == {} and vms.own_scope == set()
+        assert vms.start_failed == {}
+        assert vms.own_scope == set()
         return status, caught.value, task_vm, await vms.call(None, session(), "workvm_status", {})
 
     status, failed, task_vm, after = world.run(body)
