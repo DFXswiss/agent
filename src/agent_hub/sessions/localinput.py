@@ -14,9 +14,11 @@ A local session runs on no device: its starter's computer is not enrolled. The s
   and never less than its user, 11-agent-access.md section 6). The current state again is the heartbeat; `working`,
   `stopped` and `failed` are the transitions of the session state machine (`derive.step`; a refused one is
   `400 request_invalid`), stored with the person as actor (`transitions.record`). Every call sets `local_seen_at`; the
-  answer names the session's state and the pending control (`interrupt`, `stop` or null), which it clears.
-- `keep_control(connection, session_id, action)`: `POST /v1/sessions/{session}/control` of a live local session keeps
-  the action for the next heartbeat; False for every other session.
+  answer names the session's state and the pending control (`interrupt`, `stop` or null), which it clears. A session
+  the hub already ended with a kept `stop` (its task was closed, `agent_hub.tasks.service.stop_sessions`) answers its
+  final state and `stop` once instead of refusing, so the agent ends Claude Code on the person's computer.
+- `keep_control(connection, session_id, action)`: `POST /v1/sessions/{session}/control` of a live local session and
+  the close of its task keep the action for the next heartbeat; False for every other session.
 - `unreachable_pass(context)` (job `localsessions.unreachable`): a live local session without a call for
   `UNREACHABLE_SECONDS` (the computer slept, lost its network or was switched off; the bridge ended) fails with
   `local_unreachable`.
@@ -67,9 +69,11 @@ def live_local(connection: Connection, task_id: UUID) -> bool:
 
 
 def keep_control(connection: Connection, session_id: UUID, action: str) -> bool:
-    """Keep `action` for the next heartbeat of a live local session; False when the session is not local."""
+    """Keep `action` for the next heartbeat of a live local session; False when the session is not local or ended."""
     kept = connection.execute(
-        "UPDATE hub.session SET local_control = %s WHERE id = %s AND local_session RETURNING id", (action, session_id)
+        "UPDATE hub.session SET local_control = %s WHERE id = %s AND local_session"
+        " AND state NOT IN ('stopped', 'failed') RETURNING id",
+        (action, session_id),
     ).fetchone()
     return kept is not None
 
@@ -106,6 +110,14 @@ def report(
         task_id, _wg = _starter_session(connection, user, session_id, author)
         task = cast(TaskRow, lock_task(connection, task_id))
         session = cast(SessionRow, lock_session(connection, session_id))
+        kept = connection.execute("SELECT local_control FROM hub.session WHERE id = %s", (session_id,)).fetchone()
+        if session.state in FINAL and session.state != state and kept is not None and kept[0] == "stop":
+            # the hub ended it while Claude Code still runs (the task was closed): the stop goes to the agent once
+            connection.execute(
+                "UPDATE hub.session SET local_seen_at = %s, local_control = NULL WHERE id = %s", (now, session_id)
+            )
+            unchanged()
+            return {"state": session.state, "control": "stop"}
         if session.state != state:
             if step(session.state, state) != ALLOWED:
                 raise TransitionRefused(session.state, state)
@@ -122,11 +134,10 @@ def report(
             )
         else:
             unchanged()  # the heartbeat: no transition, no audit row
-        row = connection.execute("SELECT local_control FROM hub.session WHERE id = %s", (session_id,)).fetchone()
         connection.execute(
             "UPDATE hub.session SET local_seen_at = %s, local_control = NULL WHERE id = %s", (now, session_id)
         )
-        control = None if row is None or state in FINAL else row[0]
+        control = None if kept is None or state in FINAL else kept[0]
     return {"state": state, "control": control if control in CONTROLS else None}
 
 

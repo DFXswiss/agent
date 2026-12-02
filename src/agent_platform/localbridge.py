@@ -25,9 +25,12 @@ Every `TICK_S` the bridge
   position is kept) and it has no control characters but line break and tab (`localhost.typable`); everything else is a
   line in the bridge's log;
 - sends the heartbeat every `HEARTBEAT_S`; its answer carries a pending control: `interrupt` presses Escape, `stop`
-  ends the tmux session;
+  ends the tmux session (also for a session the hub ended because its task was closed: the hub answers that heartbeat
+  once with `stop`);
 - ends a session whose tmux session is gone: the rest of its text log (`finish`: an open tool call as `interrupted`),
-  then `stopped`. A session the hub ended (it refuses the heartbeat) is no longer followed and nothing open is closed.
+  then `stopped`. A session the hub ended otherwise (it refuses the heartbeat; the computer was away for
+  `local_unreachable`) is no longer followed and nothing open is closed; its status line says so and that a new
+  session is started with `local start` (`localhost.STATE_ENDED`).
 
 One loop, one thread: the poll and the end of a session never run at once (review of #353).
 """
@@ -204,8 +207,8 @@ class Bridge:
             if answer is None:
                 self.followed.pop(followed.session_id, None)
                 self.refused.add(followed.session_id)
-                name = tmux.session_name(followed.session_id)
-                localhost.show_state(self.terminal, name, localhost.STATE_NOT_ADOPTED.format(cause="session_ended"))
+                # Claude Code still runs, unlogged: the status line says so and what to do (review of #399)
+                localhost.show_state(self.terminal, tmux.session_name(followed.session_id), localhost.STATE_ENDED)
                 return
             self._control(followed, answer.get("control"))
 

@@ -600,14 +600,20 @@ def add_prompt(
 
 
 def stop_sessions(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> None:
-    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device."""
+    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device; a local session
+    keeps the `stop` for its starter's agent, which ends Claude Code on the person's computer (ADR-308 second revision,
+    `agent_hub.sessions.localinput.report`)."""
     found = connection.execute(
-        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = %s ORDER BY id FOR UPDATE", (task.id,)
+        "SELECT id, task_id, device_id, state, local_session FROM hub.session WHERE task_id = %s ORDER BY id"
+        " FOR UPDATE",
+        (task.id,),
     ).fetchall()
     for row in found:
-        session = SessionRow(*row)
+        session = SessionRow(*row[:4])
         if session.state in FINAL:
             continue
+        if row[4]:
+            local_sessions.keep_control(connection, session.id, "stop")
         if session.device_id is None:
             hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=effects)
         elif hub_transition(connection, task, session, STOPPING, now, actor=actor, effects=effects):

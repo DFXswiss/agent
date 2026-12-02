@@ -353,6 +353,26 @@ def test_the_bridge_command_runs_once_per_account(tmp_path: Path, monkeypatch: p
     assert localbridge.running(socket) is False
 
 
+def test_a_session_started_while_the_bridge_ends_is_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #399: `local start` saw the lock still held by a bridge that had just decided to end, so it started
+    none; once the lock is free the bridge finds the person's session and runs again. Another person's session does
+    not keep it."""
+    mac = Mac(tmp_path)
+    ran: list[Any] = []
+    listings = [f"s-{SESSION} {TASK} {USER}\n", f"s-{SESSION} {TASK} {ORG}\n"]
+
+    def run(bridge: Any, _sleep: Any) -> int:
+        ran.append(bridge)
+        # what tmux lists after this round of the bridge: first the person's new session, then another person's
+        mac.run.stdout = listings[len(ran) - 1]
+        return 2
+
+    monkeypatch.setattr(localbridge, "run", run)
+    assert local.local_bridge(Account(), mac.make()) == {"bridge": "ended", "ticks": 4}  # type: ignore[arg-type]
+    assert len(ran) == 2
+    assert localbridge.running(localhost.socket_path(os.getuid(), tmp_path)) is False
+
+
 def test_the_commands_are_registered() -> None:
     parser = cli.build_parser()
     for words in (

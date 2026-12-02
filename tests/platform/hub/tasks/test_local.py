@@ -159,6 +159,46 @@ def test_the_starters_agent_reports_the_session_and_its_heartbeat(desk: Desk) ->
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
+def test_closing_the_task_stops_the_local_session_on_the_computer_as_well(desk: Desk) -> None:
+    """Review of #399: the close ends the session at the hub and keeps the `stop` for the starter's agent, whose next
+    heartbeat - refused otherwise for an ended session - gets it once, so Claude Code does not run on unlogged."""
+    task, session = _started(desk)
+    writer = desk.scene.writer
+    assert _report(writer, session, "working").status_code == 200
+    closed = writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert desk.session(session)["state"] == "stopped"
+    answer = _report(writer, session, "working")
+    assert (answer.status_code, answer.json()) == (200, {"state": "stopped", "control": "stop"})
+    assert desk.session(session)["state"] == "stopped"
+    # once: the bridge ends the tmux session and reports the end, which is the heartbeat of an ended session
+    assert _report(writer, session, "stopped").json() == {"state": "stopped", "control": None}
+    response = _report(writer, session, "working")
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    # the rest of the text log after the close still comes from the starter's agent
+    assert _post_events(writer, _log(desk, writer, task, session)).status_code == 200
+
+
+def test_an_ended_local_session_keeps_no_control(desk: Desk) -> None:
+    _, session = _started(desk)
+    writer = desk.scene.writer
+    assert _report(writer, session, "working").status_code == 200
+    assert _report(writer, session, "stopped").status_code == 200
+    with desk.hub.pool.connection() as connection:
+        assert localinput.keep_control(connection, UUID(session), "stop") is False
+    assert desk.rows("SELECT local_control FROM hub.session WHERE id = %s", session) == [(None,)]
+    response = _report(writer, session, "working")
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_starting_local_session_needs_no_device(desk: Desk) -> None:
+    """Review of #399: a local session waits for its starter's agent, not for a device of the workgroup."""
+    task, _ = _started(desk)
+    assert desk.task(task)["state"] == "scheduling"
+    found = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+    assert found == [("working", "starting")]
+
+
 def test_the_starters_own_agent_reports_as_the_starter_does(desk: Desk) -> None:
     _, session = _started(desk)
     own = own_agent(desk.hub, desk.scene.writer, [desk.scene.draft])

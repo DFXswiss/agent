@@ -461,7 +461,11 @@ def test_a_session_the_hub_ended_is_no_longer_followed(tmp_path: Path, hub: Hub)
     clock.now = localbridge.HEARTBEAT_S
     found.tick()
     assert found.followed == {}
-    assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="session_ended")
+    # Claude Code still runs, unlogged: the status line says that the platform ended it and how to go on (review of
+    # #399); it is plain ASCII without `#`, short enough for the status line
+    assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_ENDED
+    assert "local start" in localhost.STATE_ENDED
+    assert localhost._STATE_TEXT.fullmatch(localhost.STATE_ENDED)
 
 
 def test_the_bridge_ends_after_the_last_session(tmp_path: Path, hub: Hub) -> None:

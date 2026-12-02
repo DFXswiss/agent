@@ -295,22 +295,29 @@ def local_open(local: Local, session: str) -> dict[str, Any]:
 
 
 def local_bridge(account: Account, local: Local) -> dict[str, Any]:
-    """The bridge in the foreground until it is idle (`localbridge.run`); `already` when one runs."""
+    """The bridge in the foreground until it is idle (`localbridge.run`); `already` when one runs.
+
+    A `local start` that creates its tmux session while this bridge decides to end sees the lock still held and starts
+    no bridge; so once the lock is free, a session of the person found then runs the bridge again (review of #399)."""
     binary = local.tmux()
     socket = local.socket()
-    with localbridge.single(socket) as alone:
-        if not alone:
-            return {"bridge": "already"}
-        bridge = localbridge.Bridge(
-            account=account,
-            terminal=localhost.terminal(socket, binary, local.run),
-            socket=socket,
-            uid=local.uid(),
-            home=str(local.home),
-            log=sys.stderr,
-        )
-        ticks = localbridge.run(bridge, local.sleep)
-    return {"bridge": "ended", "ticks": ticks}
+    terminal = localhost.terminal(socket, binary, local.run)
+    ticks = 0
+    while True:
+        with localbridge.single(socket) as alone:
+            if not alone:
+                return {"bridge": "already"} if ticks == 0 else {"bridge": "ended", "ticks": ticks}
+            bridge = localbridge.Bridge(
+                account=account,
+                terminal=terminal,
+                socket=socket,
+                uid=local.uid(),
+                home=str(local.home),
+                log=sys.stderr,
+            )
+            ticks += localbridge.run(bridge, local.sleep)
+        if not any(user == account.user_id for _session, _task, user in localhost.sessions(terminal)):
+            return {"bridge": "ended", "ticks": ticks}
 
 
 def local_input(account: Account, session: str, text: str) -> dict[str, Any]:

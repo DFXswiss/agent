@@ -48,6 +48,11 @@ STATE_PREFIX = "agent.dfx.swiss: "
 STATE_STARTING = STATE_PREFIX + "connecting ..."
 STATE_ADOPTED = STATE_PREFIX + "connected"
 STATE_NOT_ADOPTED = STATE_PREFIX + "NOT connected ({cause}) - this session is not on the platform, see the task"
+STATE_ENDED = (
+    STATE_PREFIX + "NOT connected any more: the platform ended this session (computer away 10 min or task closed), "
+    "nothing is logged - close it, start a new one with local start"
+)
+"""The status line of a followed session the hub ended while Claude Code still runs (it refuses the heartbeat)."""
 _STATE_TEXT = re.compile(r"^[ -\"$-~]{1,200}$")  # printable ASCII without `#`: no tmux format reaches the status line
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _LIST_FORMAT = f"#{{session_name}} #{{{TASK_OPTION}}} #{{{USER_OPTION}}}"

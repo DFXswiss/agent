@@ -223,7 +223,12 @@ device; the scheduler never places it (it is no waiting session of `agent_hub.sc
 lists it, and audit `task.create` carries `local: true`; a repetition must name `local_session` as well. The starter's
 agent (`agent-platform local bridge`) reports it with `POST /v1/sessions/{session}/local` and writes its text log
 (`session.output`, `session.tool`, `session.status`, right `local_session_starter`, 04-crypto.md §4.3); without a call
-for 10 minutes it fails with `local_unreachable`. While the task's newest main session is local and has not ended,
+for 10 minutes it fails with `local_unreachable` (a computer asleep that long: the bridge's status line then says that
+the session is no longer on the platform and that `local start` starts a new one). Closing the task stops a live
+local session and keeps a `stop` for it: the agent's next call, refused otherwise for an ended session, answers its
+final state with `control: "stop"` once, so Claude Code ends on the person's computer as well. A task in
+`scheduling` whose newest main session is local has the attention record `working/starting`, never
+`needs_decision/device_missing`. While the task's newest main session is local and has not ended,
 `POST /v1/tasks/{task}/prompts` answers `409 session_local`. Session rows carry `local_session`.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
