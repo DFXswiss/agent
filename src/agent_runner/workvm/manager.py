@@ -460,6 +460,15 @@ class ExecMirrors:
     commands: dict[asyncio.Task[dict[str, int]], str] = field(default_factory=dict)
     """Per mirror still running: the command of the call that began it (a repetition is the same command)."""
 
+    def owed(self, key: tuple[str, str], command: str) -> bool:
+        """A mirror of (work VM, session) that a call of `command` answered `MIRRORING` for runs or waits for its
+        repetition: the repetition starts on it, whatever its `sync` and whatever another session did meanwhile."""
+        running = self.pushing.get(key)
+        if running is not None and not running.done() and self.commands.get(running) == command:
+            return True
+        kept = self.unclaimed.get(key)
+        return kept is not None and kept[2] == command and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS
+
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
 """The implicit start the current asyncio task runs (set by `WorkVms._start`), so the queue can name its ticket."""
@@ -2591,13 +2600,19 @@ class WorkVms:
     ) -> dict[str, Any]:
         synced: dict[str, int] | None = None
         # the first job on a VM that replaced a smaller one gets the workspace even with `sync: none` (ADR-390): the
-        # new VM's /workspace is empty; the mirror is waited for within the guest's budget (`_push_within`, HOT-60)
-        if arguments.get("sync", "to_vm") == "to_vm" or choice.reason == resources.ENLARGED:
+        # new VM's /workspace is empty; the mirror is waited for within the guest's budget (`_push_within`, HOT-60).
+        # A repetition of a call that answered `MIRRORING` starts on its mirror even when another session's job took
+        # the `enlarged` mark meanwhile (review of HOT-60): its command never runs on a half-filled /workspace.
+        command = str(arguments["command"])
+        if (
+            arguments.get("sync", "to_vm") == "to_vm"
+            or choice.reason == resources.ENLARGED
+            or self.mirrors.owed((vm.id, session.id), command)
+        ):
             pushed = await self._push_within(
-                env, vm, session, float(arguments.get("wait_seconds", 30)), begun, command=str(arguments["command"])
+                env, vm, session, float(arguments.get("wait_seconds", 30)), begun, command=command
             )
             synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
-        command = str(arguments["command"])
         body = choice.body()
         self.deps.log(
             f"runner.workvm sized workvm_id={vm.id} size={choice.size} reason={choice.reason}"
