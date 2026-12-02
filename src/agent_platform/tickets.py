@@ -357,7 +357,7 @@ class RowFilter:
         self.label, self.rules, self.not_unique = label, rules, not_unique
         self.doubled: dict[str, set[str]] = {}
 
-    def _doubled(self, account: Account, org: str, topics: Iterable[str]) -> set[str]:
+    def doubled_tasks(self, account: Account, org: str, topics: Iterable[str]) -> set[str]:
         """The tasks of these topics whose unique text another task of the topic holds (each topic read once)."""
         for topic in topics:
             if topic not in self.doubled:
@@ -382,7 +382,7 @@ class RowFilter:
         """The rows (of one workgroup, `values` its reader) that pass."""
         stored = values.of(str(row.get("task_id")) for row in rows)
         topics = {str(row["topic_id"]) for row in rows if row.get("topic_id")} if self.not_unique else set()
-        doubled = self._doubled(account, org, topics)
+        doubled = self.doubled_tasks(account, org, topics)
         return [row for row in rows if self.matches(stored[str(row.get("task_id"))], row.get("task_id") in doubled)]
 
 

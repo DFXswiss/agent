@@ -281,6 +281,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
         "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
     ),
+    ("invalid_argument", "rows_invalid"): (
+        "Rows of the file have errors (`rows`: the row numbers with their reasons), so nothing was written: run the "
+        "same `task import` without `--apply` for the full report, correct the file and run it again with `--apply`."
+    ),
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."

@@ -1,16 +1,20 @@
 """Saved views of the task dashboard in the agent tool (ADR-455 sections 5 and 6; twin of the web's "Views" beside the
-switch "List | Table"): `task view save|list|apply|delete`.
+switch "List | Table"): `task view save|list|apply|rename|share|delete`.
 
 A view is a sealed org-scope `view.profile` event (`body_view_profile` of `contracts/events/objects.json`) with the view
-ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, deleted?}`: `mode` `list` or `table`;
-`filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`, `state`, `overview`, `status`, `urgency`,
-`assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of them -, `fields` - field ID -> `{min, max,
-from, to, options, bool, text}` -, `mine`, `search`; a filter this tool does not know is named in `ignored_filters`
-when applied); `columns` the ordered column keys (`COLUMNS` and `field:<field id>`); `sort` `{column, direction}`;
-`widths` column key -> 20-2000 pixels.
+ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, group_by?, collapsed?, titles?,
+deleted?}`: `mode` `list` or `table`; `filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`, `state`,
+`overview`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of them -,
+`fields` - field ID -> `{min, max, from, to, options, bool, text}` -, `mine`, `search`, `title` - the title column's
+filter -, `not_unique`; a filter this tool does not know is named in `ignored_filters` when applied); `columns` the
+ordered column keys (`COLUMNS` and `field:<field id>`, default the web's `DEFAULT_COLUMNS`); `sort` `{column,
+direction}`; `widths` column key -> 20-2000 pixels; `titles` column key -> display name.
 
 - **Owned by its author:** the first event of a `ref` names its owner; the newest event of that `ref` by the owner (or
-  an agent account of the owner's person) wins, any other is ignored. `deleted: true` removes it from the lists.
+  an agent account of the owner's person) wins, any other is ignored. `deleted: true` removes it from the lists. A
+  new version (`save --view`, `rename`, `share`, `delete`) starts from the stored body; when the owner's newest event
+  cannot be opened or does not fit, the view is `locked` and refused (`view_locked`) instead of overwritten from an
+  older one.
 - **Private or shared:** `shared: false` lists it only for its owner, `shared: true` for every member. Private means
   "not listed for others": it is sealed under the organization key, so hidden from the hub, not from a member.
 - **Apply** runs the dashboard (`task overview`) with the view's filters (status, urgency, person and topic at the hub;
@@ -23,6 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from agent_platform import customfields, grouping, labels, tickets
@@ -53,7 +58,10 @@ COLUMNS = (
     "activity",
 )
 FIELD_PREFIX = "field:"
-DEFAULT_COLUMNS = ("number", "title", "status", "urgency", "assignee", "topic")
+DEFAULT_COLUMNS = ("number", "title", "status", "urgency", "assignee", "activity")
+"""The web's default table (`web/src/core/tasks/table.ts` `DEFAULT_COLUMNS`)."""
+TITLE_RE = re.compile("[^\r\n]{1,60}")
+"""A column's display name (`body_view_profile.titles`)."""
 DEFAULT_SORT = {"column": "activity", "direction": "desc"}
 HUB_ORDERS = {"activity": "activity", "created": "created", "urgency": "urgency"}
 NAME_RE = re.compile("[^\r\n]{1,100}")
@@ -77,6 +85,8 @@ FILTER_KEYS = (
     "fields",
     "mine",
     "search",
+    "title",
+    "not_unique",
 )
 RANKS: dict[str, tuple[str, ...]] = {"urgency": tickets.URGENCIES, "status": tickets.STATUSES}
 """Columns of codes sorted in their order (low before urgent, todo before completed), not by their text."""
@@ -117,6 +127,7 @@ def stored_view(body: Mapping[str, Any]) -> dict[str, Any] | None:
     if sort.get("direction") not in DIRECTIONS:
         return None
     widths, group_by, collapsed = body.get("widths", {}), body.get("group_by"), body.get("collapsed", [])
+    titles = body.get("titles", {})
     return {
         "name": name,
         "shared": body.get("shared") is True,
@@ -127,6 +138,7 @@ def stored_view(body: Mapping[str, Any]) -> dict[str, Any] | None:
         "widths": dict(widths) if isinstance(widths, dict) else {},
         "group_by": group_by if isinstance(group_by, str) and GROUP_RE.fullmatch(group_by) else None,
         "collapsed": [key for key in collapsed if isinstance(key, str)] if isinstance(collapsed, list) else [],
+        "titles": {k: v for k, v in titles.items() if isinstance(v, str)} if isinstance(titles, dict) else {},
         "deleted": body.get("deleted") is True,
     }
 
@@ -136,16 +148,21 @@ def newest_views(events: Iterable[Mapping[str, Any] | None], same: Any) -> dict[
     the newest fitting one by the owner wins (`same(a, b)`: two authors are the same person)."""
     owners: dict[str, str] = {}
     found: dict[str, dict[str, Any]] = {}
+    newest_usable: dict[str, bool] = {}
     for opened in events:
         if opened is None:
             continue
         ref, author = str(opened["ref"]), str(opened["author"])
         owner = owners.setdefault(ref, author)
+        if not same(author, owner):
+            continue
         body = opened.get("body")
         view = stored_view(body) if isinstance(body, dict) else None
-        if view is not None and same(author, owner):
+        newest_usable[ref] = view is not None
+        if view is not None:
             found[ref] = {"owner_id": owner, **view}
-    return found
+    # the owner's newest event cannot be opened or does not fit: shown as it was, never changed from here
+    return {ref: {**view, "locked": not newest_usable[ref]} for ref, view in found.items()}
 
 
 def views(account: Account, org: str) -> dict[str, dict[str, Any]]:
@@ -194,6 +211,8 @@ def _row(view_id: str, view: Mapping[str, Any]) -> dict[str, Any]:
         "widths",
         "group_by",
         "collapsed",
+        "titles",
+        "locked",
     )
     return {"view_id": view_id, **{key: view[key] for key in keys}}
 
@@ -218,6 +237,17 @@ def parse_sort(text: str | None) -> dict[str, str]:
     if direction not in DIRECTIONS:
         raise invalid("sort_invalid")
     return {"column": checked_column(column), "direction": direction}
+
+
+def parse_titles(given: Iterable[str]) -> dict[str, str]:
+    """`--column-title KEY=TEXT` (repeatable): a column's display name, one line of at most 60 characters."""
+    found: dict[str, str] = {}
+    for item in given:
+        column, sep, text = item.partition("=")
+        if not sep or TITLE_RE.fullmatch(text.strip()) is None:
+            raise invalid("column_title_invalid")
+        found[checked_column(column.strip())] = text.strip()
+    return found
 
 
 def parse_columns(text: str | None) -> list[str]:
@@ -351,74 +381,111 @@ def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dic
         found["fields"] = fields
     if given.get("mine"):
         found["mine"] = True
-    if given.get("search"):
-        search = str(given["search"]).strip()
-        if SEARCH_RE.fullmatch(search) is None:
-            raise invalid("search_invalid")
-        found["search"] = search
+    for key, reason in (("search", "search_invalid"), ("title", "title_filter_invalid")):
+        if given.get(key):
+            text = str(given[key]).strip()
+            if SEARCH_RE.fullmatch(text) is None:
+                raise invalid(reason)
+            found[key] = text
+    if given.get("not_unique"):
+        found["not_unique"] = True
     return found
 
 
-def view_save(
-    account: Account,
-    org: str,
-    name: str,
-    *,
-    view: str | None = None,
-    shared: bool = False,
-    mode: str | None = None,
-    filters: Mapping[str, Any] | None = None,
-    columns: str | None = None,
-    sort: str | None = None,
-    widths: Iterable[str] = (),
-    group_by: str | None = None,
-    collapsed: Sequence[str] = (),
-) -> dict[str, Any]:
-    """`task view save`: a new view, or (with `view`) a new version of one of the user's own views; `group_by` as
-    `--group-by` of the lists (a field of the view's topic filter), `collapsed` the keys of the groups shown closed."""
-    text = name.strip()
-    if NAME_RE.fullmatch(text) is None:
-        raise invalid("view_name_invalid")
-    uuid_argument(org)
-    ref = uuid7()
-    if view is not None:
-        found = views(account, org)
-        ref = find_view(listed(found), view)
-        if not found[ref]["mine"]:
-            raise invalid("view_not_owned")
-    chosen = parse_columns(columns)
-    body: dict[str, Any] = {
-        "name": text,
-        "shared": shared,
-        "mode": mode or ("table" if columns is not None else "list"),
-        "filters": checked_filters(account, org, filters or {}),
-        "columns": chosen,
-        "sort": parse_sort(sort),
-    }
-    if body["mode"] not in MODES:
-        raise invalid("mode_invalid")
-    width = parse_widths(widths)
-    if width:
-        body["widths"] = width
-    how = grouping.grouping(account, [org], group_by, body["filters"].get("topic"))
-    if how is not None:
-        body["group_by"] = how.stored()
-    if collapsed:
-        body["collapsed"] = grouping.checked_collapsed(collapsed)
-    posted(account, seal(account, org, (ORG, org), VIEW_KIND, body, ref=ref))
-    return {"org_id": org, "view_id": ref, **body}
+OPTIONAL = ("widths", "group_by", "collapsed", "titles")
+"""The keys of a view's body that are left out while empty."""
 
 
-def view_delete(account: Account, org: str, view: str) -> dict[str, Any]:
-    """`task view delete`: the user's own view, removed from every list."""
+def stored_body(view: Mapping[str, Any]) -> dict[str, Any]:
+    """The body of a stored view as written again (a new version keeps everything it does not change)."""
+    body = {key: view[key] for key in ("name", "shared", "mode", "filters", "columns", "sort")}
+    return {**body, **{key: view[key] for key in OPTIONAL if view.get(key)}}
+
+
+def own_view(account: Account, org: str, view: str) -> tuple[str, dict[str, Any]]:
+    """The ID and the stored view of one of the user's own listed views: `view_not_owned` for another member's,
+    `view_locked` when its newest event cannot be opened or does not fit (a new version would drop what it holds)."""
     found = views(account, uuid_argument(org))
     ref = find_view(listed(found), view)
     current = found[ref]
     if not current["mine"]:
         raise invalid("view_not_owned")
-    keys = ("name", "shared", "mode", "filters", "columns", "sort")
-    body = {**{key: current[key] for key in keys}, "deleted": True}
+    if current["locked"]:
+        raise invalid("view_locked")
+    return ref, current
+
+
+def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[str, Any]:
     posted(account, seal(account, org, (ORG, org), VIEW_KIND, body, ref=ref))
+    return {"org_id": org, "view_id": ref, **body}
+
+
+@dataclass(frozen=True)
+class ViewChange:
+    """What `task view save` was given (None or empty: not given, so a new version keeps the stored value)."""
+
+    shared: bool = False
+    mode: str | None = None
+    filters: Mapping[str, Any] | None = None
+    columns: str | None = None
+    sort: str | None = None
+    widths: tuple[str, ...] = ()
+    group_by: str | None = None
+    collapsed: tuple[str, ...] = ()
+    titles: tuple[str, ...] = ()
+
+
+def view_save(account: Account, org: str, name: str, change: ViewChange, view: str | None = None) -> dict[str, Any]:
+    """`task view save`: a new view, or (with `view`) a new version of one of the user's own views that starts from
+    the stored body and changes only what is given (filters as a whole when any filter is given); `group_by` as
+    `--group-by` of the lists (a field of the view's topic filter), `collapsed` the keys of the groups shown closed,
+    `titles` the columns' display names."""
+    text = name.strip()
+    if NAME_RE.fullmatch(text) is None:
+        raise invalid("view_name_invalid")
+    uuid_argument(org)
+    ref, base = (uuid7(), {}) if view is None else own_view(account, org, view)
+    stored = stored_body(base) if base else {}
+    filters = change.filters or {}
+    body: dict[str, Any] = {
+        "name": text,
+        "shared": change.shared or bool(stored.get("shared")),
+        "mode": change.mode or stored.get("mode") or ("table" if change.columns is not None else "list"),
+        "filters": checked_filters(account, org, filters) if any(filters.values()) or not base else stored["filters"],
+        "columns": stored["columns"] if change.columns is None and base else parse_columns(change.columns),
+        "sort": stored["sort"] if change.sort is None and base else parse_sort(change.sort),
+    }
+    if body["mode"] not in MODES:
+        raise invalid("mode_invalid")
+    how = grouping.grouping(account, [org], change.group_by, body["filters"].get("topic"))
+    extra = {
+        "widths": parse_widths(change.widths) or stored.get("widths"),
+        "group_by": how.stored() if how is not None else stored.get("group_by"),
+        "collapsed": grouping.checked_collapsed(change.collapsed) if change.collapsed else stored.get("collapsed"),
+        "titles": parse_titles(change.titles) or stored.get("titles"),
+    }
+    return _write(account, org, ref, {**body, **{key: value for key, value in extra.items() if value}})
+
+
+def view_rename(account: Account, org: str, view: str, name: str) -> dict[str, Any]:
+    """`task view rename`: a new name of one of the user's own views, everything else kept."""
+    text = name.strip()
+    if NAME_RE.fullmatch(text) is None:
+        raise invalid("view_name_invalid")
+    ref, current = own_view(account, org, view)
+    return _write(account, org, ref, {**stored_body(current), "name": text})
+
+
+def view_share(account: Account, org: str, view: str, shared: bool) -> dict[str, Any]:
+    """`task view share`: one of the user's own views listed for every member (or, `--private`, for the user only)."""
+    ref, current = own_view(account, org, view)
+    return _write(account, org, ref, {**stored_body(current), "shared": shared})
+
+
+def view_delete(account: Account, org: str, view: str) -> dict[str, Any]:
+    """`task view delete`: the user's own view, removed from every list."""
+    ref, current = own_view(account, org, view)
+    _write(account, org, ref, {**stored_body(current), "deleted": True})
     return {"org_id": org, "view_id": ref, "deleted": True}
 
 
@@ -457,11 +524,15 @@ value_matches = customfields.matches_rule
 
 
 def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
-    """The filters a view applies to the dashboard's rows here: organizations, workgroups, labels (every one) and
-    custom fields (a row whose values are locked passes no field filter)."""
+    """The filters a view applies to the dashboard's rows here: organizations, workgroups, the title column's filter
+    (contained, any case), labels (every one) and custom fields (a row whose values are locked passes no field
+    filter); "not unique" is applied by `view_apply`."""
     if filters.get("orgs") and row.get("org_id") not in filters["orgs"]:
         return False
     if filters.get("workgroups") and row.get("wg_id") not in filters["workgroups"]:
+        return False
+    title = filters.get("title")
+    if isinstance(title, str) and folded(title) not in folded(str(row.get("title") or "")):
         return False
     if not set(filters.get("labels") or []) <= set(row.get("labels", [])):
         return False
@@ -516,6 +587,15 @@ def projected(rows: list[dict[str, Any]], view: Mapping[str, Any], names: Mappin
     return [item for _value, item in present] + empty
 
 
+def not_unique(account: Account, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows whose unique text another task of their topic holds too (per organization, each topic read once)."""
+    doubled: set[str] = set()
+    for org in dict.fromkeys(str(row.get("org_id")) for row in rows):
+        topics = {str(row["topic_id"]) for row in rows if row.get("topic_id") and str(row.get("org_id")) == org}
+        doubled |= tickets.RowFilter(None, {}, True).doubled_tasks(account, org, topics)
+    return [row for row in rows if row.get("task_id") in doubled]
+
+
 def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
     """`task view apply` (module docstring)."""
     found = listed(views(account, uuid_argument(org)))
@@ -524,6 +604,8 @@ def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
     query, ignored = dashboard(org, chosen)
     result = task_overview(account, query)
     rows = [row for row in result["tasks"] if row_matches(row, chosen["filters"])]
+    if chosen["filters"].get("not_unique") is True:
+        rows = not_unique(account, rows)
     defined = customfields.definitions(account, org)
     names = {
         "people": tickets.person_names(account, org),
@@ -539,6 +621,7 @@ def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
         "rows": shown,
         "ignored_filters": ignored,
         "collapsed": chosen["collapsed"],
+        "titles": {column: chosen["titles"].get(column, column) for column in chosen["columns"]},
     }
     how = grouping.grouping(account, result["organizations"], chosen["group_by"], chosen["filters"].get("topic"))
     if how is None:
@@ -570,24 +653,32 @@ def _filters(args: Any) -> dict[str, Any]:
         "fields": args.field_filter or [],
         "mine": args.mine,
         "search": args.search,
+        "title": args.title_filter,
+        "not_unique": args.not_unique,
     }
 
 
 def _save(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return view_save(
-        account,
-        args.org,
-        args.name,
-        view=args.view,
+    change = ViewChange(
         shared=args.shared,
         mode=args.mode,
         filters=_filters(args),
         columns=args.columns,
         sort=args.sort,
-        widths=args.width or (),
+        widths=tuple(args.width or ()),
         group_by=args.group_by,
-        collapsed=args.collapsed or (),
+        collapsed=tuple(args.collapsed or ()),
+        titles=tuple(args.column_title or ()),
     )
+    return view_save(account, args.org, args.name, change, args.view)
+
+
+def _rename(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return view_rename(account, args.org, args.view, args.name)
+
+
+def _share(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return view_share(account, args.org, args.view, not args.private)
 
 
 def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -618,7 +709,10 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True, help="the organization that keeps the view")
     sub.add_argument("--name", required=True, help="one line, at most 100 characters")
-    sub.add_argument("--view", help="replace this view of the user's own (its ID or name) instead of a new one")
+    sub.add_argument(
+        "--view",
+        help="a new version of this view of the user's own (its ID or name): what is not given is kept",
+    )
     sub.add_argument("--shared", action="store_true", help="list it for every member (default only for the user)")
     sub.add_argument("--mode", choices=MODES, help="list or table (default table when --columns is given)")
     sub.add_argument("--columns", help=f"column keys, comma-separated: {', '.join(COLUMNS)}, field:<field_id>")
@@ -643,6 +737,16 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--mine", action="store_true", help="only tasks the user created")
     sub.add_argument("--search", help="part of the title")
+    sub.add_argument("--title-filter", metavar="TEXT", help="the title column's filter: part of the title")
+    sub.add_argument(
+        "--not-unique", action="store_true", help="only tasks whose unique field's value another task holds too"
+    )
+    sub.add_argument(
+        "--column-title",
+        action="append",
+        metavar="KEY=TEXT",
+        help="a column's display name (at most 60 characters), repeatable",
+    )
     sub.add_argument(
         "--group-by",
         metavar="GROUP",
@@ -688,3 +792,29 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--view", required=True, help="the view's ID or name")
+    sub = tree.command(
+        group,
+        "rename",
+        _rename,
+        "give one of the user's own saved views a new name (everything else stays)",
+        writes=True,
+        example='agent-platform task view rename --org <org_id> --view Security --name "Security list"',
+        words="ansicht umbenennen name ändern rename view",
+        then="agent-platform task view list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--view", required=True, help="the view's ID or name")
+    sub.add_argument("--name", required=True, help="one line, at most 100 characters")
+    sub = tree.command(
+        group,
+        "share",
+        _share,
+        "list one of the user's own saved views for every member, or (--private) for the user only",
+        writes=True,
+        example="agent-platform task view share --org <org_id> --view Security",
+        words="ansicht teilen freigeben privat share view private",
+        then="agent-platform task view list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--view", required=True, help="the view's ID or name")
+    sub.add_argument("--private", action="store_true", help="list it for the user only again")

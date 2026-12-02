@@ -40,7 +40,12 @@ VIEW: dict[str, Any] = {
 
 
 def test_stored_view() -> None:
-    assert taskviews.stored_view(VIEW) == {**VIEW, "widths": {}, "group_by": None, "collapsed": [], "deleted": False}
+    empty: dict[str, Any] = {"widths": {}, "group_by": None, "collapsed": [], "titles": {}, "deleted": False}
+    assert taskviews.stored_view(VIEW) == {**VIEW, **empty}
+    titled = taskviews.stored_view({**VIEW, "titles": {"number": "Nr.", "title": 3}})
+    assert titled is not None
+    assert titled["titles"] == {"number": "Nr."}
+    assert taskviews.stored_view({**VIEW, "titles": ["x"]})["titles"] == {}  # type: ignore[index]
     widths = taskviews.stored_view({**VIEW, "widths": {"number": 80}, "deleted": True, "shared": "yes"})
     assert widths is not None
     assert (widths["widths"], widths["deleted"], widths["shared"]) == ({"number": 80}, True, False)
@@ -72,7 +77,11 @@ def test_newest_views_keep_the_owner() -> None:
     ]
     found = taskviews.newest_views(events, same)
     assert list(found) == [A]
-    assert (found[A]["name"], found[A]["owner_id"]) == ("Renamed", "ada")
+    assert (found[A]["name"], found[A]["owner_id"], found[A]["locked"]) == ("Renamed", "ada", False)
+    # the owner's newest event is locked (or does not fit): shown as it was, but locked against changes
+    for newest in ({"ref": A, "author": "ada", "locked": True}, {"ref": A, "author": "ada", "body": {"name": "x"}}):
+        held = taskviews.newest_views([*events, newest], same)
+        assert (held[A]["name"], held[A]["locked"]) == ("Renamed", True)
 
 
 def test_listing_and_finding_views() -> None:
@@ -95,7 +104,11 @@ def test_view_arguments() -> None:
     assert taskviews.parse_sort(f"field:{F1}:desc") == {"column": f"field:{F1}", "direction": "desc"}
     _refused("sort_invalid", taskviews.parse_sort, "number")
     _refused("column_invalid", taskviews.parse_sort, "nope:asc")
-    assert taskviews.parse_columns(None) == list(taskviews.DEFAULT_COLUMNS)
+    assert taskviews.parse_columns(None) == ["number", "title", "status", "urgency", "assignee", "activity"]
+    assert taskviews.parse_titles([" number = Nr. ", f"field:{F1}=Key"]) == {"number": "Nr.", f"field:{F1}": "Key"}
+    for wrong in ("number", "number= ", "number=" + "x" * 61, "number=a\nb"):
+        _refused("column_title_invalid", taskviews.parse_titles, [wrong])
+    _refused("column_invalid", taskviews.parse_titles, ["nope=X"])
     assert taskviews.parse_columns(" title, number ,") == ["title", "number"]
     for wrong in ("", "title,title", "title,x"):
         _refused("column_invalid", taskviews.parse_columns, wrong)
@@ -144,6 +157,11 @@ def test_rows_against_the_filters_of_a_view() -> None:
     assert taskviews.row_matches(row, {"fields": {F1: {"min": 1, "max": 3}, F2: {"options": [O1]}, C: "x"}})
     assert not taskviews.row_matches(row, {"fields": {F1: {"min": 4}}})
     assert not taskviews.row_matches({**row, "fields_locked": True}, {"fields": {F1: {"min": 1}}})
+    # the title column's filter: contained, any case; a row without a title passes no title filter
+    assert taskviews.row_matches({**row, "title": "Rotate the Keys"}, {"title": "the keys"})
+    assert not taskviews.row_matches({**row, "title": "Rotate"}, {"title": "keys"})
+    assert not taskviews.row_matches(row, {"title": "keys"})
+    assert taskviews.row_matches(row, {"title": 3})  # not a text: no filter
     match = taskviews.value_matches
     assert match({"bool": "empty"}, None)
     assert not match({"bool": "empty"}, False)
@@ -377,14 +395,25 @@ def test_links_on_an_older_hub_and_their_answers() -> None:
     def stored(body: Any) -> dict[str, Any]:
         return {"link": {"link_id": body["link_id"], "from_task_id": B, "to_task_id": A, "kind": body["kind"]}}
 
-    new = Hub({**_tasks(A, B), ("POST", f"/v1/tasks/{B}/links"): stored})
+    # an inverse kind is written on the same task with `direction: in`: the link runs from the other task to it
+    new = Hub({**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): stored})
     made = tasklinks.task_link(new, A, B, "blocked-by")  # type: ignore[arg-type]
     assert (made["link"]["direction"], made["link"]["relation"], made["link"]["other_task_id"]) == (
         "in",
         "blocked-by",
         B,
     )
-    assert new.calls[-1][2] == {"link_id": made["link"]["link_id"], "to_task_id": A, "kind": "blocks"}
+    sent = {"link_id": made["link"]["link_id"], "to_task_id": B, "kind": "blocks", "direction": "in"}
+    assert new.calls[-1][2] == sent
+    # a hub that does not know `direction` refuses it by its pointer: an older hub
+    unknown = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+    unknown.detail = {"pointers": ["/direction"]}
+    older = Hub({**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): unknown})
+    _refused("hub_outdated", tasklinks.task_link, older, A, B, "duplicated-by")
+    unknown.detail = {"pointers": "/direction"}
+    with pytest.raises(PlatformError) as error:
+        tasklinks.task_link(older, A, B, "relates")  # type: ignore[arg-type]
+    assert error.value.fields["hub_error"] == "request_invalid"
     wrong = Hub({**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): {"link": {"link_id": C}}})
     _refused("response_invalid", tasklinks.task_link, wrong, A, B, "relates")
     refused = Hub(
@@ -532,6 +561,7 @@ def test_history_from_the_audit_rows() -> None:
         ("status", "completed", "inProgress"),
         ("state", "closed", "open"),
     ]
+    _history_of_prompts()
     failing = _join()
     forbidden = PlatformError("hub_refused", hub_error="forbidden")
     failing.account = Hub({("GET", f"/v1/tasks/{C}"): forbidden})  # type: ignore[assignment]
@@ -560,6 +590,38 @@ def test_history_from_the_audit_rows() -> None:
     # the creation comes first; an actor without an ID has no name
     shown = [(e["new"], e["actor"]) for e in captured.sorted()]
     assert shown == [("captured", "Ada"), ("todo", "Ada"), ("closed", None)]
+
+
+def _history_of_prompts() -> None:
+    """The status rows the hub writes when the first prompt starts a captured task and a prompt reopens it."""
+    join = _join()
+    join.audit(
+        [
+            _row("2026-12-01T10:00:00.000Z", "task.create", {"origin": "browser", "captured": True}),
+            _row("2026-12-01T10:05:00.000Z", "task.fields", {"status": "inProgress"}),
+            _row("2026-12-01T11:00:00.000Z", "task.close", {"by": "user"}),
+            _row("2026-12-01T11:00:00.000Z", "task.fields", {"status": "completed"}),
+            _row("2026-12-01T12:00:00.000Z", "task.fields", {"status": "inProgress"}),
+        ]
+    )
+    assert [(e["field"], e["old"], e["new"]) for e in join.sorted()][1:] == [
+        ("status", None, "todo"),
+        ("status", "todo", "inProgress"),
+        ("status", "inProgress", "completed"),
+        ("state", "open", "closed"),
+        ("status", "completed", "inProgress"),
+        ("state", "closed", "open"),
+    ]
+
+
+def test_the_history_asks_about_at_most_fifty_other_tasks() -> None:
+    join = _join()
+    join.reads = {uuid7(): True for _ in range(taskhistory.READS_MAX)}
+    assert taskhistory.READS_MAX == 50
+    assert join.readable(B) is False  # not asked: counted as unreadable
+    assert join.account.calls == []  # type: ignore[attr-defined]
+    known = next(iter(join.reads))
+    assert join.readable(known) is True
 
 
 def _event(seq: int, kind: str, body: dict[str, Any] | None, author: str = "u1") -> dict[str, Any]:

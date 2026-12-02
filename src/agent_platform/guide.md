@@ -400,10 +400,14 @@ agent-platform task view save --org <org_id> --name "Security" --shared --topic 
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
 # or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
-# --view <own view> to replace one; --group-by topic|label|status|urgency|assignee|field:<name> and --collapsed <key>
-# (repeatable: a code, an ID or none) keep the groups; task view apply answers groups and collapsed
+# --title-filter <text>, --not-unique, --column-title <column>=<display name> (repeatable); --view <own view> changes
+# one and keeps everything not given (filters are replaced only when a filter is given);
+# --group-by topic|label|status|urgency|assignee|field:<name> and --collapsed <key> (repeatable: a code, an ID or
+# none) keep the groups; task view apply answers groups, collapsed and titles (column -> display name)
 agent-platform task view list --org <org_id>
 agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
+agent-platform task view rename --org <org_id> --view Security --name "Security list"
+agent-platform task view share --org <org_id> --view Security    # --private makes it private again
 agent-platform task view delete --org <org_id> --view Security
 ```
 

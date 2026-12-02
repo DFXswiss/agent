@@ -4,12 +4,14 @@ with the contracts harness; and a view the web client saves is read by the tool.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_platform import customfields, labels, taskviews
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from tests.platform.contracts.harness import Contracts
 
@@ -70,22 +72,27 @@ def test_saved_views_match_the_contract(contracts: Contracts, written: list[tupl
         "fields": ["Severity=2..5", "Phase=Fix", "Active=empty"],
         "mine": True,
         "search": "keys",
+        "title": " rotate ",
+        "not_unique": True,
     }
     columns = ",".join([*taskviews.COLUMNS, f"field:{F1}"])
-    saved = taskviews.view_save(
-        _account(),
-        ORG,
-        "Security",
+    change = taskviews.ViewChange(
         shared=True,
         filters=filters,
         columns=columns,
         sort=f"field:{F1}:asc",
-        widths=["title=20", "number=2000"],
+        widths=("title=20", "number=2000"),
+        titles=("number=Nr.", f"field:{F1}=Schwere"),
     )
-    plain = taskviews.view_save(_account(), ORG, "Plain", filters={"assignee": "none", "topic": "none"})
+    saved = taskviews.view_save(_account(), ORG, "Security", change)
+    assert saved["titles"] == {"number": "Nr.", f"field:{F1}": "Schwere"}
+    plain_change = taskviews.ViewChange(filters={"assignee": "none", "topic": "none"})
+    plain = taskviews.view_save(_account(), ORG, "Plain", plain_change)
     # grouped views (ADR-455 section 5a): `labels` for label, `field:<id>` for a single choice field of the topic
-    labelled = taskviews.view_save(_account(), ORG, "By label", group_by="label", collapsed=["none", L1, "todo"])
-    staged = taskviews.view_save(_account(), ORG, "By stage", filters={"topic": TOPIC}, group_by="field:stage")
+    by_label = taskviews.ViewChange(group_by="label", collapsed=("none", L1, "todo"))
+    labelled = taskviews.view_save(_account(), ORG, "By label", by_label)
+    by_stage = taskviews.ViewChange(filters={"topic": TOPIC}, group_by="field:stage")
+    staged = taskviews.view_save(_account(), ORG, "By stage", by_stage)
     assert (labelled["group_by"], labelled["collapsed"]) == ("labels", ["none", L1, "todo"])
     assert staged["group_by"] == f"field:{F4}"
     assert "collapsed" not in staged
@@ -107,8 +114,11 @@ def test_saved_views_match_the_contract(contracts: Contracts, written: list[tupl
         "fields": {F1: {"min": 2, "max": 5}, F2: {"options": [O1]}, F3: {"bool": "empty"}},
         "mine": True,
         "search": "keys",
+        "title": "rotate",
+        "not_unique": True,
     }
     assert (saved["mode"], plain["mode"]) == ("table", "list")
+    assert plain["columns"] == list(taskviews.DEFAULT_COLUMNS)
     assert plain["filters"] == {"assignee": "none", "topic": "none"}
 
 
@@ -123,7 +133,11 @@ def test_a_deleted_view_matches_the_contract(
         "columns": ["number"],
         "sort": {"column": "activity", "direction": "desc"},
         "widths": {},
+        "group_by": None,
+        "collapsed": [],
+        "titles": {},
         "deleted": False,
+        "locked": False,
         "mine": True,
         "owner_id": USER,
     }
@@ -131,6 +145,93 @@ def test_a_deleted_view_matches_the_contract(
     taskviews.view_delete(_account(), ORG, "Mine")
     contracts.validate("events/view.profile.json", written[-1][1])
     assert written[-1][1]["deleted"] is True
+
+
+STORED: dict[str, Any] = {
+    "name": "Security",
+    "shared": False,
+    "mode": "table",
+    "filters": {"topic": TOPIC, "title": "keys"},
+    "columns": ["number", "title", f"field:{F1}"],
+    "sort": {"column": "number", "direction": "asc"},
+    "widths": {"title": 300},
+    "group_by": "status",
+    "collapsed": ["todo"],
+    "titles": {"number": "Nr."},
+    "deleted": False,
+    "locked": False,
+    "mine": True,
+    "owner_id": USER,
+}
+
+
+def test_new_versions_of_a_view_keep_its_body(
+    contracts: Contracts, written: list[tuple[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`task view save --view`, `rename` and `share` start from the stored body and change only what they are
+    given; another member's view and a locked one are refused."""
+    found = {L1: dict(STORED)}
+    monkeypatch.setattr(taskviews, "views", lambda _a, _o: found)
+    kept = {key: STORED[key] for key in ("filters", "columns", "sort", "widths", "group_by", "collapsed", "titles")}
+    resorted = taskviews.ViewChange(sort="urgency:desc")
+    sorted_only = taskviews.view_save(_account(), ORG, "Security", resorted, "Security")
+    assert sorted_only == {
+        "org_id": ORG,
+        "view_id": L1,
+        "name": "Security",
+        "shared": False,
+        "mode": "table",
+        **kept,
+        "sort": {"column": "urgency", "direction": "desc"},
+    }
+    change = taskviews.ViewChange(
+        shared=True,
+        mode="list",
+        filters={"status": "todo", "mine": False},
+        columns="title",
+        widths=("title=100",),
+        collapsed=("inProgress",),
+        titles=("title=Titel",),
+    )
+    replaced = taskviews.view_save(_account(), ORG, "Security 2", change, L1)
+    assert (replaced["shared"], replaced["mode"], replaced["filters"], replaced["columns"]) == (
+        True,
+        "list",
+        {"status": "todo"},
+        ["title"],
+    )
+    assert (replaced["widths"], replaced["collapsed"], replaced["titles"]) == (
+        {"title": 100},
+        ["inProgress"],
+        {"title": "Titel"},
+    )
+    assert replaced["group_by"] == "status"
+    renamed = taskviews.view_rename(_account(), ORG, "security", " Security list ")
+    plain = {"name": "Security list", "shared": False, "mode": "table"}
+    assert renamed == {"org_id": ORG, "view_id": L1, **plain, **kept}
+    shared = taskviews.view_share(_account(), ORG, L1, True)
+    assert (shared["shared"], shared["name"], shared["titles"]) == (True, "Security", {"number": "Nr."})
+    for _kind, body in written:
+        contracts.validate("events/view.profile.json", body)
+    with pytest.raises(PlatformError) as error:
+        taskviews.view_rename(_account(), ORG, L1, "")
+    assert error.value.fields["reason"] == "view_name_invalid"
+    refusals: tuple[tuple[dict[str, Any], str], ...] = (
+        ({"mine": False, "shared": True}, "view_not_owned"),
+        ({"locked": True}, "view_locked"),
+    )
+    for change_of_view, reason in refusals:
+        found[L1] = {**STORED, **change_of_view}
+        calls: list[Callable[[], object]] = [
+            lambda: taskviews.view_share(_account(), ORG, L1, False),
+            lambda: taskviews.view_rename(_account(), ORG, L1, "X"),
+            lambda: taskviews.view_delete(_account(), ORG, L1),
+            lambda: taskviews.view_save(_account(), ORG, "X", taskviews.ViewChange(), L1),
+        ]
+        for call in calls:
+            with pytest.raises(PlatformError) as error:
+                call()
+            assert error.value.fields["reason"] == reason
 
 
 def test_a_view_of_the_web_client_is_read(contracts: Contracts) -> None:
@@ -146,18 +247,22 @@ def test_a_view_of_the_web_client_is_read(contracts: Contracts) -> None:
             "fields": {F1: {"min": 1}, F2: {"options": [O1]}, F3: {"bool": "yes"}},
             "github_repo": "example-org/app",
             "search": "x",
+            "title": "keys",
+            "not_unique": True,
         },
         "columns": ["title", "assignee", "github_repo", "activity", f"field:{F1}"],
         "sort": {"column": "activity", "direction": "desc"},
         "widths": {"title": 20},
         "group_by": f"field:{F4}",
         "collapsed": ["none", O1],
+        "titles": {f"field:{F1}": "Severity (1-10)"},
     }
     contracts.validate("events/view.profile.json", body)
     stored = taskviews.stored_view(body)
     assert stored is not None
     assert (stored["filters"], stored["columns"], stored["widths"]) == (body["filters"], body["columns"], {"title": 20})
     assert (stored["group_by"], stored["collapsed"]) == (f"field:{F4}", ["none", O1])
+    assert stored["titles"] == {f"field:{F1}": "Severity (1-10)"}
 
 
 def test_fields_labels_and_definitions_match_the_contract(contracts: Contracts, written: list[tuple[str, Any]]) -> None:

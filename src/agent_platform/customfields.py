@@ -108,11 +108,11 @@ def _integer(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= INTEGER_MAX
 
 
-def _checked_option(option: object) -> dict[str, Any]:
+def _checked_option(option: object, strict: bool) -> dict[str, Any]:
     if not isinstance(option, dict) or not is_uuid7(option.get("id")):
         raise invalid("option_invalid")
     label = option.get("label")
-    if not isinstance(label, str) or NAME_RE.fullmatch(label) is None or not label.strip():
+    if not isinstance(label, str) or NAME_RE.fullmatch(label) is None or (strict and not label.strip()):
         raise invalid("option_invalid")
     found: dict[str, Any] = {"id": option["id"], "label": label}
     if option.get("archived") is True:
@@ -120,19 +120,20 @@ def _checked_option(option: object) -> dict[str, Any]:
     return found
 
 
-def _checked_range(field: Mapping[str, Any], kind: object) -> dict[str, int]:
-    """`min` and `max` of an integer field (none for another type)."""
+def _checked_range(field: Mapping[str, Any], kind: object, strict: bool) -> dict[str, int]:
+    """`min` and `max` of an integer field (none for another type; `min <= max` is a rule of the clients)."""
     given = {name: field.get(name) for name in ("min", "max") if field.get(name) is not None}
     if given and kind != "integer":
         raise invalid("field_range_invalid")
     bounds = {name: bound for name, bound in given.items() if _integer(bound) and isinstance(bound, int)}
-    if len(bounds) != len(given) or (len(bounds) == 2 and bounds["min"] > bounds["max"]):
+    if len(bounds) != len(given) or (strict and len(bounds) == 2 and bounds["min"] > bounds["max"]):
         raise invalid("field_range_invalid")
     return bounds
 
 
-def _checked_options(field: Mapping[str, Any], kind: object) -> dict[str, list[dict[str, Any]]]:
-    """`options` of a choice field (1 to `OPTIONS_MAX`, labels and IDs unique; none for another type)."""
+def _checked_options(field: Mapping[str, Any], kind: object, strict: bool) -> dict[str, list[dict[str, Any]]]:
+    """`options` of a choice field (at most `OPTIONS_MAX`; labels and IDs unique is a rule of the clients; none for
+    another type)."""
     options = field.get("options")
     if kind not in CHOICES:
         if options is not None:
@@ -140,26 +141,28 @@ def _checked_options(field: Mapping[str, Any], kind: object) -> dict[str, list[d
         return {}
     if not isinstance(options, list) or len(options) > OPTIONS_MAX:
         raise invalid("options_invalid")
-    found = [_checked_option(option) for option in options]
+    found = [_checked_option(option, strict) for option in options]
     labels = [folded(option["label"]) for option in found]
     ids = [option["id"] for option in found]
-    if len(set(labels)) != len(labels) or len(set(ids)) != len(ids):
+    if strict and (len(set(labels)) != len(labels) or len(set(ids)) != len(ids)):
         raise invalid("option_duplicate")
     return {"options": found}
 
 
-def checked_field(field: object) -> dict[str, Any]:
-    """One definition in its stored form (the checks of `body_topic_fields`; `invalid_argument` with a reason)."""
+def checked_field(field: object, strict: bool = True) -> dict[str, Any]:
+    """One definition in its stored form (`invalid_argument` with a reason). `strict` adds the rules of the clients a
+    writer keeps (a name that is not blank, `min <= max`, unique option labels); without it exactly the contract
+    (`body_topic_fields`), as a reader takes what another client wrote."""
     if not isinstance(field, dict) or not is_uuid7(field.get("id")):
         raise invalid("field_invalid")
     name, kind = field.get("name"), field.get("type")
-    if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or not name.strip():
+    if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or (strict and not name.strip()):
         raise invalid("field_name_invalid")
     if kind not in TYPES:
         raise invalid("field_type_invalid")
     found: dict[str, Any] = {"id": field["id"], "name": name, "type": kind}
-    found.update(_checked_range(field, kind))
-    found.update(_checked_options(field, kind))
+    found.update(_checked_range(field, kind, strict))
+    found.update(_checked_options(field, kind, strict))
     if field.get("unique") is True:
         if kind != "text":
             raise invalid("unique_invalid")
@@ -169,26 +172,27 @@ def checked_field(field: object) -> dict[str, Any]:
     return found
 
 
-def checked_definitions(fields: Sequence[object]) -> list[dict[str, Any]]:
-    """The full set of a topic's definitions: each field checked, at most `FIELDS_MAX`, names and IDs unique."""
+def checked_definitions(fields: Sequence[object], strict: bool = True) -> list[dict[str, Any]]:
+    """The full set of a topic's definitions: each field checked, at most `FIELDS_MAX`; `strict` (a writer) also
+    unique names and IDs."""
     if len(fields) > FIELDS_MAX:
         raise invalid("fields_too_many")
-    found = [checked_field(field) for field in fields]
+    found = [checked_field(field, strict) for field in fields]
     names = [folded(field["name"]) for field in found]
-    if len(set(names)) != len(names):
+    if strict and len(set(names)) != len(names):
         raise invalid("field_name_taken")
-    if len({field["id"] for field in found}) != len(found):
+    if strict and len({field["id"] for field in found}) != len(found):
         raise invalid("field_invalid")
     return found
 
 
 def stored_definitions(body: Mapping[str, Any]) -> list[dict[str, Any]] | None:
-    """The definitions of an opened `topic.fields` body, None when it does not fit."""
+    """The definitions of an opened `topic.fields` body as the contract allows them, None when it does not fit."""
     fields = body.get("fields")
     if not isinstance(fields, list):
         return None
     try:
-        return checked_definitions(fields)
+        return checked_definitions(fields, strict=False)
     except PlatformError:
         return None
 
@@ -204,12 +208,35 @@ def newest_definitions(events: Iterable[Mapping[str, Any] | None]) -> dict[str, 
     return found
 
 
-def definitions(account: Account, org: str, topic: str | None = None) -> dict[str, list[dict[str, Any]]]:
-    """The field definitions of the organization's topics (of `topic` alone when given)."""
+def latest_definitions(events: Iterable[Mapping[str, Any] | None]) -> dict[str, list[dict[str, Any]] | None]:
+    """Topic ID -> the fields of its newest verified `topic.fields`, None when that one is locked or does not fit
+    (a writer must not build on an older one)."""
+    found: dict[str, list[dict[str, Any]] | None] = {}
+    for opened in events:
+        if opened is not None:
+            found[str(opened["ref"])] = None if opened.get("locked") else stored_definitions(_body(opened))
+    return found
+
+
+def _opened_definitions(account: Account, org: str, topic: str | None) -> list[dict[str, Any] | None]:
     ring = account.keys(org)
     query = {"kinds": FIELDS_KIND, **({"ref": topic} if topic is not None else {})}
     items = new_kind_events(account, org, query)
-    return newest_definitions(open_item(account, org, (ORG, org), item, ring=ring) for item in items)
+    return [open_item(account, org, (ORG, org), item, ring=ring) for item in items]
+
+
+def definitions(account: Account, org: str, topic: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """The field definitions of the organization's topics (of `topic` alone when given)."""
+    return newest_definitions(_opened_definitions(account, org, topic))
+
+
+def writable_definitions(account: Account, org: str, topic: str) -> list[dict[str, Any]]:
+    """The fields of the topic a change builds on: those of its newest verified `topic.fields`; `definitions_locked`
+    when that one cannot be opened or does not fit (a change on an older one would drop what it holds)."""
+    latest = latest_definitions(_opened_definitions(account, org, topic))
+    if topic in latest and latest[topic] is None:
+        raise invalid("definitions_locked")
+    return latest.get(topic) or []
 
 
 def find_field(fields: Sequence[Mapping[str, Any]], ref: str) -> dict[str, Any]:
@@ -282,7 +309,7 @@ def field_add(account: Account, org: str, topic: str, spec: FieldSpec) -> dict[s
     uuid_argument(org)
     name = _topic_name(account, org, uuid_argument(topic))
     field = new_field(spec)
-    fields = _post_definitions(account, org, topic, [*definitions(account, org, topic).get(topic, []), field])
+    fields = _post_definitions(account, org, topic, [*writable_definitions(account, org, topic), field])
     return {"org_id": org, "topic_id": topic, "topic": name, "field": field, "fields": fields}
 
 
@@ -365,7 +392,7 @@ def field_edit(account: Account, org: str, topic: str, ref: str, change: FieldCh
     the field archived or back); never removes anything."""
     uuid_argument(org)
     name = _topic_name(account, org, uuid_argument(topic))
-    current = definitions(account, org, topic).get(topic, [])
+    current = writable_definitions(account, org, topic)
     target = find_field(current, ref)
     field = changed_field(target, change)
     fields = _post_definitions(account, org, topic, [field if f["id"] == target["id"] else f for f in current])

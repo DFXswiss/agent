@@ -49,11 +49,26 @@ def newest_labels(events: Iterable[Mapping[str, Any] | None]) -> dict[str, Label
     return found
 
 
-def labels(account: Account, org: str) -> dict[str, Label]:
-    """The labels of the organization by ID."""
+def _opened(account: Account, org: str) -> list[dict[str, Any] | None]:
     ring = account.keys(org)
     items = new_kind_events(account, org, {"kinds": LABEL_KIND})
-    return newest_labels(open_item(account, org, (ORG, org), item, ring=ring) for item in items)
+    return [open_item(account, org, (ORG, org), item, ring=ring) for item in items]
+
+
+def labels(account: Account, org: str) -> dict[str, Label]:
+    """The labels of the organization by ID."""
+    return newest_labels(_opened(account, org))
+
+
+def unusable(events: Iterable[Mapping[str, Any] | None]) -> set[str]:
+    """The labels whose newest verified `label.profile` is locked or does not fit: a change must not build on an
+    older one (`label_locked`)."""
+    latest: dict[str, bool] = {}
+    for opened in events:
+        if opened is not None:
+            body = opened.get("body")
+            latest[str(opened["ref"])] = isinstance(body, dict) and stored_label(body) is not None
+    return {ref for ref, usable in latest.items() if not usable}
 
 
 def find(found: Mapping[str, Label], ref: str) -> str | None:
@@ -121,8 +136,11 @@ def label_edit(
     """`label edit`: a new name or color, archived or back (`color ''` removes the color)."""
     if name is None and color is None and archived is None:
         raise invalid("nothing_to_change")
-    found = labels(account, uuid_argument(org))
+    opened = _opened(account, uuid_argument(org))
+    found = newest_labels(opened)
     label = resolve(found, ref)
+    if label in unusable(opened):
+        raise invalid("label_locked")
     current = found[label]
     body: Label = {
         "name": current["name"] if name is None else _checked_name(found, name, label),

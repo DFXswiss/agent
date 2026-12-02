@@ -17,7 +17,8 @@ closes the task as usual) and `task.fields` (custom field values and labels).
   headers of a CSV file, are `column_duplicate`.
 - **Dry run by default**: every row is checked (types, ranges, options, persons, labels, uniqueness within the file and
   in the topic) and reported as `create`, `update`, `unchanged` or `error` with its reasons; `--apply` writes, and only
-  when no row has an error (`applied` false otherwise).
+  when no row has an error: otherwise it fails with `invalid_argument` (`reason` `rows_invalid`, the counts and each
+  failed row's number with its reasons) and writes nothing.
 - **Idempotent on a unique field** (`--key <field name>`, default the topic's only unique text field): a row whose key a
   task of the topic holds updates that task - only the columns of the file, only where they differ - instead of
   creating one; re-running the same file changes nothing. A row without a key value is an error (`key_empty`). A new
@@ -496,7 +497,14 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
     key = key_field(context.fields, options.key, mapped)
     planned = plan(context, rows, mapped, options, key)
     counts = {action: sum(1 for item in planned if item.action == action) for action in ACTIONS}
-    applied = options.apply and counts["error"] == 0
+    if options.apply and counts["error"]:
+        failed = [
+            {"row": item.row, "reasons": list(dict.fromkeys(str(error["reason"]) for error in item.errors))}
+            for item in planned
+            if item.action == "error"
+        ]
+        raise PlatformError("invalid_argument", reason="rows_invalid", counts=counts, rows=failed)
+    applied = options.apply
     if applied:
         names = _label_map(context, planned)
         for item in planned:

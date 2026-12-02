@@ -42,6 +42,8 @@ from agent_runner.crypto.log.state import AGENT, WG
 PAGE = 200
 PAGES = 20
 NOT_RECORDED = "not recorded"
+READS_MAX = 50
+"""The most other tasks of links one history asks the hub about."""
 UNREADABLE = "unreadable"
 """The other task of a link this user cannot read: never its ID."""
 LOCKED = customfields.LOCKED
@@ -55,7 +57,8 @@ def audit_rows(account: Account, org: str, task: str) -> tuple[list[dict[str, An
     rows: list[dict[str, Any]] = []
     before: str | None = None
     for _page in range(PAGES):
-        query = {"task": task, "limit": str(PAGE), **({"before": before} if before else {})}
+        # only the task's own actions (`task.*`, as the web asks): the read rows do not use up the pages
+        query = {"task": task, "action": "task", "limit": str(PAGE), **({"before": before} if before else {})}
         answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{urlencode(query)}")
         rows += [row for row in rows_of(answer, "rows") if audit_row(row) and row.get("task_id") == task]
         following = answer.get("next_before")
@@ -175,7 +178,10 @@ class Join:
         self.add(at, actor, "link", (None, link) if linked else (link, None), source="audit")
 
     def readable(self, task: str) -> bool:
-        """Whether this user reads the task (`GET /v1/tasks/{task}`; a `404` means no), asked once per task."""
+        """Whether this user reads the task (`GET /v1/tasks/{task}`; a `404` means no), asked once per task and for at
+        most `READS_MAX` tasks of one history, as the web; beyond that a task counts as unreadable (never its ID)."""
+        if task not in self.reads and len(self.reads) >= READS_MAX:
+            return False
         if task not in self.reads:
             try:
                 task_row(self.account, task)

@@ -450,3 +450,57 @@ def test_labels_without_a_hub() -> None:
     assert labels._checked_name(found, " Security ", L1) == "Security"
     _refused("label_taken", labels._checked_name, found, "OPS")
     _refused("label_invalid", labels._checked_name, found, "")
+    # the newest verified event of a label decides whether it may be changed
+    assert labels.unusable(events) == set()
+    assert labels.unusable([*events, {"ref": L1, "locked": True}, {"ref": L2, "body": {"name": ""}}]) == {L1, L2}
+
+
+def test_a_locked_label_is_not_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    newest = [{"ref": L1, "body": {"name": "security"}}, {"ref": L1, "locked": True}]
+    monkeypatch.setattr(labels, "_opened", lambda *_args: newest)
+    _refused("label_locked", lambda: labels.label_edit(None, uuid7(), "security", color="red"))  # type: ignore[arg-type]
+
+
+# a definition another client wrote that the contract allows, but this tool's writer would refuse
+LENIENT: list[dict[str, Any]] = [
+    {"id": F1, "name": " ", "type": "integer", "min": 5, "max": 1},
+    {"id": F2, "name": "Phase", "type": "single", "options": [{"id": O1, "label": "A"}, {"id": O1, "label": "a"}]},
+    {"id": F3, "name": "phase", "type": "text"},
+]
+
+
+def test_the_reader_is_as_lenient_as_the_contract() -> None:
+    _refused("field_name_invalid", cf.checked_definitions, LENIENT)
+    assert cf.stored_definitions({"fields": LENIENT}) == LENIENT
+    topic = uuid7()
+    events = [{"ref": topic, "body": {"fields": [SEVERITY]}}, {"ref": topic, "body": {"fields": LENIENT}}]
+    assert cf.newest_definitions(events) == {topic: LENIENT}
+
+
+def test_a_writer_builds_on_the_newest_definitions(monkeypatch: pytest.MonkeyPatch) -> None:
+    topic, other = uuid7(), uuid7()
+    older = {"ref": topic, "body": {"fields": [SEVERITY]}}
+    assert cf.latest_definitions([older, None, {"ref": other, "locked": True}]) == {topic: [SEVERITY], other: None}
+    assert cf.latest_definitions([older, {"ref": topic, "body": {"fields": "x"}}]) == {topic: None}
+    opened: list[Any] = [older]
+    monkeypatch.setattr(cf, "_opened_definitions", lambda *_args: opened)
+    assert cf.writable_definitions(None, "o", topic) == [SEVERITY]  # type: ignore[arg-type]
+    assert cf.writable_definitions(None, "o", other) == []  # type: ignore[arg-type]
+    opened.append({"ref": topic, "locked": True})
+    _refused("definitions_locked", cf.writable_definitions, None, "o", topic)
+    assert cf.definitions(None, "o") == {topic: [SEVERITY]}  # type: ignore[arg-type]
+
+
+def test_the_definitions_are_read_in_the_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[Any] = []
+
+    def events(_account: Any, _org: str, query: Any) -> list[Any]:
+        asked.append(query)
+        return ["item"]
+
+    monkeypatch.setattr(cf, "new_kind_events", events)
+    monkeypatch.setattr(cf, "open_item", lambda *_args, **_kwargs: {"ref": "t", "body": {"fields": []}})
+    account = SimpleNamespace(keys=lambda _org: "ring")
+    assert cf._opened_definitions(account, "o", "t") == [{"ref": "t", "body": {"fields": []}}]  # type: ignore[arg-type]
+    cf._opened_definitions(account, "o", None)  # type: ignore[arg-type]
+    assert asked == [{"kinds": cf.FIELDS_KIND, "ref": "t"}, {"kinds": cf.FIELDS_KIND}]

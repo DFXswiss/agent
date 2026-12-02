@@ -2,9 +2,10 @@
 `task link`, `task unlink` and `task links`.
 
 A link is plaintext metadata at the hub - two task IDs and a code (`relates`, `blocks`, `duplicates`) - so it shows on
-both tasks without a scan. `task link --kind` also takes the other sides `blocked-by` and `duplicated-by`: they swap
-the two tasks (`A blocked-by B` is `B blocks A`, written on B). `POST /v1/tasks/{task}/links {link_id, to_task_id,
-kind}` (a new link ID drawn here, so a repetition of the same request answers the stored link), `DELETE
+both tasks without a scan. `task link --kind` also takes the other sides `blocked-by` and `duplicated-by`: they are
+written on the same task with `direction: in` (`A blocked-by B` stores `B blocks A`; the right to write either task
+suffices). `POST /v1/tasks/{task}/links {link_id, to_task_id, kind, direction?}` (a new link ID drawn here, so a
+repetition of the same request answers the stored link; a hub that does not know `direction` is `hub_outdated`), `DELETE
 /v1/tasks/{task}/links/{link}` and `GET /v1/tasks/{task}/links`, whose rows carry `direction` (`out` or `in` seen from
 the task); `relation` is the kind as read from the task (`blocks` in, for example, is `blocked-by`).
 
@@ -83,28 +84,31 @@ def task_links(account: Account, task: str) -> dict[str, Any]:
 
 
 def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, Any]:
-    """`task link`: a link from `task` to `other` of `kind` (an inverse kind swaps the two tasks)."""
+    """`task link`: a link between `task` and `other` of `kind`, always written on `task`: an inverse kind is the
+    stored kind with `direction: in` (the link runs from the other task to this one; the right to write either task
+    suffices)."""
     if kind not in CHOICES:
         raise invalid("link_kind_invalid")
     if uuid_argument(task) == uuid_argument(other):
         raise invalid("link_self")
-    source, target = (other, task) if kind in INVERSE else (task, other)
-    stored = INVERSE.get(kind, kind)
+    direction = "in" if kind in INVERSE else "out"
     task_row(account, task)
     task_row(account, other)
-    body = {"link_id": uuid7(), "to_task_id": target, "kind": stored}
+    body = {"link_id": uuid7(), "to_task_id": other, "kind": INVERSE.get(kind, kind)}
+    if direction == "in":
+        body["direction"] = direction
     try:
-        answer = account.call("POST", f"/v1/tasks/{segment(source)}/links", body)
+        answer = account.call("POST", f"/v1/tasks/{segment(task)}/links", body)
     except PlatformError as error:
-        if _missing_route(error):
+        pointers = error.detail.get("pointers")
+        if _missing_route(error) or (isinstance(pointers, list) and "/direction" in pointers):
             raise outdated() from None
         raise refused_link(error) from None
     link = answer.get("link")
-    found = link_row({**link, "direction": "out"}, source) if isinstance(link, dict) else None
-    if found is None or found["link_id"] != body["link_id"] or found["to_task_id"] != target:
+    found = link_row({"direction": direction, **link}, task) if isinstance(link, dict) else None
+    if found is None or found["link_id"] != body["link_id"] or found["other_task_id"] != other:
         raise unverified("response_invalid")
-    seen = found if source == task else {**found, "direction": "in", "other_task_id": other, "relation": kind}
-    return {"task_id": task, "link": seen}
+    return {"task_id": task, "link": found}
 
 
 def task_unlink(account: Account, task: str, link: str) -> dict[str, Any]:

@@ -84,6 +84,7 @@ def test_the_history_pages_to_its_limit() -> None:
     assert (len(hub.calls), len(rows)) == (taskhistory.PAGES, taskhistory.PAGES)
     assert read_back_to == rows[0]["at"]
     assert "before=c" in hub.calls[1][1]
+    assert "action=task&" in hub.calls[0][1]  # only the task's own actions, as the web asks
     empty = Hub(lambda *_args: {"rows": [], "next_before": "c"})
     assert taskhistory.audit_rows(empty, ORG, T1) == ([], None)  # type: ignore[arg-type]
 
@@ -177,8 +178,8 @@ def test_row_filters_of_the_lists(monkeypatch: pytest.MonkeyPatch) -> None:
     held = [("w", {"task_id": "x"}, stored({F1: "a"}, [])), ("w", {"task_id": "y"}, stored({F1: " A"}, []))]
     monkeypatch.setattr(customfields, "definitions", definitions)
     monkeypatch.setattr(customfields, "topic_tasks", lambda _a, _o, topic: held if topic == TOPIC else [])
-    assert rule._doubled(None, ORG, [TOPIC, T2]) == {"x", "y"}  # type: ignore[arg-type]
-    assert rule._doubled(None, ORG, [TOPIC]) == {"x", "y"}  # type: ignore[arg-type]
+    assert rule.doubled_tasks(None, ORG, [TOPIC, T2]) == {"x", "y"}  # type: ignore[arg-type]
+    assert rule.doubled_tasks(None, ORG, [TOPIC]) == {"x", "y"}  # type: ignore[arg-type]
     assert asked == [TOPIC, T2]  # each topic read once
 
 
@@ -230,12 +231,18 @@ def test_person_names_prefer_the_person_and_fall_back_to_its_agent() -> None:
 
 def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PlatformError) as error:
-        taskviews.view_save(None, ORG, "X", mode="board")  # type: ignore[arg-type]
+        taskviews.view_save(None, ORG, "X", taskviews.ViewChange(mode="board"))  # type: ignore[arg-type]
     assert _reason(error) == "mode_invalid"
-    with pytest.raises(PlatformError) as error:
-        taskviews.checked_filters(None, ORG, {"state": "later"})  # type: ignore[arg-type]
-    assert _reason(error) == "state_invalid"
-    monkeypatch.setattr(labels, "labels", lambda *_args: {L1: {"name": "a", "color": None, "archived": False}})
+    for given, reason in (
+        ({"state": "later"}, "state_invalid"),
+        ({"title": "a\nb"}, "title_filter_invalid"),
+        ({"search": "x" * 201}, "search_invalid"),
+    ):
+        with pytest.raises(PlatformError) as error:
+            taskviews.checked_filters(None, ORG, given)  # type: ignore[arg-type]
+        assert _reason(error) == reason
+    label = {"ref": L1, "author": "u1", "body": {"name": "a", "color": None, "archived": False}}
+    monkeypatch.setattr(labels, "_opened", lambda *_args: [label])
     with pytest.raises(PlatformError) as error:
         labels.label_edit(None, ORG, "a", color="teal")  # type: ignore[arg-type]
     assert _reason(error) == "color_invalid"

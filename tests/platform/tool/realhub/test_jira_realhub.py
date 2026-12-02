@@ -45,6 +45,13 @@ def _error(who: Person, *argv: str) -> tuple[object, object]:
     return document["error"], document.get("reason")
 
 
+def _refused(who: Person, *argv: str) -> dict[str, Any]:
+    code, document = who.tool.run(*argv)
+    assert (code, document["ok"], document["error"]) == (1, False, "invalid_argument"), (argv, document)
+    found: dict[str, Any] = document
+    return found
+
+
 def _invite(real: RealHub, ada: Person, org: str, wg: str, name: str) -> Person:
     other = person(real, name)
     pair(real, other)
@@ -387,6 +394,12 @@ def test_saved_views(real: RealHub) -> None:
         "urgency:desc",
     )
     assert replaced["view_id"] == shared["view_id"]
+    # a new version keeps what it is not given: columns and widths; the filters given replace the stored ones
+    assert (replaced["columns"], replaced["widths"], replaced["filters"]) == (
+        columns.split(","),
+        {"title": 300},
+        {"topic": topic},
+    )
     names = [
         row["title"]
         for row in run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", shared["view_id"])["rows"]
@@ -395,6 +408,8 @@ def test_saved_views(real: RealHub) -> None:
     assert (len(names), names[:2], names[-1]) == (5, ["Task SEC-001", "Task SEC-010"], "Task SEC-002")
     run_ok(ada.tool, "task", "view", "delete", "--org", org, "--view", "Mine")
     assert [v["name"] for v in run_ok(ada.tool, "task", "view", "list", "--org", org)["views"]] == ["Security (desc)"]
+    _rename_and_share(ada, bob, org, replaced)
+    _titles_and_not_unique(ada, org, topic)
     for argv, reason in (
         (("--name", "X", "--columns", "nope"), "column_invalid"),
         (("--name", "X", "--wg", "01930000-0000-7000-8000-000000000000"), "wg_not_in_org"),
@@ -458,6 +473,45 @@ def test_saved_views(real: RealHub) -> None:
         assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == ("invalid_argument", reason)
 
 
+def _rename_and_share(ada: Person, bob: Person, org: str, saved: dict[str, Any]) -> None:
+    """`task view rename` and `task view share` keep everything else of the view; only its owner may."""
+    view = ("--org", org, "--view", "Security (desc)")
+    renamed = run_ok(ada.tool, "task", "view", "rename", *view, "--name", "Security list")
+    assert (renamed["view_id"], renamed["name"], renamed["sort"], renamed["shared"]) == (
+        saved["view_id"],
+        "Security list",
+        saved["sort"],
+        True,
+    )
+    view = ("--org", org, "--view", "Security list")
+    refused = _error(bob, "task", "view", "rename", *view, "--name", "Mine now")
+    assert refused == ("invalid_argument", "view_not_owned")
+    private = run_ok(ada.tool, "task", "view", "share", *view, "--private")
+    assert (private["shared"], private["columns"]) == (False, saved["columns"])
+    assert run_ok(bob.tool, "task", "view", "list", "--org", org)["views"] == []
+    assert run_ok(ada.tool, "task", "view", "share", *view)["shared"] is True
+    assert [v["name"] for v in run_ok(bob.tool, "task", "view", "list", "--org", org)["views"]] == ["Security list"]
+
+
+def _titles_and_not_unique(ada: Person, org: str, topic: str) -> None:
+    """The title column's filter, column display names and "not unique" of a saved view."""
+    titled = ("--name", "Titled", "--title-filter", "sec-01", "--columns", "number,title")
+    run_ok(ada.tool, "task", "view", "save", "--org", org, *titled, "--column-title", "title=Titel")
+    applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Titled")
+    assert [row["title"] for row in applied["rows"]] == ["Task SEC-010"]
+    assert applied["titles"] == {"number": "number", "title": "Titel"}
+    doubled = ("--name", "Doubled", "--topic", topic, "--not-unique", "--columns", "title")
+    assert run_ok(ada.tool, "task", "view", "save", "--org", org, *doubled)["filters"]["not_unique"] is True
+    applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Doubled")
+    assert sorted(row["title"] for row in applied["rows"]) == ["Bob's", "Hidden"]
+    for argv, reason in (
+        (("--column-title", "nope=X"), "column_invalid"),
+        (("--column-title", "title"), "column_title_invalid"),
+        (("--title-filter", "a\nb"), "title_filter_invalid"),
+    ):
+        assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == ("invalid_argument", reason)
+
+
 CSV = """ID,title,Dringlichkeit,Aktiv,assignee,status,repo,labels,Notes
 SEC-001,Rotate keys,3,ja,Ada,offen,app,security,x
 SEC-002,Pin the base images,,nein,me,In Progress,example-org/web,security;ops,y
@@ -493,7 +547,13 @@ def test_import(real: RealHub, tmp_path: Path) -> None:
         ("error", [{"column": "labels", "reason": "label_unknown"}]),
         ("create", []),
     ]
-    assert run_ok(ada.tool, *base, "--apply")["applied"] is False  # a row with an error: nothing is written
+    # a row with an error: the apply fails and nothing is written
+    refused = _refused(ada, *base, "--apply")
+    assert (refused["reason"], refused["counts"]["error"], refused["rows"]) == (
+        "rows_invalid",
+        1,
+        [{"row": 2, "reasons": ["label_unknown"]}],
+    )
     assert run_ok(ada.tool, "task", "list", "--wg", wg)["tasks"] == []
     applied = run_ok(ada.tool, *base, "--apply", "--create-labels")
     assert (applied["applied"], applied["counts"]) == (True, {"create": 3, "update": 0, "unchanged": 0, "error": 0})
@@ -552,8 +612,8 @@ def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: 
     rows = [{"ID": "SEC-003", "Dringlichkeit": "", "Aktiv": "yes"}, {"title": "No key", "urgency": "High"}]
     partial.write_text(json.dumps(rows), encoding="utf-8")
     # a row without a key would create a task on every run: an error, nothing is written
-    refused = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
-    assert (refused["applied"], refused["rows"][1]["errors"]) == (False, [{"column": "ID", "reason": "key_empty"}])
+    refused = _refused(ada, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
+    assert refused["rows"] == [{"row": 2, "reasons": ["key_empty"]}]
     partial.write_text(json.dumps(rows[:1]), encoding="utf-8")
     done = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
     assert [(row["action"], row["changes"]) for row in done["rows"]] == [("update", ["Dringlichkeit", "Aktiv"])]
