@@ -67,6 +67,10 @@ has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outd
 `PATH`; it is announced instead of `subscriptions` and `subscriptions.parallel`, and the hub chooses no such device for
 a subscription login (`agent_hub.requests.purposes.can`).
 
+`credential.openai`: the runner understands the personal `openai_api_key` credential and its `credential.check`.
+The hub sends OpenAI-only credential notices and hints only to devices that announced it; changes that also contain
+older credential kinds still notify every otherwise eligible device for those kinds.
+
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
@@ -122,9 +126,14 @@ TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 MODEL_ACCESS_ORDER = "model.access_order"
 """The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
+CREDENTIAL_OPENAI = "credential.openai"
+"""The runner understands `openai_api_key` records and `credential.check` for them."""
+CODEX_APP_SERVER = "agent.codex-app-server"
+"""The installed device can execute the sandboxed Codex app-server runtime. Never announce it without that runtime."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 26 since `model.access_order`, ADR-818, after a CI area, ADR-631:
-the 22 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some more; a token cut off here
+"""Room for every token a runner announces (at most 28 since `credential.openai`: the 23 of
+`agent_runner.sync.ws.FEATURES`, the three GitHub ways, `ci.checks` and optional `agent.codex-app-server`) and
+some more; a token cut off here
 would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

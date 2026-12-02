@@ -16,7 +16,8 @@ deletion) clears its notice of that kind (of kind `github` the list of every rec
 may stand for other records of the owner, ADR-078), but only up to the time the fetch read (`clear`): a change
 committed after the fetch keeps a newer notice. An owner stays listed until every changed kind was re-read, so a
 re-read of one kind never hides the deletion of another. Notices of devices that are no longer eligible are never
-listed and are removed by the job `credentials.prune_notices`.
+listed and are removed by the job `credentials.prune_notices`. An `openai_api_key` notice additionally requires the
+device feature `credential.openai`; a downgrade hides and prunes a stale notice without widening the notice schema.
 """
 
 from __future__ import annotations
@@ -29,9 +30,11 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.credentials.eligibility import holder_ids
+from agent_hub.device.features import CREDENTIAL_OPENAI, outdated_devices
 from agent_hub.stream.publish import hint
 
 Connection = psycopg.Connection[Any]
+OPENAI_API_KEY = "openai_api_key"
 
 
 def note_change(
@@ -45,15 +48,21 @@ def note_change(
 ) -> list[UUID]:
     """Write the notices of a change of the owner's records of `kinds`; returns the noticed devices (sorted)."""
     changed = sorted(set(kinds))
-    devices = sorted(holder_ids(connection, owner_id, root_key) - {except_device}, key=str) if changed else []
+    eligible = holder_ids(connection, owner_id, root_key) - {except_device} if changed else set()
+    devices = sorted(eligible, key=str)
+    outdated = set(outdated_devices(connection, (str(device) for device in devices), CREDENTIAL_OPENAI))
+    noticed: set[UUID] = set()
     for device in devices:
         for kind in changed:
+            if kind == OPENAI_API_KEY and str(device) in outdated:
+                continue
             connection.execute(
                 "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, %s, %s)"
                 " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at",
                 (device, owner_id, kind, now),
             )
-    return devices
+            noticed.add(device)
+    return sorted(noticed, key=str)
 
 
 def hint_devices(devices: Iterable[UUID], owner_id: UUID) -> None:
@@ -73,14 +82,35 @@ def clear(connection: Connection, device_id: UUID, owner_id: UUID, kind: str, re
 def owners_for(connection: Connection, device_id: UUID, root_key: bytes) -> list[str]:
     """The owners with a notice for the device for whom the device is still eligible, sorted."""
     rows = connection.execute(
-        "SELECT DISTINCT owner_id FROM hub.credential_notice WHERE device_id = %s ORDER BY owner_id", (device_id,)
+        "SELECT owner_id, array_agg(kind ORDER BY kind) FROM hub.credential_notice"
+        " WHERE device_id = %s GROUP BY owner_id ORDER BY owner_id",
+        (device_id,),
     ).fetchall()
-    return [str(owner) for (owner,) in rows if device_id in holder_ids(connection, owner, root_key)]
+    openai_supported = not outdated_devices(connection, [str(device_id)], CREDENTIAL_OPENAI)
+    return [
+        str(owner)
+        for owner, kinds in rows
+        if device_id in holder_ids(connection, owner, root_key)
+        and (openai_supported or any(kind != OPENAI_API_KEY for kind in kinds))
+    ]
 
 
 def prune(connection: Connection, root_key: bytes) -> int:
-    """Remove the notices of devices that are no longer eligible for the owner; the number removed."""
+    """Remove ineligible notices and OpenAI notices of devices without its feature; the number removed."""
     removed = 0
+    openai_devices = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT DISTINCT device_id FROM hub.credential_notice WHERE kind = %s ORDER BY device_id",
+            (OPENAI_API_KEY,),
+        ).fetchall()
+    ]
+    outdated = outdated_devices(connection, openai_devices, CREDENTIAL_OPENAI)
+    if outdated:
+        removed += connection.execute(
+            "DELETE FROM hub.credential_notice WHERE kind = %s AND device_id = ANY(%s::uuid[])",
+            (OPENAI_API_KEY, outdated),
+        ).rowcount
     for device_id, owner_id in connection.execute(
         "SELECT DISTINCT device_id, owner_id FROM hub.credential_notice ORDER BY device_id, owner_id"
     ).fetchall():

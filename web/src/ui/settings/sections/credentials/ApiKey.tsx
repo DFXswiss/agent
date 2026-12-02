@@ -50,9 +50,7 @@ export function ApiKey({
     <div className="flex flex-col gap-2" data-testid={testId}>
       <h3 className="font-semibold">{t(`credentials.kind.${kind}`)}</h3>
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
-        <label htmlFor={inputId}>
-          {stored ? t('credentials.api-key.replace') : t('credentials.api-key.label')}
-        </label>
+        <label htmlFor={inputId}>{stored ? t('credentials.api-key.replace') : t('credentials.api-key.label')}</label>
         <input
           id={inputId}
           type="password"
@@ -83,18 +81,11 @@ export function ApiKey({
         </p>
       )}
       {stored && !checking && (
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={() => setChecking(true)}
-          data-testid={`${testId}.check`}
-        >
+        <button type="button" className={BUTTON} onClick={() => setChecking(true)} data-testid={`${testId}.check`}>
           {t('credentials.api-key.check')}
         </button>
       )}
-      {checking && (
-        <CheckFlow kind={kind} testId={`${testId}.check-flow`} onClose={() => setChecking(false)} />
-      )}
+      {checking && <CheckFlow kind={kind} testId={`${testId}.check-flow`} onClose={() => setChecking(false)} />}
     </div>
   );
 }

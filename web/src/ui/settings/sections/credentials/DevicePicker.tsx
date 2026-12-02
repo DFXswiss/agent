@@ -29,18 +29,25 @@ export interface DeviceOffer {
   readonly cause?: string | null;
 }
 
+/** The default choice: `connectDevices` for a request, limited to devices that announced `requiredFeature`. */
+const connectWithFeature = (context: TasksContext, requiredFeature?: string): Promise<DeviceOffer> =>
+  connectDevices(context, 'request', requiredFeature);
+
 export function DevicePicker({
   testId,
   startLabel,
   onPick,
+  requiredFeature,
   children,
-  load = connectDevices,
+  load = connectWithFeature,
 }: {
   readonly testId: string;
   readonly startLabel: string;
   readonly onPick: (device: string) => void;
+  /** When set, older devices that did not positively announce this capability are not offered. */
+  readonly requiredFeature?: string | undefined;
   readonly children?: ReactNode;
-  readonly load?: (context: TasksContext) => Promise<DeviceOffer>;
+  readonly load?: (context: TasksContext, requiredFeature?: string) => Promise<DeviceOffer>;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -50,7 +57,7 @@ export function DevicePicker({
   useEffect(() => {
     if (phase.kind !== 'loading') return;
     // the picker is unmounted by its flow's "Close": a late answer then changes nothing that is shown
-    load(app.tasks).then(
+    load(app.tasks, requiredFeature).then(
       (found) =>
         setPhase(
           found.preselected === null
@@ -59,7 +66,7 @@ export function DevicePicker({
         ),
       (error: unknown) => setPhase({ kind: 'error', code: requestErrorCode(error) }),
     );
-  }, [app, phase, load]);
+  }, [app, phase, load, requiredFeature]);
   const retry = () => setPhase({ kind: 'loading' });
   if (phase.kind === 'loading')
     return (
@@ -81,7 +88,7 @@ export function DevicePicker({
               ? t('credentials.devices.login-cli-missing')
               : phase.cause === 'device_outdated'
                 ? t('credentials.devices.outdated')
-                : t('credentials.devices.none')}
+                : t(requiredFeature === undefined ? 'credentials.devices.none' : 'openai.devices.incompatible')}
         </p>
         <button type="button" className={BUTTON} onClick={retry} data-testid={`${testId}.devices.retry`}>
           {t('credentials.retry')}

@@ -10,6 +10,8 @@ import { useReason } from '../github/reason';
 import { BUTTON, DevicePicker } from './DevicePicker';
 import { useRequestView } from './useRequestView';
 
+const OPENAI_FEATURE = 'credential.openai';
+
 type Phase =
   | { readonly kind: 'pick' }
   | { readonly kind: 'starting' }
@@ -67,6 +69,7 @@ export function CheckFlow({
         <DevicePicker
           testId={testId}
           startLabel={t('credentials.check.start')}
+          requiredFeature={kind === 'openai_api_key' ? OPENAI_FEATURE : undefined}
           onPick={(device) => void start(device)}
         />
       )}

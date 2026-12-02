@@ -380,13 +380,25 @@ def confirmed(account: Account, chosen: str | None) -> tuple[str, Keys] | None:
     return None if chosen is None or keys is None else (chosen, keys)
 
 
-def choose_device(account: Account, device: str | None, purpose: str = REQUEST) -> tuple[str, Keys]:
+def choose_device(
+    account: Account, device: str | None, purpose: str = REQUEST, *, feature: str | None = None
+) -> tuple[str, Keys]:
     """The named device, else the one the hub prefers for the purpose (preferring the default workgroup); without any
-    device one is assigned to the default workgroup first."""
+    device one is assigned to the default workgroup first. With `feature`, only a purpose row that positively
+    advertises it is compatible."""
     if device is not None:
         keys = device_keys(account, uuid_argument(device))
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
+        if feature is not None:
+            home = home_wg(account)
+            wanted = uuid_argument(device)
+            rows, _chosen = for_purpose(account, purpose, wg=home)
+            if not any(
+                row.get("device_id") == wanted and isinstance(row.get("features"), list) and feature in row["features"]
+                for row in rows
+            ):
+                raise PlatformError("no_device", reason="device_outdated")
         return device, keys
     home = home_wg(account)
     rows, chosen = for_purpose(account, purpose, wg=home)
@@ -394,10 +406,22 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
         print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
         device_assign(account, home)
         rows, chosen = for_purpose(account, purpose, wg=home)
-    found = confirmed(account, chosen)
-    if found is None:
-        raise PlatformError("no_device")
-    return found
+    if feature is None:
+        found = confirmed(account, chosen)
+        if found is None:
+            raise PlatformError("no_device")
+        return found
+    compatible = [row for row in rows if isinstance(row.get("features"), list) and feature in row["features"]]
+    if chosen is not None and any(row.get("device_id") == chosen for row in compatible):
+        found = confirmed(account, chosen)
+        if found is not None:
+            return found
+    for row in compatible:
+        row_device = row.get("device_id")
+        found = confirmed(account, row_device if isinstance(row_device, str) else None)
+        if found is not None:
+            return found
+    raise PlatformError("no_device", reason="device_outdated")
 
 
 def serving_device(

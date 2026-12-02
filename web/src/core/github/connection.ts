@@ -18,9 +18,10 @@
 //   4.1, E-58: the devices that serve the purpose, online ones, those of the default workgroup first), the hub's
 //   preferred device preselected. If the list is empty (a fresh private org), the device auto-assignment of the first
 //   task (`ensureDevice`, 03-api.md section 4.6.1 step 1) runs for the default workgroup of the active org first. The
-//   browser keeps only its own check: devices the verified logs do not confirm are left out, and so is the
-//   preselection of such a device. Each choice carries what the device can serve (`can`, KOR-65: e.g. a GitHub
-//   sign-in, which the hub computes from the announced features, an older runner without GitHub ways included).
+//   browser keeps only its own checks: devices the verified logs do not confirm and devices without a requested
+//   feature are left out. If that removes the hub's preferred device, the first online compatible device in the
+//   hub's order is preselected. Each choice carries what the device can serve (`can`, KOR-65: e.g. a GitHub sign-in,
+//   which the hub computes from the announced features, an older runner without GitHub ways included).
 // - `githubWays`: whether any eligible device runs a GitHub sign-in (null while unknown: no device yet) – "Connect
 //   GitHub" is offered only then; otherwise only the existing token (no dead button, rule E-05).
 // - `startConnect`: the sealed `github.connect` request (`core/requests`); with a token (the second way of KOR-25,
@@ -243,10 +244,15 @@ export function defaultWorkgroup(store: Store): { readonly org: string; readonly
     : null;
 }
 
-/** The devices for a request of `purpose` in the hub's order and the device the hub prefers (module comment). */
+/**
+ * The devices for a request of `purpose` in the hub's order and the device the hub prefers (module comment).
+ * `requiredFeature` keeps only devices that positively advertised it; an omitted feature is incompatible. When the
+ * hub's preferred device is incompatible, the first online compatible device in the remaining hub order is used.
+ */
 export async function connectDevices(
   context: TasksContext,
   purpose: Purpose = 'request',
+  requiredFeature?: string,
 ): Promise<{ readonly devices: readonly DeviceChoice[]; readonly preselected: string | null }> {
   const home = defaultWorkgroup(context.store);
   const scope = home !== null ? { wg: home.wg } : {};
@@ -258,6 +264,7 @@ export async function connectDevices(
   const devices: DeviceChoice[] = [];
   // one choice per device (its rows of several organizations come together); the keys from the verified logs only
   for (const item of listed.devices) {
+    if (requiredFeature !== undefined && !(item.features ?? []).includes(requiredFeature)) continue;
     if (devices.some((known) => known.device === item.device_id) || deviceKeys(context.store, item.device_id) === null)
       continue;
     devices.push({
@@ -268,7 +275,11 @@ export async function connectDevices(
       can: item.can,
     });
   }
-  const preselected = devices.some((item) => item.device === listed.preferred) ? listed.preferred : null;
+  const preselected = devices.some((item) => item.device === listed.preferred)
+    ? listed.preferred
+    : requiredFeature === undefined
+      ? null
+      : (devices.find((item) => item.online)?.device ?? null);
   return { devices, preselected };
 }
 
