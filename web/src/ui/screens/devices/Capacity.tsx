@@ -98,8 +98,9 @@ const BADGE: Readonly<Record<string, string>> = {
 
 /**
  * The capacity-low badge (`capacity_low`) with its reason and its (i). The (i) stays while its sheet is open, also when
- * a poll ends the warning meanwhile (the sheet then says that nothing is short any more, the badge is gone); closed, it
- * goes with the badge.
+ * a poll ends the warning meanwhile: the badge is gone and the sheet says that the warning has ended (with the current
+ * figures of a runner that reports them; the sentence on an older runner's slots only while the warning lasts); closed,
+ * it goes with the badge. Without the cores the (i) gives the CPU load per core in percent, as the runner reports it.
  */
 export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
   const [open, setOpen] = useState(false);
@@ -151,15 +152,18 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
         onOpenChange={onOpenChange}
       >
         <p>{t('capacity.why.rule')}</p>
-        {load !== null && (
+        {!hub.capacity_low && <p data-testid="devices.capacity-low.why.ended">{t('capacity.why.ended')}</p>}
+        {cpu !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
-            {cpu !== null
-              ? t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', cores(cpu))
-              : // without the cores: the load per core in percent, as the runner reports it
-                t(load.short ? 'capacity.why.cpu.short.percent' : 'capacity.why.cpu.ok.percent', {
-                  load: load.loadPct,
-                  bound: load.boundPct,
-                })}
+            {t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', cores(cpu))}
+          </p>
+        )}
+        {cpu === null && load !== null && (
+          <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
+            {t(load.short ? 'capacity.why.cpu.short.percent' : 'capacity.why.cpu.ok.percent', {
+              load: load.loadPct,
+              bound: load.boundPct,
+            })}
           </p>
         )}
         {short !== null && (
@@ -172,7 +176,7 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
             })}
           </p>
         )}
-        {load === null && short === null && (
+        {hub.capacity_low && load === null && short === null && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
         )}
       </Explain>

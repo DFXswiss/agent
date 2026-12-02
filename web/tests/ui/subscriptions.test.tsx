@@ -1172,7 +1172,11 @@ describe('the page', () => {
     expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 32.8% free');
     expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 3 of 4');
     const offTotal = explain(screen.getByTestId('subscriptions.section.why'));
-    expect(within(offTotal).getByTestId('subscriptions.why.mode')).toHaveTextContent('Each figure: 5 hours × week.');
+    expect(within(offTotal).getByTestId('subscriptions.why.mode')).toHaveTextContent(
+      'Each figure from a reading: 5 hours × week.',
+    );
+    // no token file counted: the rule of a token file is not named
+    expect(within(offTotal).queryByTestId('subscriptions.why.mode.file')).toBeNull();
     expect(offTotal).not.toHaveTextContent('Fable');
     fireEvent.click(within(offTotal).getByTestId('subscriptions.section.why.close'));
     // levels 2 and 3: no Fable information anywhere
@@ -1201,8 +1205,9 @@ describe('the page', () => {
     expect(screen.getByTestId('subscriptions.section.release')).toHaveTextContent('next release');
     const onTotal = explain(screen.getByTestId('subscriptions.section.why'));
     expect(within(onTotal).getByTestId('subscriptions.why.mode')).toHaveTextContent(
-      'Each figure with “Fable only”: 5 hours × the fuller of the week and the week of Fable.',
+      'Each figure from a reading with “Fable only”: 5 hours × the fuller of the week and the week of Fable.',
     );
+    expect(within(onTotal).queryByTestId('subscriptions.why.mode.file')).toBeNull();
     fireEvent.click(within(onTotal).getByTestId('subscriptions.section.why.close'));
     // the (i) on: Beta's week of Fable is the fuller week, its general week is listed but not multiplied
     const on = explain(within(account(id(2))).getByTestId('subscriptions.account.why'));
@@ -1730,10 +1735,28 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
       fireEvent.click(within(why).getByTestId('subscriptions.account.why.close'));
       return found;
     };
+    // the (i) of the total names both rules, each for the figures it made, with the switch off and on
+    const modes = () => {
+      const why = explain(screen.getByTestId('subscriptions.section.why'));
+      const found = [
+        within(why).getByTestId('subscriptions.why.mode').textContent,
+        within(why).getByTestId('subscriptions.why.mode.file').textContent,
+      ];
+      fireEvent.click(within(why).getByTestId('subscriptions.section.why.close'));
+      return found;
+    };
+    expect(modes()).toEqual([
+      'Each figure from a reading: 5 hours × week.',
+      'Each figure from a token file: the one fullest window it names.',
+    ]);
     // off: the file's fullest window, the record's 5 hours × week
     expect(text('operator:team-x')).toContain('A token file names only its fullest window');
     expect(text(id(1))).toContain('Counted: 5 hours × week.');
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(modes()).toEqual([
+      'Each figure from a reading with “Fable only”: 5 hours × the fuller of the week and the week of Fable.',
+      'Each figure from a token file with “Fable only”: the fullest of its 5 hours, week and week of Fable.',
+    ]);
     // on: the file's fullest of the three windows (60 % used: 40 % free), the record without a week of Fable
     expect(within(account('operator:team-x')).getByTestId('subscriptions.account.free')).toHaveTextContent(
       'net 40% free',
@@ -1765,8 +1788,20 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
       'net 0% free',
     );
     expect(text()).toContain('A token file names only its fullest window');
+    // only a token file counted: the (i) of the total names only its rule, never "5 hours × week"
+    const total = () => {
+      const why = explain(screen.getByTestId('subscriptions.section.why'));
+      expect(within(why).queryByTestId('subscriptions.why.mode')).toBeNull();
+      const found = within(why).getByTestId('subscriptions.why.mode.file').textContent;
+      fireEvent.click(within(why).getByTestId('subscriptions.section.why.close'));
+      return found;
+    };
+    expect(total()).toBe('Each figure from a token file: the one fullest window it names.');
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(text()).toContain('the fullest of its 5 hours, week and week of Fable');
+    expect(total()).toBe(
+      'Each figure from a token file with “Fable only”: the fullest of its 5 hours, week and week of Fable.',
+    );
   });
 
   it('explains a used-up subscription whose release is unknown', async () => {
