@@ -91,7 +91,11 @@ that it produces no conflicts."
   `test_legacy_untouched.py`. Develop moving between that run and the merge is the window every pre-merge check has;
   what slips through it fails every later pull request's check while it is among develop's newest 30 commits that touch
   the guest's contracts (about a week), and is repaired with one change file that names it. After that window it is
-  no longer seen - the price of a bounded check.
+  no longer seen - the price of a bounded check; the history watches the files that develop's tip's guest contracts
+  reference, so a change of a file only older contracts referenced is not seen either. A develop whose guest
+  contracts cannot be read is a finding of every check until it is repaired.
+- A revert on `develop` adds a change file (with no parts, or the parts it restores) instead of deleting one: a change
+  file of the base that was removed fails the check.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`
   (the conflict in those two lines is its last), runs `--record <NAME> --summary "<one sentence>"` and turns its gate
   constant into `Change("<NAME>")`; a version gate it kept fails its tests (`VERSION_GATES`).
