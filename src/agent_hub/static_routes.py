@@ -9,11 +9,12 @@ is `503 unavailable`. `GET /build-manifest.json` delivers the build manifest unc
 the security page hashes its exact bytes into the build hash (06-web.md sections 10.3 and 10.5); without a build it is
 the JSON `404 not_found`. `GET /agents.md` delivers the guide for AI agents of the build (its one source
 `src/agent_platform/guide.md`, written into the build by the web client; ADR-056, ADR-492) as `text/markdown`,
-revalidated; without it the JSON `404 not_found`. The installable app (06-web.md section 10.6): `GET /manifest.webmanifest` (the web app manifest,
-`application/manifest+json`) and `GET /sw.js` (the push-only service worker, `text/javascript`; a worker's script must
-stay at the root to control the whole origin) are delivered revalidated (`no-cache`), so a new build reaches every
-installed app with its next start; `GET /icons/<name>.png` delivers the app icons for a day. Without the file each is
-the JSON `404 not_found`. The security headers (CSP) are set by `agent_hub.http.headers` on every response.
+revalidated; without it the JSON `404 not_found`. The installable app (06-web.md section 10.6):
+`GET /manifest.webmanifest` (the web app manifest, `application/manifest+json`) and `GET /sw.js` (the push-only
+service worker, `text/javascript`; a worker's script must stay at the root to control the whole origin) are delivered
+revalidated (`no-cache`), so a new build reaches every installed app with its next start; `GET /icons/<name>.png`
+delivers the app icons for a day. Without the file each is the JSON `404 not_found`. The security headers (CSP) are
+set by `agent_hub.http.headers` on every response.
 """
 
 from __future__ import annotations
