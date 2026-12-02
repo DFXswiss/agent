@@ -79,12 +79,14 @@
 # not start although Lima's starts are retried (HOT-42): the start
 # failure counters rose within 15 minutes. The runner log names the reason.
 #
-# agent-runner-workvm-steps-failing (critical, 0m). More than 20 steps of the
+# agent-runner-workvm-steps-failing (critical, 0m). More than 100 steps of the
 # work VM passes (health, idle, reconcile, ...) failed unexpectedly within 10
 # minutes: increase of agent_runner_workvm_step_failures_total. One VM whose
-# step fails now and then stays below; a device whose every step fails (on
-# 2026-12-02 about 400 in 10 minutes, for 27 minutes) does not. The runner log
-# lines runner.workvm step_failed name the step, the error type and its place.
+# every step fails makes about 50 in 10 minutes (health every 30 s, slot,
+# idle and guard every minute) and stays below, as does one that fails now and
+# then; a device whose steps fail for many VMs at once (on 2026-12-02 about
+# 400 in 10 minutes, for 27 minutes) does not. The runner log lines
+# runner.workvm step_failed name the step, the VM, the error type and place.
 #
 # agent-runner-self-check-failed (critical, 0m). The runner process could not
 # start a thread, open a file or start a process (its own check every 15 s,
@@ -94,7 +96,7 @@
 # could no longer write its metrics): one of them rose within 15 minutes. A
 # minute of refusals of a limit of its own process (threads, open_files) ends
 # the runner with exit 75 and launchd starts it again (log lines runner.alert
-# self_check_failed and runner.alert self_restart); threads_in_system,
+# pass_failing area=selfcheck and runner.alert self_restart); threads_in_system,
 # open_files_in_system and processes are limits outside the process and only
 # raise the alert.
 #
@@ -767,13 +769,14 @@ groups:
           severity: critical
           component: agent-platform
         annotations:
-          summary: Most steps of the work VM passes of a runner device fail
+          summary: The work VM passes of a runner device fail for many VMs at once
           description: >-
-            agent_runner_workvm_step_failures_total rose by more than 20 within
-            10 minutes: the health, idle and other passes of the work VMs fail
-            step after step, so work VMs cannot be started, checked or ended.
-            The runner log lines runner.workvm step_failed name the step, the
-            error type and its place.
+            agent_runner_workvm_step_failures_total rose by more than 100 within
+            10 minutes, more than one VM whose every step fails makes (about
+            50): the health, idle and other passes fail for many work VMs, so
+            work VMs cannot be started, checked or ended. The runner log lines
+            runner.workvm step_failed name the step, the VM, the error type and
+            its place.
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -805,7 +808,7 @@ groups:
               datasource: { type: __expr__, uid: __expr__ }
               expression: B
               conditions:
-                - evaluator: { type: gt, params: [20] }
+                - evaluator: { type: gt, params: [100] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
@@ -831,7 +834,7 @@ groups:
             so that launchd starts it again. The restarts are kept
             in the runner's store, so the alert also sees a restart of a
             process that could no longer write its metrics. The runner log
-            lines runner.alert self_check_failed and runner.alert self_restart
+            lines runner.alert pass_failing area=selfcheck and self_restart
             name the reason (threads, threads_in_system, open_files,
             open_files_in_system, processes); threads_in_system,
             open_files_in_system and processes are limits outside the process

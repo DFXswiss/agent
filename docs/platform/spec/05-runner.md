@@ -70,10 +70,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s.
   Task `self-check` (`agent_runner.selfcheck`): every 15 s the daemon starts a thread, opens a pipe and starts
   `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread` while the
-  process holds at least 90 % of its own limit, `kern.num_taskthreads`; `threads_in_system`: the same below that;
-  `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`: `EAGAIN` of `fork`) writes `runner.alert
-  self_check_failed reason=<reason>` once per series and counts `agent_runner_device_self_check_failures_total{reason}`;
-  a series ends after three passing rounds in a row. When a limit of the process itself (`threads`, `open_files`) is
+  process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
+  limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
+  `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
+  `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
+  after three passing rounds in a row). When a limit of the process itself (`threads`, `open_files`) is
   still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
   stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
   {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor

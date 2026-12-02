@@ -791,7 +791,7 @@ def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
         time.sleep(0.01)
     assert ended == [75]
     text = captured.stderr.getvalue()
-    assert "runner.alert self_check_failed reason=threads" in text
+    assert "runner.alert pass_failing area=selfcheck pass=probe reason=threads" in text
     assert "runner.alert self_restart reason=threads failed_s=60" in text
     assert "runner.supervisor restart_requested reason=threads" in text
     assert text.index("restart_requested") < text.index("runner.supervisor stopped")

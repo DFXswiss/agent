@@ -16,28 +16,33 @@ supervisor logs it and restarts the task) and never restarts the daemon. CPython
 `pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's (`kern.num_threads`) or
 memory for a stack. So a `threads` refusal stays `threads` only while the process itself holds at least `OWN_SHARE` of
 its own limit (`threading.active_count()`, a lower bound; the limit read once with `task_thread_limit`); below that it
-is `threads_in_system`. Without a known limit (another system than macOS) it stays `threads`.
+is `threads_in_system`. Without a known limit it stays `threads`: on another system than macOS, and on macOS when the
+limit cannot be read (logged once, `runner.selfcheck thread_limit=unknown`).
 
-The first refused probe of a series logs `runner.alert self_check_failed reason=<reason>` and counts
-`agent_runner_device_self_check_failures_total{reason}` (alert `agent-runner-self-check-failed`). A series ends only
-after `CLEAR_ROUNDS` passing rounds in a row (`runner.selfcheck recovered failed_s=<n>`): at the limit a thread that
-ends now and then frees a place a single probe may catch, and the series must not end on it.
+Every refused probe counts `agent_runner_device_self_check_failures_total{reason}` (alert
+`agent-runner-self-check-failed`). The alarm of the series is the pass alarm of the daemon's passes
+(`failplace.PassAlarm`, area `selfcheck`, pass `probe`): the first refusal writes `runner.alert pass_failing
+area=selfcheck pass=probe reason=<reason>` once, and `CLEAR_ROUNDS` passing rounds in a row end it (`runner.alert
+pass_recovered area=selfcheck pass=probe`) - at the limit a thread that ends now and then frees a place a single probe
+may catch, and the series must not end on it. The task `files-watch` (`files.Watch`) warns at 70 % of the open files;
+the probe here sees the refusal itself, which decides a restart, and also one of the system's file table that no count
+of the process's own descriptors shows.
 
 Only the limits of the process itself are healed by a new process (`RESTART_REASONS`: `threads`, `open_files`). When
 such a limit is still refused `RESTART_AFTER_S` after its first refusal (a series of its own: refusals of a limit
 outside the process never count towards that minute, and `CLEAR_ROUNDS` rounds in a row without such a refusal end
 it), the check writes `runner.alert self_restart reason=<reason> failed_s=<n>`; the task stores the restart
-(`runner.sync_state` key `STATE_KEY`, so
-`agent_runner_device_self_restarts_total{reason}` counts every daemon's restarts and the alarm sees one even when the
+(`runner.sync_state` key `STATE_KEY`, so `agent_runner_device_self_restarts_total{reason}` counts every daemon's
+restarts and the alarm sees one even when the
 exhausted process could no longer write its metrics) and asks the supervisor to end the daemon with
 `supervisor.EXIT_RESTART` (`Supervisor.restart`); launchd's `KeepAlive` starts it again. The restart counts only once
 it is stored (`SelfCheck.recorded`); a restart whose record failed (`runner.selfcheck save_failed`) still happens but
 is neither exported nor counted for the bound below by the next daemon. A limit outside the process
 (`threads_in_system`, `open_files_in_system`, `processes`) only raises the alarm: other processes hold it, and a
-restart would not free it
-(HOT-59). At most `RESTARTS_PER_HOUR` restarts within an hour (wall time, stored with the restarts: the host's clock is
-monotonic and does not survive the process): one more logs `runner.alert self_restart_held reason= restarts_1h=` once
-per series instead, so a cause that comes back at once never restarts the daemon in a loop.
+restart would not free it (HOT-59). At most `RESTARTS_PER_HOUR` restarts within an hour (wall time, stored with the
+restarts: the host's clock is monotonic and does not survive the process): one more logs `runner.alert
+self_restart_held reason= restarts_1h=` once per series instead, so a cause that comes back at once never restarts the
+daemon in a loop.
 """
 
 from __future__ import annotations
@@ -51,12 +56,15 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from agent_runner import files
+from agent_runner.failplace import PassAlarm
 
 PROBE_S = 15.0
 RESTART_AFTER_S = 60.0
 """How long after its first refusal a series must still be refused before the daemon ends itself for a restart."""
-CLEAR_ROUNDS = 3
-"""Passing rounds in a row that end a series."""
+CLEAR_ROUNDS = PassAlarm.CLEAN_PASSES
+"""Rounds in a row without a refusal that end a series (the alarm's and the restart's alike)."""
+AREA = "selfcheck"
+PASS = "probe"
 RESTARTS_PER_HOUR = 3
 HOUR_S = 3600.0
 JOIN_S = 5.0
@@ -187,14 +195,12 @@ class SelfCheck:
         """Restarts per reason of every daemon of this device (`agent_runner_device_self_restarts_total`)."""
         self.recent = list(recent)
         """Wall times of the restarts within the last hour (the bound `RESTARTS_PER_HOUR`)."""
-        self.since: float | None = None
-        """When the first refused probe of the current series was seen."""
+        self.alarm = PassAlarm(self._line, AREA)
+        """The alarm of the refused probes (`failplace.PassAlarm`, pass `PASS`)."""
         self.own_since: float | None = None
         """When the first refusal of a limit of the process itself (`RESTART_REASONS`) in this series was seen."""
         self.own_clear = 0
-        """Rounds in a row without such a refusal; `CLEAR_ROUNDS` of them end that series on its own."""
-        self.passes = 0
-        """Passing rounds in a row within the current series."""
+        """Rounds in a row without such a refusal; `CLEAR_ROUNDS` of them end that series."""
         self.held = False
         """The restart of the current series was held back by the bound (logged once)."""
         self.due: str | None = None
@@ -218,31 +224,23 @@ class SelfCheck:
         if reason == "threads":
             reason = self._threads()
         now = self.clock()
-        if reason in RESTART_REASONS:
-            self.own_clear = 0
-        else:  # passed, or refused by a limit outside the process: the restart's own series ends on its own
-            self.own_clear += 1
-            if self.own_clear >= CLEAR_ROUNDS:
-                self.own_since = None
         if reason is None:
-            if self.since is not None:
-                self.passes += 1
-                if self.passes >= CLEAR_ROUNDS:
-                    self._line(f"runner.selfcheck recovered failed_s={int(now - self.since)}")
-                    self.since, self.own_since, self.passes, self.held = None, None, 0, False
-            return None
-        self.failures[reason] += 1
-        self.passes = 0
-        if self.since is None:
-            self.since = now
-            self._line(f"runner.alert self_check_failed reason={reason}")
+            self.alarm.ok(PASS)
+        else:
+            self.failures[reason] += 1
+            self.alarm.failed(PASS, f"reason={reason}")
         if reason in RESTART_REASONS:
             # the minute counts from the first refusal of a limit of the process itself, never from one outside it
+            self.own_clear = 0
             if self.own_since is None:
                 self.own_since = now
             failed = now - self.own_since
             if failed >= self.restart_after and self.due is None:
-                self._decide(reason, failed)
+                self._decide(str(reason), failed)
+        else:  # passed, or refused by a limit outside the process: the restart's series ends after CLEAR_ROUNDS
+            self.own_clear += 1
+            if self.own_clear >= CLEAR_ROUNDS:
+                self.own_since, self.held = None, False
         return reason
 
     def _decide(self, reason: str, failed: float) -> None:

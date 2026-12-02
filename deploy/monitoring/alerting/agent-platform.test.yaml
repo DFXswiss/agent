@@ -236,15 +236,16 @@ tests:
         alertname: agent-runner-vm-start-failed
         exp_alerts: []
 
-  # Work VM steps failing: test-device fails 50 steps at once (every step of a pass, as on the night of the finding)
-  # and fires at once; ok-device fails 5 steps at 10m15s and stays below the 20 of the rule while they are in the
-  # window (11m); the alert clears once the increase has left the 10-minute window.
+  # Work VM steps failing: test-device fails 400 steps at once (every step for many VMs, as on the night of the
+  # finding) and fires at once; ok-device has one VM whose every step fails for ten minutes from 10m15s (about 50,
+  # here 60) and stays below the 100 of the rule while they are in the window (11m); the alert clears once the
+  # increase has left the 10-minute window.
   - interval: 15s
     input_series:
       - series: 'agent_runner_workvm_step_failures_total{server="test-device"}'
-        values: '0x8 50x150'
+        values: '0x8 400x150'
       - series: 'agent_runner_workvm_step_failures_total{server="ok-device"}'
-        values: '0x40 5x118'
+        values: '0x40 60x118'
     alert_rule_test:
       - eval_time: 1m
         alertname: agent-runner-workvm-steps-failing

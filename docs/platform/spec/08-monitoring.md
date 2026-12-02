@@ -156,8 +156,8 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-reads-slow` (critical, HOT-46) | `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage) | 0m |
 | `agent-runner-store-pool-timeouts` (HOT-42) | `sum by (server)(increase(agent_runner_store_connection_timeouts_total[10m])) > 0` | 0m |
 | `agent-runner-vm-start-failed` (HOT-42) | `sum by (server)(increase(agent_runner_vm_start_failures_total[15m])) + sum by (server)(increase(agent_runner_workvm_start_failures_total[15m])) > 0` (the runner log names the reason) | 0m |
-| `agent-runner-workvm-steps-failing` (critical) | `sum by (server)(increase(agent_runner_workvm_step_failures_total[10m])) > 20` (log lines `runner.workvm step_failed` name step, error type and place) | 0m |
-| `agent-runner-self-check-failed` (critical) | `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total[15m])) > 0` (log lines `runner.alert self_check_failed` and `self_restart` name the reason) | 0m |
+| `agent-runner-workvm-steps-failing` (critical) | `sum by (server)(increase(agent_runner_workvm_step_failures_total[10m])) > 100` (one VM whose every step fails makes about 50; log lines `runner.workvm step_failed` name step, VM, error type and place) | 0m |
+| `agent-runner-self-check-failed` (critical) | `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason) | 0m |
 | `agent-runner-agent-start-timeout` (HOT-42) | `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session) | 0m |
 | `agent-runner-outbox-rejected` | `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44) | 0m |
 | `agent-runner-subscription-unmeasurable` | `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age) | 0m |
@@ -179,7 +179,12 @@ runner took the hub's position, `05-runner.md` §2.3, HOT-25), `outbox_discarded
 10 times in 60 s of its run time and stays in its restart while the daemon goes on, `05-runner.md` §1.1, HOT-59),
 `pass_failing area=<workvm|vm> pass=<name> error=<type> [errno=<name>] at=<place>` / `pass_recovered` (log line only;
 once per failing pass of the work VM and VM tasks, also for a failure of the whole device such as `errno=EMFILE`;
-the pass catches it and goes on, so `task_failing` never sees it; HOT-59) and
+the pass catches it and goes on, so `task_failing` never sees it; HOT-59), `pass_failing area=selfcheck pass=probe
+reason=<reason>` / `pass_recovered area=selfcheck pass=probe` (the daemon's check of itself was refused, task
+`self-check`; counted in `agent_runner_device_self_check_failures_total`), `self_restart reason=<reason>
+failed_s=<n>` (the daemon ends itself with exit 75 for a restart; counted in `agent_runner_device_self_restarts_total`),
+`self_restart_held reason=<reason> restarts_1h=<n>` (a fourth restart within an hour held back; all three
+`05-runner.md` §1.1, alert `agent-runner-self-check-failed`) and
 `loop_stalled seconds=<s> at=<frames>` (log line only; the daemon's event loop did not run for more than one second,
 once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49), `open_files_high
 open=<n> limit=<n> percent=<p>` (log line only; the daemon's open descriptors passed 70 % of its limit, task
@@ -189,8 +194,8 @@ the limit to the need; all three `05-runner.md` §1.1, HOT-61) and `memory_growi
 grown_bytes=<growth> seconds=<s>` (log line only; the daemon's own peak resident memory grew by 256 MiB or more within
 30 s, read by the thread of `loop-watch` with `getrusage`, without a `fork`, once per episode; `runner.memory settled`
 ends it; the peak only rises, so growth below an earlier peak is not seen; no other figure of the monitoring measures
-the runner process itself; HOT-63). No alert rule watches them yet; they are read in the audit log
-and the runner log.
+the memory of the runner process itself; HOT-63). Except for the self-check lines (above), no alert rule watches
+them yet; they are read in the audit log and the runner log.
 
 ## 6. Display in agent.dfx.swiss
 

@@ -326,7 +326,7 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert expr("agent-runner-workvm-steps-failing") == (
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )
-    assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [20]}
+    assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [100]}
     assert expr("agent-runner-self-check-failed") == (
         "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
         " + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))"

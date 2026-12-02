@@ -177,9 +177,9 @@ def test_a_minute_of_refusals_decides_one_restart() -> None:
     assert (found.restarts["threads"], found.recent) == (3, [10000.0])
     assert found.failures == {**dict.fromkeys(check.REASONS, 0), "threads": 5}
     assert log.getvalue().splitlines() == [
-        "runner.alert self_check_failed reason=threads",
+        "runner.alert pass_failing area=selfcheck pass=probe reason=threads",
         "runner.alert self_restart reason=threads failed_s=60",
-        "runner.selfcheck recovered failed_s=120",  # after three passing rounds in a row
+        "runner.alert pass_recovered area=selfcheck pass=probe",  # after three passing rounds in a row
     ]
 
 
@@ -189,7 +189,8 @@ def test_three_passing_rounds_end_the_series_before_the_minute() -> None:
     found = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: answers.pop(0))
     rounds(found, clock, [0, 15, 30, 45, 60, 105])
     assert found.due is None  # 45 s of the new series only
-    assert found.since == 60.0
+    assert found.own_since == 60.0
+    assert found.alarm.failing == {check.PASS: "reason=threads"}  # raised again by the new series
     assert found.restarts == dict.fromkeys(check.REASONS, 0)
 
 
@@ -202,7 +203,7 @@ def test_a_limit_outside_the_process_raises_the_alarm_but_never_restarts(reason:
     seen, due = rounds(found, clock, [0, 60, 600])
     assert seen == [reason, reason, reason]
     assert due == [None, None, None]
-    assert log.getvalue().splitlines() == [f"runner.alert self_check_failed reason={reason}"]
+    assert log.getvalue().splitlines() == [f"runner.alert pass_failing area=selfcheck pass=probe reason={reason}"]
     assert found.failures[reason] == 3
 
 
@@ -218,7 +219,7 @@ def test_refusals_outside_the_process_never_count_towards_the_minute_of_a_restar
     assert due[:9] == [None] * 9  # one threads refusal at 90 s, 30 s of them at 120 s
     assert due[9] == "threads"  # 60 s after the first threads refusal
     assert log.getvalue().splitlines() == [
-        "runner.alert self_check_failed reason=processes",
+        "runner.alert pass_failing area=selfcheck pass=probe reason=processes",
         "runner.alert self_restart reason=threads failed_s=60",
     ]
 
@@ -232,7 +233,7 @@ def test_two_lone_refusals_of_the_process_far_apart_never_restart_it() -> None:
     _seen, due = rounds(found, clock, [15 * index for index in range(242)])
     assert due[-1] is None
     assert found.own_since == 3615.0  # the second refusal begins a new series of its own
-    assert found.since == 0.0  # the alarm's series goes on
+    assert found.alarm.failing == {check.PASS: "reason=threads"}  # the alarm's series goes on
 
 
 def test_at_most_three_restarts_an_hour() -> None:
