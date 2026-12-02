@@ -192,6 +192,31 @@ def test_a_details_or_summary_tag_ends_the_line_before_it(text: str, lines: list
     assert codes(text) == ["summary_too_long"]
 
 
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        ("A.\n<details><summary>\nB. C.\n</details>", ["A.", "B. C."]),
+        ("A.\n<details open><summary>\nB. C.\n</details>", ["A.", "B. C."]),
+        ("A.\n<details><summary>B. C.\n<details>\nD.\n</details>\n</details>", ["A.", "B. C."]),
+    ],
+)
+def test_an_unclosed_summary_ends_at_the_next_details_tag(text: str, lines: list[str]) -> None:
+    assert shown(text) == lines
+    assert codes(text) == ["summary_too_long"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Summary.\n\\<details>\nA long visible log.\n\\</details>",
+        "Summary.\n\\<!-- A long visible log. -->",
+        "Summary.\n\\<details open>\nA long visible log.\n\\</details>",
+    ],
+)
+def test_an_escaped_tag_is_text(text: str) -> None:
+    assert codes(text) == ["summary_too_long"]
+
+
 @pytest.mark.parametrize("text", ["One.\n<!-->\nTwo. Three.\n-->", "One.\n<!--->\nTwo. Three.\n-->"])
 def test_an_empty_html_comment_hides_nothing(text: str) -> None:
     assert "Two. Three." in shown(text)
@@ -263,6 +288,12 @@ def test_too_many_visible_sentences_are_refused(text: str, counted: list[tuple[s
         ("Version 1.2 of test.run is out.", 1),
         ("Wait... what?!", 2),
         ("No full stop", 1),
+        ("Fixed the retry path, e.g. for timeouts.", 1),
+        ("One path, i.e. the slow one, etc. and more.", 1),
+        ("Model A vs. model B: no change.", 1),
+        ("See no. 5 and Nr. 7 of the list.", 1),
+        ("Behoben, z.B. die Wiederholung, bzw. der Abbruch, usw. und mehr.", 1),
+        ("No. The other one.", 2),
     ],
 )
 def test_sentences_end_at_a_mark_before_a_space(line: str, count: int) -> None:

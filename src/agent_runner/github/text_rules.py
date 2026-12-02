@@ -8,9 +8,9 @@ registered. Every refusal names the broken rules as `CODES` and a sentence with 
 unless it is a short label (`LABEL_LIMIT`); `<br>` and `<p>` break the line. Code - inline, fenced or indented, as
 GitHub renders it (`without_code`) - is text, not markup, so a tag inside it is no tag, and every line of a visible
 code block counts. Each non-blank visible line is counted as at least one sentence, and every `.`, `!` or `?` followed
-by a space, a tag or the line end ends one (`sentences`). A comment that is one sentence needs no
-`<details>`. A text with nothing visible - also an empty text and a new pull request without one (`written`) - has no
-summary.
+by a space, a tag or the line end ends one, except after a common abbreviation (`_SENTENCE_END`, `sentences`). A
+comment that is one sentence needs no `<details>`. A text with nothing visible - also an empty text and a new pull
+request without one (`written`) - has no summary.
 
 **Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) binds a
 comment; a pull request text is bound by the rule its repository's `CONTRIBUTING.md` states for it in the line
@@ -66,21 +66,27 @@ NUMBERS = {
     word: value
     for value, word in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)
 }
-_COMMENT = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
-"""An HTML comment as GitHub reads it: `<!-->` and `<!--->` end at once and hide nothing."""
+_COMMENT = re.compile(r"(?<!\\)<!--(?:-?>|.*?-->)", re.DOTALL)
+"""An HTML comment as GitHub reads it: `<!-->` and `<!--->` end at once and hide nothing; an escaped `\\<!--` is
+text (so is every escaped tag below)."""
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
 _INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 _HEADING = re.compile(r"^#{1,6}[ \t]+")
 _EMPHASIS = re.compile(r"\*+|(?<!\w)__+|__+(?!\w)")
-_TAG = re.compile(r"<(/?)(details|summary)\b([^>]*)>", re.IGNORECASE)
+_TAG = re.compile(r"(?<!\\)<(/?)(details|summary)\b([^>]*)>", re.IGNORECASE)
 _OPEN = re.compile(r"(?:^|\s)open(?:[\s=]|$)", re.IGNORECASE)
-_BREAK = re.compile(r"<br\s*/?>|</?p\b[^>]*>", re.IGNORECASE)
+_BREAK = re.compile(r"(?<!\\)(?:<br\s*/?>|</?p\b[^>]*>)", re.IGNORECASE)
 LABEL_LIMIT = 60
 """The longest `<summary>` text that is a label, not a sentence: it is always visible, but a short label without the
 end of a sentence (`Details`) is no part of the summary."""
-_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$|<)")
+_SENTENCE_END = re.compile(
+    r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)[.!?]+(?=\s|$|<)(?!(?<=\bn[or]\.)\s*\d)",
+    re.IGNORECASE,
+)
+"""The end of a sentence: `.`, `!` or `?` before a space, a tag or the line end - not after `e.g.`, `i.e.`, `etc.`,
+`vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number."""
 _ANY_TAG = re.compile(r"<[^>]*>")
 _LABELED = re.compile(r"^(EN|DE):")
 _REPO_RULE = re.compile(
@@ -234,7 +240,12 @@ def visible(body: str) -> str | None:
     for match in _TAG.finditer(text):
         closing, tag = bool(match.group(1)), match.group(2).lower()
         summary = tag == "summary" and bool(shown) and all(shown[:-1])  # the summary of a shown <details>
-        if all(shown) and not (summary and closing and label is not None):
+        # a summary ends at </summary>, or - as an HTML parser closes it - at the next <details> or </details>
+        ends_label = label is not None and (tag == "details" or (summary and closing))
+        if ends_label:
+            kept.append(_label(text[label : match.start()]))
+            label = None
+        elif all(shown):
             kept.append(text[start : match.start()] + "\n")  # a block tag ends the line before it
         if tag == "details":
             if closing and not shown:
@@ -243,12 +254,8 @@ def visible(body: str) -> str | None:
                 shown.pop()
             else:
                 shown.append(_OPEN.search(match.group(3)) is not None)
-        elif summary:
-            if not closing:
-                label = match.end()
-            elif label is not None:
-                kept.append(_label(text[label : match.start()]))
-                label = None
+        elif summary and not closing:
+            label = match.end()
         start = match.end()
     if shown:
         return None

@@ -59,11 +59,13 @@ The **visible part** is what GitHub shows unfolded: everything but HTML comments
 `<details>…</details>`. The content of a `<details open>` is shown, and so is the `<summary>` of a shown `<details>`;
 a summary that is a short label (at most 60 characters, no end of a sentence, like `Details`) is no part of the
 summary, a longer one or one with sentences counts as a visible line. `<details>`, `<summary>`, `<br>` and `<p>` break
-the line, and `<!-->` / `<!--->` are empty comments that hide nothing, as GitHub reads them. A tag inside
+the line, and `<!-->` / `<!--->` are empty comments that hide nothing, as GitHub reads them; a `<summary>` without
+`</summary>` ends at the next `<details>` or `</details>`, and a tag escaped with `\` is text. A tag inside
 inline code or a code block as GitHub renders it (a fence closed by one at least as long or open to the end of the
 text, an indented block after a blank line) is text, not a tag, and every line of a visible code block counts (a
 pasted log belongs into `<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?`
-before a space, a tag or the line end ends one. A comment that is one sentence needs no `<details>`. A repository rule needs
+before a space, a tag or the line end ends one, except after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`
+and `no.` / `nr.` before a number. A comment that is one sentence needs no `<details>`. A repository rule needs
 the labels for more, and for a pull request text always: `EN:` first, optionally `DE:`, each alone on its own line and
 once. The judged text is what the operation leaves on GitHub: the `body`, also an empty one, and the empty text of a
 new pull request without a `body`; an update without `body` leaves the text as it is and is not judged. A text with
