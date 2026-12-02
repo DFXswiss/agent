@@ -132,7 +132,8 @@ test('every card of the start page shows exactly one state in plain words, "Agen
   const task = async (title: string) => (await api.createTasks(user.org, wg, [title]))[0]!;
   await operation(asking, 'human.question', { question: 'Which release?' }, { state: 'succeeded', result: {} });
   await walk(asking, ['idle']);
-  await walk(await working(await task('Crash on start')), ['failed'], { reason: 'agent_exited' });
+  // a failure of the session's own work: the platform does not start it again (ADR-371 §1), the task stays failed
+  await walk(await working(await task('Crash on start')), ['failed'], { reason: 'oom' });
   // the owner's case (2026-12-01): a started task whose agent ended its turn – no agent works on it
   await walk(await working(await task('Rest after the work')), ['idle']);
   const running = await working(await task('Run the nightly build'));
