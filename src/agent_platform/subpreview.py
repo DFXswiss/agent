@@ -7,13 +7,14 @@ holds a subscription and provider (`lines`, as `subscriptions history` names the
 computed from the rows of the course (`rows_of` and `members` of `subscriptions history`: the subscriptions of
 `subscriptions list`, the token files of the granted organizations for the holder of the platform role `operator`, a
 file named like an own subscription that subscription; one read, one check of the role), from the newest measurement of
-each subscription - its reading and the hub's states as the list shows them now, read with the releases
-(`record_sample` and `file_sample` here: `release` of a record's state; a token file's `until`, for Fable the later of
-it and `fable.release`). The value of a category at a later time `t` is the page's figure at `t` (`figure` of
-`subscriptions history`: the mean of the product of the counted windows of each subscription): a window whose reset has
-passed is free again, the fuller of the week and the week of Fable binds at that time (with `--fable`), a subscription
-the hub counts as exhausted is 0 % until its known release and counts with its windows from then on, one without a known
-release - or with one that has passed - or without a counted window stays 0 %; one without a figure now is left out.
+each subscription as it counts now (`at_time`) - its reading and the hub's states as the list shows them, with the
+releases (`release` of a record's state, as `figure` counts it; a token file's `until`, for Fable the later of it and
+`fable.release`, which only the preview counts: `file_sample` here). The value of a category at a later time `t` is the
+page's figure at `t` (`figure` of `subscriptions history`: the mean of the product of the counted windows of each
+subscription): a window whose reset has passed is free again, the fuller of the week and the week of Fable binds at that
+time (with `--fable`), a subscription the hub counts as exhausted is 0 % until its known release and counts with its
+windows from then on (a record's release that has passed already counts so now, as in the course), one without a known
+release or without a counted window stays 0 %; one without a figure now is left out.
 The value changes only at the resets of the counted windows and the releases in `(now, now + 7 days]`: `points` are
 now, every such moment at which the total changes, and the end; `milestones` name for 50, 75 and 100 % free the first
 point that reaches it (`from` when it holds already now, null when not within the 7 days; none for a category without a
@@ -35,28 +36,28 @@ REACHED = 1e-9
 """A value that reaches a mark: the figure is a product and a mean of shares, so a mark may be missed by rounding."""
 
 
-def record_sample(value: Any) -> dict[str, Any]:
-    """A record's sample (`subhistory.record_sample`, which checks the sample and both states, so they are objects
-    here) with the releases of its states."""
-    found = subhistory.record_sample(value)
-    release, fable_release = (subhistory._ms(value[key].get("release")) for key in ("state", "fable_state"))
-    return {**found, "release": release, "fable_release": fable_release}
-
-
-def file_sample(value: Any) -> dict[str, Any] | None:
-    """A token file's sample (`subhistory.file_sample`) with its release (`until` while exhausted, `operatorRow` of the
-    web) and its release for Fable (`fileFable`: the later of that and the release of its used-up window); None for a
-    file never read."""
-    found = subhistory.file_sample(value)
-    if found is None:
-        return None
-    entry = value["entry"]
+def _until(found: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+    """A token file's entry with the releases only the preview counts: `until` while exhausted (`operatorRow` of the
+    web) and for Fable the later of it and the release of its used-up window (`fileFable`). The course keeps a token
+    file's snapshot state (`figure`), so they are not its `release` keys."""
     until = subhistory._ms(entry.get("until")) if found["usage"] == "exhausted" else None
     fable = entry.get("fable")
     window = subhistory._ms(fable.get("release")) if isinstance(fable, dict) else None
     releases = [at for at in (until, window) if at is not None]
     exhausted = found["fable_usage"] == "exhausted" and releases
-    return {**found, "release": until, "fable_release": max(releases) if exhausted else None}
+    return {**found, "until": until, "fable_until": max(releases) if exhausted else None}
+
+
+def file_sample(value: Any) -> dict[str, Any] | None:
+    """A token file's sample (`subhistory.file_sample`, which checks it and its later entries) with the preview's
+    releases (`_until`) on its entry and on each later one; None for a file never read."""
+    found = subhistory.file_sample(value)
+    if found is None:
+        return None
+    # `file_sample` checked every later item (`from` a time, `entry` an object) and sorted them by `from`, as here
+    raw = sorted(((subhistory._ms(item["from"]) or 0, item["entry"]) for item in value.get("later") or []), key=lambda x: x[0])
+    later = [(start, _until(entry, item)) for (start, entry), (_start, item) in zip(found["later"], raw, strict=True)]
+    return {**_until(found, value["entry"]), "later": later}
 
 
 def _counted(sample: dict[str, Any], fable: bool) -> list[tuple[str, float, int | None]]:
@@ -67,14 +68,22 @@ def _counted(sample: dict[str, Any], fable: bool) -> list[tuple[str, float, int 
 
 
 def released(sample: dict[str, Any], fable: bool, now: int, at: int) -> dict[str, Any]:
-    """The sample as it counts at `at` if nothing more is used after `now` (`releasedAt` of the web): exhausted with a
-    known release in `(now, at]` and a counted window, it is usable from its release on; else as it is (one without a
-    counted window has no product to count with and stays at its 0 %)."""
-    key = "fable_usage" if fable else "usage"
-    release = sample["fable_release" if fable else "release"]
-    if sample[key] != "exhausted" or release is None or not now < release <= at or not _counted(sample, fable):
+    """The sample as it counts at `at` if nothing more is used after `now` (`releasedAt` of the web). A record's release
+    (`release`) is counted by `figure` itself: usable from it on. A token file's (`until`, only the preview's) is
+    counted here when it lies in `(now, at]`. One without a counted window has no product to count with after its
+    release: it stays at its 0 % (its release dropped), so it never drops out of the mean while nothing resets."""
+    key, prefix = ("fable_usage", "fable_") if fable else ("usage", "")
+    if sample[key] != "exhausted":
         return sample
-    return {**sample, key: "usable"}
+    if not _counted(sample, fable):
+        return {**sample, f"{prefix}release": None, f"{prefix}until": None}
+    until = sample.get(f"{prefix}until")
+    return {**sample, key: "usable"} if until is not None and now < until <= at else sample
+
+
+def _releases(sample: dict[str, Any], fable: bool) -> list[int | None]:
+    prefix = "fable_" if fable else ""
+    return [sample[f"{prefix}release"], sample.get(f"{prefix}until")]
 
 
 def changes(samples: list[dict[str, Any]], fable: bool, now: int) -> list[int]:
@@ -83,7 +92,7 @@ def changes(samples: list[dict[str, Any]], fable: bool, now: int) -> list[int]:
     found: set[int | None] = set()
     for sample in samples:
         if sample["fable_usage" if fable else "usage"] == "exhausted":
-            found.add(sample["fable_release" if fable else "release"])
+            found.update(_releases(sample, fable))
         found.update(resets for _name, _used, resets in _counted(sample, fable))
     return sorted(at for at in found if at is not None and now < at <= now + PREVIEW_MS)
 
@@ -120,6 +129,12 @@ def line(samples: list[dict[str, Any]], fable: bool, now: int) -> dict[str, Any]
     }
 
 
+def _now(own: list[dict[str, Any]], named: list[dict[str, Any]], now: int) -> dict[str, Any] | None:
+    """The newest measurement of a subscription as it counts now - its own, else that of the token file named like it,
+    a token file with its entry of now (`at_time`): what the list shows now; None without one."""
+    return subhistory.at_time(subhistory.sample_at(own, now + 1) or subhistory.sample_at(named, now + 1), now)
+
+
 def preview(rows: list[tuple[Any, ...]], *, fable: bool, now: int) -> dict[str, Any]:
     """The `preview` of `subscriptions history --preview` from the rows the course was computed from (`rows_of`;
     module docstring)."""
@@ -127,12 +142,7 @@ def preview(rows: list[tuple[Any, ...]], *, fable: bool, now: int) -> dict[str, 
     provider, name = subhistory.PROVIDER
     for category in subhistory.CATEGORIES:
         if found := subhistory.members(rows, category):
-            # the newest measurement of each subscription: what the list shows now
-            newest = [
-                last
-                for _entry, own, named in found
-                if (last := subhistory.sample_at(own, now + 1) or subhistory.sample_at(named, now + 1)) is not None
-            ]
+            newest = [sample for _entry, own, named in found if (sample := _now(own, named, now)) is not None]
             lines.append({"category": category, "provider": provider, "name": name, **line(newest, fable, now)})
     text = subhistory._text
     return {"from": text(now), "until": text(now + PREVIEW_MS), "lines": lines}

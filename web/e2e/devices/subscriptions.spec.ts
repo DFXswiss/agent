@@ -106,7 +106,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await expect(page.getByTestId('subscriptions.page')).toBeVisible();
 });
 
-test('"net free" over time stands at the top: a line per provider, its exact values, ranges and "Fable"', async ({
+test('"net free" over time stands at the top: a line per category and provider, its values, ranges and "Fable"', async ({
   page,
   baseURL,
 }, info) => {
@@ -131,13 +131,12 @@ test('"net free" over time stands at the top: a line per provider, its exact val
     },
   ]);
   await expect(page.getByTestId('claude.connected')).toBeVisible();
-  // the measurement the hub keeps as a sample of the course: 5 hours 59 % × week 18 % left = net 10.6 %; for Fable
-  // 5 hours 59 % × the fuller of the week (18 %) and the week of Fable (50 %) = 10.6 % as well (ADR-091 §3a, corrected
-  // 2026-12-02: the week of Fable is a cap inside the week)
+  // the measurement the hub keeps as a sample of the course: 5 hours 59 % × week 50 % left = net 29.5 %; for Fable
+  // 5 hours 59 % × the fuller week, the week of Fable with 18 % left = 10.6 %
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 },
-    { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
-    { window: 'weekly:Fable', used_percent: 50, resets_in_s: 6 * 86400 },
+    { window: 'seven_day', used_percent: 50, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 82, resets_in_s: 6 * 86400 },
   ]);
   await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
@@ -152,9 +151,9 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   );
   expect(above).toBeTruthy();
   // the own subscription is in "DFX Workspace": its line is that category's total
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
+  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 29.5% free');
   // the preview of the next 7 days (ADR-091 §3d), on by default: the sentence above the chart, the milestones below –
-  // 5 hours free again in 3 hours (59 % × 18 % → 18 %), everything at 100 % when the week resets in 6 days
+  // 5 hours free again in 3 hours (100 % × 50 % → 50 %), everything at 100 % when the week resets in 6 days
   const toggle = history.getByTestId('subscriptions.preview.switch');
   await expect(toggle).toBeChecked();
   await expect(history.getByTestId('subscriptions.preview.note')).toContainText(
@@ -162,7 +161,8 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   );
   const line = history.getByTestId('subscriptions.preview.line');
   await expect(line).toHaveAttribute('data-line', 'workspace:claude');
-  for (const mark of ['50', '75', '100'])
+  await expect(line.locator('[data-mark="50"]')).toHaveText(/^50% freefrom .+ \(in [23] h \d+ min\)$/);
+  for (const mark of ['75', '100'])
     await expect(line.locator(`[data-mark="${mark}"]`)).toHaveText(
       new RegExp(`^${mark}% freefrom .+ \\(in [56] d \\d+ h\\)$`),
     );
@@ -171,7 +171,7 @@ test('"net free" over time stands at the top: a line per provider, its exact val
     // a sparkline of every line, labelled with its newest measured value as now (never a foreseen one) and the
     // preview's caption, with its dashed preview and the dot where the line reaches 100 %
     const spark = history.getByTestId('monitoring.chart.sparkline');
-    await expect(spark).toHaveText('DFX Workspace · Claude: 10.6% (now) · Preview · without further use');
+    await expect(spark).toHaveText('DFX Workspace · Claude: 29.5% (now) · Preview · without further use');
     await expect(spark.locator('path[data-part="preview"]')).toHaveCount(1);
     await expect(spark.locator('circle')).toHaveCount(1);
   } else {
@@ -196,9 +196,9 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   await expect(rows.first()).toHaveAttribute('data-kind', 'preview');
   await expect(rows.first()).toContainText('· preview');
   await expect(rows.first()).toContainText('100%');
-  await expect(rows.nth(2)).toContainText('18%');
+  await expect(rows.nth(2)).toContainText('50%');
   await expect(rows.nth(3)).toHaveAttribute('data-kind', 'now');
-  await expect(rows.nth(3)).toContainText('10.6%');
+  await expect(rows.nth(3)).toContainText('29.5%');
   expect(await layoutProblems(page)).toEqual([]);
   // off: the chart is the course alone (the table stays open)
   await toggle.uncheck();
@@ -208,11 +208,11 @@ test('"net free" over time stands at the top: a line per provider, its exact val
     const over = history.getByTestId('monitoring.chart.canvas').locator('.u-over');
     const box = (await over.boundingBox())!;
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
-    await expect(history.getByTestId('monitoring.chart.tooltip')).toContainText('DFX Workspace · Claude: 10.6%');
+    await expect(history.getByTestId('monitoring.chart.tooltip')).toContainText('DFX Workspace · Claude: 29.5%');
     await expect(history.getByTestId('monitoring.chart.canvas')).not.toContainText('· preview');
   }
   await expect(rows).toHaveCount(288);
-  await expect(rows.first()).toContainText('10.6%');
+  await expect(rows.first()).toContainText('29.5%');
   await expect(rows.nth(20)).toContainText('–');
   expect(await layoutProblems(page)).toEqual([]);
   // the short ranges in the hub's 5-minute steps, read without a refusal: 1 hour in 12 steps, 5 hours in 60, the
@@ -234,7 +234,7 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   // the chart of the new range opens with its table closed
   await history.getByTestId('monitoring.chart.table-toggle').click();
   await expect(rows).toHaveCount(336);
-  await expect(rows.first()).toContainText('10.6%');
+  await expect(rows.first()).toContainText('29.5%');
   // the switch "Fable" of the page: the course of what is left for Fable
   await page.getByTestId('subscriptions.fable').check();
   await expect(history.getByTestId('monitoring.chart')).toContainText('Net free for Fable over time');

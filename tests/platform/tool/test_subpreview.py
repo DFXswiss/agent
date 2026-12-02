@@ -136,39 +136,50 @@ def test_what_has_no_known_release_stays_and_fable_follows_its_own_state(
     assert fable_marks == {50: None, 75: None, 100: None}
 
 
-def test_the_binding_week_changes_over_time_and_a_passed_release_stays_unknown() -> None:
-    """With `--fable` the fuller of the week and the week of Fable binds at each time; a release that has passed is
-    unknown on the page, so the subscription stays 0 %."""
+def test_the_binding_week_changes_over_time_and_a_passed_release_counts_as_in_the_course() -> None:
+    """With `--fable` the fuller of the week and the week of Fable binds at each time; a record's release that has
+    passed already counts as the course counts it (`figure`): usable again from now on."""
     now = ms(NOW)
-    fable = subpreview.record_sample(
+    fable = subhistory.record_sample(
         sample(at(1), win("five_hour", 0, at(60)), win("seven_day", 30, at(2 * DAY)), win("weekly:Fable", 80, at(DAY)))
     )
     found = subpreview.line([fable], True, now)
     assert [point["free_percent"] for point in found["points"]] == pytest.approx([20.0, 70.0, 100.0, 100.0])
     assert [point["at"] for point in found["points"]] == [text(NOW), text(at(DAY)), text(at(2 * DAY)), text(END)]
     assert subpreview.changes([fable], False, now) == [ms(at(60)), ms(at(2 * DAY))]
-    passed = subpreview.record_sample(exhausted(at(1), win("five_hour", 10, at(2 * DAY)), release=at(-60)))
+    passed = subhistory.record_sample(exhausted(at(1), win("five_hour", 10, at(2 * DAY)), release=at(-60)))
     assert subpreview.released(passed, False, now, ms(END)) is passed
-    assert [point["free_percent"] for point in subpreview.line([passed], False, now)["points"]] == [0.0, 0.0]
+    points = subpreview.line([passed], False, now)["points"]
+    assert [(point["at"], point["free_percent"]) for point in points] == [
+        (text(NOW), pytest.approx(90.0)),
+        (text(at(2 * DAY)), pytest.approx(100.0)),
+        (text(END), pytest.approx(100.0)),
+    ]
 
 
 def test_an_exhausted_subscription_without_a_counted_window_stays_at_zero() -> None:
-    """A token file exhausted until 13:00 that names no window: no product to count with after its release, so it stays
-    in the mean with its 0 % instead of dropping out of it."""
+    """A token file and a record exhausted until 13:00 that name no counted window: no product to count with after the
+    release, so each stays in the mean with its 0 % instead of dropping out of it."""
     now = ms(NOW)
     bare = subpreview.file_sample(
         {"at": text(at(1)), "entry": entry("bare", state="exhausted", used=None, until=text(at(60)), fable=None)}
     )
     assert bare is not None
-    assert (bare["windows"], bare["release"]) == ([], ms(at(60)))
-    assert subpreview.released(bare, False, now, ms(END)) is bare
-    own = subpreview.record_sample(sample(at(1), win("five_hour", 50, at(120)), win("seven_day", 0, None)))
+    assert (bare["windows"], bare["until"]) == ([], ms(at(60)))
+    assert subpreview.released(bare, False, now, ms(END))["usage"] == "exhausted"
+    own = subhistory.record_sample(sample(at(1), win("five_hour", 50, at(120)), win("seven_day", 0, None)))
     found = subpreview.line([own, bare], False, now)
     assert [(point["at"], point["free_percent"]) for point in found["points"]] == [
         (text(NOW), pytest.approx(25.0)),
         (text(at(120)), pytest.approx(50.0)),
         (text(END), pytest.approx(50.0)),
     ]
+    # a record with only a week of another model, released at 13:00: `figure` would release it into no figure
+    model = subhistory.record_sample(exhausted(at(1), win("weekly:Opus", 100, at(60)), release=at(60)))
+    assert subpreview.released(model, False, now, ms(END))["release"] is None
+    assert [point["free_percent"] for point in subpreview.line([own, model], False, now)["points"]] == pytest.approx(
+        [25.0, 50.0, 50.0]
+    )
 
 
 def test_a_category_without_a_figure_has_points_but_no_milestones(tool: Tool, hub: HubFake, account: User) -> None:
@@ -223,7 +234,8 @@ def test_token_files_count_for_the_operator_with_their_releases(tool: Tool, hub:
 
 def test_the_releases_of_a_token_file() -> None:
     """A token file's release (`operatorRow`) and its release for Fable (`fileFable`: the later of the file's own and
-    that of its used-up window)."""
+    that of its used-up window), on its entry and on each later one; only the preview counts them (`until`), the course
+    keeps the snapshot's state (`release` stays empty)."""
     fable = {"used_percent": 50, "resets_at": None, "release": text(at(120))}
 
     def read(label: str, **fields: Any) -> Json:
@@ -232,15 +244,36 @@ def test_the_releases_of_a_token_file() -> None:
         return found
 
     both = read("a", state="exhausted", until=text(at(60)), fable=fable)
-    assert (both["release"], both["fable_usage"], both["fable_release"]) == (ms(at(60)), "exhausted", ms(at(120)))
+    assert (both["until"], both["fable_usage"], both["fable_until"]) == (ms(at(60)), "exhausted", ms(at(120)))
+    assert (both["release"], both["fable_release"]) == (None, None)
     window = read("b", fable=fable)
-    assert (window["release"], window["fable_usage"], window["fable_release"]) == (None, "exhausted", ms(at(120)))
+    assert (window["until"], window["fable_usage"], window["fable_until"]) == (None, "exhausted", ms(at(120)))
     open_ended = read("c", state="exhausted", fable={**fable, "release": None})
-    assert (open_ended["release"], open_ended["fable_usage"], open_ended["fable_release"]) == (None, "exhausted", None)
+    assert (open_ended["until"], open_ended["fable_usage"], open_ended["fable_until"]) == (None, "exhausted", None)
     blocked = read("d", state="blocked", fable=fable)
-    assert (blocked["usage"], blocked["fable_usage"], blocked["fable_release"]) == ("other", "other", None)
+    assert (blocked["usage"], blocked["fable_usage"], blocked["fable_until"]) == ("other", "other", None)
     plain = read("e", state="exhausted", fable=None)
-    assert (plain["fable_usage"], plain["fable_release"]) == (None, None)
+    assert (plain["fable_usage"], plain["fable_until"]) == (None, None)
+    # the entries the hub computed after later resets carry theirs too, in their order
+    later = subpreview.file_sample(
+        {
+            "at": text(at(1)),
+            "entry": entry("f", state="exhausted", until=text(at(30)), fable=None),
+            "later": [
+                {"from": text(at(5)), "entry": entry("f", state="exhausted", until=text(at(90)), fable=None)},
+                {"from": text(at(3)), "entry": entry("f", state="exhausted", until=text(at(50)), fable=None)},
+            ],
+        }
+    )
+    assert later is not None
+    assert [(start, found["until"]) for start, found in later["later"]] == [
+        (ms(at(3)), ms(at(50))),
+        (ms(at(5)), ms(at(90))),
+    ]
+    # the preview starts from the entry of now (12:07: the one from 12:05 on)
+    current = subpreview._now([], [later], ms(NOW))
+    assert current is not None
+    assert current["until"] == ms(at(90))
 
 
 def test_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:

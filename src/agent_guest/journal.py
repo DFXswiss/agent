@@ -63,6 +63,7 @@ KINDS = (
     "session.hook",
     "session.file",
     "session.tools_ready",
+    "session.pr_missing",
     "usage",
     "operation.request",
     "platform.query",
