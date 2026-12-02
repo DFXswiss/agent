@@ -48,6 +48,14 @@ counts), the record opens on the device, its sealed release names the session's 
 the task's events under the workgroup key: the release per workgroup is the owner's decision about that audience.
 Logs can contain personal data; nothing is released by default.
 
+**Anthropic only.** The personal-data exception under which the log store admits the platform's queries
+(DFXswiss/server#3789) covers Anthropic's models only. The access check therefore first refuses, with `rights_denied`
+("Production logs may only be read by sessions that run on an Anthropic model (personal-data exception of the log
+store)."), every session whose recorded model access (`runner.session.model_access`, set at the start and on every
+switch) is not one of the owner's Anthropic accesses (`api_key`, `subscription`, whose upstream is the Anthropic API;
+`model.provision.CREDENTIAL_KINDS`): the platform access (OpenRouter) and an access not known yet. The check runs in
+the pre-check and again at the execution, so a session switched to another model in between is refused too.
+
 ### 4. The query
 - Parameters (`contracts/ops/objects.json#/$defs/params_loki_query`): `query` (LogQL, printable, 1–2048 characters,
   required); either `since_minutes` (1–1440, default 60) or `start` and `end` (UTC times: `end` not in the future

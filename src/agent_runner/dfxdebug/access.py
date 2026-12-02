@@ -68,4 +68,4 @@ def _sign_in(record_id: str, owner: str, body: dict[str, Any]) -> SignIn | None:
 
 async def signin_for(context: Any, operation: Any, session: Any) -> SignIn:
     """The sign-in this operation may use (module docstring); `CheckFailed` otherwise."""
-    return await owner_access.open_released(context, operation, session, KIND, _sign_in, REFUSALS)
+    return await owner_access.open_released(context, operation, session, KIND, parse=_sign_in, texts=REFUSALS)

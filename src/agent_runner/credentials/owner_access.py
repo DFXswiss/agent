@@ -18,7 +18,7 @@ its owner switched it on:
 - the released body is usable (the kind's `parse` answers an object) - `rights_denied` otherwise (`unusable`: a new
   release does not help, the credential has to be stored again).
 
-`open_released(context, operation, session, kind, parse, texts)` returns what `parse` made of the body for one use or
+`open_released(context, operation, session, kind, parse=..., texts=...)` returns what `parse` made of the body for one use or
 raises `CheckFailed` with the kind's sentence (`Refusals`). The opened body lives only in the returned object, is
 never logged and never leaves the device; a hub that cannot be reached is `hub_unreachable`.
 
@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any
 
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
@@ -44,8 +44,6 @@ HTTPS_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0
 """An `https` base URL: host, optional port, up to eight path segments (`api_url` of `dfx_debug`, `url` of `loki`)."""
 MAX_MESSAGE = 600
 HIDDEN = "[hidden]"
-
-T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -67,11 +65,12 @@ def _released(body: dict[str, Any], wg_id: str) -> bool:
     return isinstance(wgs, list) and wg_id in wgs
 
 
-async def open_released(
+async def open_released[T](
     context: Any,
     operation: Any,
     session: Any,
     kind: str,
+    *,
     parse: Callable[[str, str, dict[str, Any]], T | None],
     texts: Refusals,
 ) -> T:

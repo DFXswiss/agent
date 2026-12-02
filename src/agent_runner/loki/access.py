@@ -94,4 +94,4 @@ async def login_for(context: Any, operation: Any, session: Any) -> Login:
     """The login this operation may use (module docstring); `CheckFailed` otherwise."""
     if not anthropic(session):
         raise CheckFailed("rights_denied", message=NOT_ANTHROPIC)
-    return await owner_access.open_released(context, operation, session, KIND, _login, REFUSALS)
+    return await owner_access.open_released(context, operation, session, KIND, parse=_login, texts=REFUSALS)
