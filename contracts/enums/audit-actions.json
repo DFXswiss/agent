@@ -1022,6 +1022,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.subscriptions.history",
+      "group": "read"
+    },
+    {
       "action": "read.subscription",
       "group": "read"
     },

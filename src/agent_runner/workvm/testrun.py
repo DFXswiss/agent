@@ -10,7 +10,11 @@
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
    that run (same `run_id`, same result). A finished run is never joined.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
-   start fails the operation (retryable: nothing ran). `ready_ms` is measured from here.
+   start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its size is the requested
+   `size` (default `standard`), enlarged to what the resource declaration of the command's script in the exported
+   workspace needs (`resources.declared`, ADR-390): the result and the `test.run` event carry `resources` (declared
+   need, chosen size, reason `declared`, `not_declared` or `enlarged`); an invalid declaration fails the operation
+   `params_invalid`, one the device cannot give `limit_exceeded` (nothing ran).
 4. The run row (`runner.test_run`, state `running`) and the `test.run` event `running` are written; the workspace is
    mirrored into `/workspace` and the command started (`bash -lc` as root, `cwd`). Then the runner waits in steps of
    `POLL_SECONDS` until the job ended, the time limit passed on the **host clock** (`timed_out`: the job is killed and
@@ -53,19 +57,21 @@ import re
 import secrets
 import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner import bulkio
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, sync
+from agent_runner.workvm import jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     RUN_COMMAND_LIMIT,
     RUN_SCOPE,
+    SIZE_ORDER,
     WORKSPACE,
     CallFailed,
     Identity,
@@ -73,6 +79,7 @@ from agent_runner.workvm.manager import (
     export_workspace,
 )
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.resources import Choice
 
 DEFAULT_TIMEOUT = 3600
 POLL_SECONDS = 5.0
@@ -270,6 +277,7 @@ class TestRuns:
                         {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
                     ).encode()
                 ).hexdigest()
+                choice = await self._choice(exported, params, size)
                 key = (
                     session.id,
                     str(params["kind"]),
@@ -294,7 +302,7 @@ class TestRuns:
                 self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
                 return await asyncio.shield(joined.result)
             try:
-                result = await self._run(ctx, active, exported, digest)
+                result = await self._run(ctx, active, exported, digest, choice)
             except BaseException as error:
                 active.result.set_exception(error)
                 active.result.exception()  # retrieved: a run nobody joined must not warn
@@ -304,12 +312,36 @@ class TestRuns:
             active.result.set_result(result)
             return result
 
-    async def _run(self, ctx: OperationContext, active: Active, exported: Path, digest: str) -> dict[str, Any]:
+    async def _choice(self, exported: Path, params: Mapping[str, Any], size: str) -> Choice:
+        """The size of the run (ADR-390): the requested `size`, enlarged to what the resource declaration of the
+        command's script in the exported workspace needs; an invalid declaration is `params_invalid`, one the device
+        cannot give `limit_exceeded`."""
+
+        async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
+            wanted = [path for path in paths if sync.valid_path(path)]
+            return await bulkio.run(sync.read_files, exported, wanted, resources.READ_LIMIT)
+
+        try:
+            need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
+        except resources.DeclarationError as error:
+            raise OperationFailed("params_invalid", message=resources.printable(str(error))) from None
+        choice = self.workvms.size_for(need, floor=size)
+        if "size" in params and resources.larger(choice.size, size, SIZE_ORDER):
+            choice = resources.enlarged(choice, size)  # the size asked for was smaller than the declaration
+        return choice
+
+    async def _run(
+        self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice
+    ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
-        size = str(params.get("size", "standard"))
+        size = choice.size
         begun = self.clock()
         vm = await self.workvms.obtain(session, scope=RUN_SCOPE, size=size, triggered_by=ctx.operation.actor_id)
         ready_ms = int((self.clock() - begun) * 1000)
+        self.store.log(
+            f"runner.testrun sized run_id={active.run_id} size={size} reason={choice.reason}"
+            f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
+        )
         run = Run(
             run_id=active.run_id,
             operation_id=ctx.operation.id,
@@ -321,6 +353,7 @@ class TestRuns:
             timeout=int(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
             started_at=self.store.now(),
             ready_ms=ready_ms,
+            resources=choice.body(),
         )
         outcome = Outcome(spool=Spool(exported.parent / "output", self.spool_keep))
         try:  # from here on the VM goes on every path
@@ -517,6 +550,7 @@ class TestRuns:
             "log": log,
             "tail": tail,
             "reason": _result_reason(outcome.reason),
+            "resources": run.resources,
         }
         await self._end(run, state)
         self.store.log(
@@ -543,11 +577,13 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id FROM runner.test_run"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = await cursor.fetchall()
-        for run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command, cwd, size, timeout, at, vm in rows:
+        for row in rows:
+            run_id, operation_id, session_id, task_id, org_id, wg_id = row[:6]
+            kind, command, cwd, size, timeout, at, vm = row[6:13]
             run = Run(
                 run_id=run_id,
                 operation_id=operation_id,
@@ -559,6 +595,7 @@ class TestRuns:
                 timeout=timeout,
                 started_at=at,
                 ready_ms=0,
+                resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
             )
             outcome = Outcome()
             tail, log = await self._salvage(vm, run, outcome)
@@ -573,6 +610,8 @@ class TestRuns:
                 "tail": tail,
                 "reason": "restart",
             }
+            if run.resources is not None:
+                run.result["resources"] = run.resources
             await self._end(run, "error")
             self.store.log(
                 f"runner.testrun ended run_id={run_id} state=error reason=restart logged={int(log is not None)}"
@@ -615,8 +654,8 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, workvm_id,"
-                " kind, command, cwd, size, timeout_seconds, digest, state, started_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s)",
+                " kind, command, cwd, size, timeout_seconds, digest, state, started_at, resources)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s, %s::jsonb)",
                 (
                     run.run_id,
                     run.operation_id,
@@ -632,6 +671,7 @@ class TestRuns:
                     run.timeout,
                     digest,
                     run.started_at,
+                    json.dumps(run.resources),
                 ),
             )
 
@@ -664,6 +704,8 @@ class TestRuns:
             "tail": result.get("tail", ""),
             "reason": result.get("reason"),
         }
+        if run.resources is not None:  # a run taken up after a restart does not know it
+            body["resources"] = run.resources
         try:
             await self.store.emit(run.identity, "test.run", body)
         except Exception as error:  # the event cannot be written: the operation result still carries the run
@@ -683,6 +725,8 @@ class Run:
     started_at: datetime
     ready_ms: int
     result: dict[str, Any] = field(default_factory=dict)
+    resources: dict[str, Any] | None = None
+    """The declared need, the size and the reason (`resources.Choice.body`, ADR-390)."""
 
 
 @dataclass

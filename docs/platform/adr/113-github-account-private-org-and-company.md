@@ -4,13 +4,13 @@ Status: Accepted (2026-12-01)
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the person who gave the instruction, never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by`; the guard can require that trailer for listed company accounts
+- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the person who gave the instruction, never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer); the guard can require that trailer for listed company accounts
 
 Builds on [ADR-053](053-operator-github-account.md) (the operator's account), [ADR-070](070-personal-connections-follow-the-instruction.md)
 (a personal connection follows the person who gave the instruction) and [ADR-078](078-github-identities.md) (GitHub
 identities, company accounts, choices and `github_default` per scope, author, committer, co-authors and the own signing
-key). Nothing of these is rebuilt; this decision narrows where a company account may act and makes the co-author
-line of the person mandatory when one does.
+key). Nothing of these is rebuilt; this decision narrows where a company account may act and makes the platform write
+the co-author line of the person when one does (whenever the person has an own GitHub account to name).
 
 ## Context
 The owner's wish of 2026-12-01, verbatim:
@@ -80,10 +80,13 @@ When the author or the committer of `github.commit` is a company record:
   `signing_key: true`) – the record's own or, with FIX-02, that of another record of the same GitHub account the
   person may use; `signing: "none"` is `identity_forbidden`, an account without any key `identity_unavailable` –
   the admin connects it again with a signing key;
-- the person who gave the instruction is the first `Co-authored-by: <login> <noreply address>` trailer, always and
-  once, with the login of that person's own primary identity (never a copy of the operator's account); without one
-  the commit is `identity_unavailable` and asks the person to connect an own account. Further co-authors of the task
-  follow as in ADR-078;
+- the person who gave the instruction is the first `Co-authored-by: <login> <noreply address>` trailer, once, with
+  the login of that person's own primary identity (never a copy of the operator's account). A person without such an
+  identity - none, only a copy of the operator's account, or one of the same GitHub account as the company account -
+  gets no trailer, and the commit goes on: the commit is the company account's either way, and a missing own account
+  of one person must never block every task of a company account (amended after Release 45, where this rule refused
+  all company commits of the operator's organization). Once the person connects an own account, the trailer names it.
+  Further co-authors of the task follow as in ADR-078;
 - the pull request of the task is opened by the same company account: every `github.*` type acts with the resolved
   identity, so push, pull request and comments are the company account's as well.
 The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
@@ -101,7 +104,10 @@ The platform writes the co-author trailer itself; free text in the message still
 gains the optional key `company_accounts` (GitHub logins) in the trusted `.github/pr-guard.json`: a pull-request
 commit whose GitHub author or committer is a listed login must carry a `Co-Authored-By` trailer of a human – not a
 configured tool or noreply address and not a company account itself – else `hard_fail` ("company account commit
-without a human co-author"). Without the key nothing changes.
+without a human co-author"). Without the key nothing changes. Since the runner no longer refuses a company commit of a
+person without an own account (section 3), a repository that lists the account there is where the trailer stays
+required: such a commit is made, and the guard fails it visibly on the pull request until the person connects an own
+account and the commit is made again. The runner does not read the repository's guard configuration.
 
 ### 6. Web
 The company accounts screen of the organization shows per account the enabled workgroups and lets admins choose them;

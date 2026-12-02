@@ -1,5 +1,4 @@
 {
-  "nav": "GitHub",
   "loading": "Loading the GitHub accounts…",
   "load-failed": "The GitHub accounts could not be loaded: {reason}",
   "unverified": "The organization is being checked…",
@@ -36,7 +35,7 @@
   "saving": "Storing the account encrypted for the devices of the organization…",
   "save-failed": "The account could not be stored: {reason}",
   "company.title": "Company GitHub accounts",
-  "company.intro": "Company accounts belong to the organization. Tasks can use one in the workgroups an admin enables it for; it commits and opens pull requests and names the person who gave the instruction as co-author. Without a choice every person works with their own GitHub account. Only the organization's execution devices can read the access and the signing key, no browser – also not yours.",
+  "company.intro": "Company accounts belong to the organization. Tasks can use one in the workgroups an admin enables it for; it commits and opens pull requests and names the person who gave the instruction as co-author when they have their own GitHub account. Without a choice every person works with their own GitHub account. Only the organization's execution devices can read the access and the signing key, no browser – also not yours.",
   "company.private": "This is a private organization: every GitHub action uses the own GitHub account of the person who gives the instruction. Company accounts cannot be used here.",
   "company.workgroups": "Enabled for",
   "company.workgroups.none": "Not enabled for any workgroup yet.",
@@ -58,7 +57,7 @@
   "task.automatic": "Automatic",
   "task.own": "the own GitHub account of the person who gives the instruction",
   "task.private": "Private organization: commits, pushes, pull requests and comments always use the own GitHub account of the person who gives the instruction.",
-  "task.company": "The company account commits, signs and opens the pull requests; the person who gave the instruction is named as co-author.",
+  "task.company": "The company account commits, signs and opens the pull requests; the person who gave the instruction is named as co-author when they have their own GitHub account.",
   "task.current": "GitHub account:",
   "task.change": "Change",
   "task.save": "Save"

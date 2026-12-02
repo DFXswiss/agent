@@ -157,8 +157,28 @@ def _no_constant(name: str) -> object:
     raise ValueError(name)
 
 
-def parse_json(data: bytes) -> Any:
-    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``."""
+LARGE_JSON = 1024 * 1024
+"""Bodies above this size are parsed at most ``LARGE_PARSES`` at a time (HOT-55)."""
+LARGE_PARSES = 2
+_large_parses = threading.BoundedSemaphore(LARGE_PARSES)
+
+
+def parse_json(data: bytes, *, gated: bool = True) -> Any:
+    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``.
+
+    Parsing needs several times the size of the text (the decoded string and one object per value): a body above
+    ``LARGE_JSON`` (model requests up to 32 MiB) waits until fewer than ``LARGE_PARSES`` are parsed, so many parallel
+    sessions cannot add up their peaks (HOT-55). Dense JSON parses at about 20 ms per MiB, so a 32 MiB body holds the
+    gate for about half a second. ``gated=False`` skips the gate: hook bodies (at most 16 MiB, one decision per session
+    at a time) must never wait behind model requests, because their answer has to arrive within Claude Code's hook
+    timeout."""
+    if not gated or len(data) <= LARGE_JSON:
+        return _parse(data)
+    with _large_parses:
+        return _parse(data)
+
+
+def _parse(data: bytes) -> Any:
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
     except RecursionError:

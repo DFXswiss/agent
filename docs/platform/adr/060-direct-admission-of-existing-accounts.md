@@ -59,7 +59,7 @@ Two facts shape the design:
    by its own `accept`). The devices of such an org are no recipients of that user's credential key (W2 for `cred`,
    04-crypto.md §6.3), in hub, runner and web alike: being admitted never sends the user's GitHub token or Claude
    login to devices an unknown admin controls. Reading, writing and leaving work as for every member; sessions of the
-   org use the org's own access (operator subscriptions, platform model access).
+   org use the org's own access (operator subscriptions, platform model access). Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 4. **Hub checks at append** (besides L1–L8): `pub` equals the subject's registered identity of an active user, the
    anchors are still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the
    subject (`log_admit`; other workgroup keys may follow by catch-up, §5.11). Audit `log.admit`; notification
