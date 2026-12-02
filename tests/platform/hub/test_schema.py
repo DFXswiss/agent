@@ -364,7 +364,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
-        ("draft_missing_since", TS),  # DRAFT-PR, migration 0064_pr_missing: the "no PR" mark of the session's task
+        ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0065: a control kept for that call
+        ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

@@ -8,8 +8,8 @@ tests of defect 7 cover branches of the keeper that worked before and only had n
   when commits came on top of the merge; a failure of the branch update after which GitHub may have moved the branch
   leaves the row (defect 3, second review);
 - the keeper's merge commit is signed with the identity's key, and without a key the keeper never merges (defect 4);
-- a conflict notice of an older base tip is dropped, and a round of an earlier tick that still runs keeps a later
-  tick off its pull request (second review);
+- a conflict notice of an older base tip is dropped, and a call of `run_once` before an earlier one ended leaves a
+  candidate whose round still runs alone (second review; the daemon's loop never makes such a call);
 - every branch of the keeper is covered (defect 7).
 """
 
@@ -238,7 +238,7 @@ def test_candidates_run_side_by_side(
         await opened(r, sid, 2)
         monkeypatch.setattr(keeper, "keep", slow)
         await keeper.run_once(deliverer)
-        assert most[0] == 2  # a slow candidate delays no other
+        assert most[0] == 2  # within one round a slow candidate delays no other
 
     run10(store_dsn, github, tmp_path, body, guest=files)
 
@@ -699,7 +699,7 @@ def test_a_conflict_notice_of_an_older_base_tip_is_dropped(store_dsn: str, start
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_a_round_still_running_keeps_the_next_tick_off_and_any_failure_ends_one_candidate(
+def test_a_second_call_while_a_round_runs_leaves_its_candidate_alone_and_any_failure_ends_one_candidate(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world())
@@ -719,10 +719,10 @@ def test_a_round_still_running_keeps_the_next_tick_off_and_any_failure_ends_one_
         monkeypatch.setattr(keeper, "keep", slow)
         first = asyncio.ensure_future(keeper.run_once(deliverer))
         await asyncio.sleep(0.05)
-        await keeper.run_once(deliverer)  # a later tick while candidate 1 still runs
+        await keeper.run_once(deliverer)  # a second call while candidate 1 still runs
         gate.set()
         await first
-        assert sorted(calls) == [1, 2, 2]  # candidate 1 once, candidate 2 (failing at once) in both ticks
+        assert sorted(calls) == [1, 2, 2]  # candidate 1 once, candidate 2 (failing at once) in both calls
         assert any("reason=round_running" in line for line in r.ok.lines)
         assert any("error=ValueError" in line for line in r.ok.lines)
         assert keeper.running(deliverer.env.context) == set()

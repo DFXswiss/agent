@@ -221,7 +221,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   agent_path:code@mainagents
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
-  draft_missing_since:time@contexts
+  local_seen_at:time local_control:code draft_missing_since:time@contexts
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time

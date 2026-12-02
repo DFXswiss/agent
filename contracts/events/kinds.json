@@ -192,7 +192,8 @@
         "wg"
       ],
       "authors": [
-        "device"
+        "device",
+        "user"
       ],
       "max_ct_bytes": 262144,
       "device_pull": true
@@ -204,7 +205,8 @@
         "wg"
       ],
       "authors": [
-        "device"
+        "device",
+        "user"
       ],
       "max_ct_bytes": 262144,
       "device_pull": true
@@ -240,7 +242,8 @@
         "wg"
       ],
       "authors": [
-        "device"
+        "device",
+        "user"
       ],
       "max_ct_bytes": 262144,
       "device_pull": true
