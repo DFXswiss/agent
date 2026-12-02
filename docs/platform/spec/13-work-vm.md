@@ -278,6 +278,14 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
+- `memory ID` (MEMORY-HEALTH, ADR-059 addendum 7): `_run` starts a sampler beside the command that writes, every
+  `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
+  memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
+  PSI `some`/`full` avg10; a slot it could not take in time is written as missing, never filled in; at the end a last
+  point, the cgroup's `memory.peak` and `memory.events oom_kill`. `memory ID` answers one JSON line `{interval_ms,
+  step_ms, started_at, ended_at, peak_bytes, oom_kills, samples}` (at most `MEMORY_MAX_POINTS` points, longer
+  timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
+  before the VM goes (`agent_runner.workvm.jobmemory`, §10).
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
 

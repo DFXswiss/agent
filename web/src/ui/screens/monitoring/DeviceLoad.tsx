@@ -36,14 +36,21 @@ import { Choices } from '../../charts/RangeSwitch';
 import { Age, BackToMonitoring, Metric, Toggle } from './parts';
 import { LevelBadge } from './status';
 import { useUnits } from './units';
-import { OverviewNotes, selectTitles, useMonitoringView } from './view';
+import { OverviewNotes, selectTitles, TREE_MAX_ROWS, TREE_PAGE, TREE_SIZE, useMonitoringView } from './view';
 import '../../../core/i18n/lazy/deviceload';
 import '../../../core/i18n/lazy/identities';
+import '../../../core/i18n/lazy/testrun';
 
-/** Rows shown at first, added per move, rendered at most. */
-export const LOAD_SIZE = 100;
-export const LOAD_PAGE = 50;
-export const LOAD_MAX_ROWS = 200;
+/** The text of each kind of work VM job: a command and a browser job are the chat's `workvm.run` kinds. */
+const JOB_KINDS = {
+  exec: 'workvm.run.kind.exec',
+  browse: 'workvm.run.kind.browse',
+  test: 'deviceload.job.test',
+  ci: 'deviceload.job.ci',
+} as const;
+
+/** The options of the RAM | CPU switch; CPU is the monitoring page's own word. */
+const MODES = { ram: 'deviceload.mode.ram', cpu: 'monitoring.cpu' } as const;
 
 /** The colour of each category in the bar and on its row (static classes: Tailwind compiles them from the source). */
 const PART_COLORS: Readonly<Record<RamPart, string>> = {
@@ -73,18 +80,18 @@ function useOrUnavailable(): (value: number | null, format: (value: number) => s
   return (value, format) => (value === null ? t('deviceload.unavailable') : format(value));
 }
 
-/** The stacked bar of a device's RAM or cores: one segment per category, its width the category's share. */
+/**
+ * The stacked bar of a device's RAM or cores: one segment per category, its width the category's share. It carries no
+ * figure: the amounts and shares stand once, on the category rows below, whose colour keys match the segments.
+ */
 function Bar({ row }: { readonly row: LoadDeviceRow }) {
   const { t } = useI18n();
-  const units = useUnits();
-  const amount = useAmount(row.mode);
   const parts = loadParts(row.load!, row.mode);
-  const summary = parts.map((part) => `${t(`deviceload.part.${part.part}`)} ${amount(part.amount)}`).join(', ');
   return (
     <div
       className="flex h-6 w-full overflow-hidden rounded border border-gray-300"
       role="img"
-      aria-label={`${t(row.mode === 'ram' ? 'deviceload.bar.ram' : 'deviceload.bar.cpu')}: ${summary}`}
+      aria-label={t(row.mode === 'ram' ? 'deviceload.bar.ram' : 'deviceload.bar.cpu')}
       data-testid="load.bar"
     >
       {parts.map((part) => (
@@ -92,7 +99,7 @@ function Bar({ row }: { readonly row: LoadDeviceRow }) {
           key={part.part}
           className={PART_COLORS[part.part]}
           style={{ width: `${(part.share ?? 0) * 100}%` }}
-          title={`${t(`deviceload.part.${part.part}`)} ${units.percent(part.share ?? 0)}`}
+          title={t(`deviceload.part.${part.part}`)}
           data-testid={`load.bar.${part.part}`}
         />
       ))}
@@ -200,7 +207,7 @@ function Job({ item, now }: { readonly item: MonitoredWorkvm; readonly now: numb
       {job === null
         ? t('deviceload.vm.job.none')
         : t('deviceload.vm.job.value', {
-            kind: t(`deviceload.job.${job.kind}`),
+            kind: t(JOB_KINDS[job.kind]),
             time: job.since === null ? t('deviceload.unavailable') : units.time(Date.parse(job.since)),
           })}
       {job !== null && job.id !== null && (
@@ -231,7 +238,7 @@ function LoadRamValues({ row }: { readonly row: LoadVmRow }) {
       <Metric label={t('deviceload.vm.assigned-ram')} testId="load.vm.assigned">
         {or(ram.assigned, units.bytes)}
       </Metric>
-      <Metric label={t('deviceload.vm.available')} testId="load.vm.available">
+      <Metric label={t('testrun.memory.available')} testId="load.vm.available">
         {ram.available === null
           ? t('deviceload.unavailable')
           : t('deviceload.value', {
@@ -261,7 +268,7 @@ function LoadCpuValues({ row }: { readonly row: LoadVmRow }) {
       <Metric label={t('deviceload.vm.vcpus')} testId="load.vm.assigned">
         {or(cpu.vcpus, units.number)}
       </Metric>
-      <Metric label={t('deviceload.vm.busy')} testId="load.vm.busy">
+      <Metric label={t('monitoring.metric.cpu_busy_ratio')} testId="load.vm.busy">
         {or(cpu.busy, units.percent)}
       </Metric>
       {row.of === 'workvm' && (
@@ -272,7 +279,7 @@ function LoadCpuValues({ row }: { readonly row: LoadVmRow }) {
       <Metric label={t('deviceload.vm.cpu-wait')} testId="load.vm.cpu-wait">
         {or(cpu.wait, units.percent)}
       </Metric>
-      <Metric label={t('deviceload.vm.load')} testId="load.vm.load">
+      <Metric label={t('monitoring.metric.load1')} testId="load.vm.load">
         {or(cpu.load1, units.load)}
       </Metric>
     </>
@@ -382,7 +389,7 @@ function DeviceLoadView() {
     [overview, mode, opened, labels, titles, now],
   );
   const options = useMemo(
-    () => (['ram', 'cpu'] as const).map((id) => ({ id, label: t(`deviceload.mode.${id}`), testId: `load.mode.${id}` })),
+    () => (['ram', 'cpu'] as const).map((id) => ({ id, label: t(MODES[id]), testId: `load.mode.${id}` })),
     [t],
   );
   return (
@@ -404,9 +411,9 @@ function DeviceLoadView() {
             Row={LoadRowView}
             same={sameLoadRow}
             newest="start"
-            size={LOAD_SIZE}
-            page={LOAD_PAGE}
-            maxRows={LOAD_MAX_ROWS}
+            size={TREE_SIZE}
+            page={TREE_PAGE}
+            maxRows={TREE_MAX_ROWS}
             testId="load.list"
             labels={{ older: 'monitoring.tree.more', newer: 'monitoring.tree.above', newest: 'monitoring.tree.top' }}
             className="flex flex-col"
@@ -436,7 +443,7 @@ export function DeviceLoadPage({ org }: { readonly org: string }) {
     <section className="flex flex-col gap-4 p-4" data-testid="load.screen">
       <BackToMonitoring org={org} testId="load.back" />
       <h1 className="text-xl font-semibold" data-testid="load.title">
-        {t('deviceload.title')}
+        {t('monitoring.load.link')}
       </h1>
       {state === null ? (
         <p className="text-gray-600" role="status" data-testid="load.checking">

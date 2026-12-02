@@ -10,7 +10,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
-import { LOAD_MAX_ROWS } from '../../src/ui/screens/monitoring/DeviceLoad';
+import { TREE_MAX_ROWS } from '../../src/ui/screens/monitoring/view';
 import { loadRows, sameLoadRow, type LoadRow } from '../../src/ui/screens/monitoring/load';
 import { parseOverview } from '../../src/core/monitoring/overview';
 import { orgWorld, type OrgWorld } from '../core/org/world';
@@ -240,8 +240,10 @@ describe('device load', () => {
     expect(within(device).getByTestId('load.device.measured')).toHaveTextContent(/^Measured \d{2}:\d{2}:\d{2}\.\d{3}$/);
     expect(within(device).queryByTestId('load.device.age')).toBeNull(); // the measurement time stands once
     const bar = within(device).getByTestId('load.bar');
-    expect(bar.getAttribute('aria-label')).toMatch(/^Split of the RAM: Kernel \(wired\) 4\.0 GiB, Work VMs 24 GiB/);
+    // the bar is the colour key of the rows: the amounts and shares stand once, on the rows
+    expect(bar).toHaveAttribute('aria-label', 'Split of the RAM');
     expect(within(bar).getByTestId('load.bar.workvm').style.width).toBe('37.5%');
+    expect(within(bar).getByTestId('load.bar.workvm')).toHaveAttribute('title', 'Work VMs');
     expect(screen.getAllByTestId('load.part').filter((node) => node.dataset.device === DEV)).toHaveLength(9);
     expect(part('wired')).toHaveTextContent('Kernel (wired)4.0 GiB (6.3%)');
     expect(part('cache')).toHaveTextContent('File cache (reclaimable)8.0 GiB (12.5%)');
@@ -321,7 +323,8 @@ describe('device load', () => {
     expect(screen.getByTestId('load.mode.cpu')).toHaveAttribute('aria-checked', 'true');
     const device = screen.getAllByTestId('load.device').find((node) => node.dataset.device === DEV)!;
     expect(within(device).getByTestId('load.device.total')).toHaveTextContent('10.00 cores');
-    expect(within(device).getByTestId('load.bar').getAttribute('aria-label')).toMatch(/^Split of the cores: Work VMs/);
+    expect(within(device).getByTestId('load.bar')).toHaveAttribute('aria-label', 'Split of the cores');
+    expect(screen.getByTestId('load.mode.cpu')).toHaveTextContent('CPU');
     expect(screen.getAllByTestId('load.part').filter((node) => node.dataset.device === DEV)).toHaveLength(7);
     expect(part('workvm')).toHaveTextContent('Work VMs3.60 cores (36%)');
     fireEvent.click(within(part('workvm')).getByTestId('load.part.toggle'));
@@ -481,7 +484,7 @@ describe('rows of the device load', () => {
     expect(rows.find((row) => row.kind === 'device')).toMatchObject({ label: 'Made-up device' });
     // the second device has no load: no categories, so its open work VMs are not listed
     expect(rows.filter((row) => row.kind === 'part' && row.device === DEV2)).toEqual([]);
-    expect(LOAD_MAX_ROWS).toBe(200);
+    expect(TREE_MAX_ROWS).toBe(200); // the page pages like the monitoring tree
   });
 
   it('says "none" under an open category of a device without such VMs', async () => {

@@ -1360,13 +1360,13 @@ stored credentials (§8.2) shows the record with its length.
   VM's "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The badges, the alert and the job-limit share are judgements of the sample: a row whose sample turned stale
   shows none of them. The charts include the memory and CPU health series.
 - Device load (DEVICE-LOAD, `?view=load`, only for admins of the organization; the monitoring page links to it for
-  them): a switch RAM | CPU; per device one stacked bar of its RAM or cores and its categories (kernel, work VMs,
-  session VMs, Lima helpers, runner software, macOS services, unassigned, file cache, free) with GiB or cores and
-  percent and the measurement time; work and session VM categories open into one row per VM (what it holds on the
+  them): a switch RAM | CPU; per device one stacked bar of its RAM or cores (only the colour key of the rows: it
+  carries no figure) and its categories (kernel, work VMs, session VMs, Lima helpers, runner software, macOS services,
+  unassigned, file cache, free) with GiB or cores and percent and the measurement time; work and session VM categories open into one row per VM (what it holds on the
   device, what it was given, its status badge, the in-VM values, its task or the tasks of its sessions and what runs
   in it now). A value without a fresh sample reads "unavailable", never 0; a footnote says that a VM keeps the host
   RAM it once used. Read from the overview and its `metrics` frames only. The rows are the windowed list
-  `monitoring.load` (100 at first, 50 per move, at most 200 rendered); view type of the UI health report: `monitoring`.
+  `monitoring.load` (the monitoring tree's window: 100 at first, 50 per move, at most 200 rendered); view type of the UI health report: `monitoring`.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed

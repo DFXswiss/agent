@@ -21,8 +21,9 @@ the split is a close estimate, not an exact ledger. CPU: the categories' `%cpu` 
 the device uses (`top`) minus their sum (never below 0), `free` = the device's cores minus what it uses.
 
 A VM's host share is what Virtualization.framework holds for it: a guest never gives memory back, so a VM that once
-used its RAM keeps it on the host; whether a VM runs short shows only inside it (`memory.py`, `cpu.py`). Without `ps`
-or `vm_stat` the load is None (the device sample carries `device_load` null, never zeros).
+used its RAM keeps it on the host; whether a VM runs short shows only inside it (`memory.py`, `cpu.py`). Without `ps`,
+`vm_stat` or the device's used cores (`top`) the load is None (the device sample carries `device_load` null, never
+zeros: an unmeasured `unassigned` or `free` would read as measured).
 """
 
 from __future__ import annotations
@@ -142,7 +143,7 @@ def split(
     *,
     memsize: int,
     ncpu: int,
-    used_cores: float | None,
+    used_cores: float,
     runner_user: str,
     prefix: str,
     session_pids: Collection[int] = (),
@@ -161,7 +162,6 @@ def split(
             held, cpu = slots.get(slot, (0, 0.0))
             slots[slot] = (held + process.rss_bytes, cpu + process.cores)
     counted = sum(ram.values()) + pages.wired + pages.cache + pages.free
-    used = sum(cores.values()) if used_cores is None else used_cores
     return DeviceLoad(
         ram={
             "total_bytes": memsize,
@@ -176,8 +176,8 @@ def split(
             for name, value in {
                 "cores": float(ncpu),
                 **{f"{name}_cores": value for name, value in cores.items()},
-                "unassigned_cores": max(used - sum(cores.values()), 0.0),
-                "free_cores": max(ncpu - used, 0.0),
+                "unassigned_cores": max(used_cores - sum(cores.values()), 0.0),
+                "free_cores": max(ncpu - used_cores, 0.0),
             }.items()
         },
         slots=slots,
@@ -195,8 +195,9 @@ async def sample(
     work_pids: Collection[int] = (),
     env: Mapping[str, str] | None = None,
 ) -> DeviceLoad | None:
-    """The device load of this round; None when a probe or the device's size is missing (module docstring)."""
-    if memsize is None or ncpu is None:
+    """The device load of this round; None when a probe, the device's size or its used cores are missing (module
+    docstring)."""
+    if memsize is None or ncpu is None or used_cores is None:
         return None
     processes, pages = await asyncio.gather(probe(tools, PS_ARGV, parse_ps), probe(tools, VM_STAT_ARGV, parse_vm_stat))
     if processes is None or pages is None:

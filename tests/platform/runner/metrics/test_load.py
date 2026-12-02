@@ -111,13 +111,13 @@ def test_self_mode_work_vms_by_pid_and_bounds() -> None:
         Pages(0, 0, 0),
         memsize=1,
         ncpu=4,
-        used_cores=None,
+        used_cores=2.0,
         runner_user="runner",
         prefix="agt",
         work_pids={7},
     )
-    # without the device's own figure the categories are the use; every value stays within the contract's bound
-    assert (found.cpu["workvm_cores"], found.cpu["unassigned_cores"], found.cpu["free_cores"]) == (4096.0, 0.0, 0.0)
+    # every value stays within the contract's bound, and a sum above the device's use leaves nothing unassigned
+    assert (found.cpu["workvm_cores"], found.cpu["unassigned_cores"], found.cpu["free_cores"]) == (4096.0, 0.0, 2.0)
     assert found.ram["unassigned_bytes"] == 0
     assert found.slots == {}
 
@@ -149,3 +149,10 @@ def test_sample() -> None:
     )
     assert missing is None
     assert asyncio.run(load.sample(tools({}), memsize=None, ncpu=1, used_cores=0, prefix="a")) is None
+
+
+def test_without_the_devices_used_cores_the_load_is_unavailable_never_zeros() -> None:
+    # `top` failed: `unassigned` and `free` cores were not measured, so no split is sent at all
+    answers = tools({PS: (0, PS_TEXT), VM_STAT: (0, VM_STAT_TEXT)})
+    found = asyncio.run(load.sample(answers, memsize=64 * GIB, ncpu=10, used_cores=None, prefix="agt"))
+    assert found is None

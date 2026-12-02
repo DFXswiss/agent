@@ -58,9 +58,10 @@ so they have no sample of their own), workgroup VMs (the VZ processes of their d
 (`limactl`), runner software (the runner's and the slot accounts' other processes), macOS services, unassigned (the
 rest: compressor, shared and purgeable pages), file cache (file-backed pages, reclaimable) and free, and its cores into
 the same categories plus unassigned and free (`top`'s use). Resident sizes count shared pages per process, so the split
-is a close estimate. A VM sample carries what the VM holds on the device: `host_mem_bytes` (VZ RSS, plus the hostagent
-for a workgroup VM) and `host_cpu_ratio` (VZ `%cpu` / 100); a work VM of a slot account, whose processes the runner
-cannot look up by its disk, takes them from the VZ process of its slot account (`<prefix>wvmNN`). These values are read
+is a close estimate. Without `ps`, `vm_stat` or `top`'s use the round carries `device_load` null, never zeros. A VM
+sample carries what the VM holds on the device: `host_mem_bytes` (VZ RSS, plus the hostagent for a workgroup VM) and
+`host_cpu_ratio` (VZ `%cpu` / 100); a work VM of a slot account, whose processes the runner cannot look up by its disk,
+takes them from the VZ process of its slot account (`<prefix>wvmNN`). These values are read
 from the newest raw sample only (no series, no rollup).
 
 VZ process lookup: `lsof -t <lima instance dir>/disk` (same user, no sudo), excluding the hostagent PID

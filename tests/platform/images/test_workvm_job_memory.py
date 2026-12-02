@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -300,3 +301,117 @@ def test_cmd_memory_and_main(helper: Any, monkeypatch: pytest.MonkeyPatch) -> No
     first, second = out.getvalue().splitlines()
     assert json.loads(first)["samples"] == []
     assert json.loads(second) == {"error": "not_found"}
+
+
+class Sampler:
+    """The job's sampler, recorded: `_run` starts it after the command started and finishes it before the end."""
+
+    seen: ClassVar[list[str]] = []
+
+    def __init__(self, directory: str) -> None:
+        self.directory = directory
+
+    def start(self) -> None:
+        Sampler.seen.append("start")
+
+    def finish(self) -> None:
+        Sampler.seen.append("finish")
+
+
+class Child:
+    """A started command whose `wait` answers from a script: an exit code, or `TimeoutExpired` for a wait that ends."""
+
+    script: ClassVar[list[int | None]] = []
+
+    def __init__(self, argv: list[str], **kwargs: Any) -> None:
+        self.pid = 4242
+
+    def wait(self, timeout: float | None = None) -> int:
+        answer = Child.script.pop(0)
+        if answer is None:
+            raise subprocess.TimeoutExpired("bash", timeout or 0)
+        return answer
+
+
+@pytest.fixture
+def run(helper: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """`cmd_run` of one job with the command, its sampler, `killpg` and the SIGTERM handler replaced."""
+    Sampler.seen = []
+    signals: list[tuple[int, int]] = []
+    handlers: list[Any] = []
+    monkeypatch.setattr(helper, "MemorySampler", Sampler)
+    monkeypatch.setattr(helper.subprocess, "Popen", Child)
+    monkeypatch.setattr(helper.os, "killpg", lambda pid, signum: signals.append((pid, signum)))
+    monkeypatch.setattr(helper.signal, "signal", lambda signum, handler: handlers.append(handler))
+    directory = Path(helper.ROOT) / "j-0a1b2c3d4e5f"
+    directory.mkdir(parents=True)
+
+    def go(script: list[int | None], timeout: int = 0, kill_file: bool = False) -> dict[str, Any]:
+        Child.script = list(script)
+        (directory / "spec.json").write_text(json.dumps({"command": "true", "timeout": timeout}), encoding="utf-8")
+        if kill_file:
+            (directory / "kill").write_text("", encoding="ascii")
+        helper.cmd_run("j-0a1b2c3d4e5f")
+        state: dict[str, Any] = json.loads((directory / "state.json").read_text(encoding="utf-8"))
+        return state
+
+    go.signals = signals  # type: ignore[attr-defined]
+    go.handlers = handlers  # type: ignore[attr-defined]
+    go.directory = directory  # type: ignore[attr-defined]
+    return go
+
+
+def test_a_job_that_exits_is_sampled_from_its_start_to_its_end(run: Any) -> None:
+    state = run([3])
+    assert (state["state"], state["exit_code"]) == ("exited", 3)
+    assert Sampler.seen == ["start", "finish"]
+
+
+def test_a_command_that_cannot_start_ends_at_once_without_a_timeline(
+    helper: Any, run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(argv: list[str], **kwargs: Any) -> None:
+        raise FileNotFoundError("no such directory")
+
+    monkeypatch.setattr(helper.subprocess, "Popen", refuse)
+    state = run([])
+    assert (state["state"], state["exit_code"]) == ("exited", 127)
+    assert "cannot start the command" in (run.directory / "output").read_text(encoding="utf-8")
+    assert Sampler.seen == []
+
+
+def test_a_job_past_its_timeout_is_terminated_and_its_timeline_still_ends(helper: Any, run: Any) -> None:
+    state = run([None, -15], timeout=5)
+    assert (state["state"], state["exit_code"]) == ("timed_out", 143)
+    assert run.signals == [(4242, helper.signal.SIGTERM)]
+    assert Sampler.seen == ["start", "finish"]
+
+
+def test_a_job_that_ignores_the_termination_is_killed(helper: Any, run: Any) -> None:
+    state = run([None, None, -9], timeout=5)
+    assert (state["state"], state["exit_code"]) == ("timed_out", 137)
+    assert run.signals == [(4242, helper.signal.SIGTERM), (4242, helper.signal.SIGKILL)]
+    assert Sampler.seen == ["start", "finish"]
+
+
+def test_a_job_killed_by_a_signal_is_killed(run: Any) -> None:
+    state = run([-9])
+    assert (state["state"], state["exit_code"]) == ("killed", 137)
+
+
+def test_a_job_asked_to_stop_is_killed_unless_it_exited_cleanly(run: Any) -> None:
+    assert run([1], kill_file=True)["state"] == "killed"
+    assert run([0], kill_file=True)["state"] == "exited"
+
+
+def test_the_supervisor_forwards_sigterm_to_the_job(helper: Any, run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    run([0])
+    forward = run.handlers[-1]
+    forward(helper.signal.SIGTERM, None)
+    assert run.signals == [(4242, helper.signal.SIGTERM)]
+
+    def gone(pid: int, signum: int) -> None:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(helper.os, "killpg", gone)
+    forward(helper.signal.SIGTERM, None)  # the job already ended: nothing to forward

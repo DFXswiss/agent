@@ -82,7 +82,7 @@ export function CpuValues(props: {
   return (
     <>
       {props.busy && (
-        <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
+        <Metric label={t('monitoring.metric.cpu_busy_ratio')} testId={`${props.prefix}.cpu-health`}>
           {orNone(health.busy, units.percent)}
         </Metric>
       )}
@@ -94,7 +94,7 @@ export function CpuValues(props: {
       <Metric label={t('deviceload.vm.cpu-wait')} testId={`${props.prefix}.cpu-wait`}>
         {orNone(health.psiSome, units.percent)}
       </Metric>
-      <Metric label={t('deviceload.vm.load')} testId={`${props.prefix}.load`}>
+      <Metric label={t('monitoring.metric.load1')} testId={`${props.prefix}.load`}>
         {t('deviceload.vm.load.value', {
           load: orNone(health.load1, units.load),
           vcpus: orNone(health.vcpus, units.number),
