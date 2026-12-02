@@ -345,11 +345,13 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
-  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
-  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
+  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
+  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
+  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
+  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
+  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
   with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
   (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
@@ -379,7 +381,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
   they are no task) as long as the hub names the need; a `subscription.attention`
-  notification arriving live (the stream is opened with `account=1`) loads them again at once.
+  notification arriving live (the stream is opened with `account=1`) loads them again at once. The page has its own
+  navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
+  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`); the settings keep their link to it.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
   `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
@@ -1080,8 +1084,14 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.3 Devices (`/o/:org/devices`)
 
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
-  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, capacity bar,
-  **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2), and the details CPUs, memory, free disk, running
+  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
+  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
+  load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
+  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
+  that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
+  (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
+  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold,
+  and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1435,7 +1445,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 ### 12.1 Layout
 
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
+  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring and Subscriptions ("Abos", the
+  page "My subscriptions" of ADR-091, its own entry in every navigation) under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
   (orgs, workgroups) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -1474,7 +1485,8 @@ chunk after the first load.
 
 
 The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` (`core/i18n/lazy/pulls.ts`); only its
-navigation label and tab title are in the first load, as the area `pullnav`. The areas `terminal` (terminal and Claude
+navigation label and tab title are in the first load, as the area `pullnav`; the page "My subscriptions" likewise
+keeps only its navigation label in the first load, as the area `subscriptionsnav`, and its screen stays lazy. The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets

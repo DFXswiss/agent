@@ -604,20 +604,28 @@ def test_a_job_missing_from_the_list_has_no_label(world: World) -> None:
 
 
 def test_a_second_request_returns_the_existing_vm(world: World) -> None:
-    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """A VM that is large enough is returned; a smaller one is replaced by one of the requested size (ADR-390), a VM
+    never shrinks."""
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
         first = await request(vms)
-        again = await request(vms, {"size": "large"})
-        await records.update(vms.deps.db, first["workvm_id"], state="starting")
+        again = await request(vms)
+        larger = await request(vms, {"size": "large"})
+        smaller = await request(vms, {"size": "standard"})
+        await records.update(vms.deps.db, larger["workvm_id"], state="starting")
         try:
             await request(vms)
         except WorkVmError as error:
-            return first, again, error.code
-        return first, again, ""
+            return first, again, larger | {"kept": smaller["workvm_id"]}, error.code
+        return first, again, larger, ""
 
-    first, again, code = world.run(body)
+    first, again, larger, code = world.run(body)
     assert again["created"] is False
     assert again["workvm_id"] == first["workvm_id"]
     assert again["size"] == "standard"
+    assert (larger["created"], larger["size"]) == (True, "large")
+    assert larger["workvm_id"] != first["workvm_id"]
+    assert larger["kept"] == larger["workvm_id"]  # the larger VM serves a request for less
     assert code == "workvm_gone"
 
 

@@ -78,7 +78,12 @@ from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-FORBIDDEN = "The GitHub identity may not be used for the person who gave this instruction."
+FORBIDDEN = (
+    "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
+    " company account not enabled for this workgroup). Next step for that person: choose another GitHub account or"
+    " Automatic for the task on its page, or ask an admin of the organization to enable the company account for this"
+    " workgroup."
+)
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."

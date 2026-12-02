@@ -256,8 +256,31 @@ def test_the_capacity_report(harness: Harness) -> None:
         "vms_running": 1,
         "sessions_active": 1,
         "work_vms_running": 1,
+        # the inputs of the capacity warning (DEVICE-CPU): the room as far as the memory goes, an idle CPU and the
+        # default bound of the test admission (every core)
+        "memory_free_mib": 4 * 8400 - 8400 - 4096 - 208,
+        "cpu_load_pct": 0,
+        "cpu_load_max_pct": 100,
     }
     assert report == {**without_disk, "disk_free_mib": 51200}
+
+
+def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -> None:
+    """DEVICE-CPU (finding of 2026-12-02): the CPU over the admission's bound leaves no VM slot free, but the heartbeat
+    still says how much memory is free and how high the load is, so the warning names the CPU and not the memory."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        async def load() -> float:
+            return 60 / 36
+
+        manager.env.admission.cpu_load = load
+        manager.env.admission.cpu_load_max = 34 / 36
+        return await manager.report()
+
+    report = harness.run(rows_only(body), reconcile=False)
+    assert (report["vm_slots_free"], report["cpu_load_pct"], report["cpu_load_max_pct"]) == (0, 167, 94)
+    assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
 
 
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:

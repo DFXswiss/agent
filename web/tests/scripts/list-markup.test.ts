@@ -197,8 +197,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'at most TABLE_ROWS buckets of a chart range, a real table (header cells, rows, cells)',
   },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
-    count: 2,
-    reason: 'the fixed chart ranges and the charts of one entity kind (closed lists)',
+    count: 1,
+    reason: 'the charts of one entity kind (closed list)',
+  },
+  'src/ui/charts/RangeSwitch.tsx': {
+    count: 1,
+    reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
+  },
+  'src/ui/charts/Sparkline.tsx': {
+    count: 1,
+    reason: 'the series of one chart (a closed list: the metrics of a chart or the providers of the platform)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,

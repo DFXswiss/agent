@@ -12,6 +12,8 @@ export interface ChartProps {
   readonly formatTime: (seconds: number) => string;
   /** Formats an x-axis tick (unix seconds) of a chart spanning `spanSeconds`. */
   readonly formatTick: (seconds: number, spanSeconds: number) => string;
+  /** The top of the y axis (a share in percent: 100); absent, the largest value with headroom. */
+  readonly yMax?: number;
 }
 
 /** Stroke colors of the series (canvas colors, not CSS: contrast ≥ 4.5 on white). */
