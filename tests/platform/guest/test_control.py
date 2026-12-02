@@ -706,16 +706,23 @@ def test_a_sigterm_as_soon_as_the_socket_answers_ends_cleanly(
     """The handlers are installed before the service listens: a stop right after start ends with 0 (AUD-02 F5)."""
     original = control_module.ControlService.start
 
+    switch: list[float] = []
+
     def start_then_sigterm(self: ControlService) -> None:
         original(self)
+        switch.append(sys.getswitchinterval())
         handler = signal.getsignal(signal.SIGTERM)
         assert callable(handler)
         handler(signal.SIGTERM, None)
 
     monkeypatch.setattr(control_module.ControlService, "start", start_then_sigterm)
     previous = signal.getsignal(signal.SIGTERM)
+    interval = sys.getswitchinterval()
     assert main([], guest_env) == 0
     assert signal.getsignal(signal.SIGTERM) is previous
+    # HOT-55: the process runs with the short switch interval; this test process gets its own back
+    assert switch == [pytest.approx(control_module.SWITCH_SECONDS)]
+    assert sys.getswitchinterval() == interval
     assert not os.path.exists(guest_env["AGENT_GUEST_CONTROL_SOCKET"])
 
 

@@ -1156,6 +1156,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
+- Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
+  directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are scanned by one
+  further thread, and the agents of all sessions are watched by a third (woken when a status file appears; one
+  `tmux list-sessions` for all panes, at most once a second). Without inotify the jobs poll as before.
 - Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
   ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
   once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
@@ -1187,8 +1191,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
-  scratch directory - in the thread pool `agent_runner.bulkio` (eight threads, separate from the default executor
-  that short blocking calls of session requests use). A working session is exported again every interval even when
+  scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
+  waits for a place - separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the

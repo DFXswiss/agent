@@ -1,5 +1,5 @@
-"""U-RUN-bulkio (HOT-49): the bulk file work of the daemon runs in a bounded thread pool of its own, never in the event
-loop's thread."""
+"""U-RUN-bulkio (HOT-49): the bulk file work of the daemon runs in a thread pool of its own that grows with the load
+(review of HOT-43), never in the event loop's thread."""
 
 from __future__ import annotations
 
@@ -86,10 +86,18 @@ def test_read_chunks_scratch_dir_and_run(tmp_path: Path) -> None:
     bulkio.shutdown()
 
 
-def test_the_pool_is_bounded_kept_and_started_anew_after_its_end() -> None:
+def test_the_pool_grows_is_kept_and_started_anew_after_its_end() -> None:
     first = bulkio.pool()
     assert first is bulkio.pool()
-    assert first._max_workers == bulkio.WORKERS
+    assert first._max_workers == bulkio.GROWTH
+
+    async def many() -> int:
+        # more steps at once than the old fixed pool of 8 had threads: none waits for another to end
+        gate = threading.Barrier(12, timeout=10)
+        await asyncio.gather(*(bulkio.run(gate.wait) for _ in range(12)))
+        return len(first._threads)
+
+    assert asyncio.run(many()) >= 12
     bulkio.shutdown()
     assert bulkio._pool is None
     bulkio.shutdown()  # nothing to end
