@@ -10,7 +10,7 @@ import hashlib
 import io
 import json
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -596,6 +596,14 @@ BAD: list[Case] = [
     lambda: export(GOOD, ("a", b"A"), ("a", b"A")),
     lambda: export(GOOD, ("d", b""), kind=tarfile.DIRTYPE),
     lambda: export(GOOD, ("l", b""), kind=tarfile.SYMTYPE),
+    # HOT-62: a mode outside git's two file modes, or modes for some files only
+    lambda: export({"files": [{**entry("a", b"A"), "mode": "120000"}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": None}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": ["100755"]}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": {"x": 1}}], "skipped": []}, ("a", b"A")),
+    lambda: export(
+        {"files": [{**entry("a", b"A"), "mode": "100755"}, entry("b", b"B")], "skipped": []}, ("a", b"A"), ("b", b"B")
+    ),
 ]
 
 
@@ -617,3 +625,80 @@ def test_read_export_needs_the_manifest_first(tmp_path: Path) -> None:
         read(tmp_path, b"", "0" * 64)
     with pytest.raises(SnapshotInvalid):
         snapshot.read_blob(tmp_path, "e" * 40)
+
+
+# -- modes (HOT-62) --------------------------------------------------------------------------------------------------
+
+
+def test_read_export_keeps_the_modes(tmp_path: Path) -> None:
+    manifest = {
+        "files": [{**entry("a", b"A"), "mode": "100755"}, {**entry("b", b"B"), "mode": "100644"}],
+        "skipped": [],
+    }
+    found = read(tmp_path, *export(manifest, ("a", b"A"), ("b", b"B")))
+    assert found.modes is True
+    assert {path: item.mode for path, item in found.files.items()} == {"a": "100755", "b": "100644"}
+    older = read(tmp_path, *export(GOOD, ("a", b"A")))
+    assert (older.modes, older.files["a"].mode) == (False, None)
+
+
+def moded(executable: Sequence[str] = (), **files: bytes) -> Snapshot:
+    return Snapshot(
+        {
+            path.replace("__", "/"): SnapFile(
+                len(data),
+                gitobj.blob_sha(data),
+                gitobj.EXEC_MODE if path.replace("__", "/") in executable else gitobj.FILE_MODE,
+            )
+            for path, data in files.items()
+        },
+        [],
+        True,
+    )
+
+
+def test_plan_takes_the_workspace_modes_where_the_directory_holds_them() -> None:
+    files = {"keep.txt": b"keep", "tool": b"tool", "dir__a": b"a", "new.sh": b"new", "new.txt": b"plain"}
+    # the directory holds git's modes: a mode-only change is a change, both ways, and new files take theirs
+    found = commit.plan(BASE, moded(["keep.txt", "new.sh"], **files), None, kept=True)
+    entries = {item["path"]: (item["mode"], item["sha"]) for item in found.entries}
+    assert entries == {
+        "keep.txt": (gitobj.EXEC_MODE, gitobj.blob_sha(b"keep")),
+        "tool": (gitobj.FILE_MODE, gitobj.blob_sha(b"tool")),
+        "new.sh": (gitobj.EXEC_MODE, gitobj.blob_sha(b"new")),
+        "new.txt": (gitobj.FILE_MODE, gitobj.blob_sha(b"plain")),
+    }
+    # the same workspace in a directory imported before HOT-62: existing files keep the parent's modes
+    legacy = commit.plan(BASE, moded(["keep.txt", "new.sh"], **files), None, kept=False)
+    assert {item["path"]: item["mode"] for item in legacy.entries} == {
+        "new.sh": gitobj.EXEC_MODE,
+        "new.txt": gitobj.FILE_MODE,
+    }
+    # a guest before HOT-62 names no modes: as before
+    older = commit.plan(BASE, snap(**files), None, kept=True)
+    assert {item["path"]: item["mode"] for item in older.entries} == {
+        "new.sh": gitobj.FILE_MODE,
+        "new.txt": gitobj.FILE_MODE,
+    }
+    # unchanged modes are no change
+    same = commit.plan(
+        BASE, moded(["tool"], **{k: v for k, v in files.items() if not k.startswith("new")}), None, kept=True
+    )
+    assert same.files_changed == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "mode", "kept", "expected"),
+    [
+        (None, "100755", False, "100755"),
+        (None, None, True, "100644"),
+        ((gitobj.EXEC_MODE, "s"), "100644", True, "100644"),
+        ((gitobj.EXEC_MODE, "s"), "100644", False, "100755"),
+        ((gitobj.FILE_MODE, "s"), "100755", True, "100755"),
+        ((gitobj.FILE_MODE, "s"), None, True, "100644"),
+        ((gitobj.LINK_MODE, "s"), "100755", False, "100755"),
+        ((gitobj.SUBMODULE_MODE, "s"), None, False, "100644"),
+    ],
+)
+def test_file_mode(old: tuple[str, str] | None, mode: str | None, kept: bool, expected: str) -> None:
+    assert commit.file_mode(old, SnapFile(1, "s", mode), kept=kept) == expected

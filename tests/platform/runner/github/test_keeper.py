@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import stat
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,8 +22,9 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_prep, signing, tasks
+from agent_runner.github import keeper, merge_prep, signing, snapshot, tasks
 from agent_runner.github.client import GitHubError
+from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.prompts.resume import RESUMED
 
 from ..operations.kit import TASK, WG
@@ -632,3 +635,105 @@ def test_the_daemon_task_runs_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
     assert rounds == ["d1", "d2"]
     assert "keeper_tick_failed error=RuntimeError" in Context.log.getvalue()
     assert [spec.name for spec in tasks.TASKS] == ["github_operator_users", "github_branch_keeper"]
+
+
+async def ready_with_modes(r: R10) -> tuple[str, Deliverer]:
+    """`ready` with a guest that keeps file modes (HOT-62, `guest_features.FILE_MODES`)."""
+    sid = await r.session()
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.golden SET guest_version = '9.0.0'")
+    assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+    await opened(r, sid)
+    await state(r, sid, "idle")
+    return sid, Deliverer(r.ok.kit.session_env)
+
+
+def test_the_merge_into_the_workspace_keeps_the_execute_bits(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    advance(github, "main", {"base.sh": {"content": "echo base\n", "mode": "100755"}})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready_with_modes(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        merged = repo(github).refs["refs/heads/feature"]
+        assert (files_of(github, merged)["tool.sh"][0], files_of(github, merged)["base.sh"][0]) == ("100755", "100755")
+        root = root_of(r, sid)
+        assert [stat.S_IMODE((root / name).stat().st_mode) for name in ("tool.sh", "base.sh", "README.md")] == [
+            0o700,
+            0o700,
+            0o600,
+        ]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_chmod_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready_with_modes(r)
+        (root_of(r, sid) / "tool.sh").chmod(0o600)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert repo(github).refs["refs/heads/feature"] == head
+        assert stat.S_IMODE((root_of(r, sid) / "tool.sh").stat().st_mode) == 0o600
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+@pytest.mark.parametrize("case", ["prepared", "export_fails", "skipped"])
+def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """`workspace_is_head`: a pending merge preparation, an export that fails and a workspace entry the export skipped
+    each keep the keeper from merging (`behind`)."""
+    github = start_github(world=world())
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        if case == "prepared":
+
+            async def pending(*_args: Any) -> Any:
+                return SimpleNamespace(state=merge_prep.PENDING)
+
+            monkeypatch.setattr(merge_prep, "latest", pending)
+        elif case == "export_fails":
+
+            async def broken(*_args: Any) -> Any:
+                raise snapshot.SnapshotInvalid("member")
+
+            monkeypatch.setattr(snapshot, "take", broken)
+        else:
+            (root_of(r, sid) / "link").symlink_to("README.md")
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert repo(github).refs["refs/heads/feature"] == head
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_an_import_that_fails_after_the_merge_is_stale(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready_with_modes(r)
+
+        async def unreachable(*_args: Any, **_kwargs: Any) -> Any:
+            raise GuestUnreachable("files_import")
+
+        monkeypatch.setattr(files, "import_files", unreachable)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.STALE
+        assert repo(github).refs["refs/heads/feature"] != head  # merged at GitHub, the workspace not refreshed
+        assert not (root_of(r, sid) / "docs" / "new.md").exists()
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

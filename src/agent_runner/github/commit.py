@@ -12,8 +12,14 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
    parent missing in it is deleted; with `paths` only files at or below a listed path are compared. A build or test
    artefact the parent does not track (`artefacts.untracked`: `__pycache__/`, `*.pyc`, `node_modules/`, `.venv/`, …;
-   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. Executable bits of
-   existing files are kept (`100755`), new files are `100644`. Symbolic links and submodules of the parent stay as they
+   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. **Modes** (HOT-62):
+   a file gets the mode it has in the workspace (the export names git's `100644` or `100755` for each file), and a
+   change of the mode alone is a change - a session sets or removes the execute bit with `chmod` in the workspace or
+   in its work VM. For a file the parent already has, this holds while the directory holds git's modes
+   (`checkout.modes_kept`: the latest import of it by the platform kept them); in a directory imported before HOT-62
+   every file was written without its execute bit, so there an existing file keeps the parent's mode, and a new file
+   still gets its workspace mode. A guest before HOT-62 names no modes: existing files keep the parent's mode, new
+   files are `100644`. Symbolic links (`120000`) and submodules of the parent stay as they
    are (the checkout never creates them, so their absence in the workspace is no deletion), and so does every parent
    entry at or below a path the export skipped (a link, a special or unreadable file is no deletion either); a new
    file replaces a link, submodule or directory at its path. Protected names (`tarsafe.protected`: `.claude/`,
@@ -169,11 +175,25 @@ def _ancestors(path: str) -> list[str]:
     return ["/".join(parts[:depth]) for depth in range(1, len(parts))]
 
 
+def file_mode(old: tuple[str, str] | None, found: snapshot.SnapFile, *, kept: bool) -> str:
+    """The mode of a snapshot file in the new tree (module docstring, step 3): its workspace mode for a new file and,
+    where the directory holds git's modes (`kept`), for an existing one; else the parent's mode of an existing regular
+    file, and `100644`."""
+    existing = old is not None and old[0] in gitobj.REGULAR_MODES
+    if found.mode is not None and (kept or not existing):
+        return found.mode
+    return old[0] if old is not None and existing else gitobj.FILE_MODE
+
+
 def new_tree(
-    base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None
+    base: Mapping[str, tuple[str, str]],
+    snap: snapshot.Snapshot,
+    scope: Sequence[str] | None,
+    *,
+    kept: bool = False,
 ) -> dict[str, tuple[str, str]]:
-    """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3). Linear in the
-    number of files (each path is compared with its ancestors only)."""
+    """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3); `kept`: the
+    directory holds git's modes. Linear in the number of files (each path is compared with its ancestors only)."""
     left_out = artefacts.untracked(snap.files, base)
     files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path) and path not in left_out}
     present = set(files)
@@ -181,8 +201,8 @@ def new_tree(
     new: dict[str, tuple[str, str]] = {}
     for path, entry in base.items():
         lineage = [path, *_ancestors(path)]
-        kept = tarsafe.protected(path) or any(item in skipped for item in lineage)
-        if entry[0] in gitobj.REGULAR_MODES and _in_scope(path, scope) and path not in present and not kept:
+        stays = tarsafe.protected(path) or any(item in skipped for item in lineage)
+        if entry[0] in gitobj.REGULAR_MODES and _in_scope(path, scope) and path not in present and not stays:
             continue  # deleted in the workspace
         if any(item in present for item in lineage[1:]):
             continue  # below a path that is a file now
@@ -191,9 +211,7 @@ def new_tree(
         for ancestor in _ancestors(path):
             new.pop(ancestor, None)
     for path, found in files.items():
-        old = base.get(path)
-        mode = old[0] if old is not None and old[0] in gitobj.REGULAR_MODES else gitobj.FILE_MODE
-        new[path] = (mode, found.blob)
+        new[path] = (file_mode(base.get(path), found, kept=kept), found.blob)
     return new
 
 
@@ -226,9 +244,12 @@ def finish(
     return Plan(gitobj.build_tree(new), entries, len(deleted) + len(changed))
 
 
-def plan(base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None) -> Plan:
+def plan(
+    base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None, *, kept: bool = False
+) -> Plan:
     """The new tree and its entries relative to `base` (see the module docstring); `CheckFailed` on a refusal."""
-    return finish(base, new_tree(base, snap, scope), {path: found.size for path, found in snap.files.items()})
+    sizes = {path: found.size for path, found in snap.files.items()}
+    return finish(base, new_tree(base, snap, scope, kept=kept), sizes)
 
 
 def scan(scratch: Any, entries: Sequence[Mapping[str, Any]]) -> None:
@@ -271,6 +292,11 @@ async def _parent_files(github: GitHubClient, repo: str, parent: str) -> tuple[s
         return tree, gitobj.flatten(items if isinstance(items, list) else [None])
     except ValueError:
         raise ops.invalid() from None
+
+
+async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
+    async with store_session(request.context.pool) as conn:
+        return await checkout.modes_kept(conn, request.session.id, repo)
 
 
 async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapshot.Snapshot:
@@ -521,12 +547,13 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         scratch = await bulkio.run(snapshot.fresh, context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
+            kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
-                found = await bulkio.run(plan, base, snap, request.params.get("paths"))
+                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await bulkio.run(merge_commit.plan, base, theirs, snap, prep, decisions)
+                merged = await bulkio.run(lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept))
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
@@ -550,8 +577,13 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`)
-        "workspace_digest": merge_prep.digest(((path, item.blob) for path, item in snap.files.items()), tracked),
+        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`), with the
+        # execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+        "workspace_digest": merge_prep.digest(
+            ((path, item.blob) for path, item in snap.files.items()),
+            tracked,
+            {path for path, item in snap.files.items() if item.mode == gitobj.EXEC_MODE} if kept else frozenset(),
+        ),
         "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
     if routed is not None:

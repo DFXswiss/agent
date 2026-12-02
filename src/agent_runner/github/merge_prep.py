@@ -12,7 +12,8 @@ session's row of the repository is `pending` or `committed` (`github.commit`).
 into a repository directory of the session (`github.checkout`, `github.merge_base`) or committed from it (the
 snapshot of a **succeeded** `github.commit`, with its commit SHA: a committed but unpushed state is only clean while
 the branch head contains that commit). The workspace protection of `github.merge_base` compares a fresh export with
-it.
+it. Where the directory holds git's modes (`checkout.modes_kept`, HOT-62) the lines of executable files carry `+x`,
+both in the remembered digest and in the fresh one.
 
 `prune` (daemon task `retention`): rows older than `KEEP_DAYS` days.
 """
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Collection, Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -60,13 +61,17 @@ COLUMNS = (
 )
 
 
-def digest(files: Iterable[tuple[str, str]], tracked: Container[str] = ()) -> str:
+def digest(
+    files: Iterable[tuple[str, str]], tracked: Container[str] = (), executable: Collection[str] = frozenset()
+) -> str:
     """The workspace digest of `(path, blob)` pairs. Protected names are left out, and so is every build artefact that
     `tracked` (the paths of the tree the state is compared with) does not hold: test runs in the work VM leave
     `__pycache__` and the like in the workspace, which make no state dirty (HOT-43), while an artefact the tree tracks
-    stays a normal file - its change or deletion is a change (`artefacts`, ADR-352 §1; review of HOT-43)."""
+    stays a normal file - its change or deletion is a change (`artefacts`, ADR-352 §1; review of HOT-43). The paths of
+    `executable` carry the mark `+x` after their blob (HOT-62): a directory that holds git's modes is remembered with
+    them, so a `chmod` not committed is a change; without executable paths the digest is the content-only one."""
     lines = sorted(
-        f"{path}\0{blob}\n"
+        f"{path}\0{blob}{'+x' if path in executable else ''}\n"
         for path, blob in files
         if not tarsafe.protected(path) and (path in tracked or not artefacts.artefact(path))
     )
@@ -78,15 +83,20 @@ def tracked_artefacts(paths: Iterable[str], tracked: Container[str]) -> tuple[st
     return tuple(sorted(p for p in paths if p in tracked and artefacts.artefact(p) and not tarsafe.protected(p)))
 
 
-def known_of(files: Mapping[str, str], commit: str | None = None, branch: str | None = None) -> Known:
+def known_of(
+    files: Mapping[str, str],
+    commit: str | None = None,
+    branch: str | None = None,
+    executable: Collection[str] = frozenset(),
+) -> Known:
     """The remembered state of a directory that holds exactly the files of a tree (`path -> blob`: a checkout, a
-    merge, a keeper merge): every artefact among them is tracked by that tree."""
-    return Known(digest(files.items(), files), commit, branch, tracked_artefacts(files, files))
+    merge, a keeper merge): every artefact among them is tracked by that tree; `executable` as for `digest`."""
+    return Known(digest(files.items(), files, executable), commit, branch, tracked_artefacts(files, files))
 
 
-def matches(files: Mapping[str, str], known: Known) -> bool:
+def matches(files: Mapping[str, str], known: Known, executable: Collection[str] = frozenset()) -> bool:
     """The exported files are the remembered state (its tracked artefacts count, other artefacts do not)."""
-    return digest(files.items(), set(known.artefacts)) == known.digest
+    return digest(files.items(), set(known.artefacts), executable) == known.digest
 
 
 async def save(conn: AsyncConnection[Any], prep: Prep) -> None:

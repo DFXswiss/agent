@@ -5,7 +5,9 @@
 `paths`), then
 
 - the merged mode of every regular file the merge changed (a mode the base changed survives; a file decided `base`
-  takes the base's mode);
+  takes the base's mode) - unless the directory holds git's modes (`kept`, HOT-62): `github.merge_base` imported the
+  merged modes, so the workspace's mode of a merged file stands, as for every commit (a file decided `base` still
+  takes the base's entry);
 - for every entry the workspace does not hold - a protected name, a symbolic link, a submodule (`hidden`) - the merge
   result of the preparation, or for a conflict of kind `protected` the side its decision names (`head` or `base`).
 
@@ -95,14 +97,16 @@ def _set(new: dict[str, tuple[str, str]], path: str, entry: tuple[str, str] | No
         new[path] = entry
 
 
-def _apply(new: dict[str, tuple[str, str]], head: Files, prep: Prep, decisions: Mapping[str, str]) -> None:
+def _apply(
+    new: dict[str, tuple[str, str]], head: Files, prep: Prep, decisions: Mapping[str, str], *, kept: bool = False
+) -> None:
     for path, raw in prep.changed.items():
         entry, kind = _tuple(raw), prep.conflicts.get(path)
         if kind == "protected":
             continue
         if hidden(path, entry) or (entry is None and hidden(path, head.get(path))):
             _set(new, path, entry)
-        elif entry is not None and path in new and new[path][0] in gitobj.REGULAR_MODES:
+        elif not kept and entry is not None and path in new and new[path][0] in gitobj.REGULAR_MODES:
             new[path] = (entry[0], new[path][1])  # the merged mode
     for path, kind in prep.conflicts.items():
         choice = decisions.get(path)
@@ -158,10 +162,19 @@ def unresolved(
     return sorted(set(bad))
 
 
-def plan(head: Files, theirs: Files, snap: snapshot.Snapshot, prep: Prep, decisions: Mapping[str, str]) -> MergePlan:
-    """The merge commit's tree, verified (module docstring); `CheckFailed` otherwise."""
-    new = commit.new_tree(head, snap, None)
-    _apply(new, head, prep, decisions)
+def plan(
+    head: Files,
+    theirs: Files,
+    snap: snapshot.Snapshot,
+    prep: Prep,
+    decisions: Mapping[str, str],
+    *,
+    kept: bool = False,
+) -> MergePlan:
+    """The merge commit's tree, verified (module docstring); `CheckFailed` otherwise. `kept`: the directory holds
+    git's modes."""
+    new = commit.new_tree(head, snap, None, kept=kept)
+    _apply(new, head, prep, decisions, kept=kept)
     bad = unresolved(new, (head, theirs), prep, decisions)
     if bad:
         raise CheckFailed("conflicts_unresolved", message=UNRESOLVED.format(paths=named(bad)))

@@ -17,6 +17,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.github import (
+    checkout,
     gitobj,
     identity,
     keeper,
@@ -376,6 +377,7 @@ def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     monkeypatch.setattr(keeper, "_marker", marker)
     monkeypatch.setattr(keeper, "_merged", merged)  # the switch itself is tested against the GitHub double
     monkeypatch.setattr(keeper, "refresh", yes)
+    monkeypatch.setattr(checkout, "modes_kept", yes)  # the directory holds git's modes (HOT-62)
     return found
 
 

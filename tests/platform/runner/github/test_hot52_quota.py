@@ -314,6 +314,11 @@ def test_an_archive_is_downloaded_once_per_token_repository_and_commit(
             other, _ = make(github, token="double-other-token")
             async with other:  # another token never gets the kept file
                 assert archives.name_of(other, REPO, sha) != archives.name_of(client, REPO, sha)
+            with monkeypatch.context() as older:  # a kept file of the format before HOT-62 is never taken
+                older.setattr(archives, "FORMAT", "")
+                assert archives.name_of(client, REPO, sha) != archives.name_of(other, REPO, sha)
+                former = archives.name_of(client, REPO, sha)
+            assert former != archives.name_of(client, REPO, sha)
             with monkeypatch.context() as smaller:  # a kept file over the limit is refused like its download
                 smaller.setattr(archives, "ARCHIVE_LIMIT", 10)
                 with pytest.raises(snapshot.TooLarge):

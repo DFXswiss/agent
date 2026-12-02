@@ -34,7 +34,8 @@ an open delivery, any prompt since the export: `_marker`); then the round does n
 4. **conflicts**: the row `conflict` with the conflicting paths and the notice naming up to `NAMED_MAX` of them, at
    once;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
-   prepared or committed and unpushed, and a fresh export has exactly the head's files - the workspace protection of
+   prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
+   git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
    `github.merge_base`): the keeper merges itself - the new contents as blobs, `POST /git/trees` on the head's tree
    (GitHub's tree must equal the computed one), `POST /git/commits` with the parents `[head, base tip]`, the message
    `MESSAGE` and the SSH signature of the resolved identity's key over exactly that commit object (`signer_of`,
@@ -341,7 +342,17 @@ async def workspace_is_head(env: SessionEnv, session: LocalSession, repo: str, h
         return False
     files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
     view = merge_base.workspace_view(head)
-    return merge_prep.digest(files.items(), view) == merge_prep.digest(view.items(), view)
+    if merge_prep.digest(files.items(), view) != merge_prep.digest(view.items(), view):
+        return False
+    return not snap.modes or not await _modes_moved(env, session, repo, snap, head)
+
+
+async def _modes_moved(env: SessionEnv, session: LocalSession, repo: str, snap: snapshot.Snapshot, head: Files) -> bool:
+    """Whether a workspace file's mode differs from the head's where the directory holds git's modes (HOT-62)."""
+    async with env.transaction() as conn:
+        kept = await checkout.modes_kept(conn, session.id, repo)
+    modes = {path: found.mode for path, found in snap.files.items() if not tarsafe.protected(path)}
+    return kept and bool(merge_base.mode_changes(modes, head))
 
 
 def _kind(mode: str) -> str:
@@ -427,7 +438,8 @@ async def packed_import(found: Computed) -> Path:
     the whole workspace is written, review of HOT-43)."""
     files = merge_base.workspace_view(found.result)
     packed = found.store.root.parent / "import.tar"
-    await bulkio.run(merge_base.write_import, packed, files, found.store)
+    executable = merge_base.executables(found.result)
+    await bulkio.run(merge_base.write_import, packed, files, found.store, executable)
     return packed
 
 
@@ -569,6 +581,10 @@ async def _merged(
     `merged` or `stale`."""
     env: SessionEnv = deliverer.env
     files = merge_base.workspace_view(found.result)
+    async with env.transaction() as conn:
+        kept = await checkout.modes_kept(conn, session.id, item.repo)
+    # the merged execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+    executable = merge_base.executables(found.result) if kept else frozenset()
     packed = await packed_import(found)  # outside the lock: the switch holds it only for the ref, import and rows
     async with _switch(deliverer, session.id, marker):
         async with env.transaction() as conn:
@@ -587,7 +603,7 @@ async def _merged(
                 async with env.transaction() as conn:
                     await drop(conn, item, pull.base_sha)
                 raise
-        known = merge_prep.known_of(files, sha, pull.branch)
+        known = merge_prep.known_of(files, sha, pull.branch, executable)
         outcome = MERGED if await refresh(env, session, item.repo, found, known, packed=packed) else STALE
         async with env.transaction() as conn:
             await settle(conn, item, pull.base_sha, outcome)

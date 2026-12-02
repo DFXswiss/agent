@@ -146,9 +146,11 @@ Operation types and parameter examples:
   `{"type": "github.list_repositories", "params": {}}`
 - `github.checkout` – download a repository into `repos/<owner>/<name>` of your workspace (`ref` optional):
   `{"type": "github.checkout", "params": {"repo": "example-org/example-repo", "ref": "main"}}`
-  The checkout is a file tree without `.git` and without executable bits. Where you need real Git - a clean checkout
-  of a pull request's head with its base commit, as `agent a38 run` does for the local CI report, or the file modes
-  of the commit - use `github.bundle` (below) instead.
+  The checkout is a file tree without `.git`; it keeps the commit's execute bits, and `github.commit` takes the mode
+  each file has in the workspace (set or remove the execute bit with `chmod` in your work VM, then bring the file
+  back with `workvm_sync` direction `from_vm`). Where you need real Git - a clean
+  checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
+  `github.bundle` (below) instead.
 - `github.get_pull_request` – read a pull request with its files and comments:
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
