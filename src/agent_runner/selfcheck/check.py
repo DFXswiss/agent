@@ -12,7 +12,11 @@ never depends on a free thread of a pool: start a thread and wait for it (`start
 (`RuntimeError: can't start new thread`), `open_files` (`EMFILE`, the process's own limit; `files.exhausted`),
 `open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN` of `fork`: the processes of the
 runner's account or of the system). Any other failure of a probe is no verdict on the process: it ends the round (the
-supervisor logs it and restarts the task) and never restarts the daemon.
+supervisor logs it and restarts the task) and never restarts the daemon. CPython raises the same text whatever made
+`pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's (`kern.num_threads`) or
+memory for a stack. So a `threads` refusal stays `threads` only while the process itself holds at least `OWN_SHARE` of
+its own limit (`threading.active_count()`, a lower bound; the limit read once with `task_thread_limit`); below that it
+is `threads_in_system`. Without a known limit (another system than macOS) it stays `threads`.
 
 The first refused probe of a series logs `runner.alert self_check_failed reason=<reason>` and counts
 `agent_runner_device_self_check_failures_total{reason}` (alert `agent-runner-self-check-failed`). A series ends only
@@ -26,8 +30,11 @@ it), the check writes `runner.alert self_restart reason=<reason> failed_s=<n>`; 
 (`runner.sync_state` key `STATE_KEY`, so
 `agent_runner_device_self_restarts_total{reason}` counts every daemon's restarts and the alarm sees one even when the
 exhausted process could no longer write its metrics) and asks the supervisor to end the daemon with
-`supervisor.EXIT_RESTART` (`Supervisor.restart`); launchd's `KeepAlive` starts it again. A limit outside the process
-(`open_files_in_system`, `processes`) only raises the alarm: other processes hold it, and a restart would not free it
+`supervisor.EXIT_RESTART` (`Supervisor.restart`); launchd's `KeepAlive` starts it again. The restart counts only once
+it is stored (`SelfCheck.recorded`); a restart whose record failed (`runner.selfcheck save_failed`) still happens but
+is neither exported nor counted for the bound below by the next daemon. A limit outside the process
+(`threads_in_system`, `open_files_in_system`, `processes`) only raises the alarm: other processes hold it, and a
+restart would not free it
 (HOT-59). At most `RESTARTS_PER_HOUR` restarts within an hour (wall time, stored with the restarts: the host's clock is
 monotonic and does not survive the process): one more logs `runner.alert self_restart_held reason= restarts_1h=` once
 per series instead, so a cause that comes back at once never restarts the daemon in a loop.
@@ -38,6 +45,7 @@ from __future__ import annotations
 import errno
 import os
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -52,8 +60,12 @@ CLEAR_ROUNDS = 3
 RESTARTS_PER_HOUR = 3
 HOUR_S = 3600.0
 JOIN_S = 5.0
+"""How long a probe may take: the join of the probe's thread, the run of `/usr/bin/true`, the read of the limit."""
 TRUE = "/usr/bin/true"
-REASONS = ("threads", "open_files", "open_files_in_system", "processes")
+OWN_SHARE = 0.9
+"""The share of its own limit of threads the process must hold for a thread refusal to be its own."""
+LIMIT_COMMAND = ("sysctl", "-n", "kern.num_taskthreads")
+REASONS = ("threads", "threads_in_system", "open_files", "open_files_in_system", "processes")
 RESTART_REASONS = ("threads", "open_files")
 ATTRIBUTE = "self_check"
 """The context attribute that holds the running `SelfCheck` (for its counters in the metrics)."""
@@ -113,6 +125,18 @@ def refused(exc: BaseException) -> str | None:
     return None
 
 
+def task_thread_limit(platform: str = sys.platform, command: Sequence[str] = LIMIT_COMMAND) -> int | None:
+    """The limit of threads per process on macOS (`sysctl kern.num_taskthreads`); None elsewhere or when it cannot be
+    read."""
+    if platform != "darwin":
+        return None
+    try:
+        done = subprocess.run(list(command), capture_output=True, text=True, timeout=JOIN_S, check=False)
+        return int(done.stdout.strip()) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
 def probe(probes: tuple[tuple[str, Callable[[], None]], ...] = PROBES) -> str | None:
     """The first resource the system refuses the process now, or None when every probe passed."""
     for _name, step in probes:
@@ -141,12 +165,17 @@ class SelfCheck:
         restart_after: float = RESTART_AFTER_S,
         restarts: dict[str, int] | None = None,
         recent: Sequence[float] = (),
+        thread_limit: int | None = None,
+        count_threads: Callable[[], int] = threading.active_count,
     ) -> None:
         self.log = log
         self.clock = clock
         self.wall = wall
         self.look_once = look_once
         self.restart_after = restart_after
+        self.thread_limit = thread_limit
+        """The limit of threads per process (`task_thread_limit`), None when it is not known."""
+        self.count_threads = count_threads
         self.failures = dict.fromkeys(REASONS, 0)
         """Refused probes per reason since the daemon started (`agent_runner_device_self_check_failures_total`)."""
         self.restarts = {reason: (restarts or {}).get(reason, 0) for reason in REASONS}
@@ -164,14 +193,25 @@ class SelfCheck:
         self.held = False
         """The restart of the current series was held back by the bound (logged once)."""
         self.due: str | None = None
+        self.due_at = 0.0
+        """The wall time of the restart in `due`; it counts (`restarts`, `recent`) once it is stored (`recorded`)."""
+        self.counted = False
 
     def _line(self, text: str) -> None:
         self.log.write(text + "\n")
         self.log.flush()
 
+    def _threads(self) -> str:
+        """A thread refusal of the process's own limit, or of the system's (module docstring)."""
+        if self.thread_limit is None or self.count_threads() >= self.thread_limit * OWN_SHARE:
+            return "threads"
+        return "threads_in_system"
+
     def look(self) -> str | None:
         """One round of probes; the refused resource or None."""
         reason = self.look_once()
+        if reason == "threads":
+            reason = self._threads()
         now = self.clock()
         if reason in RESTART_REASONS:
             self.own_clear = 0
@@ -209,10 +249,23 @@ class SelfCheck:
                 self.held = True
                 self._line(f"runner.alert self_restart_held reason={reason} restarts_1h={len(self.recent)}")
             return
-        self.due = reason
-        self.restarts[reason] += 1
-        self.recent.append(wall)
+        self.due, self.due_at = reason, wall
         self._line(f"runner.alert self_restart reason={reason} failed_s={int(failed)}")
+
+    def state(self) -> dict[str, Any]:
+        """What the store keeps: the restarts per reason and the recent wall times, the decided restart included."""
+        restarts, recent = dict(self.restarts), list(self.recent)
+        if self.due is not None and not self.counted:
+            restarts[self.due] += 1
+            recent.append(self.due_at)
+        return {"restarts": restarts, "recent": recent}
+
+    def recorded(self) -> None:
+        """The decided restart is stored: it counts now, once (the exported counter rises only with its record, so the
+        next daemon, which reads the store, never reports fewer)."""
+        stored = self.state()
+        self.restarts, self.recent = stored["restarts"], stored["recent"]
+        self.counted = self.due is not None
 
 
 def _found(context: Any) -> SelfCheck | None:

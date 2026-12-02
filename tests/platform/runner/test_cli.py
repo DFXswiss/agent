@@ -806,17 +806,49 @@ def test_run_raises_when_the_loop_fails_before_the_daemon_decided_its_code(
     runner_home: Path,
     store_tools: tuple[ClusterTools, list[str]],
 ) -> None:
-    """Only a failure after the daemon decided its exit code is set aside; one before it ends the run as before."""
+    """Only a failure after the daemon decided its exit code is set aside; one before it ends the run as before. A
+    daemon that never decided to end (never armed its watchdog) ends on its own way: the watchdog is cancelled."""
     tools, calls = store_tools
 
     async def broken(*_args: object, **_keywords: object) -> int:
         raise RuntimeError("the pool did not open")
 
+    ended: list[int] = []
     monkeypatch.setattr(lifecycle, "_serve", broken)
-    captured = make_host(env_for(runner_home), cluster=tools)
+    monkeypatch.setattr(lifecycle, "EXIT_GRACE_S", 0.01)
+    captured = make_host(env_for(runner_home), cluster=tools, hard_exit=ended.append)
     assert run_cli(["run"], captured.host) == 1
+    time.sleep(0.2)
+    assert ended == []
     assert "loop_close_failed" not in captured.stderr.getvalue()
     assert calls[-1] == "stop pg"
+
+
+def test_a_daemon_that_fails_after_it_decided_to_end_keeps_its_exit_watchdog(
+    monkeypatch: pytest.MonkeyPatch,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    store_tools: tuple[ClusterTools, list[str]],
+) -> None:
+    """Review of the self-check: `_serve` armed the watchdog and then failed (the stray tasks, the close of the pool).
+    The executor's threads may never have been shut down, so the watchdog stays armed and ends the process."""
+    tools, _calls = store_tools
+
+    async def armed_then_broken(*_args: object, arm_exit: Callable[[int], None], **_keywords: object) -> int:
+        arm_exit(1)
+        raise RuntimeError("the pool did not close")
+
+    ended: list[int] = []
+    monkeypatch.setattr(lifecycle, "_serve", armed_then_broken)
+    monkeypatch.setattr(lifecycle, "EXIT_GRACE_S", 0.01)
+    captured = make_host(env_for(runner_home), cluster=tools, hard_exit=ended.append)
+    assert run_cli(["run"], captured.host) == 1
+    deadline = time.monotonic() + 5
+    while not ended and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ended == [1]
+    assert "runner.exit_forced code=1" in captured.stderr.getvalue()
 
 
 def test_run_org_device_refuses_openrouter_key(

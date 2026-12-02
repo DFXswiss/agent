@@ -143,7 +143,7 @@ def run_daemon(
             # started before the event loop: arming it later needs no new thread (`ExitWatchdog`)
             watchdog = ExitWatchdog(EXIT_GRACE_S, stop, host.stderr, hard_exit=host.hard_exit)
             served: list[int] = []
-            closed = True
+            closed = False
 
             async def serve() -> int:
                 served.append(
@@ -161,19 +161,21 @@ def run_daemon(
                 return served[0]
 
             try:
-                return asyncio.run(serve())
+                code = asyncio.run(serve())
+                closed = True
+                return code
             except Exception as error:
                 if not served:
                     raise
                 # the daemon decided its code; only closing the loop failed - `asyncio.run` starts a thread to shut
-                # down the default executor, which a process out of threads cannot (`selfcheck`): keep the code, and
-                # keep the watchdog armed, since the executor's threads were never shut down and the interpreter's
-                # exit would wait for one that hangs in a `limactl` call
+                # down the default executor, which a process out of threads cannot (`selfcheck`): keep the code
                 started.write(f"runner.loop_close_failed code={served[0]} {describe(error)}\n")
-                closed = False
                 return served[0]
             finally:
-                if closed:  # the event loop ended in time: the process ends on its own way
+                # the event loop ended in time (or the daemon never decided to end): the process ends on its own way.
+                # After any failure once it was armed the watchdog stays: the executor's threads may never have been
+                # shut down, and the interpreter's exit would wait for one that hangs in a `limactl` call
+                if closed or not watchdog.armed.is_set():
                     watchdog.cancel()
         finally:
             stop()

@@ -94,8 +94,9 @@
 # could no longer write its metrics): one of them rose within 15 minutes. A
 # minute of refusals of a limit of its own process (threads, open_files) ends
 # the runner with exit 75 and launchd starts it again (log lines runner.alert
-# self_check_failed and runner.alert self_restart); open_files_in_system and
-# processes are limits outside the process and only raise the alert.
+# self_check_failed and runner.alert self_restart); threads_in_system,
+# open_files_in_system and processes are limits outside the process and only
+# raise the alert.
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -831,9 +832,10 @@ groups:
             in the runner's store, so the alert also sees a restart of a
             process that could no longer write its metrics. The runner log
             lines runner.alert self_check_failed and runner.alert self_restart
-            name the reason (threads, open_files, open_files_in_system,
-            processes); the last two are limits outside the process and only
-            raise this alert.
+            name the reason (threads, threads_in_system, open_files,
+            open_files_in_system, processes); threads_in_system,
+            open_files_in_system and processes are limits outside the process
+            and only raise this alert.
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }

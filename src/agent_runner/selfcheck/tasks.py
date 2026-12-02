@@ -18,7 +18,7 @@ from typing import Any
 
 from agent_runner.failplace import describe
 from agent_runner.registry import TaskSpec
-from agent_runner.selfcheck.check import ATTRIBUTE, PROBE_S, REASONS, STATE_KEY, SelfCheck, probe
+from agent_runner.selfcheck.check import ATTRIBUTE, PROBE_S, REASONS, STATE_KEY, SelfCheck, probe, task_thread_limit
 
 SAVE_TIMEOUT_S = 2.0
 
@@ -39,22 +39,26 @@ async def load(pool: Any) -> tuple[dict[str, int], list[float]]:
     return {}, []
 
 
-async def save(pool: Any, check: SelfCheck) -> None:
+async def save(pool: Any, check: SelfCheck) -> bool:
+    """Store the check's restarts with the one it decided (`SelfCheck.state`); False without a pool."""
     if pool is None:
-        return
-    value = json.dumps({"restarts": check.restarts, "recent": check.recent}, sort_keys=True)
+        return False
+    value = json.dumps(check.state(), sort_keys=True)
     async with pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
             " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             (STATE_KEY, value),
         )
+    return True
 
 
 async def _restart(context: Any, check: SelfCheck, reason: str) -> None:
-    """Store the restart (best effort, bounded), then ask the supervisor to end the daemon."""
+    """Store the restart (best effort, bounded) - it counts once it is stored -, then ask the supervisor to end the
+    daemon."""
     try:
-        await asyncio.wait_for(save(getattr(context, "pool", None), check), SAVE_TIMEOUT_S)
+        if await asyncio.wait_for(save(getattr(context, "pool", None), check), SAVE_TIMEOUT_S):
+            check.recorded()
     except Exception as error:  # the restart matters more than its record
         context.log.write(f"runner.selfcheck save_failed {describe(error)}\n")
         context.log.flush()
@@ -79,7 +83,13 @@ async def watch(
     if check is None:
         restarts, recent = await load(getattr(context, "pool", None))
         check = SelfCheck(
-            context.log, clock or context.host.clock, wall, look_once=look_once, restarts=restarts, recent=recent
+            context.log,
+            clock or context.host.clock,
+            wall,
+            look_once=look_once,
+            restarts=restarts,
+            recent=recent,
+            thread_limit=task_thread_limit(),
         )
         setattr(context, ATTRIBUTE, check)
     while not context.stopping.is_set():

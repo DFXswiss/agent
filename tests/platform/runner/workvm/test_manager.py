@@ -1721,15 +1721,21 @@ def test_a_file_system_error_of_one_instance_stops_neither_the_reconciliation_no
             return lima
 
         vms.deps.lima_for = lima_for
-        await WorkVms(vms.deps).reconcile()
+        restarted = WorkVms(vms.deps)
+        await restarted.reconcile()
+        counted.append(restarted.step_failures)
         world.instances["wp-t-wvm-c"] = "Stopped"
         world.slot_of["wp-t-wvm-c"] = 1
-        return await vms.sweep()
+        deleted = await vms.sweep()
+        counted.append(vms.step_failures)
+        return deleted
 
+    counted: list[int] = []
     assert world.run(body) == 1
     assert world.instances == {"wp-t-wvm-a": "Stopped"}
     failed = [line for line in world.logs if "step_failed" in line]
     assert len(failed) == 2
+    assert counted == [1, 1]  # each failed orphan deletion counts (alert agent-runner-workvm-steps-failing)
     for line in failed:
         assert line.startswith("runner.workvm step_failed step=")
         assert "error=PermissionError errno=EACCES at=" in line

@@ -106,12 +106,14 @@ agent_runner_workvm_step_failures_total 0
 # HELP agent_runner_device_self_check_failures_total Probes of the runner process (a thread, a pipe, a process) the system refused, by reason.
 # TYPE agent_runner_device_self_check_failures_total counter
 agent_runner_device_self_check_failures_total{reason="threads"} 0
+agent_runner_device_self_check_failures_total{reason="threads_in_system"} 0
 agent_runner_device_self_check_failures_total{reason="open_files"} 0
 agent_runner_device_self_check_failures_total{reason="open_files_in_system"} 0
 agent_runner_device_self_check_failures_total{reason="processes"} 0
 # HELP agent_runner_device_self_restarts_total Times the runner ended itself for a restart by reason, over all daemons of the device (stored).
 # TYPE agent_runner_device_self_restarts_total counter
 agent_runner_device_self_restarts_total{reason="threads"} 0
+agent_runner_device_self_restarts_total{reason="threads_in_system"} 0
 agent_runner_device_self_restarts_total{reason="open_files"} 0
 agent_runner_device_self_restarts_total{reason="open_files_in_system"} 0
 agent_runner_device_self_restarts_total{reason="processes"} 0

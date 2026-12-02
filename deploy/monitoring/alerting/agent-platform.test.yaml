@@ -237,8 +237,8 @@ tests:
         exp_alerts: []
 
   # Work VM steps failing: test-device fails 50 steps at once (every step of a pass, as on the night of the finding)
-  # and fires at once; ok-device fails 5 steps and stays below the 20 of the rule; the alert clears once the increase
-  # has left the 10-minute window.
+  # and fires at once; ok-device fails 5 steps at 10m15s and stays below the 20 of the rule while they are in the
+  # window (11m); the alert clears once the increase has left the 10-minute window.
   - interval: 15s
     input_series:
       - series: 'agent_runner_workvm_step_failures_total{server="test-device"}'
@@ -250,6 +250,10 @@ tests:
         alertname: agent-runner-workvm-steps-failing
         exp_alerts: []
       - eval_time: 3m
+        alertname: agent-runner-workvm-steps-failing
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 11m
         alertname: agent-runner-workvm-steps-failing
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }

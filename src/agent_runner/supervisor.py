@@ -18,7 +18,7 @@ the window of the rule that raised the alarm (60 s or one hour) without failing.
 SIGTERM (and SIGINT): stop accepting work (`context.stopping` is set), await the shutdown hooks of
 `<area>/shutdown.py:HOOKS` (outbox flush), cancel the tasks and return 0, all within 10 s. Running sessions are
 left as they are; VMs keep running. `restart(reason)` stops the same way but returns `EXIT_RESTART`: the daemon's
-check of itself (`selfcheck.check`) found that the process can no longer start threads, open files or processes, which
+check of itself (`selfcheck.check`) found that the process's own limit of threads or of open files refuses it, which
 only a new process heals; launchd's `KeepAlive` starts the daemon again (log line `runner.supervisor
 restart_requested reason=<reason>`). A failing task never does that (HOT-59).
 

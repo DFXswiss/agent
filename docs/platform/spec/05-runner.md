@@ -69,7 +69,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   service manager can always restart it: normally within the 10 s below, at the latest
   about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s.
   Task `self-check` (`agent_runner.selfcheck`): every 15 s the daemon starts a thread, opens a pipe and starts
-  `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread`;
+  `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread` while the
+  process holds at least 90 % of its own limit, `kern.num_taskthreads`; `threads_in_system`: the same below that;
   `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`: `EAGAIN` of `fork`) writes `runner.alert
   self_check_failed reason=<reason>` once per series and counts `agent_runner_device_self_check_failures_total{reason}`;
   a series ends after three passing rounds in a row. When a limit of the process itself (`threads`, `open_files`) is
@@ -80,8 +81,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   code stays 75); launchd's `KeepAlive` starts a new process. At most three such restarts within an hour; one more
   writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
   every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
-  (`open_files_in_system`, `processes`) and any other failure only raise the alarm and never restart the daemon
-  (HOT-59). The passes of the tasks `workvm`, `workvm_health`,
+  (`threads_in_system`, `open_files_in_system`, `processes`) and any other failure only raise the alarm and never
+  restart the daemon (HOT-59). The restart counts once it is stored; one whose record failed (`runner.selfcheck
+  save_failed`) still happens but is not counted by the next daemon. When the daemon fails after it decided to end,
+  its exit watchdog stays armed. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a

@@ -495,8 +495,8 @@ def test_device_counters_read_their_sources() -> None:
     workvm_service.install(context, workvms)
     # the daemon's check of itself: refused probes by reason
     vars(context)[SELF_CHECK] = SimpleNamespace(
-        failures={"threads": 4, "open_files": 0, "open_files_in_system": 0, "processes": 1},
-        restarts={"threads": 2, "open_files": 0, "open_files_in_system": 0, "processes": 0},
+        failures={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 4, "processes": 1},
+        restarts={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 2},
     )
     for _ in range(3):
         start_counts.count(context)
