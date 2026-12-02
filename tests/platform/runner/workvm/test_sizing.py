@@ -447,6 +447,88 @@ def test_requesting_the_task_vm_cancels_the_own_replacement_in_flight(
     assert states(world)[-1] == ("deleted", "large", "released")  # the own start given up, not failed
 
 
+async def own_standard_start(vms: WorkVms, monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Event, str]:
+    """After a failed own replacement (answered once), a standard own start in flight that never finishes its clone;
+    the teardown of a cancelled start waits for the returned event. Returns it and the start's ID."""
+    await fail_own_replacement(vms, Gate())
+    with pytest.raises(CallFailed):
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+    vms.deps.base_for = Gate().base_for
+    hold = asyncio.Event()
+    end_start = vms._end_start
+
+    async def held(shape: Any, *, reason: str = "failed") -> None:
+        await hold.wait()
+        await end_start(shape, reason=reason)
+
+    monkeypatch.setattr(vms, "_end_start", held)
+    starting = await vms.call(None, session(), "workvm_exec", run("jest"))
+    assert (starting["state"], starting["resources"]["size"]) == ("starting", "standard")
+    return hold, starting["workvm_id"]
+
+
+async def until_cancelling(vms: WorkVms) -> None:
+    while not any(start.task.cancelling() for start in vms.starting.values()):
+        await asyncio.sleep(0.01)
+
+
+def test_a_larger_call_after_the_release_answers_the_cancellation(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #461: the own start is being released when a call needing a larger VM arrives; that call answers the
+    cancellation and starts no own VM again."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], CallFailed, str]:
+        hold, standard = await own_standard_start(vms, monkeypatch)
+        releasing = asyncio.create_task(vms.release(session(), {"scope": "session"}))
+        await until_cancelling(vms)
+        larger = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        await asyncio.sleep(0.05)
+        hold.set()
+        released = await releasing
+        with pytest.raises(CallFailed) as caught:
+            await larger
+        assert vms.starting == {}
+        assert vms.own_scope == set()
+        return released, caught.value, standard
+
+    released, failed, standard = world.run(body)
+    assert released == {"released": True, "workvm_id": standard}
+    assert (failed.error, failed.message) == ("unavailable", manager_module.START_CANCELLED)
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "standard", "released")
+
+
+def test_a_release_during_a_resize_also_ends_the_larger_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #461: a call needing a larger VM is resizing the own start when the session releases its own VM;
+    the larger start the call begins goes as well (`released`), the resized one keeps `resized`, and release names the
+    start it cancelled itself."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], CallFailed]:
+        hold, _ = await own_standard_start(vms, monkeypatch)
+        larger = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        await until_cancelling(vms)
+        releasing = asyncio.create_task(vms.release(session(), {"scope": "session"}))
+        await asyncio.sleep(0.05)
+        hold.set()
+        released = await releasing
+        with pytest.raises(CallFailed) as caught:
+            await larger
+        assert vms.starting == {}
+        assert vms.own_scope == set()
+        return released, caught.value
+
+    released, failed = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.START_CANCELLED)
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    deleted = [(size, reason) for state, size, reason in states(world) if state == "deleted"]
+    assert deleted[-2:] == [("standard", "resized"), ("large", "released")]
+    large = [event["workvm_id"] for _, kind, event in world.events if kind == "workvm.state" and event["size"] == "large"]
+    assert released == {"released": True, "workvm_id": large[-1]}
+
+
 def test_releasing_the_own_vm_while_it_starts_cancels_it_and_says_released(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

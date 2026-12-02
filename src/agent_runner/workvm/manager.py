@@ -1275,11 +1275,17 @@ class WorkVms:
     async def _leave_own_scope(self, session: LocalSession, *, reason: str | None = None) -> Starting | None:
         """The session leaves its own scope - a main session works in the task VM again (`_own_scope`, ADR-390): a
         start of its own scope still in flight is cancelled (`_cancel_starts`; what it left goes with `reason`, else
-        `failed`), and its own scope and its kept start failure are forgotten. Returns the start it cancelled."""
-        cancelled = await self._cancel_starts([("session", session.id)], reason=reason)
+        `failed`), and its own scope and its kept start failure are forgotten. A call resizing that start (`_implicit`)
+        may begin a larger one meanwhile: that one goes as well, until no start of the scope is in flight. Returns the
+        last start it cancelled itself."""
+        key = ("session", session.id)
+        cancelled: Starting | None = None
+        while self.starting.get(key) is not None:
+            for start in await self._cancel_starts([key], reason=reason):
+                cancelled = start
         self.own_scope.discard(session.id)
-        self.start_failed.pop(("session", session.id), None)
-        return cancelled[0] if cancelled else None
+        self.start_failed.pop(key, None)
+        return cancelled
 
     async def delete(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
@@ -1944,15 +1950,16 @@ class WorkVms:
     async def _cancel_starts(self, keys: Sequence[tuple[str, str]], *, reason: str | None = None) -> list[Starting]:
         """Cancel the implicit starts in flight of these scopes and wait until each has ended: a cancelled start tears
         down what it left (`_end_start`, one `deleted` event, with `reason` when given, else `failed`) and keeps no
-        failure (`_start_done`). Returns the starts it cancelled."""
+        failure (`_start_done`). Returns the starts this call cancelled - not one already being cancelled, which it only
+        waits for."""
         starts = [start for key in keys if (start := self.starting.get(key)) is not None]
-        for start in starts:
-            if not start.task.cancelling():  # a start already being cancelled is only waited for
-                start.ended = start.ended or reason
-                start.task.cancel()
+        cancelled = [start for start in starts if not start.task.cancelling()]
+        for start in cancelled:
+            start.ended = reason
+            start.task.cancel()
         if starts:
             await asyncio.wait([start.task for start in starts])
-        return starts
+        return cancelled
 
     async def left_over(self) -> list[WorkVm]:
         """The live VMs at the start of the daemon (taken before the test-run reconciliation, `tasks.py`), taken once
@@ -2358,8 +2365,10 @@ class WorkVms:
             self.deps.log(f"runner.workvm start_resized workvm_id={start.vm.id} size={start.vm.size} needed={size}")
             # a start that replaced a smaller VM hands its mark on: the larger start replaces that VM as well
             previous = previous or self.enlarged.get(start.vm.id)
-            start.resized = True
+            start.resized = start.resized or not start.task.cancelling()  # a start given up keeps its reason
             await self._cancel_starts([key])
+            if start.ended is not None:  # its session gave the scope up meanwhile (`_leave_own_scope`): no new start
+                raise CallFailed("unavailable", START_CANCELLED)
         if start is None:
             failed = self.start_failed.pop(key, None)
             if failed is not None:
