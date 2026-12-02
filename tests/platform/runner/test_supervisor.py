@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import os
+import resource
 import signal
 import time
 from collections.abc import Callable
@@ -114,6 +116,30 @@ def test_failing_task_hits_restart_limit_with_backoff() -> None:
     assert "task_failed name=sync error=Boom restarts=11" in text
     assert "restart_limit name=sync" in text
     assert "secret detail" not in text
+
+
+def test_a_task_out_of_descriptors_is_named_and_raises_the_alarm() -> None:
+    """HOT-61: `EMFILE` (here as the cause of another error) is no silent restart loop: the errno in `task_failed` and
+    one `runner.alert open_files_exhausted` per failure, with the count and the limit."""
+    clock = Clock()
+
+    async def starved(_ctx: object) -> None:
+        try:
+            raise OSError(errno.EMFILE, "Too many open files")
+        except OSError as exc:
+            raise Boom("secret detail") from exc
+
+    sup, log = make([TaskSpec("workvm_health", starved)], clock, restart_limit=1)
+    assert asyncio.run(sup.run(Ctx())) == 1
+    lines = log.getvalue().splitlines()
+    assert "runner.supervisor task_failed name=workvm_health error=Boom restarts=1 errno=EMFILE" in lines
+    alerts = [line for line in lines if line.startswith("runner.alert open_files_exhausted")]
+    assert len(alerts) == 2
+    assert alerts[0].startswith(
+        "runner.alert open_files_exhausted task=workvm_health errno=EMFILE reason=too_many_open_files open="
+    )
+    assert f"limit={resource.getrlimit(resource.RLIMIT_NOFILE)[0]}" in alerts[0]
+    assert "secret detail" not in log.getvalue()
 
 
 def test_more_than_ten_restarts_in_sixty_seconds_is_fatal() -> None:

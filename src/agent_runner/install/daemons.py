@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from agent_runner import files
 from agent_runner.errors import RunnerError
 from agent_runner.install.layout import MAINTENANCE_LABEL, RUNNER_LABEL, RUNNER_PROCESS_TYPE, Layout
 from agent_runner.install.owner import Owner
@@ -31,8 +32,9 @@ _UNLOADED = ("no such process", "could not find service", "not loaded", "not fou
 
 
 def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[str, Any]:
-    """The runner's daemon runs unthrottled (`ProcessType` `Interactive`, HOT-61); the maintenance daemon keeps
-    launchd's default limits."""
+    """The runner's daemon runs unthrottled (`ProcessType` `Interactive`, HOT-61) with enough open files
+    (`files.plist_limit`; the hard limit stays launchd's unlimited one); the maintenance daemon keeps launchd's
+    default limits."""
     layout = system.layout
     log = Layout.runner_home(owner.home) / "log"
     return {
@@ -42,6 +44,7 @@ def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[s
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": RUNNER_PROCESS_TYPE,
+        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},
         "EnvironmentVariables": {"PATH": layout.runner_path(), **dict(env)},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),

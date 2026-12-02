@@ -448,6 +448,12 @@ def test_run_until_sigterm(
     err = captured.stderr.getvalue()
     assert "runner.supervisor stop_requested" in err
     assert "runner.supervisor stopped" in err
+    # HOT-61: the limit of open files and the need, logged at start and stored for `doctor`
+    started = re.search(r"runner\.files limit=(\d+) need=(\d+) wanted=\d+", err)
+    assert started is not None
+    with psycopg.connect(runner_dsn) as conn:
+        row = conn.execute("SELECT value FROM runner.sync_state WHERE key = 'open_files'").fetchone()
+    assert row == (f"{started.group(1)} {started.group(2)}",)
 
 
 @pytest.mark.parametrize("left_over", ["0", "4"])

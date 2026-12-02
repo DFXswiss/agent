@@ -381,6 +381,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_test_mode(config.test_mode),
         checks.check_workvm_volume(config, workvm_slots(config), options.volume, options.fstab),
         checks.check_service_throttle(service.read_plist(service.plist_path(config, ctx.host))),
+        checks.check_open_files(facts),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

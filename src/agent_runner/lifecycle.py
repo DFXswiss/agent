@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import registry, service
+from agent_runner import files, registry, service
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
@@ -96,8 +96,11 @@ def run_daemon(
         announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
     prepare_home(config)
     specs = registry.tasks(host.package)
+    connections = store_size(config.store_connections, len(specs))
+    # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
+    open_files = files.start(connections, cast(TextIO, Stamped(host.stderr)))
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
-    wanted = server_connections(store_size(config.store_connections, len(specs)))
+    wanted = server_connections(connections)
     dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
     try:
         result = migrate(dsn)
@@ -108,7 +111,9 @@ def run_daemon(
         for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
             announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
         announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
-        return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
+        return asyncio.run(
+            _serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks, open_files=open_files)
+        )
     finally:
         stop_store(config.pg_dir, host.cluster)
 
@@ -121,10 +126,17 @@ async def _serve(
     dsn: str,
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
+    open_files: tuple[int, int] = (0, 0),
 ) -> int:
     log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
     pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=log)
     try:
+        async with pool.connection() as conn:  # for `agent-runner doctor` (check `open_files`, HOT-61)
+            await conn.execute(
+                "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
+                " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (files.STATE_KEY, f"{open_files[0]} {open_files[1]}"),
+            )
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
             specs,

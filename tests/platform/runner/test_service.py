@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_cli import pg
+from agent_runner import files
 from agent_runner import host as host_module
 from agent_runner import service
 from agent_runner.config import load_config
@@ -48,6 +49,8 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert data["RunAtLoad"] is True
     assert data["KeepAlive"] is True
     assert data["ProcessType"] == "Interactive"  # HOT-61: no launchd throttling
+    assert data["SoftResourceLimits"] == {"NumberOfFiles": files.plist_limit()}  # HOT-61: not launchd's 256
+    assert "HardResourceLimits" not in data  # the hard limit stays unlimited: the daemon may raise its own
     assert data["ProgramArguments"] == [sys.executable, "-m", "agent_runner", "run"]
     assert data["StandardOutPath"] == str(runner_home / "log" / "runner.out.log")
     assert data["StandardErrorPath"] == str(runner_home / "log" / "runner.err.log")

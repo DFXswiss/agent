@@ -151,7 +151,11 @@ a preferred VM without room because something live ties it there or its move fou
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the
 runner took the hub's position, `05-runner.md` §2.3, HOT-25), `outbox_discarded` (audit; ADR-047) and
 `loop_stalled seconds=<s> at=<frames>` (log line only; the daemon's event loop did not run for more than one second,
-once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49). No alert rule watches them yet; they are read in the audit log
+once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49), `open_files_high
+open=<n> limit=<n> percent=<p>` (log line only; the daemon's open descriptors passed 70 % of its limit, task
+`files-watch`), `open_files_exhausted task=<name> errno=EMFILE|ENFILE reason=<text> open=<n|unknown> limit=<n>` (a
+daemon task failed for want of descriptors) and `open_files_limit_low limit=<n> need=<n>` (the start could not raise
+the limit to the need; all three `05-runner.md` §1.1, HOT-61). No alert rule watches them yet; they are read in the audit log
 and the runner log.
 
 ## 6. Display in agent.dfx.swiss

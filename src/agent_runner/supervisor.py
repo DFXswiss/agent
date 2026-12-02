@@ -12,7 +12,10 @@ SIGTERM (and SIGINT): stop accepting work (`context.stopping` is set), await the
 `<area>/shutdown.py:HOOKS` (outbox flush), cancel the tasks and return 0, all within 10 s. Running sessions are
 left as they are; VMs keep running.
 
-Only the type name of an exception is logged, never its message (it may carry content or secrets).
+Only the type name of an exception is logged, never its message (it may carry content or secrets). A task that ran
+out of descriptors (`EMFILE`, `ENFILE`, also as the cause of another exception) adds `errno=<code>` to its
+`task_failed` line and writes `runner.alert open_files_exhausted task=<name> errno=<code> reason=too_many_open_files
+open=<n> limit=<soft>` (HOT-61, `files`).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
+from agent_runner import files
 from agent_runner.errors import RunnerError
 from agent_runner.registry import ShutdownHook, TaskSpec
 
@@ -145,7 +149,12 @@ class Supervisor:
                 state.restarts = [t for t in state.restarts if now - t < self.policy.restart_window]
                 state.restarts.append(now)
                 count = len(state.restarts)
-                self._line(f"task_failed name={state.spec.name} error={type(exc).__name__} restarts={count}")
+                code = files.exhausted(exc)
+                cause = "" if code is None else f" errno={code}"
+                self._line(f"task_failed name={state.spec.name} error={type(exc).__name__} restarts={count}{cause}")
+                if code is not None:  # HOT-61: out of descriptors - never a silent restart loop
+                    self._log.write(files.alert_line(state.spec.name, code) + "\n")
+                    self._log.flush()
                 if count > self.policy.restart_limit:
                     self._line(f"restart_limit name={state.spec.name}")
                     self.fatal_task = state.spec.name

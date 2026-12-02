@@ -57,6 +57,9 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   `Interactive` (no launchd limits), ok `no_service` without a plist; warn `throttled` otherwise (value: the
   `ProcessType`, `default` without the key: launchd throttles CPU and I/O of the runner, its PostgreSQL and the Lima
   host agents it starts). Remedy: install or update the runner again; the store restarts under the new plist.
+- `open_files` (HOT-61): the soft limit of open files the daemon set at its last start and its need
+  (`agent_runner.files`, stored under `files.STATE_KEY`); ok `enough`, fail `too_small` (the limit is below the need),
+  warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -88,6 +91,7 @@ from typing import Any
 import httpx
 import psycopg
 
+from agent_runner import files
 from agent_runner.config import DEFAULT_LOGIN_ARGV, Config
 from agent_runner.encoding import b64u_decode
 from agent_runner.enroll.platform import fetch_hub_config
@@ -110,6 +114,7 @@ OK = "ok"
 WARN = "warn"
 FAIL = "fail"
 SERVICE_THROTTLE = "service_throttle"
+OPEN_FILES = "open_files"
 MAX_SKEW_S = 5
 MIN_LANDLOCK_ABI = 4
 MIB = 1024 * 1024
@@ -502,6 +507,18 @@ def check_service_throttle(plist: Mapping[str, Any] | None) -> Check:
     if found == RUNNER_PROCESS_TYPE:
         return Check(SERVICE_THROTTLE, OK, "interactive", found)
     return Check(SERVICE_THROTTLE, WARN, "throttled", found if isinstance(found, str) and found else "default")
+
+
+def check_open_files(facts: StoreFacts) -> Check:
+    """`open_files` (HOT-61, module docstring): the soft limit the daemon set at its last start against its need."""
+    parts = facts.state.get(files.STATE_KEY, "").split()
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return Check(OPEN_FILES, WARN, "unknown")
+    limit, needed = int(parts[0]), int(parts[1])
+    value = f"limit={limit},need={needed}"
+    if limit < needed:
+        return Check(OPEN_FILES, FAIL, "too_small", value)
+    return Check(OPEN_FILES, OK, "enough", value)
 
 
 def check_sync(facts: StoreFacts) -> list[Check]:

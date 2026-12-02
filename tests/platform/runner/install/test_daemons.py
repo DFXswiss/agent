@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_runner import files
 from agent_runner.install import daemons
 from agent_runner.install.layout import MAINTENANCE_LABEL, RUNNER_LABEL
 
@@ -31,6 +32,7 @@ def test_the_runner_plist(kit: Kit) -> None:
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": "Interactive",
+        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},  # HOT-61: not launchd's 256
         "EnvironmentVariables": {"PATH": "/override", "AGENT_RUNNER_HOME": "/h"},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),
@@ -65,6 +67,7 @@ def test_the_maintenance_plist(kit: Kit) -> None:
     }
     assert "UserName" not in daemons.maintenance_plist(kit.system)
     assert "ProcessType" not in daemons.maintenance_plist(kit.system)  # HOT-61: maintenance stays throttled
+    assert files.plist_limit() >= files.FLOOR
 
 
 def test_a_plist_is_written_atomically_with_mode_0644(tmp_path: Path) -> None:
