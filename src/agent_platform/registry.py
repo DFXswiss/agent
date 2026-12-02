@@ -44,6 +44,7 @@ from agent_platform import (
     vnc,
     wgsettings,
     whiteboards,
+    window,
     workvm,
 )
 
@@ -69,6 +70,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     alone.register,
     ownmac.register,
     local.register,
+    window.register,
     connector.register,
     modelaccess.register,
     pulls.register,

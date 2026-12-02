@@ -5,7 +5,9 @@
 - **Start** (`start_child`, the executor of `subagent.request`, `executors.py`): only after the hub accepted the
   operation and named the child (`child_session_id`). The child is started through the session start of RUN-04
   (`SessionService.schedule_start`) with `depth = parent.depth + 1`, the parent as `parent_session_id`, the parent's
-  task, owner, VM and model (or the requested, checked `model_id`). The hub lists the child only later: its model
+  task, owner and model (or the requested, checked `model_id`); the parent's VM is its first preference, and it is
+  placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured, outdated or
+  older-size parent VM gives it another VM of the workgroup. The hub lists the child only later: its model
   access follows the owner's preference, fallback settings and the task's consent of the parent's entry in the desired
   state, so it moves to another allowed access exactly as its main session does (`child_desired`, HOT-31; without
   that entry the parent's recorded access and the defaults). A requested `model_id` is required: the child takes only
@@ -227,12 +229,12 @@ async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:
 
 @dataclass(frozen=True)
 class ChildSpec:
-    """What the platform asked for: the operation, the parent and its VM, purpose and prompt."""
+    """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
+    placed by the rules of every session and may get another VM of the workgroup (ADR-075 addendum 9)."""
 
     operation_id: str
     parent_id: str
     task_id: str
-    vm_id: str | None
     purpose: str
     prompt: str
     actor_id: str | None = None
@@ -317,7 +319,6 @@ class Subagents:
             operation_id=op.id,
             parent_id=parent.id,
             task_id=parent.task_id,
-            vm_id=parent.vm_id,
             purpose=str(ctx.params["purpose"]),
             prompt=str(ctx.params["prompt"]),
             actor_id=op.actor_id,
@@ -342,8 +343,8 @@ class Subagents:
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""
         spec = self.specs.get(session.id)
-        if spec is None or spec.parent_id != session.parent_id or spec.vm_id != session.vm_id:
-            raise RunnerError("subagent_not_requested")
+        if spec is None or spec.parent_id != session.parent_id:
+            raise RunnerError("subagent_not_requested")  # the child's VM may be any of the workgroup (ADR-075 add. 9)
         text = initial_prompt(spec.purpose, spec.prompt)
         async with store_session(self.env.db) as conn:
             line = await speaker.for_child(

@@ -33,7 +33,7 @@ async def guest_at(r: R10, version: str) -> None:
 def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
     async def body(r: R10) -> None:
         sid = await r.session()
-        await guest_at(r, "0.32.0")
+        await guest_at(r, "0.33.0")
         pipeline = r.ok.pipeline
         github.faults({"route": ROUTE, **LIMITED})
         op = await r.run(sid, "github.checkout", {"repo": REPO})
@@ -74,7 +74,7 @@ def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, git
 def test_an_older_guest_gets_no_early_answer(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
     async def body(r: R10) -> None:
         sid = await r.session()
-        await guest_at(r, "0.31.0")
+        await guest_at(r, "0.32.0")
         github.faults({"route": ROUTE, **LIMITED})
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.held_reason == "github_quota"

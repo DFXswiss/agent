@@ -25,8 +25,10 @@ export default defineConfig((): UserConfig => {
     define: { 'import.meta.env.VITE_PLATFORM_ROOT_KEY': JSON.stringify(rootKey) },
     root: WEB_DIR,
     base: '/',
-    // public/ holds only agents.md, the guide for AI agents (a byte-identical copy of docs/platform/agents.md, ADR-056
-    // section 8), delivered by the hub as `/agents.md`.
+    // public/ holds agents.md, the guide for AI agents (a byte-identical copy of docs/platform/agents.md, ADR-056
+    // section 8), delivered by the hub as `/agents.md`, and the files of the installable web app, delivered from the
+    // root of the build: `/manifest.webmanifest`, `/sw.js` (the push-only service worker) and `/icons/*.png`
+    // (drawn by scripts/icons.mjs). They are listed in build-manifest.json like every other file.
     publicDir: 'public',
     plugins: [
       lazyIntegrity(),

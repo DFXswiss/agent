@@ -627,6 +627,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
+    "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
+    "push_subscription": [
+        ("id", U),
+        ("user_id", U),
+        ("endpoint", T),
+        ("service", T),
+        ("p256dh", B),
+        ("auth", B),
+        ("lang", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("last_used_at", TS),
+    ],
     # the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)
     "subscription_quota": [
         ("credential_id", U),
@@ -1085,6 +1099,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
+        ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1124,6 +1139,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
@@ -1252,6 +1268,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
+        ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
+        ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
