@@ -8,12 +8,15 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { flushAttention, queueAttention } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
+import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { record as attention } from '../core/attention/rows';
 import { idOf, World } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
@@ -285,6 +288,38 @@ describe('task dashboard', () => {
     expect(await screen.findByTestId('dashboard.counts.error')).toHaveTextContent('The counts could not be loaded.');
     // the last counts stay
     expect(count('status.todo')).toBe('2');
+  });
+
+  it('loads the counters again after an accepted attention change without a task row update', async () => {
+    const { t } = await world();
+    let byOverview = { working: 1, waiting: 0, no_agent: 1 };
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+      ...counts(1, 1, 1),
+      by_overview: byOverview,
+    }));
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(count('overview.no_agent')).toBe('2'));
+    const taskBefore = t.store.getState().tasks.tasks.a1;
+    const attentionChangesBefore = t.store.getState().attention.changes;
+    const callsBefore = countCalls(t).length;
+
+    byOverview = { working: 1, waiting: 1, no_agent: 0 };
+    act(() => {
+      setActiveOrg(t.store, t.org);
+      queueAttention(
+        t.store,
+        attention('a1', { category: 'needs_decision', reason: 'question', since: at(9), updated_at: at(9), seq: 2 }),
+      );
+      flushAttention(t.store);
+    });
+
+    await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(callsBefore));
+    await waitFor(() => expect(count('overview.waiting')).toBe('1'));
+    expect(count('overview.no_agent')).toBe('1');
+    expect(t.store.getState().attention.changes).toBe(attentionChangesBefore + 1);
+    expect(t.store.getState().attention.rows.a1?.category).toBe('needs_decision');
+    expect(t.store.getState().tasks.tasks.a1).toBe(taskBefore);
   });
 
   it('shows dashes until the first counters arrive, and an organization without a read name generically', async () => {

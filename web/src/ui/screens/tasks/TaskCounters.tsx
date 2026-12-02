@@ -2,7 +2,8 @@
 // HOT-53), and per status and per urgency the number of tasks of the shown
 // organizations under the hub filters of the list (`core/tasks/counts.ts`). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
-// or changes a server-filtered field (a live row frame), and after a reconnect (KOR-11).
+// or changes a server-filtered field (a live row frame), after an accepted attention frame changes authoritative
+// overview membership, and after a reconnect (KOR-11).
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import { loadCounts, selectCountsSignature, sumCounts, type TaskCounts } from '../../../core/tasks/counts';
@@ -31,6 +32,7 @@ export function useTaskCounts(
   const wgsKey = wgs.join(',');
   const select = useMemo(() => selectCountsSignature(wgsKey), [wgsKey]);
   const signature = useStore(select, app.store);
+  const attentionChanges = useStore((store) => store.attention.changes, app.store);
   const [round, setRound] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>({ counts: null, failed: false });
   useLiveReload(app.store, () => setRound((value) => value + 1));
@@ -47,7 +49,7 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, filter, wg, signature, round]);
+  }, [app, key, filter, wg, signature, attentionChanges, round]);
   return loaded;
 }
 

@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
-import { applyFrame } from '../../src/core/net/frames';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { flushAttention, queueAttention } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -177,73 +177,80 @@ describe('task overview', () => {
     expect(openCalls() - before).toBe(9); // three overview lists across the three readable workgroups
   });
 
-  it('drops an older-page card from its stale board stage after an authoritative live attention reload', async () => {
-    const t = await taskWorld();
-    const task = 'moved-past-first-page';
-    const cursor = 'eyJzdGFnZSI6IndhaXRpbmciLCJwYWdlIjoyfQ';
-    const firstPage = Array.from({ length: 50 }, (_, index) =>
-      taskRow(t, { task_id: `waiting-${String(index).padStart(2, '0')}`, last_activity_at: at(9) }),
-    );
-    const older = taskRow(t, { task_id: task, last_activity_at: at(1) });
-    let authoritativeStage: 'waiting' | 'working' = 'waiting';
-    const route = `GET /v1/workgroups/${t.wg}/tasks`;
-    t.client.on(route, (_body, target) => {
-      const params = new URL(target, 'https://hub.example').searchParams;
-      const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
-      const before = params.get('before');
-      if (stage === 'waiting' && before === null) return { tasks: firstPage, next_before: cursor };
-      if (stage === 'waiting' && before === cursor)
-        return { tasks: authoritativeStage === 'waiting' ? [older] : [], next_before: null };
-      if (stage === 'working') return { tasks: authoritativeStage === 'working' ? [older] : [], next_before: null };
-      if (stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
-      throw new Error(`unexpected board request: ${target}`);
-    });
-    for (const scope of [t.org, t.wg])
-      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
-
-    const calls = (stage: string, before: string | null) =>
-      t.client.of(route).filter((call) => {
-        const params = new URL(call.target, 'https://hub.example').searchParams;
-        return params.get('overview') === stage && params.get('before') === before;
-      }).length;
-    const cards = (stage: 'waiting' | 'working') =>
-      within(screen.getByTestId(`tasks.board.stage.${stage}`)).queryAllByTestId('tasks.board.card');
-    const taskCards = (stage: 'waiting' | 'working') =>
-      cards(stage).filter((card) => card.getAttribute('data-task') === task);
-    const visibleTaskCards = () =>
-      screen.getAllByTestId('tasks.board.card').filter((card) => card.getAttribute('data-task') === task);
-
-    mount(t, 'en', '?view=board');
-    await waitFor(() => expect(cards('waiting')).toHaveLength(50));
-    fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
-    await waitFor(() => expect(calls('waiting', cursor)).toBe(1));
-    await waitFor(() => expect(taskCards('waiting')).toHaveLength(1));
-
-    const waitingReloads = calls('waiting', null);
-    const workingReloads = calls('working', null);
-    authoritativeStage = 'working';
-    act(() => {
-      setActiveOrg(t.store, t.org);
-      applyFrame(
-        t.store,
-        'attention',
-        attention(task, { category: 'working', reason: 'working', seq: 2, since: at(9), updated_at: at(9) }),
-        0,
+  it.each(['live attention change', 'reconnect round'] as const)(
+    'drops an older-page card from its stale board stage after an authoritative %s',
+    async (reload) => {
+      const t = await taskWorld();
+      const task = 'moved-past-first-page';
+      const cursor = 'eyJzdGFnZSI6IndhaXRpbmciLCJwYWdlIjoyfQ';
+      const firstPage = Array.from({ length: 50 }, (_, index) =>
+        taskRow(t, { task_id: `waiting-${String(index).padStart(2, '0')}`, last_activity_at: at(9) }),
       );
-      flushAttention(t.store);
-    });
+      const older = taskRow(t, { task_id: task, last_activity_at: at(1) });
+      let authoritativeStage: 'waiting' | 'working' = 'waiting';
+      const route = `GET /v1/workgroups/${t.wg}/tasks`;
+      t.client.on(route, (_body, target) => {
+        const params = new URL(target, 'https://hub.example').searchParams;
+        const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+        const before = params.get('before');
+        if (stage === 'waiting' && before === null) return { tasks: firstPage, next_before: cursor };
+        if (stage === 'waiting' && before === cursor)
+          return { tasks: authoritativeStage === 'waiting' ? [older] : [], next_before: null };
+        if (stage === 'working') return { tasks: authoritativeStage === 'working' ? [older] : [], next_before: null };
+        if (stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
+        throw new Error(`unexpected board request: ${target}`);
+      });
+      for (const scope of [t.org, t.wg])
+        t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
 
-    await waitFor(() => expect(calls('waiting', null)).toBe(waitingReloads + 1));
-    await waitFor(() => expect(calls('working', null)).toBe(workingReloads + 1));
-    await waitFor(() => expect(taskCards('working')).toHaveLength(1));
-    expect(taskCards('waiting')).toHaveLength(0);
-    expect(visibleTaskCards()).toHaveLength(1);
+      const calls = (stage: string, before: string | null) =>
+        t.client.of(route).filter((call) => {
+          const params = new URL(call.target, 'https://hub.example').searchParams;
+          return params.get('overview') === stage && params.get('before') === before;
+        }).length;
+      const cards = (stage: 'waiting' | 'working') =>
+        within(screen.getByTestId(`tasks.board.stage.${stage}`)).queryAllByTestId('tasks.board.card');
+      const taskCards = (stage: 'waiting' | 'working') =>
+        cards(stage).filter((card) => card.getAttribute('data-task') === task);
+      const visibleTaskCards = () =>
+        screen.getAllByTestId('tasks.board.card').filter((card) => card.getAttribute('data-task') === task);
 
-    fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
-    await waitFor(() => expect(calls('waiting', cursor)).toBe(2));
-    expect(taskCards('waiting')).toHaveLength(0);
-    expect(visibleTaskCards()).toHaveLength(1);
-  });
+      mount(t, 'en', '?view=board');
+      await waitFor(() => expect(cards('waiting')).toHaveLength(50));
+      fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
+      await waitFor(() => expect(calls('waiting', cursor)).toBe(1));
+      await waitFor(() => expect(taskCards('waiting')).toHaveLength(1));
+
+      const waitingReloads = calls('waiting', null);
+      const workingReloads = calls('working', null);
+      authoritativeStage = 'working';
+      act(() => {
+        setActiveOrg(t.store, t.org);
+        if (reload === 'live attention change') {
+          applyFrame(
+            t.store,
+            'attention',
+            attention(task, { category: 'working', reason: 'working', seq: 2, since: at(9), updated_at: at(9) }),
+            0,
+          );
+          flushAttention(t.store);
+        } else {
+          applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-11-22T12:00:00Z' }, 0, frameHandlers());
+        }
+      });
+
+      await waitFor(() => expect(calls('waiting', null)).toBe(waitingReloads + 1));
+      await waitFor(() => expect(calls('working', null)).toBe(workingReloads + 1));
+      await waitFor(() => expect(taskCards('working')).toHaveLength(1));
+      expect(taskCards('waiting')).toHaveLength(0);
+      expect(visibleTaskCards()).toHaveLength(1);
+
+      fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
+      await waitFor(() => expect(calls('waiting', cursor)).toBe(2));
+      expect(taskCards('waiting')).toHaveLength(0);
+      expect(visibleTaskCards()).toHaveLength(1);
+    },
+  );
 
   it('keeps List as the default, opens a real row preview, and puts the explicit Board choice in browser history', async () => {
     const { t } = await world();
@@ -380,6 +387,60 @@ describe('task overview', () => {
       fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'nothing' } });
       await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('working'));
       expect(screen.getByTestId('tasks.board.stage.working')).toHaveTextContent('No loaded tasks in this stage.');
+    } finally {
+      if (original === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
+      else window.matchMedia = original;
+    }
+  });
+
+  it('waits for every authoritative first page before choosing the first populated phone board stage', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn(
+      (query: string) =>
+        ({
+          matches: query === '(max-width: 767px)',
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      const t = await taskWorld();
+      let answerWaiting: (value: unknown) => void = () => undefined;
+      let answerWorking: (value: unknown) => void = () => undefined;
+      const waiting = new Promise((resolve) => (answerWaiting = resolve));
+      const working = new Promise((resolve) => (answerWorking = resolve));
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        const params = new URL(target, 'https://hub.example').searchParams;
+        const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+        if (stage === 'waiting') return waiting;
+        if (stage === 'working') return working;
+        if (stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
+        throw new Error(`unexpected board request: ${target}`);
+      });
+      for (const scope of [t.org, t.wg])
+        t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+
+      mount(t, 'en', '?view=board');
+      expect(await screen.findByTestId('tasks.board.stage-select')).toHaveValue('waiting');
+      await act(async () => answerWorking({ tasks: [taskRow(t, { task_id: 'working-first' })], next_before: null }));
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('tasks.board.stage-select')).getByRole('option', { name: 'In progress (1)' }),
+        ).toBeInTheDocument(),
+      );
+      expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('waiting');
+
+      await act(async () => answerWaiting({ tasks: [taskRow(t, { task_id: 'waiting-later' })], next_before: null }));
+      await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('waiting'));
+      expect(within(screen.getByTestId('tasks.board.stage.waiting')).getByTestId('tasks.board.card')).toHaveAttribute(
+        'data-task',
+        'waiting-later',
+      );
     } finally {
       if (original === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
       else window.matchMedia = original;

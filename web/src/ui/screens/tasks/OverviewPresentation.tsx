@@ -281,6 +281,8 @@ interface Props {
   readonly presentation: OverviewPresentation;
   /** Common filters of the four board lists; changes reset only an empty automatic phone choice. */
   readonly selectionKey: string;
+  /** Every enabled authoritative board list has answered its first page. */
+  readonly firstPagesReady: boolean;
   readonly listId: ListId;
   readonly items: readonly TaskItemData[];
   /** The four authoritative server lists of the board; ignored by the list presentation. */
@@ -301,6 +303,7 @@ export interface BoardStageData {
 export function OverviewPresentationView({
   presentation,
   selectionKey,
+  firstPagesReady,
   listId,
   items,
   stages,
@@ -338,7 +341,7 @@ export function OverviewPresentationView({
   const firstPopulated = STAGES.find((stage) => stages[stage].items.length > 0) ?? mobileSelection.stage;
   const changedSelection = mobileSelection.key !== selectionKey;
   const mobileStage =
-    (changedSelection || !mobileSelection.manual) && stages[mobileSelection.stage].items.length === 0
+    firstPagesReady && (changedSelection || !mobileSelection.manual) && stages[mobileSelection.stage].items.length === 0
       ? firstPopulated
       : mobileSelection.stage;
   // React's guarded render adjustment keeps the choice in step with asynchronously loaded stages without an effect.

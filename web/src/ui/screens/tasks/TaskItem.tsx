@@ -208,11 +208,14 @@ export function TaskDetails({
   item,
   agentIds = ROW_AGENT,
   card = false,
+  dedupeAutomaticAgentName = false,
 }: {
   readonly item: TaskItemData;
   readonly agentIds?: AgentNameIds;
   /** A situation card has its own state line and leaves out the person's ticket status. */
   readonly card?: boolean;
+  /** The situation card already presents a matching automatic agent name as its task title. */
+  readonly dedupeAutomaticAgentName?: boolean;
 }) {
   const { t } = useI18n();
   const { row, title, assignee = null, topic = null } = item;
@@ -222,7 +225,7 @@ export function TaskDetails({
         row={row}
         ids={agentIds}
         className="text-sm text-gray-700"
-        dedupeAutomaticAgainst={card && title.status === 'verified' ? title.text : undefined}
+        dedupeAutomaticAgainst={dedupeAutomaticAgentName && title.status === 'verified' ? title.text : undefined}
       />
       <ModeChips row={row} testId="tasks.row.modes" />
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
@@ -251,10 +254,12 @@ function Columns({
   item,
   agentIds = ROW_AGENT,
   card = false,
+  dedupeAutomaticAgentName = false,
 }: {
   readonly item: TaskItemData;
   readonly agentIds?: AgentNameIds;
   readonly card?: boolean;
+  readonly dedupeAutomaticAgentName?: boolean;
 }) {
   const { t } = useI18n();
   const { row, title, owner, workgroup } = item;
@@ -262,7 +267,7 @@ function Columns({
     <>
       <span className="flex flex-1 flex-col">
         <TaskTitle title={title} />
-        <TaskDetails item={item} agentIds={agentIds} card={card} />
+        <TaskDetails item={item} agentIds={agentIds} card={card} dedupeAutomaticAgentName={dedupeAutomaticAgentName} />
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
       {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
@@ -311,6 +316,7 @@ export function TaskEntry({
   workgroup,
   testId = 'tasks.row',
   agentIds = ROW_AGENT,
+  dedupeAutomaticAgentName = false,
   children,
 }: {
   readonly org: string;
@@ -323,6 +329,8 @@ export function TaskEntry({
   readonly testId?: string;
   /** The test IDs of the agent label (the person view's agents have their own). */
   readonly agentIds?: AgentNameIds;
+  /** Suppress a matching automatic agent name when this is the situation card. */
+  readonly dedupeAutomaticAgentName?: boolean;
   /** Content below the columns (the situation view). */
   readonly children: ReactNode;
 }) {
@@ -341,7 +349,7 @@ export function TaskEntry({
   return (
     <li className="border-b border-gray-100" data-testid={testId} data-task={row.task_id}>
       <div className={ROW}>
-        <Columns item={item} agentIds={agentIds} card />
+        <Columns item={item} agentIds={agentIds} card dedupeAutomaticAgentName={dedupeAutomaticAgentName} />
       </div>
       {children}
     </li>
