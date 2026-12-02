@@ -63,10 +63,11 @@ pause holds the session it waits for a later round. Its prompt ID is stable per 
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
 its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
-steps a person waits for keep the rest. Its requests are counted as `keeper` (`quota.CALLER`); a base tip it already
-acted on and told the session about costs one ref read per round, which GitHub answers with `304` and does not count
-while the ref is unchanged (`quota.ResponseCache`); the contents of a merge come from the base's kept archive when more
-than a few are missing (`merge_base.fill`).
+steps a person waits for keep the rest; a merge is not written either while the account it is written with (FIX-03:
+the one that signs it) is below its reserve - a later round merges. Its requests are counted as `keeper`
+(`quota.CALLER`); a base tip it already acted on and told the session about costs one ref read per round, which GitHub
+answers with `304` and does not count while the ref is unchanged (`quota.ResponseCache`); the contents of a merge come
+from the base's kept archive when more than a few are missing (`merge_base.fill`).
 
 A failing candidate is logged and the others go on; no repository, branch or path is logged (a GitHub refusal names
 its kind: `skipped reason=rate_limited` or `github_<kind>`).
@@ -507,6 +508,8 @@ async def act(
     try:
         # written with the identity that signs it (FIX-03): one identity for the task's commits and the keeper's merges
         async with ops.identity_client(env.context, signer.request.operation, writer) as signing_client:
+            if signing_client.low():
+                raise Skip("quota_low")  # the writing account's reserve is for steps a person waits for (HOT-52)
             sha = await merge_commit(signing_client, item.repo, pull, found, told, signed=(signer, attribution))
     except ops.NotConnected:
         _line(env, f"unsigned_refused session_id={session.id} code=not_connected")

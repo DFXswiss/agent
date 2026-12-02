@@ -373,20 +373,25 @@ class Stage:
 
 
 class Writer:
-    """The client of the signing identity (FIX-03); `refused`: the identity does not open."""
+    """The client of the signing identity (FIX-03); `refused`: the identity does not open; `low`: its account's
+    quota is below the reserve (HOT-52)."""
 
-    def __init__(self, refused: bool = False) -> None:
+    def __init__(self, refused: bool = False, low: bool = False) -> None:
         self.refused = refused
+        self.budget_low = low
         self.opened: list[Any] = []
 
     def __call__(self, _context: Any, _operation: Any, data: Any) -> Writer:
         self.opened.append(data)
         return self
 
+    def low(self) -> bool:
+        return self.budget_low
+
     async def __aenter__(self) -> Any:
         if self.refused:
             raise ops.NotConnected()
-        return "signing-client"
+        return self
 
     async def __aexit__(self, *exc: object) -> None:
         return None
@@ -425,6 +430,12 @@ def test_the_merge_is_written_with_the_identity_that_signs_it(stage: Stage, monk
     env: Any = Env()
     assert stage.act(env)[:2] == (keeper.BEHIND, None)
     assert any("unsigned_refused" in line and "code=not_connected" in line for line in env.lines)
+    # the writing account's quota below its reserve: no merge in this round, a later round merges (HOT-52)
+    monkeypatch.setattr(ops, "identity_client", Writer(low=True))
+    merged = len(stage.messages)
+    with pytest.raises(keeper.Skip, match="quota_low"):
+        stage.act()
+    assert len(stage.messages) == merged
 
 
 def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:
