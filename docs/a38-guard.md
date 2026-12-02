@@ -586,16 +586,16 @@ GitHub writes are not transactional. If the run has already legitimately publish
 
 Read what the guard recorded before inferring a blocker from queue states or check colours:
 
-- The newest `PR-GUARD:LIFECYCLE:v1` comment names the blockers of its transition; its collapsed details hold the full reason list. The newest `PR-GUARD:CI-AUTH:v1` comment names the head, base and runs it authorized.
 - `agent pr-guard --repo OWNER/NAME --pr N --dry-run --json` assesses the current state without writing. `reasons` lists the A38 problems, `review_reasons` the review-completion problems, and `lifecycle` the planned `action` with its `reasons`. A pull request that stays draft with green checks and an accepted report usually has a non-empty `review_reasons` or a lifecycle reason.
+- Guard comments are records of earlier runs and count only when their head and base are the current ones. A `PR-GUARD:LIFECYCLE:v1` comment is written only for a transition or a held state, so a draft that never left draft usually has none; when it exists, it names the blockers and its collapsed details hold the full reason list. The newest `PR-GUARD:CI-AUTH:v1` comment names the head, base and runs it authorized; one for an older head or base does not authorize the current runs.
 
 Reasons that need a change on the branch rather than an approval:
 
 - `policy classifies workflow jobs absent from the current head`: the base policy names a workflow job the head does not have, usually because the branch is behind its base. Bring the branch up to date with its base; a maintainer approval does not clear this reason.
 
-To reassess one pull request now, dispatch the default-branch workflow once with the input `pr`, for example `gh workflow run a38-guard.yml --repo OWNER/NAME -f pr=N`. That needs Actions write access on the target repository. A review approval starts no guard run, a comment can be dropped by GitHub's concurrency handling, and the schedule may run late.
+To reassess one pull request now, dispatch the default-branch workflow once with the input `pr`, for example `gh workflow run a38-guard.yml --repo OWNER/NAME -f pr=N`. That needs Actions write access on the target repository. A review approval starts no guard run and the schedule may run late; do not post a recheck comment instead (see [Statuses and events](#statuses-and-events)).
 
-Finding the runs: `pull_request_target` runs carry the pull request head SHA, but `issue_comment`, `workflow_dispatch` and `schedule` runs execute on the default branch and carry its SHA. List `actions/workflows/a38-guard.yml/runs` by `event` or time, not filtered by the pull request's `head_sha`, or the runs that comments and dispatches started are missing. For the same reason those runs add no check to the pull request head: a red `dfx pr guard` check left by a failed `pull_request_target` run stays until a later `pull_request_target` run on that head succeeds. Re-run the failed run to clear it.
+Finding the runs: `pull_request_target` runs carry the pull request head SHA, but `issue_comment`, `workflow_dispatch`, `workflow_run` and `schedule` runs execute on the default branch and carry its SHA. List `actions/workflows/a38-guard.yml/runs` by `event` or time, not filtered by the pull request's `head_sha`, or the runs that comments and dispatches started are missing. For the same reason those runs add no check to the pull request head: a red `dfx pr guard` check left by a failed `pull_request_target` run stays until a later `pull_request_target` run on that head succeeds. Re-run the failed run to clear it.
 
 ## CLI
 
