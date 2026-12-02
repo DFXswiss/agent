@@ -326,15 +326,45 @@ def test_the_hint_job_leaves_the_hints_of_an_ending_session_to_its_last_pass(
         created._hint_pass()
         assert FILE_HINTS.take(A) == [hint]  # not taken: the last pass takes it
 
+
+def test_hints_taken_when_the_session_ends_are_checked_by_its_last_pass(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hint job took the hints, then ``agent_ended`` took the capture and its check failed (the last pass holds the
+    scanner): the hints go back and the last pass checks them. The hinted change kept mtime and size, so the walk of
+    the last pass alone would not report it."""
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    held = created.ensure_scanner(A)
+    kept = base / "work" / "kept.txt"
+    before = kept.stat()
+    kept.write_text("KEPT\n")  # same size
+    os.utime(kept, ns=(before.st_atime_ns, before.st_mtime_ns))  # same mtime
+    popped = threading.Event()
+
+    class Sessions(dict[str, SessionCapture]):
+        def pop(self, *args: Any) -> Any:
+            try:
+                return super().pop(*args)
+            finally:
+                popped.set()
+
+    created.sessions = Sessions(created.sessions)
+    ender = threading.Thread(target=created.agent_ended, args=(A,))  # the event's own thread
+
     def ending(rels: list[str]) -> bool:
-        created.sessions.pop(A)  # agent_ended took the capture while its last pass holds the scanner
-        return False
+        ender.start()
+        assert popped.wait(5)  # agent_ended took the capture while the hint job holds the taken hints
+        return False  # its last pass holds the scanner
 
     monkeypatch.setattr(held.scanner, "check_hints", ending)
-    FILE_HINTS.add(A, hint)
+    FILE_HINTS.add(A, str(kept))
     created._hint_pass()
-    assert FILE_HINTS.take(A) == []  # not queued again for a session that has ended
-    created.sessions[A] = held  # the fixture ends it
+    ender.join(5)
+    assert not ender.is_alive()
+    assert files(context, A) == [("kept.txt", "edit")]
+    assert FILE_HINTS.take(A) == []
 
 
 def test_no_session_is_starved(context: ControlContext, make: Callable[..., Capture], tmp_path: Path) -> None:
