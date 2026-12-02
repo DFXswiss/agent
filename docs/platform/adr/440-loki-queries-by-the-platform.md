@@ -1,4 +1,4 @@
-# ADR-439: Sessions query production logs through the platform with the operation `loki.query` – the owner's sealed Loki login, released to workgroups, used by the device itself, read only
+# ADR-440: Sessions query production logs through the platform with the operation `loki.query` – the owner's sealed Loki login, released to workgroups, used by the device itself, read only
 
 Status: Proposed (2026-12-02)
 
