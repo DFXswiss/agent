@@ -15,6 +15,7 @@ allocations to <work dir>/trace-control-<time>.txt).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
@@ -24,16 +25,16 @@ import signal
 import sys
 import threading
 import time
+import tracemalloc
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 SRC, WORK = sys.argv[1], Path(sys.argv[2])
 sys.path.insert(0, SRC)
 
 if os.environ.get("REPRO_TRACE") == "1":
-    import tracemalloc
-
     tracemalloc.start(8)
 
 from agent_guest import control, sessions  # noqa: E402
@@ -101,7 +102,7 @@ def make_checkout(work: Path) -> None:
 class Sim:
     def __init__(self, context: control.ControlContext) -> None:
         self.context = context
-        self.active: dict[str, dict] = {}
+        self.active: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.created = 0
 
@@ -148,32 +149,68 @@ class Sim:
                 stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
                 entries = []
                 if n % 15 == 1:
-                    entries.append({"type": "user", "uuid": f"u{n}-{sid}", "sessionId": claude, "timestamp": stamp,
-                                    "message": {"role": "user", "content": "Please continue with the task."}})
+                    entries.append(
+                        {
+                            "type": "user",
+                            "uuid": f"u{n}-{sid}",
+                            "sessionId": claude,
+                            "timestamp": stamp,
+                            "message": {"role": "user", "content": "Please continue with the task."},
+                        }
+                    )
                 mid = f"msg_{n}_{sid[:8]}"
                 text = piece(local.choice((200, 2000, 8000)))
-                entries.append({"type": "assistant", "uuid": f"a{n}-{sid}", "sessionId": claude, "timestamp": stamp,
-                                "message": {"id": mid, "role": "assistant",
-                                            "content": [{"type": "text", "text": text}]}})
+                entries.append(
+                    {
+                        "type": "assistant",
+                        "uuid": f"a{n}-{sid}",
+                        "sessionId": claude,
+                        "timestamp": stamp,
+                        "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": text}]},
+                    }
+                )
                 tool_id = f"toolu_{n}_{sid[:8]}"
                 path = f"{work}/repos/o/r/d{n % 40}/f{n % FILES}.py"
-                entries.append({"type": "assistant", "uuid": f"t{n}-{sid}", "sessionId": claude, "timestamp": stamp,
-                                "message": {"id": mid, "role": "assistant",
-                                            "content": [{"type": "tool_use", "id": tool_id, "name": "Read",
-                                                         "input": {"file_path": path}}]}})
-                entries.append({"type": "user", "uuid": f"r{n}-{sid}", "sessionId": claude, "timestamp": stamp,
-                                "message": {"role": "user", "content": [
-                                    {"type": "tool_result", "tool_use_id": tool_id,
-                                     "content": piece(local.choice((5000, 40000, 200000)))}]}})
+                entries.append(
+                    {
+                        "type": "assistant",
+                        "uuid": f"t{n}-{sid}",
+                        "sessionId": claude,
+                        "timestamp": stamp,
+                        "message": {
+                            "id": mid,
+                            "role": "assistant",
+                            "content": [
+                                {"type": "tool_use", "id": tool_id, "name": "Read", "input": {"file_path": path}}
+                            ],
+                        },
+                    }
+                )
+                entries.append(
+                    {
+                        "type": "user",
+                        "uuid": f"r{n}-{sid}",
+                        "sessionId": claude,
+                        "timestamp": stamp,
+                        "message": {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": tool_id,
+                                    "content": piece(local.choice((5000, 40000, 200000))),
+                                }
+                            ],
+                        },
+                    }
+                )
                 for entry in entries:
                     handle.write(json.dumps(entry) + "\n")
                 handle.flush()
                 if n % 3 == 0:
                     edited = work / "repos" / "o" / "r" / f"d{n % 40}" / f"f{local.randrange(FILES)}.py"
-                    try:
+                    with contextlib.suppress(OSError):
                         edited.write_text(edited.read_text() + piece(300), encoding="utf-8")
-                    except OSError:
-                        pass
                 if n % 10 == 0:
                     (work / f"new{n}.txt").write_text(piece(5000), encoding="utf-8")
                 stop.wait(local.uniform(0.5, 1.5))
@@ -210,8 +247,6 @@ class Sim:
 
 
 def dump_trace(signum: int, frame: object) -> None:
-    import tracemalloc
-
     if not tracemalloc.is_tracing():
         return
     snapshot = tracemalloc.take_snapshot()
@@ -223,12 +258,16 @@ def dump_trace(signum: int, frame: object) -> None:
     (WORK / f"trace-control-{int(time.time())}.txt").write_text("\n".join(lines), encoding="utf-8")
 
 
+def install_capture(context: control.ControlContext) -> None:
+    """The real capture with a tmux stand-in (no tmux sessions exist here)."""
+    tmux: Any = FakeTmux()
+    capture_mod.install(context, capture_mod.Capture(context, tmux))
+
+
 def main() -> int:
     stop = threading.Event()
     service = control.ControlService(load_config())
-    service.startup = [
-        ("repro_capture", lambda context: capture_mod.install(context, capture_mod.Capture(context, FakeTmux())))
-    ]
+    service.startup = [("repro_capture", install_capture)]
     context = service.start()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda signum, frame: stop.set())

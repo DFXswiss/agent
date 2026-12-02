@@ -9,22 +9,19 @@ import os
 import signal
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 SRC, WORK = sys.argv[1], Path(sys.argv[2])
 sys.path.insert(0, SRC)
 
 if os.environ.get("REPRO_TRACE") == "1":
-    import tracemalloc
-
     tracemalloc.start(8)
 
 from agent_guest import server  # noqa: E402
 
 
 def dump_trace(signum: int, frame: object) -> None:
-    import tracemalloc
-
     if not tracemalloc.is_tracing():
         return
     snapshot = tracemalloc.take_snapshot()

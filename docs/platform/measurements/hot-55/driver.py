@@ -7,6 +7,7 @@ Env REPRO_BODY_MAX (largest model request body, bytes), REPRO_PAUSE (seconds bet
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -47,13 +48,25 @@ class Upstream(BaseHTTPRequestHandler):
         remaining = length
         while remaining:
             remaining -= len(self.rfile.read(min(remaining, 1 << 20)))
-        start = {"type": "message_start", "message": {"id": "msg_x", "type": "message", "role": "assistant",
-                 "model": MODEL, "usage": {"input_tokens": length // 4, "output_tokens": 1}}}
-        events = [("message_start", start)]
+        start: dict[str, object] = {
+            "type": "message_start",
+            "message": {
+                "id": "msg_x",
+                "type": "message",
+                "role": "assistant",
+                "model": MODEL,
+                "usage": {"input_tokens": length // 4, "output_tokens": 1},
+            },
+        }
+        events: list[tuple[str, dict[str, object]]] = [("message_start", start)]
         for _ in range(random.randint(5, 60)):
             delta = {"type": "text_delta", "text": FILLER[: random.randint(50, 900)]}
             events.append(("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}))
-        end = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 500}}
+        end: dict[str, object] = {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 500},
+        }
         events.extend([("message_delta", end), ("message_stop", {"type": "message_stop"})])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -93,8 +106,11 @@ def control(method: str, target: str, body: object = None) -> tuple[int, bytes]:
 def api(target: str, body: bytes, token: str) -> int:
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
     try:
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
-                   "anthropic-version": "2023-06-01"}
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
         connection.request("POST", target, body=body, headers=headers)
         response = connection.getresponse()
         response.read()
@@ -103,34 +119,58 @@ def api(target: str, body: bytes, token: str) -> int:
         connection.close()
 
 
-TOOLS = [{"name": f"tool_{i}", "description": FILLER[:1500], "input_schema": {"type": "object", "properties": {
-    "file_path": {"type": "string", "description": FILLER[:300]}}}} for i in range(40)]
+TOOLS = [
+    {
+        "name": f"tool_{i}",
+        "description": FILLER[:1500],
+        "input_schema": {
+            "type": "object",
+            "properties": {"file_path": {"type": "string", "description": FILLER[:300]}},
+        },
+    }
+    for i in range(40)
+]
 
 
 def session_worker(sid: str, token: str, workspace: str, upstream: int, gone: threading.Event) -> None:
     """One session's agent: a model request with a growing conversation, then one to three tool calls (hooks)."""
-    status, body = control("PUT", f"/v1/sessions/{sid}/credential", {
-        "upstream_base_url": f"http://127.0.0.1:{upstream}", "auth_header": "x-api-key",
-        "auth_value": "test-key-not-real-0123456789", "extra_headers": [], "access": "api_key",
-        "models_allowed": [{"model_id": MODEL, "context_window": 1_000_000}]})
+    status, body = control(
+        "PUT",
+        f"/v1/sessions/{sid}/credential",
+        {
+            "upstream_base_url": f"http://127.0.0.1:{upstream}",
+            "auth_header": "x-api-key",
+            "auth_value": "test-key-not-real-0123456789",
+            "extra_headers": [],
+            "access": "api_key",
+            "models_allowed": [{"model_id": MODEL, "context_window": 1_000_000}],
+        },
+    )
     if status != 200:
         sys.stderr.write(f"credential {status} {body[:300]!r}\n")
         bump("errors")
         return
     local = random.Random(sid)
-    history: list[dict] = []
+    history: list[dict[str, object]] = []
     size = 0
     n = 0
     while not gone.is_set() and not stop.is_set():
         n += 1
         add = local.choice((2000, 10000, 40000, 120000))
         if size + add < BODY_MAX:
-            history.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}",
-                                                          "content": FILLER[:add]}]})
+            history.append(
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": FILLER[:add]}]}
+            )
             history.append({"role": "assistant", "content": [{"type": "text", "text": FILLER[: add // 4]}]})
             size += add + add // 4
-        request = {"model": MODEL, "max_tokens": 32000, "stream": True, "system": FILLER[:20000], "tools": TOOLS,
-                   "messages": history or [{"role": "user", "content": "hi"}]}
+        request = {
+            "model": MODEL,
+            "max_tokens": 32000,
+            "stream": True,
+            "system": FILLER[:20000],
+            "tools": TOOLS,
+            "messages": history or [{"role": "user", "content": "hi"}],
+        }
         try:
             if api("/model/v1/messages?beta=true", json.dumps(request).encode(), token) == 200:
                 bump("model")
@@ -138,21 +178,37 @@ def session_worker(sid: str, token: str, workspace: str, upstream: int, gone: th
                 bump("errors")
             for _ in range(local.randint(1, 3)):
                 path = f"{workspace}/repos/o/r/d{n % 40}/f{n}.py"
-                pre = {"session_id": "c", "transcript_path": "/x", "cwd": workspace, "hook_event_name": "PreToolUse",
-                       "tool_name": "Read", "tool_input": {"file_path": path}, "tool_use_id": f"toolu_{n}"}
+                pre = {
+                    "session_id": "c",
+                    "transcript_path": "/x",
+                    "cwd": workspace,
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Read",
+                    "tool_input": {"file_path": path},
+                    "tool_use_id": f"toolu_{n}",
+                }
                 api("/hooks/PreToolUse", json.dumps(pre).encode(), token)
                 response = FILLER[: local.choice((5000, 40000, 200000))]
                 if local.random() < 0.05:
                     response = response * 10
-                post = dict(pre, hook_event_name="PostToolUse", tool_response={"type": "text", "file": {
-                    "filePath": path, "content": response}})
+                post = dict(
+                    pre,
+                    hook_event_name="PostToolUse",
+                    tool_response={"type": "text", "file": {"filePath": path, "content": response}},
+                )
                 api("/hooks/PostToolUse", json.dumps(post).encode(), token)
                 if local.random() < 0.2:
                     written = f"{workspace}/new{n}.txt"
-                    write = {"session_id": "c", "transcript_path": "/x", "cwd": workspace,
-                             "hook_event_name": "PostToolUse", "tool_name": "Write",
-                             "tool_input": {"file_path": written, "content": FILLER[:30000]},
-                             "tool_response": {"type": "create", "filePath": written}, "tool_use_id": f"toolw_{n}"}
+                    write = {
+                        "session_id": "c",
+                        "transcript_path": "/x",
+                        "cwd": workspace,
+                        "hook_event_name": "PostToolUse",
+                        "tool_name": "Write",
+                        "tool_input": {"file_path": written, "content": FILLER[:30000]},
+                        "tool_response": {"type": "create", "filePath": written},
+                        "tool_use_id": f"toolw_{n}",
+                    }
                     api("/hooks/PostToolUse", json.dumps(write).encode(), token)
                 bump("hooks")
         except (OSError, http.client.HTTPException):
@@ -181,10 +237,8 @@ def runner() -> None:
 
 def metrics() -> None:
     while not stop.wait(15):
-        try:
+        with contextlib.suppress(OSError, http.client.HTTPException):
             control("GET", "/v1/metrics")
-        except (OSError, http.client.HTTPException):
-            pass
 
 
 def status_of(pid: str) -> tuple[int, int]:
@@ -213,7 +267,9 @@ def main() -> int:
     api_pid = (WORK / "api.pid").read_text().strip()
     next_sample = 0.0
     with open(CSV, "w") as out:
-        out.write("t_s,active,created,control_rss_mb,api_rss_mb,control_threads,api_threads,model,hooks,journal,errors\n")
+        out.write(
+            "t_s,active,created,control_rss_mb,api_rss_mb,control_threads,api_threads,model,hooks,journal,errors\n"
+        )
         while time.monotonic() - started < SECONDS:
             try:
                 state = json.loads((WORK / "sessions.json").read_text())
@@ -236,8 +292,10 @@ def main() -> int:
                 a_rss, a_threads = status_of(api_pid)
                 with count_lock:
                     snap = dict(counts)
-                line = (f"{now:.0f},{len(active)},{state['created']},{c_rss / 1e6:.1f},{a_rss / 1e6:.1f},{c_threads},"
-                        f"{a_threads},{snap['model']},{snap['hooks']},{snap['journal']},{snap['errors']}")
+                line = (
+                    f"{now:.0f},{len(active)},{state['created']},{c_rss / 1e6:.1f},{a_rss / 1e6:.1f},{c_threads},"
+                    f"{a_threads},{snap['model']},{snap['hooks']},{snap['journal']},{snap['errors']}"
+                )
                 out.write(line + "\n")
                 out.flush()
                 print(line, flush=True)

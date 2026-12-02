@@ -19,14 +19,15 @@ export AGENT_GUEST_CONTROL_GROUP=root AGENT_GUEST_API_GROUP=root AGENT_GUEST_ORC
 export AGENT_GUEST_CONTROL_TOKEN_FILE=$W/token AGENT_GUEST_JOURNAL=$W/state/journal.db
 export AGENT_GUEST_API_PORT=${API_PORT:-17700} AGENT_GUEST_BUILD_FILE=$W/build.json
 export AGENT_GUEST_CLAUDE_INSTALL_FILE=$W/install.json AGENT_GUEST_BOOT_ID_FILE=$W/boot
-export AGENT_GUEST_CONTRACTS=$(dirname "$SRC")/contracts AGENT_GUEST_ORCH_SOCKET=$W/o.sock
+CONTRACTS=$(dirname "$SRC")/contracts
+export AGENT_GUEST_CONTRACTS=$CONTRACTS AGENT_GUEST_ORCH_SOCKET=$W/o.sock
 export AGENT_GUEST_ORCH_MCP_SOCKET=$W/om.sock
 python3 -s "$HERE/control_proc.py" "$SRC" "$W" 2>"$W/control.err" &
 CPID=$!
-for i in $(seq 100); do [ -S "$W/a.sock" ] && break; sleep 0.1; done
+for _ in $(seq 100); do [ -S "$W/a.sock" ] && break; sleep 0.1; done
 python3 -s "$HERE/api_proc.py" "$SRC" "$W" 2>"$W/api.err" &
 APID=$!
-for i in $(seq 100); do [ -f "$W/api.pid" ] && [ -f "$W/sessions.json" ] && break; sleep 0.2; done
+for _ in $(seq 100); do [ -f "$W/api.pid" ] && [ -f "$W/sessions.json" ] && break; sleep 0.2; done
 sleep 1
 [ -n "${REPRO_MID_DUMP:-}" ] && (sleep "$REPRO_MID_DUMP"; kill -USR1 $CPID $APID) &
 env -u MALLOC_ARENA_MAX -u MALLOC_MMAP_THRESHOLD_ -u MALLOC_TRIM_THRESHOLD_ \
