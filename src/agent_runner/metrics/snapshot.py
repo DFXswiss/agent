@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from agent_runner.github.quota import Sample
 from agent_runner.metrics.device import DeviceValues
@@ -90,3 +91,5 @@ class Snapshot:
     github: Sample | None = None
     """GitHub's quota: requests by type of work, endpoint and outcome, per session, and the budgets per account
     (HOT-52, `github.quota`); None before the daemon's first GitHub request."""
+    vm_queue: Mapping[str, Any] | None = None
+    """The device's VM start queue (`admission.Admission.report`, VM-QUEUE); None when not read."""
