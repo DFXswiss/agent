@@ -1463,6 +1463,26 @@ Shows build hash, commit, platform root key fingerprint (SHA-256, grouped hex), 
 what the hub sees (`04-crypto.md` §7) and what it cannot see; that web E2EE depends on the delivered JavaScript and
 how to compare the build hash with the published one; that execution devices process plaintext of their workgroups.
 
+### 10.6 Installable app and push notifications
+
+- The website can be installed on a phone and on a desktop (request of 2026-12-02). The build writes
+  `manifest.webmanifest` (name, start URL `/`, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
+  (192, 512, a maskable 512 and the 180 px Apple touch icon) and the service worker `sw.js` next to `index.html`; all of
+  them are listed in `build-manifest.json`. `index.html` links the manifest and the Apple touch icon and carries the
+  meta lines of an installed app. The hub delivers the manifest and the worker revalidated (`no-cache`) and the icons
+  for a day (`agent_hub.static_routes`); the CSP admits them with `manifest-src 'self'; worker-src 'self'`.
+- The service worker handles push only: it has no `fetch` handler and keeps no cache of the app, so it can never serve
+  or keep code - every script still comes from the hub, integrity-checked (§10.2). It is registered at `/` with
+  `updateViaCache: 'none'` only when the person switches push on; at every start of an app that has one, the client
+  asks it to update and renews the subscription (`skipWaiting` and `clients.claim`: a new build takes over at once).
+  The push code and the settings section load on demand, outside the first load (§12.2).
+- Push notifications (03-api.md §4.9): switched on per browser in Settings → Push notifications, which asks the
+  browser's permission only on the person's click; the section lists every push subscription of the account from the
+  hub (rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on the device)
+  and removes any of them. On an iPhone, push works only in the app added to the home screen; the section says so in
+  Safari. The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page
+  on a click (same origin only) and sets the app badge to the unread count.
+
 ## 11. Background jobs (`core/jobs`)
 
 Run while signed in and unlocked; serialized per org; status visible in a small "Sync" indicator. The long-task monitor
