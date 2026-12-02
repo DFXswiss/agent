@@ -17,11 +17,14 @@ The same thread watches the daemon's own memory (HOT-63: a client per guest call
 memory (`getrusage`, no `fork`, no event loop); when the peak grew by `MEMORY_GROWTH_BYTES` or more within
 `MEMORY_WINDOW_S`, it writes once `runner.alert memory_growing rss_bytes=<peak> grown_bytes=<growth> seconds=<s>`, and
 `runner.memory settled rss_bytes=<peak>` once the growth in the window is below half of it again. At the growth of
-HOT-63 the alert comes within half a minute, gigabytes before the loop stalls; a steady daemon never grows that fast."""
+HOT-63 the alert comes within half a minute, gigabytes before the loop stalls; a steady daemon never grows that fast.
+The peak only rises: growth below an earlier peak (after a collection gave memory back) is not seen. A failure of the
+memory check never ends the stall watch."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import resource
 import sys
 import threading
@@ -152,6 +155,12 @@ class LoopWatch:
     def _watch(self) -> None:
         while not self.done.wait(self.check_s):
             self.check()
+            self.check_memory()
+
+    def check_memory(self) -> None:
+        """The memory check (module docstring); its failure never ends the stall watch beside it (it tries again when
+        its next sample is due)."""
+        with contextlib.suppress(Exception):
             self.memory.check()
 
 

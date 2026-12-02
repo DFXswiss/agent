@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+import time
 import tomllib
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import certifi
+import httpx
 import pytest
 
 from agent_runner import httpshare
+from agent_runner.dfxdebug import client as dfxdebug_client
+from agent_runner.dfxdebug.access import SignIn
+from agent_runner.github.client import GitHubClient, RateGate
+from agent_runner.orchestrator.journal import Relay, forward
+from agent_runner.quota import reader
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -41,6 +51,38 @@ def test_guest_transports_are_shared_per_socket_and_bounded(monkeypatch: pytest.
     httpshare.guest_transport("/run/c.sock")  # the least recently used (b) goes
     assert list(httpshare._guests) == ["/run/a.sock", "/run/c.sock"]
     assert httpshare.guest_transport("/run/b.sock").inner is not b.inner
+
+
+def test_the_clients_made_per_call_pass_the_shared_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client per call that leaves out `verify=` builds a TLS context with the CA bundle again (HOT-63): every such
+    client of the runner hands httpx the process's context."""
+    seen: list[object] = []
+    real = httpx.AsyncClient.__init__
+
+    def init(self: httpx.AsyncClient, *args: Any, **kwargs: Any) -> None:
+        seen.append(kwargs.get("verify"))
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", init)
+    refused = httpx.MockTransport(lambda _request: httpx.Response(403, stream=httpx.ByteStream(b"{}")))
+    monkeypatch.setattr(dfxdebug_client, "transport", refused)
+    env: Any = SimpleNamespace(transport=refused, timeout=5.0, hub_url="https://hub.example", line=lambda _text: None)
+    relay = Relay(pending_id="p1", method="GET", target="/v1/health", headers={}, body=b"")
+    sign_in = SignIn(record_id="r", owner_id="o", api_url="https://api.example", address="a", signature="s")
+
+    async def body() -> None:
+        await reader.default_client().aclose()
+        await GitHubClient(
+            api_url="https://api.example", web_url="https://example", token=None, wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(),
+        ).aclose()  # fmt: skip
+        assert (await forward(env, relay))["status"] == 403
+        with pytest.raises(dfxdebug_client.Refused):
+            await dfxdebug_client.query(sign_in, {})
+
+    asyncio.run(body())
+    plain, trusted = httpshare.tls_context(trust_env=False), httpshare.tls_context()
+    assert seen == [plain, plain, plain, trusted]
 
 
 def test_sniffio_is_installed_with_the_runner() -> None:

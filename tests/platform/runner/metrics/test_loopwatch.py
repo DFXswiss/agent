@@ -106,6 +106,22 @@ def test_the_peak_resident_memory_is_read_in_bytes() -> None:
     assert loopwatch.peak_rss_bytes() > 1024 * 1024  # a Python process holds more than 1 MiB
 
 
+def test_a_failing_memory_check_never_ends_the_stall_watch() -> None:
+    log = io.StringIO()
+    now = [10.0]
+    watch = loopwatch.LoopWatch(log, threading.get_ident(), clock=lambda: now[0])
+
+    def unreadable() -> int:
+        raise OSError("usage unreadable")
+
+    watch.memory.read = unreadable
+    watch.check_memory()  # no exception
+    now[0] = 16.0
+    watch.memory.read = lambda: 1
+    watch.check_memory()  # the next sample is read again
+    assert [sample[1] for sample in watch.memory.samples] == [1]
+
+
 def test_a_stall_above_one_second_raises_one_alert_per_stall() -> None:
     """HOT-49: a beat older than one tick plus one second is a stall above 1 s: one `runner.alert loop_stalled` line
     per stall, before and beside the `runner.loop stalled` line of `STALL_S`."""
