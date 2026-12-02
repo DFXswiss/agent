@@ -1333,7 +1333,7 @@ On `error.fix`:
 
 1. `agent task create --workflow implement --error-id <error.seen-id>` on this session (find-or-create). That copies `error_id` and `repo` from the `error.seen` row into the task payload.
 2. Isolated worktree of that task `payload.repo` at the allowed base revision. Git operations are scripts. `payload.repo` is already on the task because analysis refused `error.fix` when `repo` was missing. Never fall back to the origin checkout.
-3. As soon as the first signed task commit exists, `pr.open` opens a **draft** through the existing executor flow ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)). Title/body may be model-drafted; the GitHub API call is a script. A retry finds an existing draft for this fingerprint instead of opening a second one. Mandatory checks and the spine checklist key `pushed` remain final validated bookkeeping; they are not prerequisites for that first draft publication.
+3. Before any code is written, the branch gets one signed initial commit (empty is allowed), it is pushed and `pr.open` opens a **draft** through the existing executor flow ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)). Title/body may be model-drafted; the GitHub API call is a script. A retry finds an existing draft for this fingerprint instead of opening a second one. Mandatory checks and the spine checklist key `pushed` remain final validated bookkeeping; they are not prerequisites for that first draft publication.
 4. pr-review gates and applicable full checks run on the final head before Ready; closing spine `pushed` records the validated push step, not the early draft open.
 5. A human merges. `pr.merged` knocks as today.
 

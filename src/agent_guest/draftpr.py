@@ -73,10 +73,12 @@ INSTRUCTION = (
     harness.NOTICE_PREFIX + "You changed the repository {repo} and this session knows no pull request of this task"
     " for it. Open the draft pull request now, before you write more code: " + STEPS + ". Then go on with the code on"
     " that branch. If the task already has a pull request for this repository, request github.create_pull_request"
-    " with its head and base once more: it answers duplicate with that pull request and nothing else is needed. "
+    " with its head and base once more: it answers duplicate with that pull request, and this session is not told"
+    " again. "
     + str(FLAG_MINUTES)
-    + ' minutes after this first change the task is marked "no PR" in the task list while it has no linked open'
-    " pull request. A task that only reads opens no pull request."
+    + ' minutes after this first change the task is marked "no PR" in the task list while it has no linked open or'
+    " merged pull request of its own; a pull request of another task does not clear the mark. A task that only reads"
+    " opens no pull request."
 )
 _SETTLED = "_draft_pr_settled"
 _settled_lock = threading.Lock()
@@ -140,8 +142,7 @@ def _first(
     db: sqlite3.Connection, context: ControlContext, *, session_id: str, task_id: str, state: dict[str, Any], repo: str
 ) -> str | None:
     """The instruction of a change of ``repo`` when it is the first one without a known pull request (module
-    docstring), recorded and journaled; None otherwise. The pair is settled either way."""
-    settled(context).add((task_id, repo))
+    docstring), recorded and journaled; None otherwise. The caller settles the pair once its transaction committed."""
     if repo in state["prs"] or repo in state["repos"]:
         return None
     state["repos"].append(repo)
@@ -169,6 +170,8 @@ def observe(context: ControlContext, session_id: str, path: str | None) -> str |
         else:
             text = _first(db, context, session_id=session_id, task_id=task_id, state=state, repo=repo)
         _save(db, task_id, state, before)
+    if repo is not None:  # only a committed record settles the pair: a rollback leaves it to the next write
+        settled(context).add((task_id, repo))
     return text if isinstance(text, str) else None
 
 
@@ -183,7 +186,6 @@ def event(context: ControlContext, session_id: str, kind: str, repo: str) -> Non
         state = _load(db, task_id)
         before = _copy(state)
         if kind == OPENED:
-            settled(context).add((task_id, key))
             if key not in state["prs"]:
                 state["prs"].append(key)
         else:
@@ -191,3 +193,4 @@ def event(context: ControlContext, session_id: str, kind: str, repo: str) -> Non
             if text is not None:
                 state["notices"][session_id] = text
         _save(db, task_id, state, before)
+    settled(context).add((task_id, key))

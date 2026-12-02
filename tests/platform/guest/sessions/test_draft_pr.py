@@ -10,6 +10,7 @@ research files, later changes and a known pull request say nothing.
 
 from __future__ import annotations
 
+import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
@@ -68,6 +69,9 @@ def test_the_instruction_is_a_session_notice_and_names_the_steps(schemas: Schema
         assert part in TOLD
     assert "answers duplicate" in TOLD
     assert f'{draftpr.FLAG_MINUTES} minutes after this first change the task is marked "no PR"' in TOLD
+    # the duplicate answer silences this session only: the hub's mark counts the task's own pull requests
+    assert "this session is not told again" in TOLD
+    assert "a pull request of another task does not clear the mark" in TOLD
 
 
 def test_the_minutes_of_the_instruction_are_the_hubs() -> None:
@@ -146,6 +150,26 @@ def test_a_settled_repository_and_a_path_outside_a_checkout_need_no_transaction(
     monkeypatch.setattr(context.journal, "transaction", refused)
     assert observe(api_client, CODE) is None
     assert observe(api_client, f"{WORK}/notes.md") is None
+
+
+def test_a_record_that_fails_settles_nothing(
+    watched: Session, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The transaction rolls back, so the pair stays unsettled and the next change is told and journaled."""
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(context.journal, "insert", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        draftpr.observe(context, SESSION, CODE)
+    with pytest.raises(sqlite3.OperationalError):
+        draftpr.event(context, SESSION, draftpr.COMMIT, REPO)
+    assert draftpr.settled(context) == set()
+    monkeypatch.undo()
+    assert draftpr.observe(context, SESSION, CODE) == TOLD
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 1
+    assert (TASK, REPO) in draftpr.settled(context)
 
 
 def test_a_known_pull_request_of_the_task_silences_its_repository_on_every_branch(
