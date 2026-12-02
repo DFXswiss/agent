@@ -70,3 +70,6 @@ no shell on the device.
 - With decision 6 an operator can also run py-spy by hand (`limactl shell <vm> sudo /opt/agent-guest/bin/py-spy
   dump --pid …`); `agent-platform device profile` stays the path that is journaled, bounded and free of local
   variables, and the one that works without a shell on the device.
+
+## Addendum (2026-12-02): the operator's root only on platform devices
+In progress.
