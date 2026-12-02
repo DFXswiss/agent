@@ -1,4 +1,4 @@
--- 0063_cpu_health: CPU health of every VM and the load of every runner device (CPU-HEALTH, DEVICE-LOAD; agent
+-- 0065_cpu_health: CPU health of every VM and the load of every runner device (CPU-HEALTH, DEVICE-LOAD; agent
 -- docs/platform/spec/08-monitoring.md sections 1, 4 and 6, 02-data-model.md section 2.8).
 --
 -- Samples of a workgroup VM or work VM carry what the runner measured inside the guest: the busy share of its vCPUs

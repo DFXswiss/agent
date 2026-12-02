@@ -593,7 +593,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
-        # the memory health measured inside the guest (MEMORY-HEALTH, migration 0062)
+        # the memory health measured inside the guest (MEMORY-HEALTH, migration 0064)
         ("mem_total_bytes", BI),
         ("mem_available_bytes", BI),
         ("mem_psi_some_avg10", R),
@@ -602,7 +602,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_full_total_usec", BI),
         ("oom_kills_total", BI),
         ("mem_probe", T),
-        # the CPU health measured inside the guest and the device load (CPU-HEALTH, DEVICE-LOAD, migration 0063)
+        # the CPU health measured inside the guest and the device load (CPU-HEALTH, DEVICE-LOAD, migration 0065)
         ("cpu_busy_ratio", R),
         ("cpu_psi_some_avg10", R),
         ("cpu_psi_some_total_usec", BI),
@@ -616,7 +616,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("job_kind", T),
         ("job_started_at", TS),
     ],
-    # the memory timeline of one ended job of a work VM (MEMORY-HEALTH, migration 0062)
+    # the memory timeline of one ended job of a work VM (MEMORY-HEALTH, migration 0064)
     "job_memory": [
         ("device_id", U),
         ("job_id", T),
@@ -748,7 +748,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
-        # MEMORY-HEALTH (migration 0062)
+        # MEMORY-HEALTH (migration 0064)
         ("mem_total_bytes_avg", BI),
         ("mem_total_bytes_max", BI),
         ("mem_available_bytes_avg", BI),
@@ -760,7 +760,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_some_total_usec", BI),
         ("mem_psi_full_total_usec", BI),
         ("oom_kills_total", BI),
-        # CPU-HEALTH (migration 0063)
+        # CPU-HEALTH (migration 0065)
         ("cpu_busy_ratio_avg", R),
         ("cpu_busy_ratio_max", R),
         ("cpu_psi_some_avg10_avg", R),
@@ -1170,7 +1170,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
-        ("job_memory", "(job_id)"),  # MEMORY-HEALTH, migration 0062
+        ("job_memory", "(job_id)"),  # MEMORY-HEALTH, migration 0064
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
@@ -1309,9 +1309,9 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
-        ("metric_sample", "mem_probe", ["ok", "unavailable"]),  # MEMORY-HEALTH, migration 0062
-        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0063
-        ("metric_sample", "job_kind", ["exec", "browse", "test", "ci"]),  # DEVICE-LOAD, migration 0063
+        ("metric_sample", "mem_probe", ["ok", "unavailable"]),  # MEMORY-HEALTH, migration 0064
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0065
+        ("metric_sample", "job_kind", ["exec", "browse", "test", "ci"]),  # DEVICE-LOAD, migration 0065
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",

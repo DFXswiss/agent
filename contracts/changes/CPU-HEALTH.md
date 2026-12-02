@@ -2,7 +2,7 @@
 
 ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1, 4.1 and 6. Delivered in the same pull
 request as MEMORY-HEALTH (`MEMORY-HEALTH.md`), so the job timeline's point is changed before any release. Storage:
-hub migration `0063_cpu_health.sql` (the CPU, host and job columns of `metric_sample`, the CPU rollups and the
+hub migration `0065_cpu_health.sql` (the CPU, host and job columns of `metric_sample`, the CPU rollups and the
 `device_load` object; additive).
 
 ## Guest `GET /v1/metrics`: CPU health of the VM (additive)
