@@ -190,23 +190,11 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
         ctx = context_for(harness, manager, textfile_dir)
         sampler = Sampler(ctx, tools(host_run(directory)), wall=lambda: WALL)
         first = await sampler.tick()
-        # the stopped VM is set aside after a failed restart (HOT-34), and a VM the memory watch knew is gone
-        listed = manager.broken
-
-        async def broken() -> list[Any]:
-            return [*await listed(), SimpleNamespace(vm_id=stopped_row.id)]
-
-        manager.broken = broken  # type: ignore[method-assign]
-        sampler.memory.alarmed["vm-0000dead"] = ("reserve",)
         harness.clock.now += 15
         second = await sampler.tick()
-        assert "vm-0000dead" not in sampler.memory.alarmed  # the watch forgets the VMs that are gone
-        return row, first, second, await outbox_items(manager.env.db), ctx, stopped_row
+        return row, first, second, await outbox_items(manager.env.db), ctx
 
-    row, first, second, items, ctx, stopped_row = harness.run(body)
-    set_aside = next(entry for entry in second.vms if entry.vm_id == stopped_row.id)
-    assert (set_aside.broken, second.device.vms_broken) == (True, 1)
-    assert [s["state"] for s in items[1]["samples"] if s["entity_id"] == stopped_row.id] == ["broken"]
+    row, first, second, items, ctx = harness.run(body)
     vm_entry = next(entry for entry in second.vms if entry.vm_id == row.id)
     assert vm_entry.probe_ok is True
     assert vm_entry.cpu_ratio == 0.0  # guest delta of two answers (the fixture does not move)
@@ -231,6 +219,31 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)
     assert getattr(ctx, ATTRIBUTE).pusher.notified == 2
+
+
+def test_a_vm_set_aside_is_sampled_broken_and_gone_vms_are_forgotten(harness: Harness) -> None:
+    """HOT-34: the sample of a VM set aside after a failed restart carries the state `broken` (the hub's group "set
+    aside"); the memory watch forgets the VMs that are gone."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> tuple[Any, list[dict[str, Any]], str, dict[str, Any]]:
+        row = await manager.ensure_vm(ORG, WG_B)
+        await manager.env.set_state(row, "stopped")
+
+        async def broken() -> list[Any]:
+            return [SimpleNamespace(vm_id=row.id)]
+
+        manager.broken = broken  # type: ignore[method-assign]
+        sampler = Sampler(context_for(harness, manager, None), tools(host_run()), wall=lambda: WALL)
+        sampler.memory.alarmed["vm-0000dead"] = ("reserve",)
+        found = await sampler.tick()
+        return found, await outbox_items(manager.env.db), row.id, dict(sampler.memory.alarmed)
+
+    found, items, vm_id, alarmed = harness.run(body)
+    entry = next(item for item in found.vms if item.vm_id == vm_id)
+    assert (entry.broken, found.device.vms_broken) == (True, 1)
+    assert [s["state"] for s in items[0]["samples"] if s["entity_id"] == vm_id] == ["broken"]
+    assert alarmed == {}  # the watch forgot the VM that is gone
 
 
 def test_sampling_goes_on_without_hub_textfile_or_lima(harness: Harness, tmp_path: Path) -> None:
