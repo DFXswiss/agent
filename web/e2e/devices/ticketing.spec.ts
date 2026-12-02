@@ -122,7 +122,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   await labels.getByTestId('labels.new.name').fill('Backend');
   await labels.getByTestId('labels.new.color').selectOption('blue');
   await labels.getByTestId('labels.new.save').click();
-  await expect(labels.getByTestId('labels.item')).toHaveCount(1);
+  await expect(labels.getByTestId('labels.item.name')).toHaveValue('Backend');
   await labels.getByTestId('labels.close').click();
   await page.getByTestId('task.labels.edit').click();
   await page.getByTestId('task.labels.picker.option').check();
@@ -223,7 +223,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   await status.getByTestId('table.edit.input').selectOption('inProgress');
   await status.getByTestId('table.edit.save').click();
   await expect(status.getByTestId('table.value')).toHaveText('Begun');
-  await expect(logsRow.locator('[data-column="repository"]').getByTestId('table.value')).toHaveText('acme/logs');
+  await expect(logsRow.locator('[data-column="github_repo"]').getByTestId('table.value')).toHaveText('acme/logs');
   await fits(page);
 
   // saved as a shared view, applied again after a reload (kept on the hub, not in the browser)
@@ -238,11 +238,12 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
   await page.getByTestId('views.select').selectOption({ label: 'Security list (shared)' });
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+  // the view kept the order too: Dringlichkeit descending
   await expect(page.getByTestId('table.header')).toHaveText([
     'ID',
     'Repository',
     'Title',
-    'Dringlichkeit',
+    'Dringlichkeit▼',
     'Person',
     'Status',
     'Aktiv',

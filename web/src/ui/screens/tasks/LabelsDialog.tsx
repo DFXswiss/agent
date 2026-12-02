@@ -43,7 +43,7 @@ function LabelForm({
   const changed = JSON.stringify(input) !== JSON.stringify(initial);
   return (
     <div className="flex flex-wrap items-end gap-2" data-testid={testId}>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-40 flex-1 flex-col gap-1">
         <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
           {t('ticketing.labels.name')}
         </label>

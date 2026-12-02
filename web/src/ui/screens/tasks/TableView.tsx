@@ -245,7 +245,7 @@ function ColumnChooser({
                 data-testid="table.columns.item"
                 data-column={column}
               >
-                <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm">
+                <label className="flex min-h-11 min-w-40 flex-1 items-center gap-2 text-sm">
                   <input
                     type="checkbox"
                     className="h-5 w-5"
@@ -840,7 +840,8 @@ export function TableView(props: TableViewProps) {
           {t('tasks.loading')}
         </p>
       )}
-      <div className="w-full overflow-x-auto rounded border border-gray-200" data-testid="table.frame">
+      {/* positioned: visually hidden labels of an editor (`sr-only`, absolute) stay inside the scrolling frame */}
+      <div className="relative w-full overflow-x-auto rounded border border-gray-200" data-testid="table.frame">
         <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
           <colgroup>
             {columns.map((column) => (

@@ -79,6 +79,7 @@ const HUB_FIELDS = [
 ] as const;
 const META_FIELDS = ['title', 'description', 'github_org', 'github_repo'] as const;
 const AGENT_KINDS = new Set(['main_agent', 'subagent']);
+const CREATION = new Set(['created', 'captured', 'imported']);
 
 const hubValue = (field: string, value: unknown): HistoryValue => {
   if (typeof value !== 'string') return NONE;
@@ -204,7 +205,9 @@ export function historyEntries(
 ): HistoryEntry[] {
   const audit = auditEntries([...auditRows].reverse(), people);
   const sealed = eventEntries(events, people);
-  return [...audit, ...sealed].sort((a, b) => a.at - b.at);
+  // the creation opens the history: the first task.meta is sealed by the client before the hub records the creation
+  const at = (entry: HistoryEntry) => (CREATION.has(entry.field) ? Number.NEGATIVE_INFINITY : entry.at);
+  return [...audit, ...sealed].sort((a, b) => at(a) - at(b));
 }
 
 const KINDS = [TITLE_KIND, TASK_FIELDS_KIND];

@@ -43,7 +43,7 @@ function OptionRow({
       </label>
       <input
         id={id}
-        className={`${INPUT} flex-1`}
+        className={`${INPUT} min-w-40 flex-1`}
         value={option.label}
         maxLength={60}
         disabled={disabled}
@@ -92,7 +92,7 @@ function FieldEditor({
       data-archived={field.archived === true}
     >
       <div className="flex flex-wrap items-end gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-40 flex-1 flex-col gap-1">
           <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
             {t('ticketing.fields.name')}
           </label>
@@ -199,7 +199,7 @@ function FieldEditor({
             </label>
             <input
               id={`${id}-option`}
-              className={`${INPUT} flex-1`}
+              className={`${INPUT} min-w-40 flex-1`}
               value={label}
               maxLength={60}
               placeholder={t('ticketing.fields.option.new')}
@@ -290,7 +290,7 @@ export function FieldsDialog({
         ))}
       </ul>
       <div className="flex flex-wrap items-end gap-2" data-testid="fields.new">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-40 flex-1 flex-col gap-1">
           <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
             {t('ticketing.fields.new.name')}
           </label>

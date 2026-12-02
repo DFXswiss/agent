@@ -211,7 +211,7 @@ export function ViewsBar({
           }}
           data-testid="views.form"
         >
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex min-w-40 flex-1 flex-col gap-1">
             <label htmlFor={`${id}-name`} className="text-sm">
               {t('ticketing.views.name')}
             </label>

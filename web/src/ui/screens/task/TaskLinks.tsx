@@ -136,7 +136,7 @@ function AddLink({
             ))}
           </select>
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-40 flex-1 flex-col gap-1">
           <label htmlFor={`${id}-task`} className="text-xs text-gray-700">
             {t('ticketing.links.task')}
           </label>
