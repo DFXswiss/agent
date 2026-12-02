@@ -45,6 +45,8 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/tickets.spec.ts',
   // the task dashboard (ADR-108): filters and counters over two organizations on a phone too
   '**/devices/dashboard.spec.ts',
+  // Jira-like tickets (ADR-455): fields, labels, links, history, the table view and saved views on a phone too
+  '**/devices/ticketing.spec.ts',
   // the memory and CPU bars of a device card and the (i) of its capacity warning (DEVICE-CPU) on a phone too
   '**/devices/capacity.spec.ts',
 ];

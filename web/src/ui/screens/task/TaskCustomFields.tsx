@@ -156,6 +156,8 @@ function FieldLine({
         <dd>
           <form
             className="flex flex-col gap-2"
+            // the field's own check says why a value does not fit (the browser's would block silently)
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               void save(raw);

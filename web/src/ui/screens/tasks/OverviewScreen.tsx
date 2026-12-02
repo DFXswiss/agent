@@ -195,7 +195,7 @@ export function OverviewScreen() {
       assignee: tickets.assignee,
       topic: tickets.topic,
       github_org: tickets.githubOrg,
-      github_repo: tickets.githubRepo,
+      repo: tickets.githubRepo,
       labels: labelId === '' ? [] : [labelId],
       columns: table.filters,
       mine,
@@ -220,7 +220,7 @@ export function OverviewScreen() {
       assignee: chosenFilters.assignee,
       topic: chosenFilters.topic,
       githubOrg: chosenFilters.github_org,
-      githubRepo: chosenFilters.github_repo,
+      githubRepo: chosenFilters.repo,
     });
     setLabelId(chosenFilters.labels[0] ?? '');
     setMine(chosenFilters.mine);

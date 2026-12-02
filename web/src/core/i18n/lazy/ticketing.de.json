@@ -133,7 +133,7 @@
   "column.labels": "Labels",
   "column.workgroup": "Arbeitsgruppe",
   "column.created": "Erstellt",
-  "column.activity": "Letzte Aktivität",
+  "column.last_activity": "Letzte Aktivität",
   "table.columns": "Spalten",
   "table.left": "←",
   "table.right": "→",

@@ -133,7 +133,7 @@
   "column.labels": "Labels",
   "column.workgroup": "Workgroup",
   "column.created": "Created",
-  "column.activity": "Last activity",
+  "column.last_activity": "Last activity",
   "table.columns": "Columns",
   "table.left": "←",
   "table.right": "→",

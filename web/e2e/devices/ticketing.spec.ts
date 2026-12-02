@@ -1,0 +1,253 @@
+// Jira-like tickets (ADR-455) against the real hub, on the desktop and on the phones: the fields of a topic defined
+// on the task page ("ID" unique text, "Dringlichkeit" 1-10, "Aktiv" yes/no), their values edited per field and in
+// "Capture task" (a unique value another task holds is refused), the organization's labels on a task and as a
+// dashboard filter, a link between two tasks shown on both, the history of a task (captured, fields, labels, links),
+// and the table view of the dashboard reproducing the list "ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv"
+// (columns chosen and moved, sorted, filtered, a cell edited), saved as a shared view and applied again after a reload.
+// On a phone the table scrolls sideways inside its frame, never the page.
+import { expect, type Locator, type Page } from '@playwright/test';
+import { test } from '../fixtures/test.ts';
+import { TASK_PATH } from '../helpers/director.ts';
+import { layoutProblems } from '../helpers/layout-checks.ts';
+import { freshUser } from '../helpers/tasks.ts';
+
+/** Opens the dashboard the way a user does: the bottom bar on a phone, else the main navigation. */
+async function openTasks(page: Page): Promise<void> {
+  const bottom = page.getByTestId('shell.bottom.tasks');
+  if (await bottom.isVisible()) await bottom.click();
+  else await page.getByTestId('shell.nav.tasks').click();
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
+}
+
+/** No layout problem and no horizontal scroll of the page. */
+async function fits(page: Page): Promise<void> {
+  expect(await layoutProblems(page)).toEqual([]);
+  const width = page.viewportSize()!.width;
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+}
+
+/** Captures a task on the dashboard; returns its ID. */
+async function capture(
+  page: Page,
+  title: string,
+  options: { readonly topic?: string | { readonly create: string }; readonly repo?: string } = {},
+  custom: (form: Locator) => Promise<void> = async () => undefined,
+): Promise<string> {
+  await page.getByTestId('tickets.capture.open').click();
+  const form = page.getByTestId('tickets.capture');
+  await form.getByTestId('tickets.capture.title').fill(title);
+  if (typeof options.topic === 'string') {
+    await form.getByTestId('tickets.capture.topic').selectOption({ label: options.topic });
+  } else if (options.topic !== undefined) {
+    await form.getByTestId('tickets.capture.topic').selectOption({ label: 'New topic …' });
+    await form.getByTestId('tickets.capture.topic.name').fill(options.topic.create);
+    await form.getByTestId('tickets.capture.topic.create').click();
+    await expect(form.getByTestId('tickets.capture.topic.name')).toHaveCount(0);
+  }
+  if (options.repo !== undefined) await form.getByTestId('tickets.capture.github-repo').fill(options.repo);
+  await custom(form);
+  await form.getByTestId('tickets.capture.submit').click();
+  await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
+  const href = (await page.getByTestId('tickets.capture.show').getAttribute('href'))!;
+  return TASK_PATH.exec(href)![1]!;
+}
+
+/** The custom field `name` of the task page's panel. */
+const field = (page: Page, name: string) => page.getByTestId('task.custom.field').filter({ hasText: name });
+
+/** Sets a custom field on the task page. */
+async function setField(page: Page, name: string, set: (input: Locator) => Promise<void>): Promise<void> {
+  const line = field(page, name);
+  await line.getByTestId('task.custom.edit').click();
+  await set(line.getByTestId('task.custom.input'));
+  await line.getByTestId('task.custom.save').click();
+  await expect(line.getByTestId('task.custom.input')).toHaveCount(0);
+}
+
+test('defines fields, labels and links, shows the history and the table of the list, saves a view', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(300_000);
+  await freshUser(page, baseURL!);
+  await openTasks(page);
+
+  // a task in the new topic "Security"; its page defines the topic's fields
+  const keys = await capture(page, 'Rotate the keys', { topic: { create: 'Security' }, repo: 'acme/vault' });
+  await page.getByTestId('tickets.capture.show').click();
+  await expect(page).toHaveURL(new RegExp(`/t/${keys}`));
+  await page.getByTestId('task.tabs.details').click();
+  const custom = page.getByTestId('task.custom');
+  await expect(custom.getByTestId('task.custom.empty')).toBeVisible();
+  await custom.getByTestId('task.custom.define').click();
+  const dialog = page.getByTestId('fields.dialog');
+  for (const [name, type] of [
+    ['ID', 'text'],
+    ['Dringlichkeit', 'integer'],
+    ['Aktiv', 'bool'],
+  ] as const) {
+    await dialog.getByTestId('fields.new.name').fill(name);
+    await dialog.getByTestId('fields.new.type').selectOption(type);
+    await dialog.getByTestId('fields.new.add').click();
+  }
+  const fieldsOf = dialog.getByTestId('fields.field');
+  await fieldsOf.nth(0).getByTestId('fields.field.unique').check();
+  await fieldsOf.nth(1).getByTestId('fields.field.min').fill('1');
+  await fieldsOf.nth(1).getByTestId('fields.field.max').fill('10');
+  await fits(page);
+  await dialog.getByTestId('fields.save').click();
+  await expect(dialog).toHaveCount(0);
+
+  // the values, one field at a time; a number outside 1-10 is refused
+  await setField(page, 'ID', (input) => input.fill('SEC-001'));
+  await field(page, 'Dringlichkeit').getByTestId('task.custom.edit').click();
+  await field(page, 'Dringlichkeit').getByTestId('task.custom.input').fill('12');
+  await field(page, 'Dringlichkeit').getByTestId('task.custom.save').click();
+  await expect(field(page, 'Dringlichkeit').getByTestId('task.custom.error')).toHaveAttribute(
+    'data-code',
+    'request_invalid',
+  );
+  await field(page, 'Dringlichkeit').getByTestId('task.custom.cancel').click();
+  await setField(page, 'Dringlichkeit', (input) => input.fill('7'));
+  await setField(page, 'Aktiv', async (input) => {
+    await input.selectOption('true');
+  });
+  await expect(field(page, 'ID').getByTestId('task.custom.value')).toHaveText('SEC-001');
+  await expect(field(page, 'Dringlichkeit').getByTestId('task.custom.value')).toHaveText('7');
+  await expect(field(page, 'Aktiv').getByTestId('task.custom.value')).toHaveText('Yes');
+
+  // a label of the organization on the task
+  await page.getByTestId('task.labels.manage').click();
+  const labels = page.getByTestId('labels.dialog');
+  await labels.getByTestId('labels.new.name').fill('Backend');
+  await labels.getByTestId('labels.new.color').selectOption('blue');
+  await labels.getByTestId('labels.new.save').click();
+  await expect(labels.getByTestId('labels.item')).toHaveCount(1);
+  await labels.getByTestId('labels.close').click();
+  await page.getByTestId('task.labels.edit').click();
+  await page.getByTestId('task.labels.picker.option').check();
+  await page.getByTestId('task.labels.save').click();
+  await expect(page.getByTestId('task.labels.chips.chip')).toHaveText(['Backend']);
+  await fits(page);
+
+  // a second task: its unique ID is checked against the topic before the capture
+  await openTasks(page);
+  const fill = (id: string) => async (form: Locator) => {
+    const custom = form.getByTestId('tickets.capture.field');
+    await expect(custom).toHaveCount(3);
+    await custom.nth(0).getByTestId('tickets.capture.field.input').fill(id);
+    await custom.nth(1).getByTestId('tickets.capture.field.input').fill('3');
+    await custom.nth(2).getByTestId('tickets.capture.field.input').selectOption('false');
+  };
+  await page.getByTestId('tickets.capture.open').click();
+  let form = page.getByTestId('tickets.capture');
+  await form.getByTestId('tickets.capture.title').fill('Audit the logs');
+  await form.getByTestId('tickets.capture.topic').selectOption({ label: 'Security' });
+  await fill('sec-001 ')(form);
+  await form.getByTestId('tickets.capture.submit').click();
+  await expect(form.getByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'duplicate');
+  await form.getByTestId('tickets.capture.cancel').click();
+  const logs = await capture(page, 'Audit the logs', { topic: 'Security', repo: 'acme/logs' }, fill('SEC-002'));
+  form = page.getByTestId('tickets.capture');
+  await expect(form).toHaveCount(0);
+
+  // a link: "Audit the logs" blocks "Rotate the keys", shown on both tasks
+  await page.getByTestId('tickets.capture.show').click();
+  await page.getByTestId('task.tabs.details').click();
+  await page.getByTestId('task.links.open').click();
+  await page.getByTestId('task.links.kind').selectOption('blocks');
+  await page.getByTestId('task.links.search').fill('Rotate');
+  await page.getByTestId('task.links.candidate').filter({ hasText: 'Rotate the keys' }).click();
+  await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-side', 'blocks');
+  await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-task', keys);
+  await page.getByTestId('task.links.other').click();
+  await expect(page).toHaveURL(new RegExp(`/t/${keys}`));
+  await page.getByTestId('task.tabs.details').click();
+  await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-side', 'blocked-by');
+  await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-task', logs);
+
+  // the history of "Rotate the keys": captured, the fields, the label and the link, oldest first, by the person
+  await page.getByTestId('task.tabs.history').click();
+  const history = page.getByTestId('task.history.entry');
+  await expect(history.first()).toHaveAttribute('data-field', 'captured');
+  await expect(page.getByTestId('task.history.what').filter({ hasText: 'ID: – → SEC-001' })).toHaveCount(1);
+  await expect(page.getByTestId('task.history.what').filter({ hasText: 'Labels: – → Backend' })).toHaveCount(1);
+  await expect(page.locator('[data-testid="task.history.entry"][data-field="linked"]')).toHaveCount(1);
+  await expect(history.first().getByTestId('task.history.who')).toHaveText('Ada Lovelace');
+  await fits(page);
+
+  // the dashboard filters by label
+  await openTasks(page);
+  const rows = page.getByTestId('tasks.row');
+  await page.getByTestId('tasks.filter.label').selectOption({ label: 'Backend' });
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);
+  await page.getByTestId('tasks.filter.label').selectOption('');
+
+  // the table of the list: ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv
+  await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Security' });
+  await page.getByTestId('tasks.mode.table').click();
+  await expect(page.getByTestId('table')).toBeVisible();
+  await page.getByTestId('table.columns').click();
+  const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
+  for (const name of ['#', 'Urgency', 'Last activity']) await item(name).getByTestId('table.columns.toggle').uncheck();
+  for (const name of ['Repository', 'ID', 'Dringlichkeit', 'Aktiv']) {
+    await item(name).getByTestId('table.columns.toggle').check();
+  }
+  // now: Title, Status, Person, Repository, ID, Dringlichkeit, Aktiv → move into the order of the list
+  for (let step = 0; step < 4; step += 1) await item('ID').getByTestId('table.columns.left').click();
+  for (let step = 0; step < 3; step += 1) await item('Repository').getByTestId('table.columns.left').click();
+  for (let step = 0; step < 2; step += 1) await item('Dringlichkeit').getByTestId('table.columns.left').click();
+  await item('Status').getByTestId('table.columns.right').click();
+  await page.getByTestId('table.columns').click();
+  const headers = page.getByTestId('table.header');
+  await expect(headers).toHaveText(['ID', 'Repository', 'Title', 'Dringlichkeit', 'Person', 'Status', 'Aktiv']);
+  const table = page.getByTestId('table.row');
+  await expect(table).toHaveCount(2);
+  // sort by Dringlichkeit ascending, then descending
+  const sortBy = (name: string) => headers.filter({ hasText: name }).getByTestId('table.sort').click();
+  await sortBy('Dringlichkeit');
+  await expect(table.first()).toHaveAttribute('data-task', logs);
+  await sortBy('Dringlichkeit');
+  await expect(table.first()).toHaveAttribute('data-task', keys);
+  // filter Aktiv: yes
+  const aktiv = page.locator('[data-testid^="table.filter.field:"]').last();
+  await aktiv.selectOption('yes');
+  await expect(table).toHaveCount(1);
+  await expect(table.first()).toHaveAttribute('data-task', keys);
+  await aktiv.selectOption('');
+  await expect(table).toHaveCount(2);
+  // a cell edited inline: the status of "Audit the logs"
+  const logsRow = page.locator(`[data-testid="table.row"][data-task="${logs}"]`);
+  const status = logsRow.locator('[data-testid="table.cell"][data-column="status"]');
+  await status.getByTestId('table.edit.open').click();
+  await status.getByTestId('table.edit.input').selectOption('inProgress');
+  await status.getByTestId('table.edit.save').click();
+  await expect(status.getByTestId('table.value')).toHaveText('Begun');
+  await expect(logsRow.locator('[data-column="repository"]').getByTestId('table.value')).toHaveText('acme/logs');
+  await fits(page);
+
+  // saved as a shared view, applied again after a reload (kept on the hub, not in the browser)
+  await page.getByTestId('views.save-as').click();
+  await page.getByTestId('views.name').fill('Security list');
+  await page.getByTestId('views.shared').check();
+  await page.getByTestId('views.submit').click();
+  await expect(page.getByTestId('views.select').locator('option:checked')).toHaveText('Security list (shared)');
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
+  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+  await page.getByTestId('views.select').selectOption({ label: 'Security list (shared)' });
+  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+  await expect(page.getByTestId('table.header')).toHaveText([
+    'ID',
+    'Repository',
+    'Title',
+    'Dringlichkeit',
+    'Person',
+    'Status',
+    'Aktiv',
+  ]);
+  await expect(page.getByTestId('table.row')).toHaveCount(2);
+  // the frame scrolls sideways when the columns are wider than the screen, the page never does
+  await fits(page);
+});

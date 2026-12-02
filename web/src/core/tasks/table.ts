@@ -30,16 +30,16 @@ export const BUILTIN_COLUMNS = [
   'labels',
   'workgroup',
   'created',
-  'activity',
+  'last_activity',
 ] as const;
 export type BuiltinColumn = (typeof BUILTIN_COLUMNS)[number];
 /** The columns of a new table. */
-export const DEFAULT_COLUMNS: readonly string[] = ['number', 'title', 'status', 'urgency', 'person', 'activity'];
+export const DEFAULT_COLUMNS: readonly string[] = ['number', 'title', 'status', 'urgency', 'person', 'last_activity'];
 /** Columns filtered by the hub (the dashboard's ticket filters). */
 export const HUB_COLUMNS: ReadonlySet<string> = new Set(['status', 'urgency', 'person', 'topic']);
-/** Columns with a hub order (every order of the hub is descending). */
+/** Columns with a hub order (every order of the hub is descending; the column keys are the agent tool's too). */
 export const HUB_ORDERS: Readonly<Record<string, string>> = {
-  activity: 'activity',
+  last_activity: 'activity',
   created: 'created',
   urgency: 'urgency',
 };

@@ -1,0 +1,700 @@
+// U-WEB-ui-tasks (ADR-455 section 5): the table view of the dashboard in jsdom against the core test world – the
+// cells of every built-in column and of every custom field type with their names, the column chooser (show, hide,
+// move, narrower, wider), the drag handle, the order (client and hub), the filters per column (hub, text, options,
+// range, yes/no), inline edit of every editable kind of cell with its refusals, "Load more", "Load all", the empty
+// list and a failed list.
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import type { TaskRow } from '../../src/core/store/slices/tasks';
+import type { FieldDef } from '../../src/core/tasks/fields';
+import type { Label } from '../../src/core/tasks/labels';
+import { type ColumnFilter, DEFAULT_CONFIG, fieldColumn, type TableConfig } from '../../src/core/tasks/table';
+import { I18nProvider } from '../../src/ui/i18n';
+import { TableView } from '../../src/ui/screens/tasks/TableView';
+import { NO_FILTERS, type TicketFilterValues } from '../../src/ui/screens/tasks/TicketFilters';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+
+const A = '0190f000-0000-7000-8000-00000000000a';
+const B = '0190f000-0000-7000-8000-00000000000b';
+const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
+const L1 = '0190f000-0000-7000-8000-0000000000e1';
+const L2 = '0190f000-0000-7000-8000-0000000000e2';
+const F = {
+  id: '0190f000-0000-7000-8000-0000000000f1',
+  dring: '0190f000-0000-7000-8000-0000000000f2',
+  aktiv: '0190f000-0000-7000-8000-0000000000f3',
+  phase: '0190f000-0000-7000-8000-0000000000f4',
+  tags: '0190f000-0000-7000-8000-0000000000f5',
+  due: '0190f000-0000-7000-8000-0000000000f6',
+};
+
+const FIELDS: FieldDef[] = [
+  { id: F.id, name: 'ID', type: 'text', unique: true },
+  { id: F.dring, name: 'Dringlichkeit', type: 'integer', min: 1, max: 10 },
+  { id: F.aktiv, name: 'Aktiv', type: 'bool' },
+  {
+    id: F.phase,
+    name: 'Phase',
+    type: 'single',
+    options: [
+      { id: 'p1', label: 'Analysis' },
+      { id: 'p2', label: 'Old', archived: true },
+    ],
+  },
+  {
+    id: F.tags,
+    name: 'Tags',
+    type: 'multi',
+    options: [
+      { id: 't1', label: 'Red' },
+      { id: 't2', label: 'Blue' },
+    ],
+  },
+  { id: F.due, name: 'Due', type: 'date' },
+];
+
+const LABELS: Label[] = [
+  { id: L1, name: 'Backend', color: 'blue', archived: false },
+  { id: L2, name: 'Legacy', color: null, archived: true },
+];
+
+let seq = 100;
+function event(t: TaskWorld, scope: string, header: Record<string, unknown>, body: unknown): EventEntry {
+  seq += 1;
+  return {
+    org: t.org,
+    scopeId: scope,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: {},
+    status: 'verified',
+    code: null,
+    header: { id: `${scope}-${seq}`, ts: '2026-11-21T12:00:00.000Z', author: t.me.id, ...header },
+    body,
+  };
+}
+
+const at = (minute: number) => `2026-11-21T12:${String(minute).padStart(2, '0')}:00.000Z`;
+
+/** Ada's org: two tasks of the topic with every kind of value. */
+async function world(options: { readonly more?: boolean; readonly bare?: boolean } = {}) {
+  const t = await taskWorld();
+  const rowA = taskRow(t, {
+    task_id: A,
+    number: 1,
+    status: 'todo',
+    urgency: 'high',
+    assignee_id: t.me.id,
+    topic_id: TOPIC,
+    main_session_id: null,
+    state: 'idle',
+    created_at: at(1),
+    last_activity_at: at(5),
+  }) as TaskRow;
+  const rowB = taskRow(t, {
+    task_id: B,
+    number: 2,
+    status: 'inProgress',
+    urgency: 'low',
+    assignee_id: null,
+    topic_id: null,
+    main_session_id: null,
+    state: 'idle',
+    created_at: at(2),
+    last_activity_at: at(4),
+  }) as TaskRow;
+  putEvents(t.store, t.org, [
+    event(t, t.org, { kind: 'member.profile', ref: t.me.id }, { display_name: 'Ada' }),
+    ...(options.bare === true ? [] : [event(t, t.org, { kind: 'wg.profile', wg: t.wg }, { name: 'Default' })]),
+    event(t, t.org, { kind: 'topic.profile', ref: TOPIC }, { name: 'Security' }),
+  ]);
+  // a bare world: task B has neither a task.meta nor a task.fields read yet
+  putEvents(t.store, t.wg, [
+    event(
+      t,
+      t.wg,
+      { kind: 'task.meta', task: A },
+      { title: 'Rotate keys', github_org: 'acme', github_repo: 'acme/vault' },
+    ),
+    ...(options.bare === true ? [] : [event(t, t.wg, { kind: 'task.meta', task: B }, { title: 'Audit logs' })]),
+    event(
+      t,
+      t.wg,
+      { kind: 'task.fields', task: A },
+      {
+        values: {
+          [F.id]: 'SEC-001',
+          [F.dring]: 12,
+          [F.aktiv]: true,
+          [F.phase]: 'p2',
+          [F.tags]: ['t1', 't2'],
+          [F.due]: '2026-12-01',
+        },
+        labels: [L1, L2, 'gone'],
+      },
+    ),
+    ...(options.bare === true
+      ? []
+      : [
+          event(
+            t,
+            t.wg,
+            { kind: 'task.fields', task: B },
+            { values: { [F.id]: 'SEC-002', [F.dring]: 3, [F.aktiv]: false }, labels: [] },
+          ),
+        ]),
+  ]);
+  let page = 0;
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+    if (options.more === true && !target.includes('before=')) {
+      page += 1;
+      return { tasks: [rowA], next_before: 'c1' };
+    }
+    return { tasks: options.more === true ? [rowB] : [rowA, rowB], next_before: null };
+  });
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+  return { t, rowA, rowB, pages: () => page };
+}
+
+const ALL: TableConfig = {
+  columns: [
+    'number',
+    'title',
+    'status',
+    'urgency',
+    'person',
+    'topic',
+    'github_org',
+    'repository',
+    'labels',
+    'workgroup',
+    'created',
+    'last_activity',
+    ...FIELDS.map((field) => fieldColumn(field.id)),
+  ],
+  sort: null,
+  widths: {},
+  filters: [],
+};
+
+interface Seen {
+  config: TableConfig;
+  tickets: TicketFilterValues;
+}
+
+function mount(
+  t: TaskWorld,
+  options: {
+    readonly config?: TableConfig;
+    readonly fields?: readonly FieldDef[];
+    readonly extra?: readonly ColumnFilter[];
+    readonly listKey?: string | null;
+    readonly labels?: ReadonlyMap<string, readonly Label[]>;
+  } = {},
+): Seen {
+  const seen: Seen = { config: options.config ?? ALL, tickets: NO_FILTERS };
+  function Harness() {
+    const [config, setConfig] = useState<TableConfig>(seen.config);
+    const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
+    seen.config = config;
+    seen.tickets = tickets;
+    return (
+      <TableView
+        org={t.org}
+        orgs={[t.org]}
+        wgs={[t.wg]}
+        listKey={options.listKey ?? null}
+        mine={null}
+        search=""
+        githubOrg=""
+        githubRepo=""
+        extraFilters={options.extra ?? []}
+        config={config}
+        onConfig={setConfig}
+        tickets={tickets}
+        onTickets={setTickets}
+        fields={options.fields ?? FIELDS}
+        labels={options.labels ?? new Map([[t.org, LABELS]])}
+        empty={<p data-testid="nothing" />}
+      />
+    );
+  }
+  const router = createMemoryRouter(
+    [
+      { path: '/', element: <Harness /> },
+      { path: '*', element: <p data-testid="elsewhere" /> },
+    ],
+    { initialEntries: ['/'] },
+  );
+  const app = { store: t.store, tasks: t.context } as never;
+  render(
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+  return seen;
+}
+
+const rows = () => screen.getAllByTestId('table.row');
+const cell = (task: string, column: string) =>
+  screen
+    .getAllByTestId('table.row')
+    .find((row) => row.dataset.task === task)!
+    .querySelector(`[data-column="${column}"]`) as HTMLElement;
+const value = (task: string, column: string) => within(cell(task, column)).getByTestId('table.value').textContent;
+const header = (name: string) =>
+  screen.getAllByTestId('table.header').find((item) => item.textContent?.startsWith(name))!;
+
+describe('the table view', () => {
+  it('shows every column with its names and values, and the hints of a value', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual([
+      '#',
+      'Title',
+      'Status',
+      'Urgency',
+      'Person',
+      'Topic',
+      'GitHub organisation',
+      'Repository',
+      'Labels',
+      'Workgroup',
+      'Created',
+      'Last activity',
+      'ID',
+      'Dringlichkeit',
+      'Aktiv',
+      'Phase',
+      'Tags',
+      'Due',
+    ]);
+    expect(value(A, 'number')).toBe('1');
+    expect(value(A, 'title')).toBe('Rotate keys');
+    expect(value(A, 'status')).toBe('To do');
+    expect(value(A, 'urgency')).toBe('High');
+    expect(value(A, 'person')).toBe('Ada');
+    expect(value(A, 'topic')).toBe('Security');
+    expect(value(A, 'github_org')).toBe('acme');
+    expect(value(A, 'repository')).toBe('acme/vault');
+    expect(value(A, 'labels')).toBe('Backend, Legacy, Label');
+    expect(value(A, 'workgroup')).toBe('Default');
+    expect(value(A, 'created')).toContain(':01:00');
+    expect(value(A, fieldColumn(F.aktiv))).toBe('Yes');
+    expect(value(B, fieldColumn(F.aktiv))).toBe('No');
+    expect(value(A, fieldColumn(F.phase))).toBe('Old');
+    expect(value(A, fieldColumn(F.tags))).toBe('Red, Blue');
+    expect(value(A, fieldColumn(F.due))).toBe('2026-12-01');
+    // empty values
+    expect(value(B, 'person')).toBe('–');
+    expect(value(B, 'topic')).toBe('–');
+    expect(value(B, 'labels')).toBe('–');
+    expect(value(B, 'repository')).toBe('–');
+    // hints of held values: 12 outside 1-10, an archived option
+    expect(within(cell(A, fieldColumn(F.dring))).getByTestId('table.hint')).toHaveAttribute('data-hint', 'misfit');
+    expect(within(cell(A, fieldColumn(F.phase))).getByTestId('table.hint')).toHaveAttribute(
+      'data-hint',
+      'archived-option',
+    );
+    // the title and the number link the task page
+    fireEvent.click(within(cell(A, 'title')).getByTestId('table.value'));
+    await waitFor(() => expect(screen.getByTestId('elsewhere')).toBeInTheDocument());
+  });
+
+  it('chooses, moves and sizes the columns', async () => {
+    const { t } = await world();
+    const seen = mount(t, {
+      config: DEFAULT_CONFIG,
+      fields: [...FIELDS, { id: 'x', name: 'Gone', type: 'text', archived: true }],
+    });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = (name: string) =>
+      screen.getAllByTestId('table.columns.item').find((entry) => entry.textContent?.startsWith(name))!;
+    // an archived field is offered no more
+    expect(screen.getAllByTestId('table.columns.item').some((entry) => entry.textContent?.includes('Gone'))).toBe(
+      false,
+    );
+    fireEvent.click(within(item('ID')).getByTestId('table.columns.toggle'));
+    expect(seen.config.columns.at(-1)).toBe(fieldColumn(F.id));
+    fireEvent.click(within(item('ID')).getByTestId('table.columns.left'));
+    expect(seen.config.columns.at(-2)).toBe(fieldColumn(F.id));
+    fireEvent.click(within(item('ID')).getByTestId('table.columns.right'));
+    expect(seen.config.columns.at(-1)).toBe(fieldColumn(F.id));
+    fireEvent.click(within(item('ID')).getByTestId('table.columns.wider'));
+    expect(seen.config.widths[fieldColumn(F.id)]).toBe(200);
+    fireEvent.click(within(item('ID')).getByTestId('table.columns.narrower'));
+    fireEvent.click(within(item('ID')).getByTestId('table.columns.narrower'));
+    expect(seen.config.widths[fieldColumn(F.id)]).toBe(120);
+    fireEvent.click(within(item('#')).getByTestId('table.columns.toggle'));
+    expect(seen.config.columns).not.toContain('number');
+    // the drag handle on a column's edge
+    const handle = within(header('Title')).getByTestId('table.resize');
+    fireEvent.pointerMove(handle, { clientX: 500 });
+    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientX: 150 });
+    fireEvent.pointerUp(handle);
+    fireEvent.pointerMove(handle, { clientX: 400 });
+    expect(seen.config.widths.title).toBe(210);
+    fireEvent.click(screen.getByTestId('table.columns'));
+    expect(screen.queryByTestId('table.columns.list')).toBeNull();
+  });
+
+  it('sorts in the browser and leaves a hub order to the hub', async () => {
+    const { t } = await world();
+    const seen = mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const order = () => rows().map((row) => row.dataset.task);
+    const sortBy = (name: string) => fireEvent.click(within(header(name)).getByTestId('table.sort'));
+    sortBy('Dringlichkeit');
+    expect(seen.config.sort).toEqual({ column: fieldColumn(F.dring), direction: 'asc' });
+    expect(header('Dringlichkeit')).toHaveAttribute('aria-sort', 'ascending');
+    expect(order()).toEqual([B, A]);
+    sortBy('Dringlichkeit');
+    expect(order()).toEqual([A, B]);
+    expect(header('Dringlichkeit')).toHaveAttribute('aria-sort', 'descending');
+    sortBy('Dringlichkeit');
+    expect(seen.config.sort).toBeNull();
+    for (const [name, first] of [
+      ['Status', A],
+      ['Title', B],
+      ['Person', A],
+      ['Aktiv', B],
+      ['Created', A],
+      ['Due', A],
+      ['Labels', A],
+      ['#', A],
+    ] as const) {
+      sortBy(name);
+      expect(order()[0]).toBe(first);
+      sortBy(name);
+      sortBy(name);
+    }
+    // urgency descending is the hub's order: the rows stay as the hub sent them
+    sortBy('Urgency');
+    expect(order()).toEqual([B, A]);
+    sortBy('Urgency');
+    expect(order()).toEqual([A, B]);
+    expect(screen.queryByTestId('table.load-all')).toBeNull();
+  });
+
+  it('keeps the rows of a sort by a column that is not shown', async () => {
+    const { t } = await world();
+    mount(t, { config: { ...DEFAULT_CONFIG, sort: { column: 'labels', direction: 'asc' } } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows().map((row) => row.dataset.task)).toEqual([A, B]);
+  });
+
+  it('filters by the hub columns and in the browser', async () => {
+    const { t } = await world();
+    const seen = mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const filter = (column: string) => screen.getByTestId(`table.filter.${column}`);
+    fireEvent.change(filter('status'), { target: { value: 'todo' } });
+    expect(seen.tickets.status).toBe('todo');
+    fireEvent.change(filter('urgency'), { target: { value: 'high' } });
+    fireEvent.change(filter('person'), { target: { value: 'none' } });
+    fireEvent.change(filter('topic'), { target: { value: TOPIC } });
+    expect(seen.tickets).toMatchObject({ urgency: 'high', assignee: 'none', topic: TOPIC });
+    // text filters
+    fireEvent.change(filter('title'), { target: { value: 'rotate' } });
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.change(filter('title'), { target: { value: '' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.change(filter(fieldColumn(F.id)), { target: { value: '002' } });
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([B]));
+    fireEvent.change(filter(fieldColumn(F.id)), { target: { value: '' } });
+    // a range
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.min`), { target: { value: '5' } });
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.max`), { target: { value: '4' } });
+    await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
+    expect(screen.getByTestId('nothing')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.min`), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.max`), { target: { value: '' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // yes / no / empty
+    fireEvent.change(filter(fieldColumn(F.aktiv)), { target: { value: 'yes' } });
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    expect(filter(fieldColumn(F.aktiv))).toHaveValue('yes');
+    fireEvent.change(filter(fieldColumn(F.aktiv)), { target: { value: 'empty' } });
+    await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
+    fireEvent.change(filter(fieldColumn(F.aktiv)), { target: { value: '' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(seen.config.filters).toEqual([]);
+    // options: labels and a choice field
+    fireEvent.click(filter('labels'));
+    const option = (column: string, id: string) =>
+      screen.getAllByTestId(`table.filter.${column}.option`).find((item) => item.dataset.option === id)!;
+    fireEvent.click(option('labels', L1));
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    expect(filter('labels')).toHaveTextContent('1 chosen');
+    fireEvent.click(option('labels', L1));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(filter('labels'));
+    fireEvent.click(filter(fieldColumn(F.tags)));
+    fireEvent.click(option(fieldColumn(F.tags), 't2'));
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    // columns without a filter
+    expect(cell(A, 'number')).toBeTruthy();
+    expect(screen.queryByTestId('table.filter.number')).toBeNull();
+    expect(screen.queryByTestId('table.filter.created')).toBeNull();
+  });
+
+  it('applies the dashboard filters outside the table', async () => {
+    const { t } = await world();
+    mount(t, { extra: [{ column: 'labels', kind: 'options', values: [L1] }] });
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+  });
+});
+
+describe('inline edit', () => {
+  it('edits the hub fields of a row', async () => {
+    const { t, rowA, rowB } = await world();
+    const put: unknown[] = [];
+    t.client.on(`PUT /v1/tasks/${A}/fields`, (body) => {
+      put.push(body);
+      return { task: rowA };
+    });
+    t.client.on(`PUT /v1/tasks/${B}/fields`, (body) => {
+      put.push(body);
+      return { task: rowB };
+    });
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const edit = async (task: string, column: string, next: string) => {
+      fireEvent.click(within(cell(task, column)).getByTestId('table.edit.open'));
+      fireEvent.change(within(cell(task, column)).getByTestId('table.edit.input'), { target: { value: next } });
+      fireEvent.click(within(cell(task, column)).getByTestId('table.edit.save'));
+      await waitFor(() => expect(within(cell(task, column)).queryByTestId('table.edit')).toBeNull());
+    };
+    await edit(A, 'status', 'completed');
+    await edit(A, 'urgency', 'urgent');
+    await edit(A, 'person', '');
+    await edit(A, 'topic', '');
+    await edit(B, 'person', t.me.id);
+    await edit(B, 'topic', TOPIC);
+    expect(put).toEqual([
+      { status: 'completed' },
+      { urgency: 'urgent' },
+      { assignee_id: null },
+      { topic_id: null },
+      { assignee_id: t.me.id },
+      { topic_id: TOPIC },
+    ]);
+    // cancel, and a refused change
+    fireEvent.click(within(cell(A, 'status')).getByTestId('table.edit.open'));
+    fireEvent.click(within(cell(A, 'status')).getByTestId('table.edit.cancel'));
+    expect(within(cell(A, 'status')).queryByTestId('table.edit')).toBeNull();
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(within(cell(A, 'status')).getByTestId('table.edit.open'));
+    fireEvent.click(within(cell(A, 'status')).getByTestId('table.edit.save'));
+    await waitFor(() =>
+      expect(within(cell(A, 'status')).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'forbidden'),
+    );
+  });
+
+  it('edits the title and the repository as a new task.meta', async () => {
+    const { t, rowA } = await world();
+    t.client
+      .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 900 }] }))
+      .on(`GET /v1/tasks/${A}`, () => ({ task: rowA, sessions: [] }));
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(within(cell(A, 'title')).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(A, 'title')).getByTestId('table.edit.input'), {
+      target: { value: 'Rotate all keys' },
+    });
+    fireEvent.click(within(cell(A, 'title')).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(A, 'title')).queryByTestId('table.edit')).toBeNull());
+    fireEvent.click(within(cell(B, 'repository')).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, 'repository')).getByTestId('table.edit.input'), { target: { value: 'acme/logs' } });
+    fireEvent.click(within(cell(B, 'repository')).getByTestId('table.edit.save'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(2));
+    // a repository whose owner is not the organisation is refused
+    fireEvent.click(within(cell(A, 'repository')).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(A, 'repository')).getByTestId('table.edit.input'), { target: { value: 'other/x' } });
+    fireEvent.click(within(cell(A, 'repository')).getByTestId('table.edit.save'));
+    await waitFor(() =>
+      expect(within(cell(A, 'repository')).getByTestId('table.edit.error')).toHaveAttribute(
+        'data-code',
+        'request_invalid',
+      ),
+    );
+    expect(within(cell(A, 'repository')).getByTestId('table.edit.error')).toHaveTextContent('does not fit');
+  });
+
+  it('edits labels and custom values as a new task.fields, a unique text checked first', async () => {
+    const { t, rowA, rowB } = await world();
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 901 }] }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [rowA, rowB], next_before: null }));
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // labels
+    fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.open'));
+    fireEvent.click(within(cell(B, 'labels')).getAllByTestId('table.edit.labels.option')[0]!);
+    fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(B, 'labels')).queryByTestId('table.edit')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // a number outside its range is refused, one inside written
+    const dring = fieldColumn(F.dring);
+    fireEvent.click(within(cell(B, dring)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, dring)).getByTestId('table.edit.input'), { target: { value: '11' } });
+    fireEvent.click(within(cell(B, dring)).getByTestId('table.edit.save'));
+    await waitFor(() =>
+      expect(within(cell(B, dring)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'request_invalid'),
+    );
+    fireEvent.change(within(cell(B, dring)).getByTestId('table.edit.input'), { target: { value: '9' } });
+    fireEvent.click(within(cell(B, dring)).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(B, dring)).queryByTestId('table.edit')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+    // a unique text no other task of the topic holds
+    const id = fieldColumn(F.id);
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(A, id)).getByTestId('table.edit.input'), { target: { value: ' sec-010' } });
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.edit')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(3);
+    await act(async () => {
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+        tasks: [rowA, { ...rowB, topic_id: TOPIC }],
+        next_before: null,
+      }));
+    });
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(A, id)).getByTestId('table.edit.input'), { target: { value: 'SEC-003' } });
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.edit')).toBeNull());
+    // a failed write says why
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    const aktiv = fieldColumn(F.aktiv);
+    fireEvent.click(within(cell(B, aktiv)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, aktiv)).getByTestId('table.edit.input'), { target: { value: 'true' } });
+    fireEvent.click(within(cell(B, aktiv)).getByTestId('table.edit.save'));
+    await waitFor(() =>
+      expect(within(cell(B, aktiv)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'unavailable'),
+    );
+  });
+
+  it('refuses a unique text another task of the topic holds', async () => {
+    const { t, rowA, rowB } = await world();
+    const inTopic = { ...rowB, topic_id: TOPIC };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [rowA, inTopic], next_before: null }));
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const id = fieldColumn(F.id);
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(A, id)).getByTestId('table.edit.input'), { target: { value: ' sec-002' } });
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
+    await waitFor(() =>
+      expect(within(cell(A, id)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'duplicate'),
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('edits a task whose sealed values are not read yet, and an empty field', async () => {
+    const { t, rowB } = await world({ bare: true });
+    t.client
+      .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 902 }] }))
+      .on(`GET /v1/tasks/${B}`, () => ({ task: rowB, sessions: [] }));
+    mount(t, { labels: new Map() });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // an unnamed workgroup, no labels of the organization known
+    expect(value(B, 'workgroup')).toBe('Workgroup');
+    expect(value(A, 'labels')).toBe('Label, Label, Label');
+    const save = async (column: string, set: () => void) => {
+      fireEvent.click(within(cell(B, column)).getByTestId('table.edit.open'));
+      set();
+      fireEvent.click(within(cell(B, column)).getByTestId('table.edit.save'));
+      await waitFor(() => expect(within(cell(B, column)).queryByTestId('table.edit')).toBeNull());
+    };
+    await save('title', () =>
+      fireEvent.change(within(cell(B, 'title')).getByTestId('table.edit.input'), { target: { value: 'Named' } }),
+    );
+    await save('labels', () => undefined);
+    const phase = fieldColumn(F.phase);
+    await save(phase, () =>
+      fireEvent.change(within(cell(B, phase)).getByTestId('table.edit.input'), { target: { value: 'p1' } }),
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(3);
+  });
+
+  it('loads the rows again after a reconnect and shows no column without a choice', async () => {
+    const { t } = await world();
+    mount(t, { config: { ...ALL, columns: [] } });
+    await waitFor(() => expect(screen.getByTestId('table.count')).toHaveTextContent('2 shown'));
+    expect(screen.queryAllByTestId('table.header')).toHaveLength(0);
+    const before = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).length;
+    await act(async () =>
+      t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })),
+    );
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).length).toBeGreaterThan(before));
+  });
+
+  it('offers no edit to a reader', async () => {
+    const { t } = await world();
+    t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-0000000000ff' }));
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryAllByTestId('table.edit.open')).toHaveLength(0);
+  });
+});
+
+describe('paging', () => {
+  it('loads more rows, and all rows for a browser order', async () => {
+    const { t } = await world({ more: true });
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('table.more')).toBeInTheDocument());
+    expect(screen.getByTestId('table.count')).toHaveTextContent('1 shown of 1 loaded tasks');
+    fireEvent.click(screen.getByTestId('table.more'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByTestId('table.more')).toBeNull();
+  });
+
+  it('loads every page to sort in the browser', async () => {
+    const { t } = await world({ more: true });
+    mount(t, { config: { ...ALL, sort: { column: 'title', direction: 'asc' } } });
+    await waitFor(() => expect(screen.getByTestId('table.load-all')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('table.load-all'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows().map((row) => row.dataset.task)).toEqual([B, A]);
+  });
+
+  it('says when a list failed and loads it again', async () => {
+    const { t, rowA } = await world();
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { tasks: [rowA], next_before: null };
+    });
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('table.error')).toBeInTheDocument());
+    fail = false;
+    fireEvent.click(within(screen.getByTestId('table.error')).getByRole('button'));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+  });
+
+  it('shows the empty list and its loading state', async () => {
+    const { t } = await world();
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => new Promise((resolve) => (answer = resolve)));
+    mount(t);
+    expect(await screen.findByTestId('table.loading')).toBeInTheDocument();
+    await act(async () => answer({ tasks: [], next_before: null }));
+    await waitFor(() => expect(screen.getByTestId('table.empty')).toBeInTheDocument());
+  });
+});

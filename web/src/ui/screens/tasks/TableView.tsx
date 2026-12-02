@@ -185,7 +185,7 @@ function cellText(t: (key: string) => string, names: Names, row: TaskRow, column
     case 'workgroup':
       return names.workgroup(row);
     case 'created':
-    case 'activity':
+    case 'last_activity':
       return names.time(value as string);
     default:
       return String(value);
@@ -198,7 +198,7 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (column === 'status' || column === 'urgency') return codeRank(column, value as string);
-  if (column === 'created' || column === 'activity') return value as string;
+  if (column === 'created' || column === 'last_activity') return value as string;
   const field = names.field(column);
   if (field?.type === 'date' || field?.type === 'text' || column === 'title') return value as string;
   return cellText(t, names, row, column, value).toLocaleLowerCase();
@@ -507,7 +507,7 @@ function CellEditor({
     field !== null
       ? rawOf(field, value ?? undefined)
       : column === 'labels'
-        ? ((value ?? []) as readonly string[])
+        ? (value as readonly string[])
         : ((value as string | null) ?? '');
   const [raw, setRaw] = useState<RawValue>(initial);
   const [busy, setBusy] = useState(false);
@@ -630,6 +630,8 @@ function CellEditor({
   return (
     <form
       className="flex flex-col gap-1"
+      // the field's own check says why a value does not fit (the browser's would block silently on some phones)
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -779,10 +781,8 @@ export function TableView(props: TableViewProps) {
     const log: OrgState | undefined = logs.get(row.org_id);
     return userId !== null && log !== undefined && log.canWriteWg(userId, row.wg_id);
   };
-  const readable = (row: TaskRow) => {
-    const log = logs.get(row.org_id);
-    return log === undefined || userId === null ? [] : readableWorkgroups(log, userId);
-  };
+  // the workgroups of the uniqueness check (only asked for a row the user writes: its log and user are known)
+  const readable = (row: TaskRow) => readableWorkgroups(logs.get(row.org_id)!, userId!);
   const width = (column: string) => config.widths[column] ?? WIDTH_DEFAULT;
   const cycleSort = (column: string) => {
     const next =

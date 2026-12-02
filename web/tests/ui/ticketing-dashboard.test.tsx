@@ -1,0 +1,305 @@
+// U-WEB-ui-tasks (ADR-455 sections 3, 5 and 6): the dashboard's view switch "List | Table", the label filter of the
+// list, "Manage labels", the custom fields of the topic filter in the table, and the saved views (save as private or
+// shared, apply, save, rename, share, delete; only the author's own view is changed, a shared view of someone else is
+// listed and applied) – in jsdom against the core test world.
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
+import { openEvent } from '../../src/core/crypto/event';
+import { createI18n } from '../../src/core/i18n';
+import { epochKey, ORG } from '../../src/core/log/state';
+import { HubError } from '../../src/core/net/signedFetch';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { fieldColumn } from '../../src/core/tasks/table';
+import { NO_VIEW_FILTERS } from '../../src/core/tasks/views';
+import { I18nProvider } from '../../src/ui/i18n';
+import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+
+const A = '0190f000-0000-7000-8000-00000000000a';
+const B = '0190f000-0000-7000-8000-00000000000b';
+const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
+const LABEL = '0190f000-0000-7000-8000-0000000000e1';
+const FIELD = '0190f000-0000-7000-8000-0000000000f1';
+const SHARED = '0190f000-0000-7000-8000-0000000000d1';
+const OTHER = '0190f000-0000-7000-8000-0000000000ee';
+
+let seq = 100;
+function event(t: TaskWorld, scope: string, header: Record<string, unknown>, body: unknown): EventEntry {
+  seq += 1;
+  return {
+    org: t.org,
+    scopeId: scope,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: {},
+    status: 'verified',
+    code: null,
+    header: { id: `${scope}-${seq}`, ts: '2026-11-21T12:00:00.000Z', author: t.me.id, ...header },
+    body,
+  };
+}
+
+/** Ada's org with two tasks, a topic with one field, a label and a view shared by another member. */
+async function world() {
+  const t = await taskWorld();
+  t.store.update('me', (me) => ({
+    ...me,
+    profile: { orgs: [{ org_id: t.org, role: 'admin', private: true, default_wg: t.wg }] },
+  }));
+  const rowA = taskRow(t, { task_id: A, number: 1, topic_id: TOPIC, status: 'todo', main_session_id: null }) as TaskRow;
+  const rowB = taskRow(t, { task_id: B, number: 2, status: 'todo', main_session_id: null }) as TaskRow;
+  putEvents(t.store, t.org, [
+    event(t, t.org, { kind: 'org.profile' }, { name: 'Acme' }),
+    event(t, t.org, { kind: 'wg.profile', wg: t.wg }, { name: 'Default' }),
+    event(t, t.org, { kind: 'member.profile', ref: t.me.id }, { display_name: 'Ada' }),
+    event(t, t.org, { kind: 'topic.profile', ref: TOPIC }, { name: 'Security' }),
+    event(t, t.org, { kind: 'topic.fields', ref: TOPIC }, { fields: [{ id: FIELD, name: 'ID', type: 'text' }] }),
+    event(t, t.org, { kind: 'label.profile', ref: LABEL }, { name: 'Backend', color: 'blue' }),
+    event(
+      t,
+      t.org,
+      { kind: 'view.profile', ref: SHARED, author: OTHER },
+      {
+        name: 'Team table',
+        shared: true,
+        mode: 'table',
+        filters: { ...NO_VIEW_FILTERS, topic: TOPIC, labels: [LABEL], order: 'bogus', state: 'idle' },
+        columns: ['title', fieldColumn(FIELD)],
+        sort: { column: 'title', direction: 'asc' },
+        widths: { title: 300 },
+      },
+    ),
+  ]);
+  putEvents(t.store, t.wg, [
+    event(t, t.wg, { kind: 'task.meta', task: A }, { title: 'Rotate keys' }),
+    event(t, t.wg, { kind: 'task.meta', task: B }, { title: 'Audit logs' }),
+    event(t, t.wg, { kind: 'task.fields', task: A }, { values: { [FIELD]: 'SEC-001' }, labels: [LABEL] }),
+  ]);
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
+    tasks: target.includes(`topic=${TOPIC}`) ? [rowA] : [rowA, rowB],
+    next_before: null,
+  }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+    by_status: { todo: 2, inProgress: 0, completed: 0 },
+    by_urgency: { low: 0, normal: 2, high: 0, urgent: 0 },
+    by_overview: { working: 0, waiting: 0, no_agent: 2 },
+    total: 2,
+  }));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+  // the hub keeps a written view and the reader reads it back (the test context's reader only records)
+  let written = 0;
+  t.client.on('POST /v1/events', async (body) => {
+    written += 1;
+    const sealed = (body as { events: { event: { header: Record<string, unknown> } }[] }).events[0]!.event;
+    putEvents(t.store, t.org, [
+      { ...event(t, t.org, sealed.header, await opened(t, sealed)), scopeSeq: 500 + written },
+    ]);
+    return { results: [{ id: 'x', scope_id: t.org, scope_seq: 500 + written }] };
+  });
+  return { t };
+}
+
+/** The body of a sealed org-scope event of the user. */
+async function opened(t: TaskWorld, sealed: unknown): Promise<Record<string, unknown>> {
+  const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+  return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+}
+
+function mount(t: TaskWorld) {
+  const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
+    initialEntries: [`/o/${t.org}/tasks`],
+  });
+  const app = { store: t.store, tasks: t.context } as never;
+  render(
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+}
+
+/** The bodies of the sealed `view.profile` events the screen wrote, in order. */
+async function written(t: TaskWorld): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  for (const call of t.client.of('POST /v1/events')) {
+    const event = (call.body as { events: { event: { header: { kind: string } } }[] }).events[0]!.event;
+    if (event.header.kind === 'view.profile') out.push(await opened(t, event));
+  }
+  return out;
+}
+
+const titles = () => screen.getAllByTestId('tasks.row.title').map((item) => item.textContent);
+
+describe('the dashboard of ADR-455', () => {
+  it('filters the list by label and switches to the table with the fields of the topic filter', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
+    expect(screen.getByTestId('tasks.mode.list')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByTestId('tasks.filter.label'), { target: { value: LABEL } });
+    await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
+    fireEvent.change(screen.getByTestId('tasks.filter.label'), { target: { value: '' } });
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    // the table without a topic filter has no field column to offer
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+    expect(screen.queryByTestId('tasks.order')).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    expect(screen.getAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(false);
+    // the topic filter offers its fields; a hub order of the table goes into the list key
+    fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: TOPIC } });
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
+    const id = screen.getAllByTestId('table.columns.item').find((item) => item.textContent?.startsWith('ID'))!;
+    fireEvent.click(within(id).getByTestId('table.columns.toggle'));
+    expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toContain('ID');
+    const activity = screen.getAllByTestId('table.header').find((item) => item.textContent === 'Last activity')!;
+    fireEvent.click(within(activity).getByTestId('table.sort'));
+    fireEvent.click(within(activity).getByTestId('table.sort'));
+    await waitFor(() =>
+      expect(
+        t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('order=activity')),
+      ).toBe(true),
+    );
+    // a filter of the table, then the reset of the empty list clears it too
+    fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'nothing like it' } });
+    await waitFor(() => expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    await waitFor(() => expect(titles()).toHaveLength(2));
+  });
+
+  it('manages the labels of the organization', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('tasks.labels.manage'));
+    expect(screen.getByTestId('labels.dialog')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.labels.manage')).toBeNull();
+    fireEvent.click(screen.getByTestId('labels.close'));
+    expect(screen.queryByTestId('labels.dialog')).toBeNull();
+  });
+
+  it('applies a shared view, saves it as an own one and changes only the own view', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const select = screen.getByTestId('views.select');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((item) => item.textContent),
+    ).toEqual(['No saved view', 'Team table (shared with you)']);
+    // a view of someone else: applied, not changed
+    fireEvent.change(select, { target: { value: SHARED } });
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Title▲', 'ID']),
+    );
+    expect(screen.queryByTestId('views.save')).toBeNull();
+    expect(screen.queryByTestId('views.rename')).toBeNull();
+    // "Save as" a private copy
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    expect(screen.getByTestId('views.submit')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: '  ' } });
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'My table' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(screen.queryByTestId('views.form')).toBeNull());
+    let bodies = await written(t);
+    expect(bodies[0]).toMatchObject({
+      name: 'My table',
+      shared: false,
+      mode: 'table',
+      columns: ['title', fieldColumn(FIELD)],
+    });
+    expect((bodies[0]!.filters as Record<string, unknown>).topic).toBe(TOPIC);
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('views.select'))
+          .getAllByRole('option')
+          .map((item) => item.textContent),
+      ).toEqual(['No saved view', 'My table', 'Team table (shared with you)']),
+    );
+    expect(screen.getByTestId('views.select')).not.toHaveValue('');
+    // the own view: save, rename, share, make private, delete
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    fireEvent.click(screen.getByTestId('views.save'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('views.rename'));
+    expect(screen.getByTestId('views.name')).toHaveValue('My table');
+    expect(screen.queryByTestId('views.shared')).toBeNull();
+    fireEvent.click(screen.getByTestId('views.cancel'));
+    fireEvent.click(screen.getByTestId('views.rename'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Our table' } });
+    fireEvent.submit(screen.getByTestId('views.form'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(3));
+    await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'false'));
+    fireEvent.click(screen.getByTestId('views.share'));
+    await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'true'));
+    expect(within(screen.getByTestId('views.select')).getAllByRole('option')[1]).toHaveTextContent(
+      'Our table (shared)',
+    );
+    fireEvent.click(screen.getByTestId('views.share'));
+    await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'false'));
+    bodies = await written(t);
+    expect(bodies.map((body) => [body.name, body.shared, body.mode])).toEqual([
+      ['My table', false, 'table'],
+      ['My table', false, 'list'],
+      ['Our table', false, 'list'],
+      ['Our table', true, 'list'],
+      ['Our table', false, 'list'],
+    ]);
+    fireEvent.click(screen.getByTestId('views.delete'));
+    fireEvent.click(screen.getByTestId('views.delete.no'));
+    fireEvent.click(screen.getByTestId('views.delete'));
+    // a refused delete keeps the question and says why
+    const store = t.client.routes.get('POST /v1/events')!;
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('views.delete.yes'));
+    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(screen.getByTestId('views.delete.yes')).toBeInTheDocument();
+    t.client.on('POST /v1/events', store);
+    fireEvent.click(screen.getByTestId('views.delete.yes'));
+    await waitFor(() => expect(screen.getByTestId('views.select')).toHaveValue(''));
+    expect((await written(t)).at(-1)).toMatchObject({ name: 'Our table', deleted: true });
+    expect(within(screen.getByTestId('views.select')).getAllByRole('option')).toHaveLength(2);
+    // choosing "No saved view" leaves the dashboard as it is
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: SHARED } });
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: '' } });
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+  });
+
+  it('says why a view could not be saved', async () => {
+    const { t } = await world();
+    // the organization's events cannot be pulled: the views (and topics, labels) stay as the store has them
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Mine' } });
+    fireEvent.click(screen.getByTestId('views.shared'));
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'forbidden'));
+    expect(screen.getByTestId('views.form')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'x'.repeat(61) } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'request_invalid'));
+    expect(screen.getByTestId('views.error')).toHaveTextContent('1 to 60 characters');
+  });
+});
