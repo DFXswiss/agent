@@ -28,8 +28,10 @@ Decisions:
    tars carry the format in their key (`archives.FORMAT`), so a tar kept before is never taken again. The work VM
    mirror writes `0755`/`0644`, the mirror manifest marks an executable file (`+x` after its SHA-256, so a change of
    the bit alone is pushed and no migration is needed), the helper's `pack` names the executable files
-   (`executable`), and `merge_from_vm` writes them `0700`. A work image from before names no modes; then a VM file with
-   unchanged content keeps the workspace file's mode.
+   (`executable`), and `merge_from_vm` writes them `0700`. A work image from before names no modes; then a VM file
+   keeps the mode of the workspace file of the same path whatever its content (a script edited in such a VM must not
+   lose its execute bit on the next commit), and a file the workspace does not have is not executable. The duplicate
+   key of `test.run` names each file's execute bit as well, so a run after a `chmod` never joins one on the old modes.
 4. **The commit takes the workspace's mode.** A new file gets the mode it has in the workspace, and a change of the
    mode alone is a change. For a file the parent already has, the workspace's mode counts only while the directory
    holds git's modes: the latest import of it by the platform (`github.checkout`, or `github.merge_base` that imported)
@@ -38,8 +40,8 @@ Decisions:
    of every script on the next commit. There, and with a guest before `FILE_MODES`, an existing file keeps the parent's
    mode as before; checking the repository out again makes the modes count.
 5. **Mode-only changes are changes for the workspace protection, too.** Where the files equal the head's,
-   `github.merge_base` reports a file whose mode differs from the head's as `workspace_dirty`, and the branch keeper does
-   not merge over it; the stored digests stay content-only.
+   `github.merge_base` reports a file whose mode differs from the head's as `workspace_dirty`, and the branch keeper
+   does not merge over it; the stored digests stay content-only.
 
 Not changed (checked): context checkpoints and restores already kept execute bits (KOR-33); the files a checkpoint
 leaves out because git holds them are files without execute bit only, so they come back `0644` correctly. Subagents

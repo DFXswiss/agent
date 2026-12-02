@@ -629,3 +629,19 @@ def test_a_round_trip_through_the_runner_keeps_the_execute_bit(job: Any, tmp_pat
     assert (result.files, result.deleted) == (0, 0)
     with tarfile.open(merged) as archive:
         assert {member.name: member.mode for member in archive.getmembers()} == {"README.md": 0o600, "run.sh": 0o700}
+
+
+@pytest.mark.parametrize(("permissions", "mode", "executable"), [(0o755, 0o700, ["shot.png"]), (0o644, 0o600, [])])
+def test_packfile_names_an_executable_file(
+    job: Any, tmp_path: Path, permissions: int, mode: int, executable: list[str]
+) -> None:
+    source = tmp_path / "file"
+    source.write_bytes(b"data")
+    source.chmod(permissions)
+    out = io.BytesIO()
+    listing = job.packfile(str(source), "shot.png", out)
+    assert listing == {"files": ["shot.png"], "excluded": [], "executable": executable}
+    out.seek(0)
+    with tarfile.open(fileobj=out, mode="r|") as archive:
+        members = [(member.name, member.mode) for member in archive]
+    assert members[1] == ("shot.png", mode)

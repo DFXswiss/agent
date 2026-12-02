@@ -13,7 +13,7 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   mirrored yet (a fresh VM needs every file).
 * `read_export(tar)` checks a guest export: the first member is `.agent-export-manifest.json` (canonical JSON
   `{files:[{path,size,sha256,mode?}], skipped:[{path,reason}]}`, plus `omitted:[path]` of an export with `known`;
-  `mode` is git's `100644` or `100755`, named by a guest from HOT-62 for every file), every
+  `mode` is git's `100644` or `100755`, named by a guest from HOT-62 for every file - by all files or none), every
   other member a regular file of the manifest with its size and SHA-256, each exactly once, and every manifest file
   present except the omitted ones (an omitted path must be a manifest file and has no member).
 * `plan_push(previous, export)` compares it with the manifest of the last mirror (`runner.workvm_mirror.manifest`,
@@ -47,12 +47,12 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   workspace file the VM does not have is dropped only when the last mirror pushed it with the same SHA-256 (`pushed`)
   and the VM side neither excluded nor skipped it; every other workspace file is kept. Where a kept workspace file and a
   VM entry collide (a file where the other side has a directory) the VM wins. A VM file is executable when the pack
-  lists it in `executable`; a pack without that list (a work image from before HOT-62) names no modes, so a VM file with
-  the workspace file's content keeps the workspace file's mode and any other VM file is not executable. A kept workspace
-  file keeps its mode (`mode` of the export). Counts: `files`/`bytes` = files added or changed against the workspace,
-  `deleted` = workspace files dropped, `skipped` = refused VM members + excluded entries + listed files missing from the
-  archive; a file whose execute bit alone changed counts in `files`. The result obeys the guest import's limits
-  (`MAX_ENTRIES` members, `MAX_BYTES`).
+  lists it in `executable`; a pack without that list (a work image from before HOT-62) names no modes, so a VM file
+  keeps the mode of the workspace file of the same path, whatever its content, and a VM file the workspace does not have
+  is not executable. A kept workspace file keeps its mode (`mode` of the export). Counts: `files`/`bytes` = files added
+  or changed against the workspace, `deleted` = workspace files dropped, `skipped` = refused VM members + excluded
+  entries + listed files missing from the archive; a file whose execute bit alone changed counts in `files`. The result
+  obeys the guest import's limits (`MAX_ENTRIES` members, `MAX_BYTES`).
 
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
@@ -284,6 +284,22 @@ def _omitted(data: dict[str, Any], manifest: Mapping[str, FileEntry]) -> frozens
     return omitted
 
 
+def _export_file(item: Any) -> tuple[str, FileEntry]:
+    """One file of an export manifest: its path and entry (`mode` None when the guest names none)."""
+    if not isinstance(item, dict) or set(item) - {"mode"} != {"path", "size", "sha256"}:
+        raise _invalid("manifest_invalid")
+    path, size, sha, mode = item["path"], item["size"], item["sha256"], item.get("mode")
+    if "mode" in item and not (isinstance(mode, str) and mode in MODES):
+        raise _invalid("manifest_invalid")
+    if not isinstance(path, str) or not valid_path(path) or _git(path):
+        raise _invalid("manifest_invalid")
+    if type(size) is not int or not 0 <= size <= MAX_BYTES or not isinstance(sha, str):
+        raise _invalid("manifest_invalid")
+    if not _SHA256_RE.fullmatch(sha):
+        raise _invalid("manifest_invalid")
+    return path, FileEntry(size, sha, mode)
+
+
 def _export_manifest(data: Any) -> tuple[dict[str, FileEntry], list[dict[str, str]], frozenset[str]]:
     if not isinstance(data, dict) or set(data) - {"omitted"} != {"files", "skipped"}:
         raise _invalid("manifest_invalid")
@@ -292,18 +308,12 @@ def _export_manifest(data: Any) -> tuple[dict[str, FileEntry], list[dict[str, st
         raise _invalid("manifest_invalid")
     manifest: dict[str, FileEntry] = {}
     for item in files:
-        if not isinstance(item, dict) or set(item) - {"mode"} != {"path", "size", "sha256"}:
+        path, entry = _export_file(item)
+        if path in manifest:
             raise _invalid("manifest_invalid")
-        path, size, sha, mode = item["path"], item["size"], item["sha256"], item.get("mode")
-        if "mode" in item and mode not in MODES:
-            raise _invalid("manifest_invalid")
-        if not isinstance(path, str) or not valid_path(path) or _git(path) or path in manifest:
-            raise _invalid("manifest_invalid")
-        if type(size) is not int or not 0 <= size <= MAX_BYTES or not isinstance(sha, str):
-            raise _invalid("manifest_invalid")
-        if not _SHA256_RE.fullmatch(sha):
-            raise _invalid("manifest_invalid")
-        manifest[path] = FileEntry(size, sha, mode)
+        manifest[path] = entry
+    if len({entry.mode is None for entry in manifest.values()}) > 1:
+        raise _invalid("manifest_invalid")  # every file names its mode, or none does (a guest before HOT-62)
     if len(skipped) > MAX_ENTRIES:
         raise _invalid("manifest_invalid")
     for item in skipped:
@@ -578,13 +588,14 @@ def _covered(path: str, pack: _Pack) -> bool:
     return any(parent in pack.excluded_dirs or parent in pack.excluded for parent in _ancestors(path))
 
 
-def _vm_executable(path: str, sha: str, pack: _Pack, workspace: Export) -> bool:
-    """Whether a VM file is executable (module docstring): as the pack lists it, else - a helper before HOT-62 - as the
-    workspace file with the same content."""
+def _vm_executable(path: str, pack: _Pack, workspace: Export) -> bool:
+    """Whether a VM file is executable (module docstring): as the pack lists it, else - a helper before HOT-62, which
+    names no modes - as the workspace file of the same path, whatever its content (a script edited in such a VM keeps
+    its execute bit); a file the workspace does not have is not executable then."""
     if pack.executable is not None:
         return path in pack.executable
     entry = workspace.manifest.get(path)
-    return entry is not None and entry.sha256 == sha and entry.executable
+    return entry is not None and entry.executable
 
 
 def merge_from_vm(
@@ -628,7 +639,7 @@ def merge_from_vm(
         for item, (_size, sha, _offset) in pack.files.items()
         if item not in workspace.manifest
         or workspace.manifest[item].sha256 != sha
-        or workspace.manifest[item].executable != _vm_executable(item, sha, pack, workspace)
+        or workspace.manifest[item].executable != _vm_executable(item, pack, workspace)
     ]
     mtime = int(now())
     order = sorted([*directories, *kept, *pack.files], key=_segments)
@@ -640,7 +651,7 @@ def merge_from_vm(
         for item in order:
             if item in pack.files:
                 size, sha, offset = pack.files[item]
-                mode = MERGE_EXEC_MODE if _vm_executable(item, sha, pack, workspace) else MERGE_FILE_MODE
+                mode = MERGE_EXEC_MODE if _vm_executable(item, pack, workspace) else MERGE_FILE_MODE
                 info = _info(item, file=True, size=size, mode=mode, mtime=mtime)
                 _copy_member(archive, vm_source, info, offset, sha)
             elif item in kept:

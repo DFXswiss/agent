@@ -756,11 +756,19 @@ def test_read_export_takes_the_modes_and_refuses_another(tmp_path: Path) -> None
     assert not export.manifest["a.txt"].executable
     older = sync.read_export(write_export(tmp_path / "o.tar", files))
     assert {entry.mode for entry in older.manifest.values()} == {None}
-    for bad in ("120000", "100775", 755, None):
+    for bad in ("120000", "100775", 755, None, ["100755"], {"mode": "100755"}):
         manifest = moded(files)
         manifest["files"][0]["mode"] = bad
         target = write_export(tmp_path / "b.tar", files, manifest=manifest)
         assert refused(partial(sync.read_export, target)) == (INVALID, "manifest_invalid")
+
+
+def test_read_export_refuses_modes_for_some_files_only(tmp_path: Path) -> None:
+    files = {"run.sh": b"run", "a.txt": b"a"}
+    manifest = moded(files, ["run.sh"])
+    del manifest["files"][0]["mode"]
+    target = write_export(tmp_path / "m.tar", files, manifest=manifest)
+    assert refused(partial(sync.read_export, target)) == (INVALID, "manifest_invalid")
 
 
 def test_a_change_of_the_execute_bit_alone_is_pushed_with_its_mode(tmp_path: Path) -> None:
@@ -821,16 +829,18 @@ def test_merge_takes_the_execute_bits_the_pack_names_and_keeps_the_workspace_mod
 
 
 def test_merge_with_a_pack_of_a_helper_before_hot62(tmp_path: Path) -> None:
-    """No `executable` list: a VM file with the workspace file's content keeps that file's mode, others are not
+    """No `executable` list: a VM file keeps the mode of the workspace file of the same path whatever its content (an
+    edited script stays executable, so the next commit does not take its execute bit away); a new VM file is not
     executable."""
-    workspace = {"run.sh": b"run", "edited.sh": b"old"}
+    workspace = {"run.sh": b"run", "edited.sh": b"old", "plain.txt": b"p"}
     export = write_export(tmp_path / "ws.tar", workspace, manifest=moded(workspace, ["run.sh", "edited.sh"]))
-    pack = write_pack(tmp_path / "p.tar", {"run.sh": b"run", "edited.sh": b"new", "made.sh": b"m"})
+    vm = {"run.sh": b"run", "edited.sh": b"new", "made.sh": b"m", "plain.txt": b"q"}
+    pack = write_pack(tmp_path / "p.tar", vm)
     out = tmp_path / "merged.tar"
     result = sync.merge_from_vm(export, pack, None, out, now=lambda: NOW)
     modes = {name: mode for name, kind, mode, _mtime, _data in read_tar(out) if kind == "file"}
-    assert modes == {"edited.sh": 0o600, "made.sh": 0o600, "run.sh": 0o700}
-    assert result.files == 2
+    assert modes == {"edited.sh": 0o700, "made.sh": 0o600, "plain.txt": 0o600, "run.sh": 0o700}
+    assert result.files == 3  # the edited files and the new one; the unchanged script is no change
 
 
 @pytest.mark.parametrize(

@@ -234,7 +234,7 @@ def _file(item: object) -> tuple[str, int, str, str | None]:
     valid_size = type(size) is int and 0 <= size <= MAX_FILE_BYTES
     if not isinstance(path, str) or not valid_size or not isinstance(sha, str) or not _SHA256_RE.fullmatch(sha):
         raise SnapshotInvalid("manifest file")
-    if "mode" in item and mode not in MODES:
+    if "mode" in item and not (isinstance(mode, str) and mode in MODES):
         raise SnapshotInvalid("manifest file")
     return path, size, sha, mode
 

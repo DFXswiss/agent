@@ -224,10 +224,12 @@ def test_a_directory_imported_before_hot62_keeps_the_parent_modes_of_existing_fi
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_an_old_work_image_without_modes_keeps_the_workspace_mode_of_unchanged_files(tmp_path: Path) -> None:
-    """A pack of a helper from before HOT-62 (no `executable`, every member `0644`)."""
+def test_an_old_work_image_without_modes_keeps_the_workspace_mode_of_its_files(tmp_path: Path) -> None:
+    """A pack of a helper from before HOT-62 (no `executable`, every member `0644`): `run.sh`, executable in the
+    workspace and edited in the VM, stays executable; `new.sh`, made in the VM, is not."""
     workspace = tmp_path / "ws.tar"
     data = {"run.sh": b"echo run\n", "new.sh": b"echo new\n", "README.md": b"hi\n"}
+    vm = {**data, "run.sh": b"echo edited\n"}
     manifest = {
         "files": [
             {
@@ -251,11 +253,11 @@ def test_an_old_work_image_without_modes_keeps_the_workspace_mode_of_unchanged_f
     with pack.open("wb") as out:
         out.write(files.member_bytes(".workvm-pack.json", listing, 0o644))
         for name in ("README.md", "new.sh", "run.sh"):
-            out.write(files.member_bytes(name, data[name], 0o644))
+            out.write(files.member_bytes(name, vm[name], 0o644))
         out.write(b"\0" * 1024)
     merged = tmp_path / "merged.tar"
     result = sync.merge_from_vm(workspace, pack, None, merged)
-    assert result.files == 1
+    assert result.files == 2
     with tarfile.open(merged) as archive:
         modes = {member.name: member.mode for member in archive.getmembers()}
     assert modes == {"README.md": 0o600, "new.sh": 0o600, "run.sh": 0o700}

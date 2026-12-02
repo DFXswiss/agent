@@ -598,6 +598,8 @@ BAD: list[Case] = [
     # HOT-62: a mode outside git's two file modes, or modes for some files only
     lambda: export({"files": [{**entry("a", b"A"), "mode": "120000"}], "skipped": []}, ("a", b"A")),
     lambda: export({"files": [{**entry("a", b"A"), "mode": None}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": ["100755"]}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": {"x": 1}}], "skipped": []}, ("a", b"A")),
     lambda: export(
         {"files": [{**entry("a", b"A"), "mode": "100755"}, entry("b", b"B")], "skipped": []}, ("a", b"A"), ("b", b"B")
     ),
