@@ -9,23 +9,33 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
    the room check of new tasks (`vm.room`, step 2) and taken when it has room. Without room (HOT-48) the session
    leaves it for the next preference or the steps below - a running VM with room, a stopped VM, a new VM - when
-   nothing live ties it there (`Bond`, `_stays`): it is a main session, no other session of its task works there,
-   and a resume that leaves its own VM has a complete checkpoint (`Retire.checkpoints`, the rule of the golden
-   switch; it continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). Otherwise it stays with the
-   reason (`subagent`, `task_active`, the checkpoint's hold such as `checkpoint_due`, `unbound` for a caller that
-   names no bond), and so does a session whose move found no VM (the code, e.g. `capacity_exhausted`): a running
-   session is never refused;
+   nothing live ties it there (`Bond`, `_stays`): it is a new subagent, or a main session of which no other session
+   of its task works there and which, as a resume that leaves its own VM, has a complete checkpoint
+   (`Retire.checkpoints`, the rule of the golden switch; it continues from it, `prompts.resume`, `contexts.restore`,
+   as after HOT-34). Otherwise it stays with the reason (`subagent` for a resumed child on its own VM, `task_active`,
+   the checkpoint's hold such as `checkpoint_due`, `unbound` for a caller that names no bond), and so does a session
+   whose move found no VM (the code, e.g. `capacity_exhausted`): a running session is never refused. A new subagent
+   follows the rules of a new task (ADR-075 addendum 9, `_new_task_rule`): its parent's VM is only a preference,
+   passed over before any room is measured when it is of an older size (`size`) or golden (`golden`) - a stopped one
+   is then left to steps 3 and 4 -, and left without room like any other. When no other VM can be had
+   (`capacity_exhausted`) it stays there with the code; a parent's VM of an older golden that has room is taken before
+   any other VM of an older golden (step 2's fallback);
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
    sessions per VM, ADR-075 addendum 2; a VM that cannot be measured has no room), smallest VM ID first. A VM of an
    older size takes no new session: it keeps its sessions and stops when its last one ended (`idle_pass`; HOT-32,
-   after the model of the golden switch, ADR-093);
+   after the model of the golden switch, ADR-093). A VM of an older golden than the newest ready one takes no new
+   task either (passed over as `golden`): its guest knows only the contracts of its golden (an operation type added
+   later is `unknown_type` there), and a VM that keeps taking tasks never drains to move to the newest golden. Only
+   when steps 3 and 4 end `capacity_exhausted` does such a VM with room take the task;
 3. a stopped VM of the workgroup of the current size, in store order -> restart it (`limactl start`, health
    `assigned` to this workgroup), unless its golden is not the newest ready one, no retire hook keeps it
    (`vm.extensions`: e.g. context checkpoints still due, KOR-33) and it may move (`golden_switch.judge`: every session
    on it is a paused main session with a complete checkpoint, ADR-093): then a new VM (pool or clone, as in 4.)
-   replaces it and only then it is deleted (a failed clone leaves it as it is). Then a stopped VM of an older size
+   replaces it and only then it is deleted (a failed clone leaves it as it is). A stopped VM of an older golden whose
+   sessions may not move is not restarted for a new task: it is passed over as `golden` and stays for its own
+   sessions (their preference restarts it, step 1). Then a stopped VM of an older size
    whose sessions may move by the same rule: a new VM of the current size replaces it (`vm.size_replaced`); one whose
    sessions may not move stays for them;
 4. a new VM (no fixed number of VMs per workgroup; an older hub's `vm_new_allowed` is read past, ADR-075 addendum 2):
@@ -66,7 +76,7 @@ chooses such a VM (the steps above leave it out), the golden switch leaves it al
 closed or its sessions ended.
 
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
-reason (`full`, `unmeasured`, `size`) and the reason of the choice: `runner.vm.placement wg_id= vm_id= reason=
+reason (`full`, `unmeasured`, `size`, `golden`) and the reason of the choice: `runner.vm.placement wg_id= vm_id= reason=
 preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib= load_pct=
 passed_over= [from= via=] [stay=] [code=]` - `moved` names the full preferred VM left (`from=`) and how the new one was
 found (`via=`), `stay=` why a session stayed on a preferred VM without room. Such a placement (`fits=no|unknown`)
@@ -127,7 +137,7 @@ from datetime import timedelta
 from typing import NoReturn
 
 from agent_runner import registry
-from agent_runner.admission import SESSION, Demand
+from agent_runner.admission import SESSION, Demand, requesting
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
@@ -138,6 +148,7 @@ from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
+from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
 from agent_runner.vm.records import GoldenRef, VmRow
 from agent_runner.vm.room import Room
@@ -182,9 +193,12 @@ class Placement:
     left: dict[str, VmRow] = field(default_factory=dict)
     """The preferred VMs left without room, with their room in `rooms` (not measured again)."""
     rooms: dict[str, Room] = field(default_factory=dict)
+    outdated: list[VmRow] = field(default_factory=list)
+    """The preferred VMs a new subagent passed over as `golden` (ADR-075 addendum 9): first in the fallback of
+    `capacity_exhausted`, before the other VMs of an older golden."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
-        """Count one room check (`room`, `full`, `unmeasured`, `size`) and keep a VM passed over."""
+        """Count one room check (`room`, `full`, `unmeasured`, `size`, `golden`) and keep a VM passed over."""
         env.room_checks[result] = env.room_checks.get(result, 0) + 1
         if result != "room":
             self.checked.append(f"{vm_id}:{result}")
@@ -201,14 +215,20 @@ def _aside_reason(vm_id: str, aside: set[str]) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Bond:
-    """What ties the session being placed to the VMs of its preference (HOT-48): its task, its depth (a subagent lives
-    in its parent's VM) and, for a resume, its own VM `vm_id`, whose workspace goes along only in a complete
-    checkpoint."""
+    """What ties the session being placed to the VMs of its preference (HOT-48): its task, its depth and, for a
+    resume, its own VM `vm_id`, whose workspace goes along only in a complete checkpoint. A new subagent (`depth` > 0,
+    no own VM yet) is placed like a new task (ADR-075 addendum 9): its sandbox is new and its own, so nothing on its
+    parent's VM ties it there; a resumed child keeps its own VM, since a child has no context checkpoint (ADR-072)."""
 
     session_id: str
     task_id: str
     depth: int = 0
     vm_id: str | None = None
+
+    @property
+    def new_child(self) -> bool:
+        """A subagent being started (not resumed): it follows the rules of a new task (ADR-075 addendum 9)."""
+        return self.depth > 0 and self.vm_id is None
 
 
 class InstanceLost(RunnerError):
@@ -243,6 +263,8 @@ class VmManager:
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
+        # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
+        self.on_demand: OnDemand | None = None
 
     # -- coordination ------------------------------------------------------------------------------------------
 
@@ -287,7 +309,7 @@ class VmManager:
         capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=not admission.cpu_within(load))
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
-        if vms == 0 and await records.ready_golden(env.db) is None:
+        if vms == 0 and await records.ready_golden(env.db) is None and self._golden_awaited():
             # a device without a ready golden (a new one builds it, KOR-67) has no room yet: the hub places nothing here
             free |= {"vm_slots_free": 0, "pool_ready": 0}
         report: dict[str, object] = {
@@ -305,6 +327,18 @@ class VmManager:
         for provider in registry.capacity_reports():
             report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
         return report
+
+    def _golden_awaited(self) -> bool:
+        """A golden is built or awaited: always on a platform device; on an own device only once a VM session asked
+        for it (`vm.on_demand`) - before, it reports its room, so the hub may place the VM session that is the
+        demand."""
+        return self.on_demand is None or self.on_demand.is_wanted()
+
+    async def _want_golden(self) -> None:
+        """No ready golden for a new VM: an own device notes the demand and starts the build (the session waits with
+        `capacity_exhausted` `golden`, as on every device without a golden)."""
+        if self.on_demand is not None:
+            await self.on_demand.want()
 
     async def touch(self, vm_id: str) -> None:
         """Record session activity on the VM (idle stop and LRU, sections 3.4 and 3.5)."""
@@ -341,30 +375,38 @@ class VmManager:
         dedicated: str | None = None,
         bond: Bond | None = None,
         avoid: Sequence[str] = (),
+        task_id: str | None = None,
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); with
         `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
         session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
         failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
-        (`vm.placement`) and counted (`placements`)."""
+        (`vm.placement`) and counted (`placements`). `task_id` is the session's task: a refusal for lack of capacity
+        names it in the device's VM start queue (`admission.requesting`, VM-QUEUE), and a placement that ends with a VM
+        ends the task's hold there (`admission.started`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         placement = Placement()
-        async with self.lock(wg_id):
-            try:
-                if dedicated is None:
-                    row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
-                else:
-                    row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
-            except RunnerError as exc:
-                self._placed(wg_id, session_id, None, placement, code=exc.code)
-                raise
-            if session_id is not None:
-                await records.assign_session(self.env.db, session_id, row.id)
-            self._placed(wg_id, session_id, row, placement)
-            return row
+        with requesting(task_id or dedicated):
+            async with self.lock(wg_id):
+                try:
+                    if dedicated is None:
+                        row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
+                    else:
+                        row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
+                except RunnerError as exc:
+                    self._placed(wg_id, session_id, None, placement, code=exc.code)
+                    raise
+                if session_id is not None:
+                    await records.assign_session(self.env.db, session_id, row.id)
+                # the task's session starts here: a hold a refused VM start left in the start queue ends - also when
+                # this placement was refused a new VM and stayed (HOT-48) or took a VM of an older golden (ADR-075
+                # addenda 8 and 9), as no next attempt of the hub follows
+                await self.env.admission.started(SESSION)
+                self._placed(wg_id, session_id, row, placement)
+                return row
 
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
@@ -395,6 +437,7 @@ class VmManager:
                     await self._unless_aside(exc, found)  # set aside: a fresh VM of the task's own below
         golden = await records.ready_golden(env.db)
         if golden is None:
+            await self._want_golden()
             raise RunnerError("capacity_exhausted", "golden")
         placement.reason = "new_vm"
         row = await self._new_vm(golden, org_id, wg_id)
@@ -426,13 +469,12 @@ class VmManager:
                 return await self._stay(placement, placement.left[placement.moved_from], exc.code)
 
     async def _stay(self, placement: Placement, row: VmRow, why: str) -> VmRow:
-        """The session stays on the preferred VM `row` without room for the reason `why` (HOT-48)."""
-        placement.reason, placement.room, placement.stay, placement.moved_from = (
-            "preferred",
-            placement.rooms[row.id],
-            why,
-            None,
-        )
+        """The session stays on the preferred VM `row` it had left for the reason `why` (HOT-48): without room, or -
+        a new subagent - of an older size or golden, whose room is measured now for the log (ADR-075 addendum 9)."""
+        room = placement.rooms.get(row.id)
+        if room is None:
+            room = placement.rooms[row.id] = await self.env.session_room(row)
+        placement.reason, placement.room, placement.stay, placement.moved_from = ("preferred", room, why, None)
         await self.touch(row.id)
         return row
 
@@ -462,24 +504,75 @@ class VmManager:
             return found
         lost += gone
         # Room check before every placement (HOT-32): no fixed number of sessions per VM, the running VM's own measured
-        # resources decide (`vm.room`); a VM of an older size takes no new session, it keeps the ones it has.
+        # resources decide (`vm.room`); a VM of an older size takes no new session, it keeps the ones it has. Neither
+        # does a VM of an older golden while a newer one is ready: its guest lacks what came later (operation types such
+        # as `github.bundle`), and only a VM that drains can move to the newest golden (`vm.golden_switch`, ADR-093).
+        golden = await records.ready_golden(env.db)
+        outdated: list[VmRow] = []
         for row in sorted((row for row in live if row.state == "running"), key=lambda row: row.id):
             if row.id in placement.left:
                 continue  # a preferred VM left without room (HOT-48): measured and passed over already
             if not settings.current_size(row):
                 placement.check(env, row.id, "size")
                 continue
-            room = await env.session_room(row)
-            if room.fits:
-                placement.check(env, row.id, "room")
-                placement.reason, placement.room = "room", room
-                await self.touch(row.id)
+            if golden is not None and row.golden_version != golden.version:
+                placement.check(env, row.id, "golden")
+                outdated.append(row)
+                continue
+            if await self._room_on(row, placement):
                 return row
-            placement.check(env, row.id, "full" if room.measured else "unmeasured")
-        golden = await records.ready_golden(env.db)
+        try:
+            return await self._from_stopped_or_new(org_id, wg_id, live, golden=golden, placement=placement, lost=lost)
+        except RunnerError as exc:
+            # no slot for a VM of the newest golden: a running VM of an older golden with room takes the task rather
+            # than refusing it (it keeps the older guest until it drains) - a new subagent's own preferred VM first,
+            # where it stays with the code (ADR-075 addendum 9)
+            if exc.code != "capacity_exhausted":
+                raise
+            for row in placement.outdated:
+                room = placement.rooms[row.id] = await env.session_room(row)
+                if room.fits:
+                    return await self._stay(placement, row, exc.code)
+            for row in outdated:
+                if await self._room_on(row, placement):
+                    return row
+            raise
+
+    async def _room_on(self, row: VmRow, placement: Placement) -> bool:
+        """Measure the room of the running VM `row` for a new task (`vm.room`, HOT-32); True (and the placement's
+        reason `room`) when the task fits there, else the VM is passed over as `full` or `unmeasured`."""
+        env = self.env
+        room = await env.session_room(row)
+        if room.fits:
+            placement.check(env, row.id, "room")
+            placement.reason, placement.room = "room", room
+            await self.touch(row.id)
+            return True
+        placement.check(env, row.id, "full" if room.measured else "unmeasured")
+        return False
+
+    async def _from_stopped_or_new(
+        self,
+        org_id: str,
+        wg_id: str,
+        live: list[VmRow],
+        *,
+        golden: GoldenRef | None,
+        placement: Placement,
+        lost: int,
+    ) -> VmRow:
+        """Steps 3 and 4: a stopped VM of the workgroup (restarted or replaced), else a new VM. A stopped VM of an older
+        golden whose sessions may not move is passed over as `golden` and left for its own sessions (their preference
+        restarts it), like a running one."""
+        env = self.env
+        settings = env.settings
         stopped = [row for row in live if row.state in STOPPED_STATES]
         for row in list(stopped):
             if settings.current_size(row):
+                if golden is not None and row.golden_version != golden.version and not await self._movable(row):
+                    placement.check(env, row.id, "golden")
+                    stopped.remove(row)
+                    continue
                 try:
                     chosen = await self._from_stopped(row, golden)
                 except RunnerError as exc:
@@ -499,6 +592,7 @@ class VmManager:
                 return await self.replacement(golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=True)
             placement.check(env, row.id, "size")
         if golden is None:
+            await self._want_golden()
             raise RunnerError("capacity_exhausted", "golden")
         placement.reason = "new_vm"
         if not lost:
@@ -517,7 +611,9 @@ class VmManager:
     ) -> tuple[VmRow | None, int]:
         """Step 1: the first preferred VM that runs with room (or that the session may not leave) or restarts, and
         how many preferred VMs were lost on the way (set aside by their failed restart or gone, HOT-34); those are
-        removed from `live`. A running one without room that the session may leave is kept in `placement.left`."""
+        removed from `live`. A running one without room that the session may leave is kept in `placement.left`, and
+        so is a running one a new subagent passes over before its room is measured (`_new_task_rule`); a stopped one
+        it passes over is left to steps 3 and 4."""
         by_id = {row.id: row for row in live}
         lost = 0
         for vm_id in prefer:
@@ -525,18 +621,25 @@ class VmManager:
             if found is not None and found.state == "running":
                 if found.id in placement.left:
                     continue  # named twice, or a choice started over (HOT-38): left already
-                # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
-                room = placement.rooms[found.id] = await self.env.session_room(found)
-                why = None if room.fits else await self._stays(found, bond)
-                if room.fits or why is not None:
-                    placement.room, placement.stay = room, why
-                    await self.touch(found.id)
-                    return found, lost
-                placement.check(self.env, found.id, "full" if room.measured else "unmeasured")
+                result = await self._new_task_rule(found, bond)
+                if result is None:
+                    # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
+                    room = placement.rooms[found.id] = await self.env.session_room(found)
+                    why = None if room.fits else await self._stays(found, bond)
+                    if room.fits or why is not None:
+                        placement.room, placement.stay = room, why
+                        await self.touch(found.id)
+                        return found, lost
+                    result = "full" if room.measured else "unmeasured"
+                elif result == "golden":
+                    placement.outdated.append(found)
+                placement.check(self.env, found.id, result)
                 placement.left[found.id] = found
                 placement.moved_from = placement.moved_from or found.id
                 continue
             if found is not None and found.state in STOPPED_STATES:
+                if await self._new_task_rule(found, bond) is not None:
+                    continue  # a new subagent: steps 3 and 4 judge this stopped VM as for a new task
                 try:
                     return await self._restart(found), lost
                 except RunnerError as exc:
@@ -549,13 +652,31 @@ class VmManager:
             self.env.log("vm.preference_skipped", {"vm_id": vm_id, "wg_id": wg_id, **_aside_reason(vm_id, aside)})
         return None, lost
 
+    async def _new_task_rule(self, row: VmRow, bond: Bond | None) -> str | None:
+        """Why a new subagent passes over its preferred running VM `row` before its room is measured, the rules of a
+        new task (step 2, ADR-075 addendum 9): a VM of an older size (`size`) or of an older golden than the newest
+        ready one (`golden`, addendum 8) takes no new session. None when it does not, and for every other session:
+        their preferences go to their VM regardless of its size and golden."""
+        if bond is None or not bond.new_child:
+            return None
+        if not self.env.settings.current_size(row):
+            return "size"
+        golden = await records.ready_golden(self.env.db)
+        if golden is not None and row.golden_version != golden.version:
+            return "golden"
+        return None
+
     async def _stays(self, row: VmRow, bond: Bond | None) -> str | None:
-        """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a subagent
-        lives in its parent's VM; another session of its task that works there keeps the task together; a resume
-        leaves its own VM only with a complete checkpoint to continue from (the golden switch's rule, ADR-093)."""
+        """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a new subagent
+        may, like a new task (its sandbox is new on any VM, ADR-075 addendum 9); a resumed child keeps its own VM (a
+        child has no context checkpoint, ADR-072); another session of its task that works there keeps the task
+        together; a resume leaves its own VM only with a complete checkpoint to continue from (the golden switch's
+        rule, ADR-093)."""
         if bond is None:
             return "unbound"
-        if bond.depth > 0:
+        if bond.new_child:
+            return None
+        if bond.depth > 0 and row.id == bond.vm_id:
             return "subagent"
         if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
             return "task_active"
@@ -642,9 +763,10 @@ class VmManager:
         return not verdict.blocking(await self.golden_switch.covered(row, verdict))
 
     async def _from_stopped(self, row: VmRow, golden: GoldenRef | None) -> VmRow:
-        """Step 4: restart the stopped VM, or replace it by a VM of the newest golden when it may move."""
+        """Step 3: restart the stopped VM, or replace it by a VM of the newest golden when it is of an older one (the
+        caller passed over such a VM whose sessions may not move)."""
         env = self.env
-        if golden is None or row.golden_version == golden.version or not await self._movable(row):
+        if golden is None or row.golden_version == golden.version:
             return await self._restart(row)
         env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
         try:
@@ -868,8 +990,10 @@ class VmManager:
         the session's place (its age) while the hub places its next attempt, here or on another device."""
         try:
             await self._take_slot(wg_id, evict=evict)
-        except RunnerError:
-            await self.env.admission.refused(SESSION, self.env.settings.memory_mib)
+        except RunnerError as exc:
+            await self.env.admission.refused(
+                SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=exc.name
+            )
             raise
         await self.env.admission.started(SESSION)
 
@@ -1048,7 +1172,8 @@ class VmManager:
         if self.env.settings.pool_size == 0:
             return 0
         if golden is None:
-            self.env.log("vm.pool_no_golden", {})
+            if self.on_demand is None:  # an own device without demand keeps no pool and has nothing to say
+                self.env.log("vm.pool_no_golden", {})
             return 0
         return await self.pool.refill(golden)
 

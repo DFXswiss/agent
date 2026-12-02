@@ -21,9 +21,9 @@ The control process (root) reads everything itself; nothing here runs inside a s
   call (at most one sampling interval) is not counted.
 * ``workspace_bytes``: the sum of the regular files the workspace scanner of GST-05 walks
   (``WorkspaceScanner._walk``: owned by the session user, no symlinks, no ``.git``, at most ``MAX_ENTRIES`` entries),
-  for a session with a running capture the size the scanner's last pass found (``walked_bytes``, HOT-55: no walk of
-  its own; while the session waits for a prompt that is the pass after its turn, so an import into an idle session
-  shows at its next pass), else one walk cached for
+  for a session with a running capture the size the scanner's last walk found (``walked_bytes``, HOT-55: no walk of
+  its own; the baseline or the last reconciliation, ADR-468; while the session waits for a prompt that is the walk
+  after its turn, so an import into an idle session shows at its next walk), else one walk cached for
   ``WORKSPACE_TTL`` seconds per session because a walk costs more than the runner's 2 s budget allows on every call.
 * Counters (additive contract fields, contracts/changes/RUN-15.md), counted over the journal records of the session:
   ``hook_denies`` (``session.hook`` with decision ``deny`` or ``block``), ``hook_errors`` (``guest.error``

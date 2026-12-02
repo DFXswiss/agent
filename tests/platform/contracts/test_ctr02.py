@@ -101,6 +101,10 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions"),
+    ("POST", "/v1/profile"): (
+        "process mode seconds rate threads gil idle native subprocesses",
+        "process mode pid format bytes sha256 data",
+    ),
 }
 # The export response schema describes the manifest member of the tar stream (decision), not a JSON body.
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
@@ -177,6 +181,8 @@ SPEC_JOURNAL = {
     "session.hook": "event tool decision reason path",
     "session.file": "path op sha256 size patch",
     "session.tools_ready": "tools at",
+    # contracts/changes/DRAFT-PR.md: a task changed a repository for ten minutes without a pull request
+    "session.pr_missing": "since at",
     "usage": "request_id model provider input_tokens output_tokens cache_read_tokens cache_write_tokens"
     " thinking_tokens cost_usd context_window_tokens request_bytes response_bytes status",
     "operation.request": "pending_id operation_id type params idempotency_key requested_at",
@@ -697,14 +703,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
     "github.get_pull_request": (
-        "repo number github_identity",
-        "number title body state draft mergeable mergeable_state head base url files comments truncated",
+        "repo number brief github_identity",
+        "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks",
         "",
         None,
     ),
     "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
     "github.commit": (
-        "repo branch message paths github_identity author committer co_authors signing merge decisions",
+        "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
         "commit_sha parent_sha tree_sha files_changed merge_parent fork",
         "repo branch parent_sha tree_sha",
         86400,

@@ -1,7 +1,8 @@
 # ADR-091: Every subscription at a glance – home card and page "My subscriptions"
 
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
-2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time)
+2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
+(preview of the next 7 days)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -178,28 +179,78 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    which only to look at), so the hub keeps no figure of its own but what the figure is computed from: per subscription
    record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
    measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
-   them at that time, a token file's entry as `GET /v1/orgs/{org}/quotas` gives it (read back with its Fable part as
-   the fuller of it and the general value, `fable_floor`: the general value with its reset, a Fable part that is
-   fuller or equal with the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable
-   without the week) – written with each `quota` and
-   `operator_quota` item (`agent_hub.subscriptions.history`; the devices measure every 15 minutes, so every round is a
-   sample; the bucket bounds the rows when a device reports more often) and kept 90 days, like the rollups of the
-   monitoring (job `subscriptions.prune_history`). `GET /v1/me/subscriptions/history` gives, of each own record and,
-   for the organizations the platform log grants them, of each token file, the newest sample before a span and the
-   newest sample of each of its steps. The browser computes every point with the code of the page
-   (`core/subscriptions/history.ts`): the rows as listed now (provider, name, use – "view only" and the provider follow
-   the page) with their newest measurement up to the step's end, whatever its age, as the page counts every
-   subscription's newest reading; the switch "Fable" (`forFable`) and the totals per category and provider (`sections`) at the
-   step's end. So the chart follows "Fable" without a second series and shows the page's figure. A step in which no
-   subscription of a provider was measured – none in the step and none in the 30 minutes (two rounds) before its end –
-   is a gap, never a line over a time in which nothing was measured. The
+   them at that time, a token file's snapshot entry with its windows, from which the hub's answer computes its entry of
+   `GET /v1/orgs/{org}/quotas` at that time and after each later reset of its windows (`later`: that entry is computed
+   at the time of the request; a sample stored before as that entry is read back with its Fable part as the fuller of
+   it and the general value, `fable_floor`: the general value with its reset, a Fable part that is fuller or equal with
+   the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable without the week) – written
+   with each `quota` item and each `operator_quota` snapshot the hub keeps (an older snapshot changes no sample;
+   `agent_hub.subscriptions.history`; the devices measure every 15
+   minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
+   like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
+   lists stays whatever its age, as the page counts its newest reading). `GET /v1/me/subscriptions/history` gives, of each own record and,
+   for the organizations the platform log grants them, of each token file the devices list now (the files the page
+   lists), the newest sample before a span and the newest sample of each of its steps. The browser computes every
+   point with the code of the page (`core/subscriptions/history.ts`): the rows as listed now (provider, name, use –
+   "view only" and the provider follow the page) with their newest measurement up to the step's end, whatever its age,
+   as the page counts every subscription's newest reading; a record's used-up state whose release has passed by then
+   is usable again, as the hub's list computes the state at the time it is read; the switch "Fable" (`forFable`) and
+   the totals per category and provider (`sections`) at the step's end – now for the step that holds now, so its point
+   is the figure the page shows. So the chart follows "Fable" without a second series. A step in which no
+   subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two
+   rounds) before its end,
+   now for the current step – is a gap, never a line over a time in which nothing was measured. The
    ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
-   90 days in 6 hours); the chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
+   90 days in 6 hours), and before them 1 and 5 hours in 5 minutes (the step of the samples; added 2026-12-02); the
+   chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
    every line on a phone, the data table). It stands above the two categories of the page ("DFX Workspace", "View
    only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
-   each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category).
+   each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category and provider).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
+3d. **Preview of the next 7 days** (2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
+   sehen kann wie sich das kontingent wieder auf 100% erhohlt"; the owner approved a mock of exactly this
+   presentation). The chart of §3c shows how the figure "net x% free" of each of its lines (category and provider)
+   recovers if nothing more is used from now on.
+   - **In the chart of §3c**, not a second one: left of "now" the course of the chosen range as before, a vertical line
+     "now", right of it the next 168 hours on the same linear time axis on a light background with the caption
+     "Preview · without further use" (its short form "Preview" where the area is too narrow, nothing where even that
+     does not fit). Each line continues there dashed and as steps (the value holds until the next reset, then jumps),
+     with a dot where it first reaches 100 %. A switch "Preview next 7 days" next to the range switch, on by default;
+     off, the chart is exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now"
+     is the recovery without further use and that every step is the reset of a window or a release; below the chart,
+     per line, when
+     it reaches 50 %, 75 % and 100 % free – the time and the time to it as the page writes a release (`formatClock`:
+     the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
+     without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
+     "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
+     draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
+     dot at 100 %), labelled with the newest measured value as "now" and the caption of the preview.
+   - **The page's own figure, no second rule.** Computed in the browser from the rows the page has (their readings and
+     the hub's states), with the switch "Fable" as the list and the chart (`forFable`): the value of a line at a time
+     `t` is its total of §3 (`sections`: the mean of `accountFree` of its counted subscriptions) evaluated at `t`
+     (`web/src/core/subscriptions/preview.ts`). `freePercent` gives 100 % for a window whose reset has passed, and the
+     rule of the week and the week of Fable (`factors`: the fuller one binds) applies at `t` as it does now. A
+     subscription the hub counts as exhausted is 0 % until its release (`release` of `state`, with "Fable" of
+     `fable_state`) and counts with the product of its windows at `t` from then on; one exhausted without a known
+     release – or with a release already passed, which the page shows as unknown –, and one without a counted window (no
+     product to count with after its release), stays 0 % for the whole preview, so it never drops out of the mean while
+     nothing resets. A subscription without a figure now (no reading, unreadable, no state) is left out, as on the
+     page. So the value is constant between the resets of the counted windows and the releases that lie in
+     `(now, now + 7 days]`: those are the steps, never a grid, and a moment at which no line changes is no point. The
+     preview starts at the page's clock, the time the list is computed at; its value there is the figure the list
+     shows, also when a reset or a release lies between the last read of the course (§3c reads it again every minute)
+     and now. No hub change, no new endpoint, nothing stored.
+   - **One time axis** (the open point of the task, decided here): the axis stays linear over the chosen range plus 168
+     hours, whatever the range – for 24 hours the past is an eighth of the width, for 30 and 90 days the preview is a
+     narrow strip, for the short ranges (1 and 5 hours) the past is. The axis ticks are uPlot's for the whole
+     span, with the date beyond a day; the line "now" is labelled "now" at its top whenever the area of the preview
+     leaves room for it, and the caption shrinks as above. A narrow part stays readable through the tooltip (in the
+     preview it stands on the step the cursor is in, not on the nearest point), the data table and the milestones, and
+     switching the preview off gives the past the whole width again. No other preview length and no second scale.
+   - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
+     milestones, computed by the same rule from the newest measurement of each subscription (its reading and the hub's
+     states as the list shows them; `agent_platform.subpreview`).
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the

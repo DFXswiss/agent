@@ -396,6 +396,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -416,6 +417,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -436,6 +438,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -456,6 +459,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -476,6 +480,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -738,6 +743,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
         },
         "required": ["provider", "model"],
+    },
+    "notification.push_subscribe": {
+        "properties": {
+            "service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["service", "created"],
+    },
+    "notification.push_unsubscribe": {
+        "properties": {"service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}]},
+        "required": ["service"],
     },
     "notification.read": {
         "properties": {
@@ -1560,6 +1576,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.push_subscriptions": {"properties": {}, "required": []},
+    "read.push.key": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
@@ -1987,6 +2005,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_failed",
                         "vm_set_aside",
                         "stalled",
+                        "local_unreachable",
                     ],
                 }
             ],
@@ -2040,6 +2059,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
+    "session.pr_missing": {
+        "properties": {
+            "since": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ]
+        },
+        "required": ["since"],
+    },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -2087,6 +2120,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_failed",
                         "vm_set_aside",
                         "stalled",
+                        "local_unreachable",
                     ],
                 }
             ],
@@ -2131,6 +2165,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_failed",
                         "vm_set_aside",
                         "stalled",
+                        "local_unreachable",
                     ],
                 }
             ],

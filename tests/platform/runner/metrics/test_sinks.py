@@ -287,6 +287,7 @@ def test_samples_match_the_outbox_contract() -> None:
     unknown = SessionEntry(S1, "vm-0a1b2c3d", "requested", 0, None, None, False, False)
     assert outbox.samples_of(snap, DEVICE_ID, [unknown])[-1]["mem_used_bytes"] is None
     assert "cpus" not in running  # a VM entry without its vCPUs (an older snapshot) leaves the field out
+    assert "vm_queue" not in device  # no admission read: no queue reported
 
 
 def test_the_memory_inside_vms_reaches_the_hub_and_the_textfile() -> None:
@@ -367,6 +368,29 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         "cpus": 4,
     }
     assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
+
+
+def test_the_device_sample_carries_the_vm_start_queue() -> None:
+    """VM-QUEUE: the device sample carries the admission's report, and only the device sample."""
+    queue = {
+        "counts": {"session": 0, "work": 1, "ci": 0},
+        "entries": [
+            {
+                "kind": "work",
+                "task_id": "01930000-0000-7000-8000-0000000000a1",
+                "memory_mib": 8192,
+                "cpus": 4,
+                "since": "2026-11-21T11:59:00.000Z",
+                "reason": "turn",
+                "hold": False,
+            }
+        ],
+    }
+    snap = snapshot(vm_queue=queue)
+    samples = outbox.samples_of(snap, DEVICE_ID, snap.sessions)
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    assert samples[0]["vm_queue"] == queue
+    assert all("vm_queue" not in sample for sample in samples[1:])
 
 
 class FakePusher:
@@ -483,7 +507,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
 
 
 def test_device_counters_read_their_sources() -> None:

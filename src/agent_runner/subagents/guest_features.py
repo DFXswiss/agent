@@ -49,6 +49,10 @@ FILE_MODES = (0, 24, 0)
 RESOURCES = (0, 25, 0)
 """The first guest version that knows `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`,
 `command`/`cwd` in the parameters of `workvm.request` and `head` of `files/export` (ADR-390)."""
+INSTRUCTION_WAITING = (0, 32, 0)
+"""The first guest version that tells a working main session that an instruction waits (`agent_guest.waiting`), waits
+a moment after an interrupt before it types a held prompt and drops, without a refusal, a held prompt whose session a
+pause suspended: only such a guest gets the next prompt of a working session at once (`prompts.deliver`, 2026-12-02)."""
 
 
 def older_code(code: Any) -> Any:

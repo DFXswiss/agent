@@ -1,0 +1,5 @@
+{
+  "process": "server",
+  "mode": "dump",
+  "native": true
+}

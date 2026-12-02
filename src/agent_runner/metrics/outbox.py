@@ -6,7 +6,8 @@
 
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
-  free VM memory budget from the capacity.
+  free VM memory budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
+  snapshot has it.
 - vm: CPU (guest delta or VZ `%cpu`), host physical footprint (VZ and hostagent) / configured memory, disk file
   blocks / disk size, hostagent bytes, VZ elapsed time, configured vCPUs (`cpus`); `reachable` = the guest answered;
   `state` = the VM state, `broken` for a VM set aside after a failed restart (`runner.vm_broken`, HOT-34); memory
@@ -138,6 +139,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             state="sync_fatal" if device.sync_fatal else "active",
             free_vm_slots=capacity.slots_free,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
+            **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
         )
     ]
     for vm in snapshot.vms:

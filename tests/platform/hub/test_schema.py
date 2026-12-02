@@ -148,6 +148,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
     ],
+    # the newest VM start queue of a device (VM-QUEUE, migration 0064, 02-data-model.md section 2.8)
+    "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
         ("id", T),
@@ -364,6 +366,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
+        ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0065: a control kept for that call
+        ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -593,7 +598,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
-        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0064)
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0070)
         ("cpus", SI),
         ("guest_mem_total_bytes", BI),
         ("guest_mem_available_bytes", BI),
@@ -633,6 +638,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
+    "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
+    "push_subscription": [
+        ("id", U),
+        ("user_id", U),
+        ("endpoint", T),
+        ("service", T),
+        ("p256dh", B),
+        ("auth", B),
+        ("lang", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("last_used_at", TS),
+    ],
     # the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)
     "subscription_quota": [
         ("credential_id", U),
@@ -1091,6 +1110,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
+        ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1130,6 +1150,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
@@ -1246,6 +1267,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "github.pull_status",
                 "vnc.open",
                 "mac.restore",
+                "process.profile",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
@@ -1257,6 +1279,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
+        ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
+        ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
