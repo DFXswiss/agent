@@ -408,10 +408,11 @@ class ExecMirrors:
     """The mirror in flight per (work VM, session): a repetition joins it."""
     answered: set[asyncio.Task[dict[str, int]]] = field(default_factory=set)
     """Mirrors whose call answered `MIRRORING` before they ended."""
-    unclaimed: dict[tuple[str, str], tuple[dict[str, int], float]] = field(default_factory=dict)
-    """Per (work VM, session): the result of such a mirror once it ended, and when (`time.monotonic`)."""
-    commands: dict[tuple[str, str], str] = field(default_factory=dict)
-    """Per (work VM, session): the command whose call began the last mirror (a repetition is the same command)."""
+    unclaimed: dict[tuple[str, str], tuple[dict[str, int], float, str]] = field(default_factory=dict)
+    """Per (work VM, session): the result of such a mirror once it ended, when (`time.monotonic`), and the command of
+    the call that began that mirror."""
+    commands: dict[asyncio.Task[dict[str, int]], str] = field(default_factory=dict)
+    """Per mirror still running: the command of the call that began it (a repetition is the same command)."""
 
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
@@ -2246,18 +2247,17 @@ class WorkVms:
         key = (vm.id, session.id)
         mirrors = self.mirrors
         running = mirrors.pushing.get(key)
-        same = mirrors.commands.get(key) == command
-        if running is not None and not running.done() and same:
+        if running is not None and not running.done() and mirrors.commands.get(running) == command:
             done, _ = await asyncio.wait({running}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
             if not done:
                 raise CallFailed("unavailable", MIRRORING)
             mirrors.unclaimed.pop(key, None)
             return running.result()  # a failed mirror raises here, as for a call of its own
         kept = mirrors.unclaimed.pop(key, None)
-        if kept is not None and same and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
+        if kept is not None and kept[2] == command and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
             return kept[0]
-        mirrors.commands[key] = command
         task = asyncio.ensure_future(self.push(env, vm, session, "."))
+        mirrors.commands[task] = command
         mirrors.pushing[key] = task
         mirrors.background.add(task)
         self.calls[vm.id] += 1
@@ -2272,18 +2272,21 @@ class WorkVms:
     def _background_done(self, key: tuple[str, str], workvm_id: str, task: asyncio.Task[dict[str, int]]) -> None:
         mirrors = self.mirrors
         mirrors.background.discard(task)
-        if mirrors.pushing.get(key) is task:
+        latest = mirrors.pushing.get(key) is task  # no later mirror of the VM and session began meanwhile
+        if latest:
             del mirrors.pushing[key]
         self.calls -= Counter({workvm_id: 1})
         unclaimed = task in mirrors.answered
         mirrors.answered.discard(task)
+        command = mirrors.commands.pop(task, "")
         if task.cancelled():
             return
         if (error := task.exception()) is not None:
             code = error.code if isinstance(error, RunnerError) else type(error).__name__
             self.deps.log(f"runner.workvm push_failed error={code}")
-        elif unclaimed:
-            mirrors.unclaimed[key] = (task.result(), time.monotonic())
+        elif unclaimed and latest:
+            # kept for a repetition of the very command whose call began this mirror (review 2 of HOT-60)
+            mirrors.unclaimed[key] = (task.result(), time.monotonic(), command)
 
     async def _browse(
         self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any], begun: float

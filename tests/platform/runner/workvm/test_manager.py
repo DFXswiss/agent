@@ -858,6 +858,38 @@ def test_only_a_recent_repetition_takes_a_mirror_that_ended(
     assert world.run(body) == (exports, 0)  # a taken or expired result is gone either way
 
 
+def test_an_older_mirror_never_serves_another_command(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of HOT-60 (follow-up): `make test` answered MIRRORING, `make lint` began a mirror of its own, the first
+    mirror ended - a later `make lint` took the first mirror's result and ran without the session's edits."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> int:
+        await request(vms)
+        first = asyncio.Event()
+        count: list[str] = []
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            count.append(root)
+            if len(count) == 1:
+                await first.wait()  # only the mirror of `make test` outlasts its call
+            return {"files": len(count), "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"command": "make lint", "wait_seconds": 0.2})  # mirror 2
+        first.set()  # the older mirror ends after the newer one
+        while vms.mirrors.background:
+            await asyncio.sleep(0)
+        await vms.call(None, session(), "workvm_exec", {"command": "make lint", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return len(count)
+
+    # every later call mirrors anew: the older result is not kept once a later mirror began
+    assert world.run(body) == 4
+
+
 def test_a_repetition_that_joins_a_running_mirror_drops_a_stale_result(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -868,7 +900,7 @@ def test_a_repetition_that_joins_a_running_mirror_drops_a_stale_result(
     async def body(vms: WorkVms) -> int:
         created = await request(vms)
         key = (created["workvm_id"], SESSION)
-        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic() - 1000)
+        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic() - 1000, "make test")
         gate = asyncio.Event()
 
         async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
@@ -878,7 +910,7 @@ def test_a_repetition_that_joins_a_running_mirror_drops_a_stale_result(
         monkeypatch.setattr(vms, "push", push)
         with pytest.raises(CallFailed):
             await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
-        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic())
+        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic(), "make test")
         asyncio.get_running_loop().call_later(0.05, gate.set)
         await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
         return len(vms.mirrors.unclaimed)

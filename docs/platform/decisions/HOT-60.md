@@ -211,6 +211,11 @@ every other end must say why.
    reads it empty and sends SIGTERM for KILL). Tests for the join path, the expiry and another command; the `IN_USE`
    text names a mirror in progress; two comments corrected. Left as it is: `_used_by_others` sees the 50 newest jobs of
    `workvm-job list` (an older job still running is not seen).
-13. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+13. **Follow-up of review 2 on `7192f10` (rejected; run tr-e1ab73cb0b5e), fixed.** The kept result was not bound to
+   the command of its own mirror: after `make test` answered `MIRRORING` and `make lint` began a later mirror, the
+   older mirror's result could serve a later `make lint`. Now every mirror carries the command of the call that began
+   it, a joining or later call takes it only for that command, and an ended mirror's result is kept only while no
+   later mirror of the VM and session began (test `test_an_older_mirror_never_serves_another_command`).
+14. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).
