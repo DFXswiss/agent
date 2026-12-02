@@ -518,7 +518,8 @@ def test_sending_problems_are_lines_and_a_stale_key_is_tried_again(tmp_path: Pat
 def test_a_record_the_hub_refuses_for_good_does_not_hold_back_the_next(
     tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A 4xx other than 408/409/429 is never taken: dropped with a line (review of #399); a 429 stays pending."""
+    """A refusal for good (400, 403, 404, 410, 413, 422) is dropped with a line (review of #399); a sign-in refusal
+    (401, e.g. the clock after sleep) stays pending and is sent once the hub takes it."""
     fake = FakeTmux()
     fake.add()
     hub.add()
@@ -526,7 +527,7 @@ def test_a_record_the_hub_refuses_for_good_does_not_hold_back_the_next(
     found = bridge(tmp_path, hub, fake, clock)
     transcript(tmp_path, assistant("u1", "msg_1", "One."), assistant("u2", "msg_2", "Two."))
     original: Callable[[Any, dict[str, Any]], int] = vars(localbridge)["post_event"]  # the hub fixture's fake
-    answers = [("too_large", 400), ("rate_limited", 429)]
+    answers = [("too_large", 413), ("time_skew", 401)]
 
     def refusing(account: Any, event: dict[str, Any]) -> int:
         if answers:

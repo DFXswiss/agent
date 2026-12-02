@@ -67,8 +67,10 @@ INPUT_FILE = "input-seq"
 INPUT_KIND = "session.input"
 LIVE = frozenset({"requested", "working"})
 NOT_ADOPTED = "agent_start_failed"
-TRANSIENT = frozenset({408, 409, 429})
-"""4xx answers that may pass later: a record refused with them stays pending."""
+FOR_GOOD = frozenset({400, 403, 404, 410, 413, 422})
+"""Answers to a record of the text log that never change for the same record (invalid, not allowed, gone, too large);
+every other refusal - a sign-in (401: clock skew after sleep, an expired session), a conflict, a rate limit, a 5xx -
+keeps the record pending."""
 
 
 @dataclass
@@ -321,10 +323,9 @@ class Bridge:
 
 
 def _never_taken(error: PlatformError) -> bool:
-    """The hub refused a record of the text log for good: a 4xx answer other than a timeout, a conflict or a rate
-    limit (those, a 5xx and an unreachable hub are asked again with the next tick)."""
-    status = error.fields.get("status")
-    return error.code == "hub_refused" and isinstance(status, int) and 400 <= status < 500 and status not in TRANSIENT
+    """The hub refused a record of the text log for good (`FOR_GOOD`); anything else is asked again with the next
+    tick."""
+    return error.code == "hub_refused" and error.fields.get("status") in FOR_GOOD
 
 
 def _fresh(stamp: object, now: float) -> bool:
