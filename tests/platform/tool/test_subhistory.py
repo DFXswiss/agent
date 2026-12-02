@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import subhistory
+from agent_platform import inbox, subhistory
 
 from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
@@ -24,7 +24,7 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 SINCE = datetime(2026, 12, 1, 12, 10, tzinfo=UTC)
 ORG = "01930001-0000-7000-8000-0000000000aa"
 OTHER = "01930001-0000-7000-8000-0000000000bb"
-REAL_NOW = subhistory.now_ms
+REAL_NOW = inbox.now_ms
 
 
 def test_the_clock_is_the_system_clock_in_milliseconds() -> None:
@@ -184,6 +184,26 @@ def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubF
     assert shown["12:00"] == pytest.approx(50.0)
 
 
+def test_a_release_that_passed_and_the_step_that_holds_now(tool: Tool, hub: HubFake, account: User) -> None:
+    """As the web: a record used up until a release that has passed counts as usable again (the hub's list computes the
+    state when it is read), and the step that holds now is computed, and its age measured, at now."""
+    primary, team, _look = seed(hub, account)
+    # used up until 12:06 (5 hours at 100 %, reset 12:06): 0 % in the step to 12:05, free again at now (12:07)
+    used_up = sample(at(1), win("five_hour", 100, at(6)), usable=False, fable=False)
+    used_up["state"] = used_up["fable_state"] = {"usable": False, "release": text(at(6))}
+    # used up without a known release: stays at 0 %
+    unknown = sample(at(1), win("five_hour", 100), usable=False, fable=False)
+    state_of(hub).history = answer([{"id": primary, "samples": [used_up]}, {"id": team, "samples": [unknown]}])
+    shown = points(tool.run("subscriptions", "history")[1])
+    assert (shown["12:00"], shown["12:05"]) == (pytest.approx(0.0), pytest.approx(50.0))
+    assert points(tool.run("subscriptions", "history", "--fable")[1])["12:05"] == pytest.approx(50.0)
+    # 7 days in steps of 30 minutes: the newest measurement at 11:40 is 27 minutes old at now (12:07), 50 at the end
+    # of its step (12:30) - the step that holds now still has the page's figure, no gap
+    state_of(hub).history = answer([{"id": primary, "samples": [sample(at(-20), win("five_hour", 25, at(300)))]}])
+    week = points(tool.run("subscriptions", "history", "--range", "7d")[1])
+    assert (week["11:30"], week["12:00"]) == (pytest.approx(75.0), pytest.approx(75.0))
+
+
 def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool, hub: HubFake, account: User) -> None:
     _primary, team, _look = seed(hub, account)
     # a record that does not open (another epoch): no name, so no token file is matched to it
@@ -217,6 +237,42 @@ def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool
     seat["fable"] = None
     named["fable"] = {"used_percent": 50, "resets_at": None, "release": text(at(60))}
     assert points(tool.run("subscriptions", "history", "--fable")[1])["12:00"] == pytest.approx((90 + 0 + 0 + 70) / 4)
+
+
+def test_a_token_file_counts_with_its_entry_after_a_later_reset(tool: Tool, hub: HubFake, account: User) -> None:
+    """As the web (`entryAt`): the hub gives a file's entry from each later reset of its windows on, the entry
+    `GET /v1/orgs/{org}/quotas` computes then; a step counts the newest of them from before its time."""
+    seed(hub, account)
+    grant_inviter(hub, account.id, "operator")
+    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
+    # measured at 12:01 with 80 % used; from 12:03 on (its 5 hours reset) the week binds with 40 %
+    sample = {
+        "at": text(at(1)),
+        "entry": entry("seat-a", used=80),
+        "later": [{"from": text(at(3)), "entry": entry("seat-a", used=40)}],
+    }
+    state_of(hub).history = answer([], [{"org_id": ORG, "subscriptions": [{"label": "seat-a", "samples": [sample]}]}])
+    shown = points(tool.run("subscriptions", "history")[1])
+    # the step to 12:05 counts at its end (after the reset), the step that holds now at now
+    assert (shown["11:55"], shown["12:00"], shown["12:05"]) == (None, pytest.approx(60.0), pytest.approx(60.0))
+    week = points(tool.run("subscriptions", "history", "--range", "7d")[1])
+    # 7 days: the step 11:30-12:00 has no measurement, the step that holds now counts at now (12:07, after the reset)
+    assert week["12:00"] == pytest.approx(60.0)
+    # before the reset the measurement's own entry counts
+    found = subhistory.file_sample(sample)
+    assert found is not None
+    assert subhistory.figure(subhistory.at_time(found, int(at(2).timestamp() * 1000)), False, 0) == pytest.approx(20.0)
+    assert subhistory.at_time(None, 0) is None
+    for broken in (
+        "noise",
+        ["noise"],
+        [{"from": "noon", "entry": entry("seat-a")}],
+        [{"from": text(at(3)), "entry": {}}],
+    ):
+        state_of(hub).history = answer(
+            [], [{"org_id": ORG, "subscriptions": [{"label": "seat-a", "samples": [{**sample, "later": broken}]}]}]
+        )
+        assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid", broken
 
 
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
