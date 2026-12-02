@@ -299,7 +299,7 @@ on macOS kept in the login keychain as generic password `agent-platform` / `<age
 never over ssh, where the keychain is locked or cannot ask; keys there that a session cannot read are
 `state_damaged`/`keychain_unreadable`; every result naming the connected agent says where its keys are, `keys`; KOR-67),
 `state.json` (`0600`: hub origin, pinned hub key ID and public key, platform root key, agent and user ID, the sealed
-identity and `r`). Files with other modes, owners or symlinks are refused (`state_damaged`). On `key_revoked` the tool
+identity and `r`). Keys and pairing that live only on this computer: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen). Files with other modes, owners or symlinks are refused (`state_damaged`). On `key_revoked` the tool
 deletes both files. Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected
 failure into `{"ok":false,"error":"internal"}` without a traceback. No output, log or error ever contains a token,

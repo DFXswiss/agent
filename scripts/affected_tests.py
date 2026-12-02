@@ -13,7 +13,8 @@ the full suite (about 20 minutes), and the base moved again meanwhile.
   of the package (`PACKAGES`); a module at the top of a package -> the tests of the package;
 - `contracts/` -> the contract tests (`CONTRACT_TESTS`); `scripts/<name>.py` -> the tests that name the script;
 - documentation, ADRs, the web client and the E2E suite need no platform test of their own here (the top-level
-  tests below cover the documents; `make platform-web` covers the web client);
+  tests below cover the documents; `make platform-web` covers the web client, and `make platform-test-affected` runs
+  the release checks of its build, `make platform-web-check`, whenever `web/` changed);
 - anything else (build files, configuration, an unknown package) -> the whole of `tests/platform`.
 
 The top-level tests (`tests/platform/test_*.py`: hygiene, documents, coverage configuration, import boundaries) always

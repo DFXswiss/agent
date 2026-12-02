@@ -1,12 +1,13 @@
 // Chat item `workvm.run` (13-work-vm.md sections 8 and 10): a job of the session's work VM – kind, command, a state
-// badge, exit code and duration; the output tail in a collapsed monospace block ("show all" opens it) and, when the
+// badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed monospace block ("show all" opens it) and, when the
 // output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body
 // that does not follow the contract is a neutral row with a code, never content.
 import type { ReactNode } from 'react';
 import { formatNumber } from '../../core/i18n';
 import type { TimelineItem } from '../../core/chat/timeline';
-import { outputTruncated, parseWorkvmRun, type RunState, type WorkvmRun } from '../../core/chat/workvm';
+import type { WorkvmResources } from '../../core/chat/shape';
+import { outputTruncated, parseWorkvmRun, resourcesText, type RunState, type WorkvmRun } from '../../core/chat/workvm';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useSeconds } from '../countdown/parts';
 import { useI18n } from '../i18n';
@@ -27,6 +28,39 @@ export function Invalid() {
   return (
     <p className="text-sm text-gray-500" data-testid="chat.workvm.invalid">
       {t('task.chat.unverifiable', { code: 'body_invalid' })}
+    </p>
+  );
+}
+
+/**
+ * The size a job (or a test run) got and why (ADR-390): the declaration of its script and the VM, or – amber – that the
+ * script declares nothing and the job ran on the standard size.
+ */
+export function ResourcesLine({ resources }: { readonly resources: WorkvmResources }) {
+  const { t, locale } = useI18n();
+  const shown = resourcesText(resources);
+  // GiB as the work VM's own line shows them (`workvm.state.tsx`)
+  const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const need =
+    shown.need === null
+      ? ''
+      : t(shown.need.disk === null ? 'workvm.resources.need' : 'workvm.resources.need.disk', {
+          cpus: shown.need.cpus,
+          memory: gib.format(shown.need.memory_mib / 1024),
+          disk: shown.need.disk ?? 0,
+        });
+  return (
+    <p
+      className={`text-xs ${shown.need === null ? 'text-amber-800' : 'text-gray-600'}`}
+      data-testid="chat.workvm.resources"
+      data-reason={resources.reason}
+      data-size={resources.size}
+    >
+      {t(shown.key, {
+        size: t(`workvm.state.size.${shown.size}`),
+        sources: shown.need?.sources ?? '',
+        need,
+      })}
     </p>
   );
 }
@@ -67,6 +101,7 @@ export function RunView({ run, at, log }: { readonly run: WorkvmRun; readonly at
       <code className="break-all font-mono text-xs" data-testid="chat.workvm.run.command">
         {run.command}
       </code>
+      {run.resources !== undefined && <ResourcesLine resources={run.resources} />}
       {run.output === '' ? (
         <p className="text-xs text-gray-500" data-testid="chat.workvm.run.no-output">
           {t('workvm.run.output.empty')}
