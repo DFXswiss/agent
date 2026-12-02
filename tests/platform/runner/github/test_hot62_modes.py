@@ -30,7 +30,7 @@ HELPER = Path(__file__).resolve().parents[4] / "images" / "workvm" / "files" / "
 DIR = "repos/octo-org/hello"
 NEW_GUEST = "9.0.0"
 """A guest version from HOT-62 on (`guest_features.FILE_MODES`)."""
-OLD_GUEST = "0.22.0"
+OLD_GUEST = "0.23.0"
 """The last guest version before HOT-62."""
 
 
