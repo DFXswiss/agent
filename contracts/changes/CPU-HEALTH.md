@@ -10,7 +10,7 @@ request as MEMORY-HEALTH (`MEMORY-HEALTH.md`), so the job timeline's point is ch
 `cpu_usage_usec` it gives the busy share between two samples), `cpu_psi_some_avg10` (the `avg10` of the `some` line of
 `/proc/pressure/cpu` as a ratio 0..1) and `cpu_psi_some_total_usec` (its stall time). A kernel without PSI leaves the
 pressure out; an older guest sends none of them, and the runner then reports the VM's CPU health as `unavailable`.
-`agent_guest.__version__` 0.22.0 names the digest of these contracts.
+`agent_guest.__version__` 0.23.0 names the digest of these contracts (develop's HOT-58 took 0.22.0).
 
 ## Metric samples: CPU health, host share, current job, device load (additive)
 

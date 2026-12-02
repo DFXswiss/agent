@@ -28,7 +28,7 @@ def files(stat: str = STAT, psi: str = PSI_CPU, loadavg: str = LOADAVG) -> dict[
 
 
 def test_parse_stat() -> None:
-    counters, vcpus = cpu.parse_stat(STAT, 100)
+    counters, vcpus = cpu.parse_stat("\n" + STAT, 100)  # an empty line is no line
     # busy = user + nice + system + irq + softirq + steal = 160 ticks; total adds idle and iowait = 980 ticks
     assert counters == Counters(1_600_000, 9_800_000)
     assert vcpus == 2
