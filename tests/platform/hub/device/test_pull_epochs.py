@@ -193,6 +193,37 @@ def test_an_earlier_assignment_keeps_its_epochs_after_unassign_and_reassign(worl
     assert seqs(found.pull(found.join(), f"{wg}:0")) == [third]
 
 
+def test_the_keys_of_an_invitation_package_count_from_the_invitation_on(world: World, fleet: Fleet) -> None:
+    """The package of a device invitation carries the keys of the org scope and of the invited workgroups current at
+    the invitation (`agent_platform.devices.device_invite`); the runner keeps them after its `accept` also when the
+    scopes rotated in between (`agent_runner.enroll.org.entitled_keys`), so their events come. A workgroup the
+    invitation did not name counts from the device's assignment to it."""
+    found = Epochs(world, fleet)
+    scene, draft = found.scene, found.scene.draft
+    wg, org = scene.wg, scene.org
+    first = found.wg_event()
+    invited, later = world.device(), world.device()
+    invitations = [
+        draft.invite(draft.founder, kind="device", wgs={wg: "device"}),
+        draft.invite(draft.founder, kind="device", wgs={draft.default_wg: "device"}),
+    ]
+    draft.append(draft.founder)
+    found.rotate("wg", "org")  # both scopes rotate before the devices accept
+    second = found.wg_event()
+    profile = found.org_event()
+    for device, invitation in zip((invited, later), invitations, strict=True):
+        draft.accept(device, invitation)
+        draft.append(device)
+        fleet.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", org, device.id)
+    assert seqs(found.pull(invited, f"{wg}:0")) == [first, second]
+    assert seqs(found.pull(invited, f"{org}:0")) == [1, 2, 3, profile]  # the genesis profiles are of epoch 1
+    # assigned to the workgroup after its rotation, without a package of it: from epoch 2 on
+    draft.add("device_assign", scene.admin, device=later.id, wg=wg)
+    assert draft.post(scene.admin, draft.wraps(scene.admin, "wg", wg, 2, [later])).status_code == 200
+    assert seqs(found.pull(later, f"{wg}:0")) == [second]
+    assert seqs(found.pull(later, f"{org}:0")) == [1, 2, 3, profile]
+
+
 def test_a_stored_wrap_of_an_older_epoch_lowers_the_skip(world: World, fleet: Fleet) -> None:
     """Older epochs may be wrapped on request (W2): the runner opens every event whose key it has, so they come."""
     found = Epochs(world, fleet)

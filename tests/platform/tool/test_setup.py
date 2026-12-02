@@ -828,11 +828,13 @@ def test_diagnose_credentials_with_the_dfx_fallback(
 
 
 def test_diagnose_api_key_with_the_dfx_fallback(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-081 section 1: an explicit `api_key` preference has no fallback, so a missing key stays a blocker."""
     hub.devices[account.id] = [{"device_id": "d", "online": True}]
     tool.run("settings", "set", "--model-access", "api_key")
     assert [item["reason"] for item in tool.run("diagnose")[1]["findings"]] == ["api_key_missing"]
     tool.run("settings", "set", "--fallback", "on")
-    assert tool.run("diagnose")[1]["findings"] == []
+    document = tool.run("diagnose")[1]
+    assert ([item["reason"] for item in document["findings"]], document["healthy"]) == (["api_key_missing"], False)
 
 
 class _Ago(float):
@@ -868,7 +870,9 @@ def _session(state: str, created: _Ago, *transitions: tuple[str, _Ago]) -> dict[
     [
         # the incident: the prompt of the newest session waited for 10-20 minutes behind the device's catch-up
         ([_session("prompt_delivering", _at(1200), ("prompt_delivering", _at(900)))], "session_start_stuck"),
-        ([_session("agent_starting", _at(400))], "session_start_stuck"),
+        ([_session("agent_starting", _at(700))], "session_start_stuck"),
+        # a slow but working start (5 to 8 minutes under load) is no finding
+        ([_session("agent_starting", _at(480))], "task_running"),
         # the newest transition into the state counts (a session that came back to it is measured from there)
         (
             [_session("prompt_delivering", _at(1200), ("prompt_delivering", _at(900)), ("prompt_delivering", _at(60)))],
@@ -882,7 +886,7 @@ def _session(state: str, created: _Ago, *transitions: tuple[str, _Ago]) -> dict[
         ([_session("working", _at(1200), ("prompt_delivering", _at(1100)))], "task_running"),
         # only the newest session counts: an older one stuck before it was replaced is not the task's state
         ([_session("prompt_delivering", _at(1200)), _session("working", _at(600))], "task_running"),
-        ([_session("working", _at(1200)), _session("agent_starting", _at(600))], "session_start_stuck"),
+        ([_session("working", _at(1200)), _session("agent_starting", _at(700))], "session_start_stuck"),
         # rows that do not have the contract's form are left out
         ("x", "task_running"),
         ([], "task_running"),

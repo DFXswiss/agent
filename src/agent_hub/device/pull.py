@@ -24,6 +24,11 @@ an epoch of at least `held_epoch`, the lowest of
 - the first epoch the device held by the hub's verified log, by the rule of the runner's `epoch_holders`
   (`agent_runner.crypto.log.verify`): the epoch of every log state in which the device could read the scope (also
   through an assignment that ended since) and every epoch the device created;
+- the epochs of the keys of an invitation package the device accepted (`package_epochs`): the inviting client seals
+  the keys of the org scope and of the invited workgroups at its log head, just before the `invite` entry
+  (`agent_platform.devices.device_invite`), and the runner keeps every one of them that is not newer than the scope's
+  epoch at its `accept` (`agent_runner.enroll.org.entitled_keys`) - also when the scope rotated in between, so that
+  the device holds an epoch older than the first one of its `accept`;
 - the lowest epoch of a wrap stored for the device (`hub.key_wrap`; older epochs may be wrapped on request,
   04-crypto.md section 4.2 W2), because the runner opens every event whose key it has.
 
@@ -112,9 +117,22 @@ def check_kinds(kinds: Collection[str] | None) -> None:
         raise HubError("request_invalid", detail={"pointers": ["/kinds"]})
 
 
+def package_epochs(log: VerifiedLog, device: str, scope: str, scope_id: str) -> set[int]:
+    """The epochs of the scope whose keys came in an invitation package the device accepted (module docstring): the
+    epoch current just before each `invite` entry it accepted, for the org scope and the invited workgroups."""
+    return {
+        log.states[invite.seq - 1].epoch(scope, scope_id)
+        for invite in log.state.invites.values()
+        if invite.accepted_seq is not None
+        and log.entries[invite.accepted_seq].get("subject") == device
+        and (scope == ORG or scope_id in invite.wgs)
+    }
+
+
 def log_held_epoch(log: VerifiedLog, device: str, scope: str, scope_id: str) -> int:
-    """The first epoch of the scope the device held by the log (module docstring; the epochs of
-    `VerifiedLog.epoch_holders` that name the device), cached per log head; 1 when it held none."""
+    """The first epoch of the scope the device held by the log (module docstring: the epochs of
+    `VerifiedLog.epoch_holders` that name the device and those of its invitation packages), cached per log head; 1
+    when it held none."""
     key = (log.state.org, log.head.seq, log.head.hash, device, scope, scope_id)
     cached = HELD.get(key)
     if cached is not None:
@@ -122,6 +140,7 @@ def log_held_epoch(log: VerifiedLog, device: str, scope: str, scope_id: str) -> 
     found = {state.epoch(scope, scope_id) for state in log.states if state.can_read(device, scope, scope_id)}
     authors = log.state.epoch_authors.items()
     found |= {epoch for (s, i, epoch), by in authors if (s, i, by) == (scope, scope_id, device)}
+    found |= package_epochs(log, device, scope, scope_id)
     held = max(min(found, default=1), 1)
     HELD.put(key, held)
     return held

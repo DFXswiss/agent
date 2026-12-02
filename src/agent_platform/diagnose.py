@@ -6,9 +6,10 @@ always created and waits `scheduling` with a reason of `WAITING`) and its last t
 of `REASONS` with its fixed `next` step; nothing the hub sends is printed as text (unknown hub reasons become
 `task_waiting`).
 
-A missing, expired or unreadable own credential is no finding while the user's setting `fallback.own_to_dfx` is on
-(ADR-081 section 1: the task then uses DFX access when the own access cannot be used; read with
-`agent_platform.modelaccess.fallback_body`, defaults when the hub sends none). A running task whose newest session
+A missing, expired or unreadable own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
+`fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
+when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
+none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1). A running task whose newest session
 (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than `STUCK_SECONDS` after it entered that
 state (its newest transition into it, else its creation) is `session_start_stuck` instead of `task_running`: its
 device has not handed the prompt to the agent yet, for example while it still catches up on the workgroup's events
@@ -91,20 +92,23 @@ REASONS |= {
     "task_waiting": "The task waits for the hub to schedule it; check again in a minute.",
     "task_running": "The task runs; nothing to do.",
     "session_start_stuck": (
-        "The task's session sits on its device for more than five minutes without its prompt reaching the agent (the"
-        " device may still be catching up on the workgroup's events). It continues by itself once the device is"
-        " ready; if it does not, end the session (`agent-platform session stop --session <session_id>`) and send the"
-        " prompt again."
+        "The task's session has waited on its device for more than ten minutes without its prompt reaching the agent"
+        " (the device may still be catching up on the workgroup's events). The hub ends a start that does not finish"
+        " and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
+        " --session <session_id>`) and send the prompt again."
     ),
 }
 _RUNNING = {"starting", "working", "idle", "running"}
 STARTING = frozenset({"agent_starting", "prompt_delivering"})
 """Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
-STUCK_SECONDS = 300
-"""How long a session may stay in a state of `STARTING` before diagnose names it: the hub's `PROMPT_SECONDS` of
-`agent_hub.failover.watchdog` (a prompt that waits undelivered), which this package may not import
-(tests/platform/test_import_boundaries.py). The watchdog's longer `MAX_SECONDS` end such a session as `stalled`;
-diagnose tells the user earlier, while the session may still go on."""
+STUCK_SECONDS = 600
+"""How long a session may stay in a state of `STARTING` before diagnose names it: above a slow but working start
+(5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and below the watchdog's
+`MAX_SECONDS` of these states (900 and 1200 s), after which the hub ends the session as `stalled` and starts it again.
+That window has another job - ending the session - and this package may not import the hub
+(tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
+CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadable"})
+"""The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
 
 
 def task_next(row: dict[str, Any]) -> str | None:
@@ -217,8 +221,9 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     listed = account.call("GET", "/v1/me/credentials").get("credentials", [])
     kinds = {str(item.get("kind")) for item in listed if isinstance(item, dict)}
     fallback = fallback_body(settings, None, None) or FALLBACK_DEFAULTS
-    if access != "platform" and not fallback["own_to_dfx"]:
-        findings += _credentials(account, access, kinds)
+    if access != "platform":
+        found = _credentials(account, access, kinds)
+        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in CLAUDE_REASONS)]
     findings += _devices(account)
     if task is not None:
         try:

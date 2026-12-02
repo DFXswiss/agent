@@ -292,8 +292,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
   hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
-  held by the verified log (the epochs whose `epoch_holders` include it; lowered to the oldest epoch of a wrap stored
-  for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
+  held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
+  invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
   a new session on a device that is still catching up on the workgroup only when no other device has room
