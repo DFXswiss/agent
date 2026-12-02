@@ -14,10 +14,10 @@ Additive changes (ADR-027 section 3). `docs/platform/spec/08-monitoring.md` sect
   task). No name, no title, no text.
 - Fixtures: `fixtures/outbox/metrics/valid/vm-queue.json`, `invalid/vm-queue-reason-unknown.json`,
   `invalid/vm-queue-counts-missing.json`.
-- Hub storage: migration `0064_device_vm_queue` (`hub.device_vm_queue`, the newest queue per device; runtime state,
+- Hub storage: migration `0067_device_vm_queue` (`hub.device_vm_queue`, the newest queue per device; runtime state,
   not exported). The read `agent_hub.monitoring.vm_queue.queues` serves it with `ts` and `stale`; the platform overview
   of devices and VMs for platform admins (#385, `GET /v1/platform/fleet`) carries it per device once that endpoint is on
   `develop` - this change adds no endpoint of its own.
 
-Rollout: hub first (migration 0064, then the code). An older hub refuses a whole `metrics` item whose device sample
-carries `vm_queue` (`request_invalid`), so the runner follows the hub.
+Rollout: hub first (migration `0067_device_vm_queue`, then the code). An older hub refuses a whole `metrics` item whose
+device sample carries `vm_queue` (`request_invalid`), so the runner follows the hub.
