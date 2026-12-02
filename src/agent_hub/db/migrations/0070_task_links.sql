@@ -1,4 +1,4 @@
--- 0068_task_links: links between two tasks of one organization (ADR-455 section 4; 02-data-model.md section 2.4,
+-- 0070_task_links: links between two tasks of one organization (ADR-455 section 4; 02-data-model.md section 2.4,
 -- 03-api.md section 4.6).
 --
 -- A link is plaintext metadata - two task IDs, a kind code, the user who made it and the time - so the hub keeps it and

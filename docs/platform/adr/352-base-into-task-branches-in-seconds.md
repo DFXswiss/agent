@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-01); amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
-in the branch's own lines.
+in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
+4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -157,3 +158,12 @@ evening of 2026-12-01. Changed against the decision above:
   without a signing key gets `behind` and the keeper does not merge.
 - **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
   remembered state keeps the tracked ones (`workspace_state.artefacts`).
+
+## Amendment (2026-12-02, ADR-491)
+
+§4 "Guest version" and the consequence "A session that changes guest contracts runs `scripts/guest_version.py
+--bump`" are replaced by [ADR-491](491-guest-contract-changes-without-conflicts.md): the two lines still conflicted
+between every two pull requests that changed guest contracts, because each picked its version before it was merged.
+`CONTRACTS_DIGEST` and `--bump` are gone; each change is one file `src/agent_guest/contract_changes/<NAME>.json`
+(`scripts/guest_version.py --record`), the version is derived from these files, the check compares a pull request with
+its base, and a later gate names the change.
