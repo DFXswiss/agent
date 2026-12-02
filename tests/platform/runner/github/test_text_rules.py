@@ -168,7 +168,8 @@ def test_what_github_shows_unfolded_is_visible() -> None:
     assert codes("Done.\n<details><summary>" + "w" * 60 + "</summary>\n</details>") == []
     assert codes("Done.\n<details open><summary>Label</summary>\nMore.\n</details>") == ["summary_too_long"]
     assert shown("Done.\n<details open><summary>Label</summary>\nMore.\n</details>") == ["Done.", "More."]
-    # only the summary of a shown block is shown
+    # only the summary of a shown block is shown, and a stray </summary> shows nothing
+    assert shown("Done.\n<details>\n</summary>\nHidden.\n</details>") == ["Done."]
     assert shown("A.\n<details>\n<details><summary>Inner. Text.</summary>\n</details>\n</details>") == ["A."]
     # <br> and <p> break the line, and a sentence also ends before a tag
     assert shown("A.<br>B.<BR/>C.<p>D.</p>") == ["A.", "B.", "C.", "D."]
@@ -333,6 +334,7 @@ def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(tex
         ("Review 1 (Model A) + 2 (Model B): no defects", {"first", "second"}),
         ("Done.\n<details>\n\nReviews 1, 2: keine Mängel\n\n</details>", {"first", "second"}),
         ("Review 2 (Model 1, 4 runs): no defects", {"second"}),
+        ("Review 1 (Model A, 2 runs): no defects", {"first"}),
     ],
 )
 def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(text: str, runs: set[str]) -> None:
