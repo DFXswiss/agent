@@ -641,6 +641,7 @@ class Context:
                 session_device=a.get("session_device"),
                 excluded=a.get("excluded", []),
                 support=self.roster(a),
+                session_starter=a.get("session_starter"),
             ),
             "check_replay": lambda a: events.check_replay(a["stored"], a["incoming"]),
         }
@@ -3019,6 +3020,11 @@ def build_events() -> Json:
             "alice", "member.name", "org", ORG, 3, lh=26, label="member-name-inv", ref=secrets("bob").invite_id
         ),
         "settings": ev("alice", "settings.workgroup", "wg", W1, 2, lh=26, label="settings", wg=W1),
+        # the text log of a local session, by the person who started it (ADR-308 second revision): readers check the
+        # write right, the hub also that the author started the session (`session_starter`, E7)
+        "local_output": ev(
+            "alice", "session.output", "wg", W1, 2, lh=26, label="local-output", wg=W1, task=TASK, session=SESSION
+        ),
     }
     valid = []
     for name, sealed in reader_cases.items():
@@ -3037,6 +3043,10 @@ def build_events() -> Json:
         ),
         ("settings", _main_args(full, event=reader_cases["settings"], now=now)),
         ("grace_previous_epoch", _main_args(full, event=grace_event, now=ts(23), rotated_at=ts(18))),
+        (
+            "local_output",
+            _main_args(full, event=reader_cases["local_output"], now=now, session_starter=pid("alice")),
+        ),
     ):
         ctx.run("check_event_hub", args)
         hub_valid.append({"name": name, "args": args})
@@ -3079,18 +3089,18 @@ def build_events() -> Json:
             "kind_not_allowed",
         ),
         neg(
-            "E3_output_by_user",
+            "E3_hook_by_user",
             "check_event",
             _main_args(
                 full,
                 event=ev(
                     "alice",
-                    "session.output",
+                    "session.hook",
                     "wg",
                     W1,
                     2,
                     lh=26,
-                    label="user-output",
+                    label="user-hook",
                     wg=W1,
                     task=TASK,
                     session=SESSION,
@@ -3277,6 +3287,18 @@ def build_events() -> Json:
             "author_not_writer",
         ),
         neg(
+            "hub_E7_local_session_of_another_starter",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["local_output"], now=now, session_starter=pid("bob")),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_E7_session_not_local",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["local_output"], now=now),
+            "author_not_writer",
+        ),
+        neg(
             "E9_same_id_other_bytes",
             "check_replay",
             {
@@ -3356,12 +3378,12 @@ def _agent_events_part(ctx: Context) -> tuple[Json, list[Json]]:
             "author_not_writer",
         ),
         neg(
-            "agent_writes_session_output",
+            "agent_writes_session_hook",
             "check_event",
             _agents_args(
                 AGENTS_COUNT,
                 event=ev(
-                    "bot", "session.output", "wg", W1, 2, lh=8, label="agent-output", wg=W1, task=TASK, session=SESSION
+                    "bot", "session.hook", "wg", W1, 2, lh=8, label="agent-hook", wg=W1, task=TASK, session=SESSION
                 ),
             ),
             "kind_not_allowed",

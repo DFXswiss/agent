@@ -71,7 +71,7 @@ from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement, Placement
+from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
 from agent_hub.sessions import localinput as local_sessions
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
@@ -163,14 +163,12 @@ class Given:
     """A local session on the caller's own Mac (ADR-308): a repetition names it as well."""
 
 
-def _first_local(connection: Connection, task_id: UUID) -> UUID | None:
-    """The device of the task's first main session when it is local (ADR-308), else None."""
+def _first_local(connection: Connection, task_id: UUID) -> bool:
+    """The task's first main session is local (ADR-308)."""
     row = connection.execute(
-        "SELECT device_id FROM hub.session WHERE task_id = %s AND depth = 0 AND local_session"
-        " ORDER BY created_at, id LIMIT 1",
-        (task_id,),
+        "SELECT 1 FROM hub.session WHERE task_id = %s AND depth = 0 AND local_session LIMIT 1", (task_id,)
     ).fetchone()
-    return None if row is None else cast(UUID, row[0])
+    return row is not None
 
 
 def _replayed_create(
@@ -197,12 +195,10 @@ def _replayed_create(
         found[5].get(name) != value for name, value in (given.analysis or {}).items()
     ):
         raise HubError("id_conflict")
-    local_device = _first_local(connection, task_id)
-    if given.local_session:
-        # a local task keeps no placement: its session's device is the one named
-        if local_device != cast(tuple[UUID, str | None], given.requested)[0]:
-            raise HubError("id_conflict")
-    elif local_device is not None or (given.requested is not None and (found[3], found[4]) != given.requested):
+    local = _first_local(connection, task_id)
+    if local != given.local_session:
+        raise HubError("id_conflict")
+    if not local and given.requested is not None and (found[3], found[4]) != given.requested:
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
         raise HubError("id_conflict")
@@ -284,11 +280,12 @@ def _check_local(
     *,
     orchestrator: bool,
 ) -> None:
-    """A local task (ADR-308) names only its `task.meta` and a device without a VM, and is no analysis and never the
-    user's hosted orchestrator (ADR-320), which runs on a VM."""
+    """A local task (ADR-308, second revision) names only its `task.meta` and no placement - it runs on its starter's
+    own computer, which is no device -, and is no analysis and never the user's hosted orchestrator (ADR-320), which
+    runs on a VM."""
     if local and orchestrator:
         raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
-    if local and (len(events) != 1 or requested is None or requested[1] is not None or analysis is not None):
+    if local and (len(events) != 1 or requested is not None or analysis is not None):
         raise HubError("request_invalid", detail={"pointers": ["/local"]})
 
 
@@ -317,12 +314,11 @@ def _placed(
     local: bool,
     captured: bool,
 ) -> tuple[Any, Decision | None]:
-    """The stored placement of a new task and the decision for its main session: a local session goes to the
-    caller's own Mac without the scheduler and stores no placement (ADR-308), a captured task has none (ADR-107)."""
+    """The stored placement of a new task and the decision for its main session: a local session runs on its
+    starter's own computer, no device, and stores no placement (ADR-308, second revision: `local_sessions.LOCAL`,
+    which places nothing); a captured task has none (ADR-107)."""
     if local:
-        device = cast(tuple[UUID, str | None], requested)[0]
-        local_sessions.require_own_device(connection, user, wg_id, device)
-        return None, Placement(str(device), 0)
+        return None, local_sessions.LOCAL
     pin = placement.for_new_task(connection, wg_id, requested)
     if captured:
         return pin, None
@@ -352,9 +348,9 @@ def create_task(
     (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
     hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
     `orchestrator`; never captured, an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the
-    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308):
-    only the `task.meta` and a device without a VM; the main session is local and placed on that device, which the
-    caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
+    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308,
+    second revision): only the `task.meta` and no placement; the main session is local, on no device, and waits for
+    its starter's agent to report it (`POST /v1/sessions/{session}/local`, `agent_hub.sessions.localinput`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -604,14 +600,20 @@ def add_prompt(
 
 
 def stop_sessions(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> None:
-    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device."""
+    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device; a local session
+    keeps the `stop` for its starter's agent, which ends Claude Code on the person's computer (ADR-308 second revision,
+    `agent_hub.sessions.localinput.report`)."""
     found = connection.execute(
-        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = %s ORDER BY id FOR UPDATE", (task.id,)
+        "SELECT id, task_id, device_id, state, local_session FROM hub.session WHERE task_id = %s ORDER BY id"
+        " FOR UPDATE",
+        (task.id,),
     ).fetchall()
     for row in found:
-        session = SessionRow(*row)
+        session = SessionRow(*row[:4])
         if session.state in FINAL:
             continue
+        if row[4]:
+            local_sessions.keep_control(connection, session.id, "stop")
         if session.device_id is None:
             hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=effects)
         elif hub_transition(connection, task, session, STOPPING, now, actor=actor, effects=effects):
@@ -638,8 +640,10 @@ def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
 
 def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> Outcome:
     """`POST /v1/sessions/{session}/control` (`task:write`): the hint `session.control {session_id, action}` to the
-    session's device and the audit row `session.control`. A session that already ended is left alone; a session
-    without a device has no runner to ask: `stop` ends it at once (`stopped`), `interrupt` does nothing."""
+    session's device and the audit row `session.control`. A session that already ended is left alone; a local session
+    keeps the action for its starter's agent, which gets it with its next heartbeat (ADR-308, second revision); any
+    other session without a device has no runner to ask: `stop` ends it at once (`stopped`), `interrupt` does
+    nothing."""
     now = context.clock()
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
@@ -652,6 +656,8 @@ def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> O
         if session.state not in FINAL:
             if session.device_id is not None:
                 outcome.effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session_id), "action": action})
+            elif local_sessions.keep_control(connection, session_id, action):
+                pass  # a local session: its starter's agent gets it with the next heartbeat (ADR-308)
             elif action == "stop":
                 hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=outcome.effects)
         audit(

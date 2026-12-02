@@ -60,6 +60,13 @@ agent gate record --task <uuid> --stage review-1 --dimension quality --vendor <f
 
 Then the same two dimensions with `--vendor <second-slot provider>` and `--stage review-2`.
 
+`--head` is lowercased and then compared as a string, so use the full
+40-character SHA for every gate of a task; a short SHA counts as another head. A `review-2` gate is
+refused unless the latest `review-1` gates of both dimensions are `approved`,
+by the first-slot provider, at that same head. `--agent` names the finished
+`pr-reviewer-<dimension>` row of that stage and provider; the inner-loop
+`reviewer` role does not count.
+
 Review lanes execute no software (no tests, builds, or servers).
 
 The first review run reads `CONTRIBUTING.md` and `REVIEW.md` at the base
@@ -148,8 +155,9 @@ does not have the requirement.
 
 ## Pull requests
 
-The agent does not merge. Open pull requests as drafts as soon as the first
-signed task commit exists
+The agent does not merge. Open the draft pull request before any code is
+written: the branch, one signed initial commit (empty is allowed), the push and
+the draft
 ([pull request lifecycle](../../../../docs/pull-request-lifecycle.md)); a human
 merges. Full tests and these review gates are Ready requirements, not draft
 publication gates.

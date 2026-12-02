@@ -109,6 +109,8 @@ SPEC_SESSION_FAILURES = (
     " vm_set_aside"
     # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
     " stalled"
+    # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
+    " local_unreachable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -126,6 +128,7 @@ SPEC_OUTBOX_AUDIT = (
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
+    " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -221,6 +224,11 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
+# 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
+# from INDEX.json.
+PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
+# the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
+DRAFT_PR_AUDIT = "session.pr_missing"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -231,7 +239,8 @@ SPEC_WAITING_REASONS = (
 SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
-        "question approval connection_missing credit_empty device_missing quota_choice assigned",  # ADR-351
+        # ADR-351 (assigned), HOT-53 (merge)
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
     ),
     "blocked": (
         "since_desc",
@@ -242,7 +251,7 @@ SPEC_ATTENTION = {
         " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
     "working": ("since_desc", "queued starting working operation subagents"),
-    "done": ("since_desc", "idle closed"),
+    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [
@@ -271,6 +280,10 @@ SPEC_EVENT_MATRIX = [
     ("session.file", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
+    # the text log of a local session, by its starter (ADR-308 second revision, contracts/changes/E-47-setup.md)
+    ("session.output", "wg", "user", "local_session_starter"),
+    ("session.tool", "wg", "user", "local_session_starter"),
+    ("session.status", "wg", "user", "local_session_starter"),
     ("operation.params", "wg", "device", "device_assigned_wg"),
     ("operation.result", "wg", "device", "device_assigned_wg"),
     ("platform.read", "wg", "device", "device_assigned_wg"),

@@ -10,9 +10,9 @@
 // client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
-// state instead of the screen.
+// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`).
 import { useEffect } from 'react';
-import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
@@ -20,6 +20,8 @@ import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import { usePushStart } from '../push/start';
 import { BottomNav } from '../responsive/BottomNav';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
@@ -46,6 +48,10 @@ export function Layout() {
     app.store,
   );
   const profile = useStore((state) => state.me.profile, app.store);
+  const navigate = useNavigate();
+  const { locale } = useI18n();
+  // push of this browser, once signed in: only a browser with the push worker loads the push code (`ui/push/start.ts`)
+  usePushStart(unlocked ? app.client : null, locale, navigate);
   useEffect(() => {
     if (!unlocked) return;
     if (org !== null) {

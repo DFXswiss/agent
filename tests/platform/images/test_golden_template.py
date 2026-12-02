@@ -24,6 +24,9 @@ VERSION_KEYS = {
     "node",
     "node_tarball_url",
     "node_tarball_sha256",
+    "py_spy",
+    "py_spy_wheel_url",
+    "py_spy_wheel_sha256",
     "ubuntu_image_url",
     "ubuntu_image_digest",
 }

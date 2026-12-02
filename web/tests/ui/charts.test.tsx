@@ -1,12 +1,13 @@
 // U-WEB-ui-charts: the chart frame (uPlot on wide screens – replaced here, drawn in the browser specs –, sparklines on
-// phones), the media query hook and the sparkline path.
+// phones), the media query hook, the sparkline path and a chart with a preview (ADR-091 section 3d).
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
-import { Sparkline, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
-import { colorOf, SERIES_COLORS } from '../../src/ui/charts/types';
+import { fitting, nowValues, pointKind, pointTime, splitAt, stepIndex, topPoints } from '../../src/ui/charts/preview';
+import { Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
+import { colorOf, PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
@@ -104,11 +105,113 @@ describe('sparkline', () => {
   });
 });
 
+const preview = { from: 2, caption: 'Preview · long', short: 'Preview', now: 'now', mark: 'preview', top: 100 };
+
+describe('a chart with a preview', () => {
+  const data = {
+    x: [1, 2, 5, 9],
+    series: [
+      { metric: 'a', values: [40, 50, 100, 100] },
+      { metric: 'b', values: [null, 20, 60, 80] },
+    ],
+  };
+
+  it('tells measured points, now and foreseen points apart, also in their time', () => {
+    expect([1, 2, 3].map((seconds) => pointKind(seconds, preview))).toEqual(['measured', 'now', 'preview']);
+    expect(pointKind(3, undefined)).toBe('measured');
+    expect([1, 2, 3].map((seconds) => pointTime(seconds, preview, `t${seconds}`))).toEqual([
+      't1',
+      't2 · now',
+      't3 · preview',
+    ]);
+    expect(pointTime(3, undefined, 't3')).toBe('t3');
+  });
+
+  it('reads the values at now for the sparkline and splits a series into its measured and foreseen part', () => {
+    expect(nowValues(data, preview)).toEqual([50, 20]);
+    // a line without a figure at now has none there, even with an older measured value
+    expect(nowValues({ x: [1, 2, 9], series: [{ metric: 'a', values: [40, null, 100] }] }, preview)).toEqual([null]);
+    // a chart without the point of now has no value at now
+    expect(nowValues({ x: [1, 9], series: [{ metric: 'a', values: [40, 100] }] }, preview)).toEqual([null]);
+    expect(splitAt(data.x, data.series[1]!.values, 2)).toEqual({
+      measured: [null, 20, null, null],
+      foreseen: [null, 20, 60, 80],
+    });
+  });
+
+  it('stands the cursor on the step it is in, dots the first full point and fits the caption', () => {
+    // before now (and without a preview) the nearest point; in the preview the last point at or before the cursor
+    expect(stepIndex(data.x, 1.6, preview, 1)).toBe(1);
+    expect(stepIndex(data.x, 8, undefined, 3)).toBe(3);
+    expect(stepIndex(data.x, 4.9, preview, 2)).toBe(1);
+    expect(stepIndex(data.x, 8, preview, 3)).toBe(2);
+    expect(stepIndex(data.x, 9, preview, 3)).toBe(3);
+    // a series that reaches the top in the preview is dotted at its first such point; one before now does not count
+    expect(topPoints(data, preview)).toEqual([{ x: 5, position: 0 }]);
+    expect(topPoints({ x: [1, 2], series: [{ metric: 'a', values: [100, 50] }] }, preview)).toEqual([]);
+    const measure = (text: string) => text.length;
+    expect(fitting(['Preview · long', 'Preview'], 20, measure)).toBe('Preview · long');
+    expect(fitting(['Preview · long', 'Preview'], 10, measure)).toBe('Preview');
+    expect(fitting(['Preview · long', 'Preview'], 3, measure)).toBe('');
+  });
+
+  it('draws the preview in the sparkline of a phone, and marks the foreseen rows of the data table', async () => {
+    const list = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    window.matchMedia = vi.fn(() => list) as never;
+    const view = render(wrap(<Chart id="free" {...props} data={data} labels={['A', 'B']} preview={preview} />));
+    // labelled with the newest measured value of each line (never a foreseen one) as now, and the preview's caption
+    const spark = screen.getByTestId('monitoring.chart.sparkline');
+    expect(spark).toHaveTextContent('A: 50 c · B: 20 c (now) · Preview · long');
+    expect(spark.querySelector('svg')).toHaveAttribute('aria-label', 'A: 50 c · B: 20 c (now) · Preview · long');
+    // one time axis from 1 to 9 s: now (2 s) at 15 of 120; measured solid up to now, foreseen dashed as steps, a dot
+    // where A reaches the top (5 s)
+    expect(sparkAhead(data, preview, 100)).toEqual({
+      now: 15,
+      measured: ['M0.0 19.2 L15.0 16.0', 'M15.0 25.6'],
+      foreseen: ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'M15.0 25.6 H60.0 V12.8 H120.0 V6.4'],
+      dots: [{ x: 60, y: 0, position: 0 }],
+    });
+    const dot = view.container.querySelector('svg circle')!;
+    expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual(['60', '0', colorOf(0)]);
+    const paths = [...view.container.querySelectorAll('svg path')];
+    expect(paths.map((path) => [path.getAttribute('d'), path.getAttribute('data-part')])).toEqual([
+      ['M0.0 19.2 L15.0 16.0', null],
+      ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'preview'],
+      ['M15.0 25.6', null],
+      ['M15.0 25.6 H60.0 V12.8 H120.0 V6.4', 'preview'],
+    ]);
+    expect(paths[1]).toHaveAttribute('stroke-dasharray', '4 3');
+    expect(view.container.querySelector('svg rect')).toHaveAttribute('fill', PREVIEW_FILL);
+    expect(view.container.querySelector('svg line')).toHaveAttribute('x1', '15');
+    await act(async () => screen.getByTestId('monitoring.chart.table-toggle').click());
+    const rows = screen.getAllByTestId('monitoring.chart.table.row');
+    expect(rows.map((row) => row.getAttribute('data-kind'))).toEqual(['preview', 'preview', 'now', 'measured']);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      't9 · preview100 c80 c',
+      't5 · preview100 c60 c',
+      't2 · now50 c20 c',
+      't140 c–',
+    ]);
+  });
+});
+
 describe('data table', () => {
   it('shows every bucket of a range, newest first', () => {
     render(wrap(<DataTable {...props} timeLabel="Time" />));
     const rows = screen.getAllByTestId('monitoring.chart.table.row');
     expect(rows.map((row) => row.textContent)).toEqual(['t32 c', 't2–', 't11 c']);
+    expect(rows.every((row) => row.getAttribute('data-kind') === 'measured')).toBe(true);
+    expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
+  });
+
+  it('shows the points of a preview on top of the measured buckets of the longest range', () => {
+    // 360 measured steps (90 days), then now and two foreseen points: nothing is cut
+    const x = Array.from({ length: TABLE_ROWS + 3 }, (_, index) => index);
+    const data = { x, series: [{ metric: 'free', values: x.map(() => 50) }] };
+    render(wrap(<DataTable {...props} data={data} preview={{ ...preview, from: TABLE_ROWS }} timeLabel="Time" />));
+    const rows = screen.getAllByTestId('monitoring.chart.table.row');
+    expect(rows).toHaveLength(TABLE_ROWS + 3);
+    expect(rows.at(-1)).toHaveAttribute('data-kind', 'measured');
     expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
   });
 

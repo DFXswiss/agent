@@ -22,7 +22,8 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub
 
 EXPECTED_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    "font-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'"
+    "font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; "
+    "frame-ancestors 'none'"
 )
 EXPECTED_HEADERS = {
     "content-security-policy": EXPECTED_CSP,
@@ -165,10 +166,12 @@ def test_every_spa_route_serves_the_page(web: HubHarness, path: str) -> None:
 
 
 def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
-    assert len(SPA_ROUTES) == 32  # 27 + the support area (ADR-096) + the hosted orchestrator and unassigned monitoring
+    # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring and "Who used how much"
+    assert len(SPA_ROUTES) == 33
     assert "/orchestrator" in SPA_ROUTES
     assert "/o/{org}/monitoring/unassigned" in SPA_ROUTES
     assert "/subscriptions" in SPA_ROUTES
+    assert "/subscriptions/usage" in SPA_ROUTES
     assert "/invite" in SPA_ROUTES
     assert "/connect" in SPA_ROUTES
     assert "/o/{org}/s/{session}" in SPA_ROUTES
@@ -244,6 +247,35 @@ def test_without_a_build_the_page_is_unavailable(
         assert response.status_code == 503
         assert response.json() == {"error": "unavailable"}
         assert hub.anon.get("/unknown").status_code == 503
+
+
+def test_the_installable_app_files(web: HubHarness, static_dir: Path) -> None:
+    """06-web.md section 10.6: the manifest and the service worker revalidated at the root, the icons for a day."""
+    for path in ("/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"):
+        missing = web.anon.get(path)
+        assert (missing.status_code, missing.json()) == (404, {"error": "not_found"}), path
+    (static_dir / "manifest.webmanifest").write_text('{"name":"agent.dfx.swiss"}', encoding="utf-8")
+    (static_dir / "sw.js").write_text("self.addEventListener('push', () => {});\n", encoding="utf-8")
+    (static_dir / "icons").mkdir()
+    (static_dir / "icons" / "icon-192.png").write_bytes(b"\x89PNG\r\n")
+    manifest = web.anon.get("/manifest.webmanifest")
+    assert (manifest.status_code, manifest.json()) == (200, {"name": "agent.dfx.swiss"})
+    assert manifest.headers["content-type"] == "application/manifest+json"
+    assert manifest.headers["cache-control"] == "no-cache"
+    worker = web.anon.get("/sw.js")
+    assert worker.status_code == 200
+    assert worker.text.startswith("self.addEventListener")
+    assert worker.headers["content-type"] == "text/javascript; charset=utf-8"
+    assert worker.headers["cache-control"] == "no-cache"
+    icon = web.anon.get("/icons/icon-192.png")
+    assert (icon.status_code, icon.content) == (200, b"\x89PNG\r\n")
+    assert (icon.headers["content-type"], icon.headers["cache-control"]) == ("image/png", "public, max-age=86400")
+    for response in (manifest, worker, icon):
+        assert_security_headers(response)
+    for path in ("/icons/missing.png", "/icons/..%2fsecret.txt", "/icons/Icon.png", "/icons/icon.svg", "/icons/.png"):
+        response = web.base.get(path)
+        assert response.status_code == 404, path
+        assert "outside assets" not in response.text
 
 
 def test_static_dir_of_the_config(migrated_db: HubDatabase, static_dir: Path) -> None:

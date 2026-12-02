@@ -315,7 +315,8 @@
         "model_quota_exhausted",
         "device_failed",
         "vm_set_aside",
-        "stalled"
+        "stalled",
+        "local_unreachable"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -591,7 +592,8 @@
         "mailbox.check",
         "github.pull_status",
         "vnc.open",
-        "mac.restore"
+        "mac.restore",
+        "process.profile"
       ]
     },
     "request_state": {
@@ -662,7 +664,7 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU (contracts/changes/DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib (contracts/changes/DEVICE-CPU.md)"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",

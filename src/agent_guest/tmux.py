@@ -22,7 +22,8 @@ Interface:
 
 * ``session_name(session_id) -> str`` - ``s-<session_id>``
 * ``Tmux(socket=SOCKET, run=subprocess.run, scope=True)`` - ``argv(*args)``, ``new_session(name, command)``,
-  ``has_session(name)``, ``kill_session(name)``, ``send_keys(name, *keys, literal=False)``, ``capture(name)``
+  ``has_session(name)``, ``list_sessions()``, ``kill_session(name)``, ``send_keys(name, *keys, literal=False)``,
+  ``capture(name)``
 * ``write_launch(path, command, status, env=None)`` - the launch file (0600)
 * ``read_status(path) -> int | None`` - the exit status written by ``exec``
 * ``main(argv=None, *, call=...) -> int`` - the ``exec`` entry point
@@ -105,10 +106,16 @@ class Tmux:
             unit = f"agent-tmux-{name[2:]}-{os.urandom(4).hex()}"
             argv = ["systemd-run", "--scope", "--quiet", "--collect", f"--unit={unit}", "--", *argv]
         self._call(argv)
-        self._call(self.argv("set-option", "-t", name, "remain-on-exit", "off"), check=False)
+        # `=<name>:` - the exact session for a command that takes a pane target (`=<name>` alone finds no pane)
+        self._call(self.argv("set-option", "-t", f"={name}:", "remain-on-exit", "off"), check=False)
 
     def has_session(self, name: str) -> bool:
         return self._call(self.argv("has-session", "-t", f"={name}"), check=False).returncode == 0
+
+    def list_sessions(self) -> frozenset[str] | None:
+        """The names of every session of this server; None when tmux answers with an error (no server, for one)."""
+        result = self._call(self.argv("list-sessions", "-F", "#{session_name}"), check=False)
+        return frozenset(result.stdout.split()) if result.returncode == 0 else None
 
     def kill_session(self, name: str) -> bool:
         return self._call(self.argv("kill-session", "-t", f"={name}"), check=False).returncode == 0

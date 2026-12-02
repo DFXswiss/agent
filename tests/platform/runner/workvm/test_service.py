@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import time
@@ -96,9 +97,14 @@ def boundary_config(**changes: Any) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
-def check(answers: Answers, **changes: Any) -> tuple[bool, FakeRun, Boundary]:
+def watching(state: str | None = "ok utun4") -> Any:
+    """The watcher's state line as `firewall.read_state` gives it (None: no fresh state, no watcher runs)."""
+    return lambda: state
+
+
+def check(answers: Answers, state: str | None = "ok utun4", **changes: Any) -> tuple[bool, FakeRun, Boundary]:
     run = FakeRun(answers)
-    boundary = Boundary(boundary_config(**changes), SLOTS, run)
+    boundary = Boundary(boundary_config(**changes), SLOTS, run, watcher_state=watching(state))
     ok = asyncio.run(boundary())
     return ok, run, boundary
 
@@ -121,7 +127,7 @@ def test_boundary_holds_without_internet_while_the_client_is_down() -> None:
 
 def test_boundary_is_cached_for_the_ttl() -> None:
     run = FakeRun(healthy())
-    boundary = Boundary(boundary_config(), SLOTS, run)
+    boundary = Boundary(boundary_config(), SLOTS, run, watcher_state=watching())
 
     async def twice() -> list[bool]:
         first = await boundary()
@@ -141,7 +147,7 @@ def test_boundary_is_cached_for_the_ttl() -> None:
 @pytest.mark.parametrize(("test_mode", "expected"), [(True, True), (False, False), (None, False)])
 def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected: bool) -> None:
     ok, run, boundary = check({}, workvm_slots_self=True, test_mode=test_mode)
-    assert (ok, boundary.internet) == (expected, expected)
+    assert (ok, boundary.internet, asyncio.run(boundary.holds())) == (expected, expected, expected)
     assert run.calls == []
 
 
@@ -158,6 +164,175 @@ def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected:
 def test_boundary_fails_closed(changes: Answers) -> None:
     ok, _, boundary = check({**healthy(), **changes})
     assert (ok, boundary.internet) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("state", "problem"),
+    [
+        (None, "watcher_down"),
+        ("unhooked", "watcher_unhooked"),
+        ("unordered", "watcher_unordered"),
+        ("", "watcher_state"),
+    ],
+)
+def test_boundary_fails_without_a_running_watcher(state: str | None, problem: str) -> None:
+    """HOT-57: the filter itself may look right (the anchor loaded once), but without a watcher with a fresh `ok` it
+    is not kept: the boundary fails and names the watcher first."""
+    ok, _, boundary = check(healthy(), state=state)
+    assert (ok, boundary.internet, boundary.problems) == (False, False, (problem,))
+    # only a missing watcher keeps the running VMs for a while (the reload of `workvm install`, HOT-57)
+    assert boundary.held is (problem == "watcher_down")
+
+
+def test_boundary_status_names_the_watcher_before_the_filter() -> None:
+    answers = {**healthy(), (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr"): (0, "pass all\n")}
+    status = service.boundary_status(SLOTS, FakeRun(answers), watching(None))
+    assert status is not None
+    assert status.problems == ("watcher_down", "anchor_mismatch")
+    assert service.boundary_status(SLOTS, FakeRun(healthy()), watching()) == firewall.check(
+        firewall.sudo_run(FakeRun(healthy())), [firewall.Slot(i, a, 601 + i, p) for i, a, p in SLOTS], 500
+    )
+
+
+def test_boundary_status_refuses_a_slot_the_anchor_refuses() -> None:
+    answers = {**healthy(), ("/usr/bin/id", "-u", "agentwvm01"): (0, "601\n")}  # the same UID twice
+    assert service.boundary_status(SLOTS, FakeRun(answers), watching()) is None
+
+
+def test_boundary_raises_the_alarm_once_and_logs_the_recovery() -> None:
+    """HOT-57: the boundary that stops holding is reported (log line and audit row through `alert`), once per failure,
+    and its recovery is logged. A watcher that is only missing (`watcher_down`, the filter matches) keeps the running
+    VMs for `WATCHER_GRACE` (the reload of `workvm install`) and raises no alarm before; new VMs wait meanwhile."""
+    lines: list[str] = []
+    raised: list[tuple[str, ...]] = []
+    state: list[str | None] = [None]
+
+    async def alert(problems: Sequence[str]) -> None:
+        raised.append(tuple(problems))
+
+    boundary = Boundary(
+        boundary_config(), SLOTS, FakeRun(healthy()), watcher_state=lambda: state[0], log=lines.append, alert=alert
+    )
+
+    async def rounds() -> list[tuple[bool, bool]]:
+        seen = []
+        for value, age in ((None, 0.0), (None, service.WATCHER_GRACE), ("ok utun4", 0.0), (None, 0.0)):
+            state[0] = value
+            boundary.checked_at -= service.BOUNDARY_TTL
+            if boundary.down_since is not None:
+                boundary.down_since -= age
+            seen.append((await boundary(), await boundary.holds()))
+        return seen
+
+    assert asyncio.run(rounds()) == [(False, True), (False, False), (True, True), (False, True)]
+    assert raised == [("watcher_down",)]
+    assert lines == [
+        "runner.alert workvm_boundary problems=watcher_down",
+        "runner.workvm boundary_restored",
+    ]
+
+
+def test_a_missing_watcher_is_checked_again_soon() -> None:
+    """While only the watcher is missing the check is repeated after `WATCHER_RECHECK`, not after the full TTL: a
+    device whose watcher is back offers work VMs within seconds."""
+    state: list[str | None] = [None]
+    boundary = Boundary(boundary_config(), SLOTS, FakeRun(healthy()), watcher_state=lambda: state[0])
+
+    async def rounds() -> list[bool]:
+        first = await boundary()
+        state[0] = "ok utun4"
+        cached = await boundary()
+        boundary.checked_at -= service.WATCHER_RECHECK
+        return [first, cached, await boundary()]
+
+    assert asyncio.run(rounds()) == [False, False, True]
+    assert service.WATCHER_RECHECK < service.BOUNDARY_TTL < service.WATCHER_GRACE
+
+
+def test_retired_slots_are_the_ones_the_anchor_file_blocks_entirely(tmp_path: Path) -> None:
+    """HOT-57: only a slot whose account the install's anchor file blocks as retired counts as retired; an unknown UID,
+    a UID of another account, a slot within the count and a missing file name none."""
+    slots = [firewall.Slot(0, "agentwvm00", 601, 47200)]
+    names = {640: "agentwvm02", 641: "agentwvm03", 650: "someone", 601: "agentwvm00"}
+    text = firewall.render(slots, None, 500, retired=[640, 641, 650, 660])
+    found = service.retired_slots("agent", 2, 47200, anchor_text=lambda: text, account_of=names.get)
+    assert found == frozenset({2, 3})
+    assert service.retired_slots("agent", 4, 47200, anchor_text=lambda: text, account_of=names.get) == frozenset()
+    assert service.retired_slots("agent", 1, 47200, anchor_text=lambda: "", account_of=names.get) == frozenset()
+    anchor = tmp_path / "anchor"
+    assert service._anchor_text(str(anchor)) == ""
+    anchor.write_text(text, encoding="utf-8")
+    assert service._anchor_text(str(anchor)) == text
+    assert service._account_of(os.getuid()) is not None
+    assert service._account_of(2**31 - 7) is None
+
+
+def test_a_filter_problem_never_gets_the_grace_of_a_missing_watcher() -> None:
+    answers = {**healthy(), (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr"): (0, "pass all\n")}
+    for state in (None, "ok utun4"):
+        boundary = Boundary(boundary_config(), SLOTS, FakeRun(answers), watcher_state=watching(state))
+        assert asyncio.run(boundary.holds()) is False
+        assert boundary.down_since is None
+
+
+def test_boundary_alarm_failure_is_logged_not_raised() -> None:
+    lines: list[str] = []
+
+    async def broken(_problems: Sequence[str]) -> None:
+        raise RuntimeError("outbox")
+
+    boundary = Boundary(boundary_config(), SLOTS, FakeRun({}), log=lines.append, alert=broken)
+    assert asyncio.run(boundary()) is False
+    assert boundary.problems == ("unreadable",)
+    assert lines == [
+        "runner.alert workvm_boundary problems=unreadable",
+        "runner.workvm boundary_alert_failed error=RuntimeError",
+    ]
+    assert asyncio.run(service._no_boundary_alarm(("x",))) is None
+
+
+def test_boundary_alarm_writes_the_audit_row(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    items: list[tuple[str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, _conn: Any, kind: str, body: dict[str, Any]) -> None:
+            items.append((kind, body))
+
+    @contextlib.asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        yield None
+
+    env = SimpleNamespace(outbox=Outbox(), transaction=transaction)
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda _context: found[0])
+    alarm = service.BoundaryAlarm(SimpleNamespace())
+    asyncio.run(alarm(("watcher_down", "anchor_mismatch")))
+    assert items == []  # no session service yet: nothing to write
+    found[0] = SimpleNamespace(env=env)
+    asyncio.run(alarm(("watcher_down", "anchor_mismatch")))
+    asyncio.run(alarm(()))
+    assert items == [
+        (
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm_boundary",
+                "target_id": "watcher_down",
+                "detail": {"alert": "workvm_boundary", "value": 2},
+            },
+        ),
+        (
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm_boundary",
+                "target_id": "unknown",
+                "detail": {"alert": "workvm_boundary", "value": 0},
+            },
+        ),
+    ]
 
 
 # -- templates and bases -----------------------------------------------------------------------------------------

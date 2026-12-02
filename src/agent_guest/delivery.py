@@ -9,7 +9,13 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
 1. Wait until the session can take input: state ``prompt_delivering`` or ``idle`` and the input box visible in the
    pane. A ``working`` session is waited for without limit (the turn ends with the Stop hook); every other live
    state (``sandbox_ready``, ``agent_starting``, ``suspended``: a start or resume in progress) at most
-   ``WAIT_SECONDS``. A session that ends (``stopping``, ``stopped``, ``failed``) refuses the prompt.
+   ``WAIT_SECONDS``. A session that ends (``stopping``, ``stopped``, ``failed``) refuses the prompt. The runner hands
+   the next prompt of a working main session over at once (2026-12-02, ``agent_guest.waiting`` tells the agent):
+   after an ``interrupt`` ended that turn the prompt waits ``INTERRUPT_SETTLE_SECONDS`` once more, and when the
+   session was suspended meanwhile (a credit or model pause interrupts and suspends it) and is still suspended at
+   the end of the wait, the unused registration is withdrawn without a refusal (``_drop``): the runner hands it over
+   again with the resume. Such a prompt waits for a resume that is starting (``sandbox_ready``, ``agent_starting``)
+   without limit, as for ``working``: the resumed agent gets it once it is ready.
 2. Empty the input: capture the pane and send ``C-e C-u`` (three times per round; each removes one visual line of the
    input) until the input box reads empty, at most ``CLEAR_ROUNDS`` rounds (text that two rounds do not change is no
    input, for example a hint, and is left to the check of step 3). Claude Code puts an interrupted prompt and
@@ -99,6 +105,14 @@ WAIT_SECONDS = 120.0
 ACCEPT_SECONDS = 10.0
 READY_SECONDS = 30.0
 READY_SLOW_POLL = 1.0
+WORKING_POLL_SECONDS = 1.0
+"""The longest wait between two looks of a prompt queued while its session works: the wait doubles from ``poll`` while
+the session stays ``working`` (HOT-55: a turn can last many minutes; the prompt goes in at most a second after it)."""
+INTERRUPT_SETTLE_SECONDS = 1.5
+"""How long a prompt held for a working session waits after an ``interrupt`` ended the turn before it is typed: a
+credit or model pause interrupts and then suspends the session (``agent_runner.billing.pause``,
+``agent_runner.model.fallback``), and its suspend comes within this time; a person's interrupt delays the prompt by
+it."""
 TOOLS_SECONDS = 25.0
 TOOLS_RESTARTS = 2
 TOOLS_UNAVAILABLE = "tools_unavailable"
@@ -118,6 +132,8 @@ COMPLETION_CHARS = frozenset("@\t")
 _COMMAND_RE = re.compile(r"(?:!|/[A-Za-z0-9_:-]+(?:\s|$))")
 READY_STATES = frozenset({"prompt_delivering", "idle"})
 STARTING_STATES = frozenset({"sandbox_ready", "agent_starting", "suspended"})
+RESUME_STATES = STARTING_STATES - {"suspended"}
+"""The start of a resumed agent: a prompt held for a working session waits for it without limit (step 1)."""
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _SPACE_RE = re.compile(r"\s+")
 
@@ -272,6 +288,7 @@ class Delivery:
     _queued: set[tuple[str, str]] = field(default_factory=set, init=False)
     _pane_locks: dict[str, threading.Lock] = field(default_factory=dict, init=False)
     _restarts: dict[str, int] = field(default_factory=dict, init=False)
+    _interrupted: dict[str, float] = field(default_factory=dict, init=False)
     _threads: list[threading.Thread] = field(default_factory=list, init=False)
 
     # -- plumbing -----------------------------------------------------------------------------------------------
@@ -366,11 +383,18 @@ class Delivery:
             return False
         name = tmux.session_name(session_id)
         attempts = 0
+        seen: set[str] = set()
         while True:
-            if not self._wait_ready(session_id):
-                if not self._closed.is_set():
+            if not self._wait_ready(session_id, seen):
+                if self._closed.is_set():
+                    return False
+                if "working" in seen and self._state(session_id) == "suspended":
+                    self._drop(session_id, prompt_id)
+                else:
                     self._refuse(session_id, prompt_id)
                 return False
+            if self._settle(session_id):
+                continue  # an interrupt ended the turn just now: look at the state again (a pause suspends it)
             with self.pane_lock(session_id):
                 session = self._session(session_id)
                 if session is None or session.state not in READY_STATES:
@@ -402,20 +426,61 @@ class Delivery:
                 self._empty(name, session_id)  # a pane that is gone keeps nothing
         self._refuse(session_id, prompt_id)
 
-    def _wait_ready(self, session_id: str) -> bool:
+    def _state(self, session_id: str) -> str | None:
+        session = self._session(session_id)
+        return None if session is None else session.state
+
+    def _drop(self, session_id: str, prompt_id: str) -> None:
+        """The prompt was held for a working session that was suspended meanwhile (a credit or model pause interrupts
+        and suspends it) and is still suspended at the end of the wait: its unused registration is withdrawn without a
+        refusal, so the runner hands it over again with the resume (``agent_runner.prompts.deliver``: a ``typed`` row
+        of a suspended session); a refusal would end the instruction for good. A resume that is still starting is
+        waited for without limit (``_wait_ready``), so this worker types it once the resumed agent is ready."""
+        with self._lock:
+            self._queued.discard((session_id, prompt_id))
+        with self.context.journal.transaction() as db:
+            db.execute(
+                "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
+                (session_id, prompt_id),
+            )
+
+    def _settle(self, session_id: str) -> bool:
+        """After an ``interrupt`` of the session: wait the rest of ``INTERRUPT_SETTLE_SECONDS`` once; True when it
+        waited (the caller looks at the state again)."""
+        with self._lock:
+            at = self._interrupted.pop(session_id, None)
+        if at is None:
+            return False
+        left = INTERRUPT_SETTLE_SECONDS - (self.context.journal.clock.now() - at)
+        if left <= 0:
+            return False
+        self._pause(left)
+        return True
+
+    def _wait_ready(self, session_id: str, seen: set[str] | None = None) -> bool:
+        """Wait until the session takes input (step 1 of the module text); ``seen`` collects the states looked at."""
         waited = 0.0
+        interval = self.poll
         while True:
             session = self._session(session_id)
+            if session is not None and seen is not None:
+                seen.add(session.state)
             if session is None or session.state not in READY_STATES | STARTING_STATES | {"working"}:
                 return False
             if session.state in READY_STATES and self._box(session_id) is not None:
                 return True
-            if session.state != "working":
+            resumed = seen is not None and "working" in seen and session.state in RESUME_STATES
+            if session.state != "working" and not resumed:
+                interval = self.poll
                 if waited >= self.wait_seconds:
                     return False
                 waited += self.poll
-            if not self._pause(self.poll):
+            elif resumed:
+                interval = self.poll  # held for a working session that a pause suspended: its resume is waited for
+            if not self._pause(interval):
                 return False
+            if session.state == "working":
+                interval = min(interval * 2, max(WORKING_POLL_SECONDS, self.poll))
 
     def _clear(self, name: str) -> None:
         for _ in range(CLEARS):
@@ -547,9 +612,12 @@ class Delivery:
     # -- interrupt ----------------------------------------------------------------------------------------------
 
     def interrupt(self, session_id: str) -> None:
-        """``Escape`` into the pane (raises ``tmux.TmuxError`` when the pane is gone)."""
+        """``Escape`` into the pane (raises ``tmux.TmuxError`` when the pane is gone); a held prompt then waits
+        ``INTERRUPT_SETTLE_SECONDS`` before it is typed (``_settle``)."""
         with self.pane_lock(session_id):
             self.pane.send_keys(tmux.session_name(session_id), "Escape")
+        with self._lock:
+            self._interrupted[session_id] = self.context.journal.clock.now()
 
     # -- TUI ready ----------------------------------------------------------------------------------------------
 

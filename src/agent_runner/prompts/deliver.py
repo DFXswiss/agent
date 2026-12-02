@@ -29,8 +29,19 @@
 - **Hand-over by session state**:
   * `idle`, `prompt_delivering` (a start without initial prompt): write-ahead `registered`, decrypt into memory,
     `POST /v1/sessions/{id}/prompts` (hash registered first, the guest then types it), `typed`;
+  * `working` (a main session in a turn, `WORKING`): the same hand-over at once. A turn can last hours (the agent
+    waits for test runs and subagents), and an instruction that waited for its end never arrived, also not a stop
+    (observed 2026-12-02). The guest holds the prompt until the turn ends (`agent_guest.delivery`: a `working`
+    session is waited for) and meanwhile tells the agent in every tool answer that an instruction waits, so it ends
+    its turn (`agent_guest.waiting`); an interrupt ends the turn at once and the guest types the prompt without a
+    round trip through the runner. Only the head goes over: the next prompt still waits for its acceptance, and a
+    prompt held by the guest can no longer be withdrawn (`withdraw`). Only a guest that knows this gets it
+    (`guest_features.INSTRUCTION_WAITING`); an older one gets the prompt when the turn ends, as before. A row the
+    guest held when its session was suspended (a credit or model pause, a device restart) goes back to `registered`
+    and is handed over again in whatever state the resumed session is - also `working` on the pause's own
+    continuation (`typed` and `RESUMABLE`);
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
-  * `working` and the start states before `prompt_delivering`: wait (woken by the next `session.state`);
+  * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
 
   The initial prompt of a start goes on the agent's command line (`first.py`, channel `start`); it is never sent
@@ -88,6 +99,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.failover import failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
+from agent_runner.subagents import guest_features
 
 ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
@@ -102,6 +114,9 @@ REFRESH_TIMEOUT_S = 2.0
 UNVERIFIED = "prompt_unverified"
 GUEST_REFUSED = "prompt_guest_refused"
 SENDABLE = frozenset({"idle", "prompt_delivering"})
+WORKING = "working"
+"""A main session in a turn: its next prompt is handed to the guest at once, which holds it until the turn ends and
+tells the agent in its tool answers that an instruction waits (module docstring)."""
 RESUMABLE = frozenset({"suspended", "resuming"})
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
@@ -166,6 +181,9 @@ class Deliverer:
         self.resumer = Resumer(env)
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
+        self.wanted: dict[str, int] = {}
+        """Sessions whose `advance` waits for the lock, with the number of waiting calls: the branch keeper gives way to
+        them (review of HOT-43)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -400,7 +418,17 @@ class Deliverer:
         """Hand the session's next prompt to the guest when its state allows it (see the module docstring)."""
         if self.env.clock() < self.not_before.get(session_id, 0.0):
             return
-        async with self.lock(session_id):
+        lock = self.lock(session_id)
+        # a holder of the lock (the branch keeper) stops at its next safe point; counted, so a second `advance` waiting
+        # for the same session keeps it wanted after the first took the lock
+        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
+        try:
+            await lock.acquire()
+        finally:
+            self.wanted[session_id] -= 1
+            if self.wanted[session_id] <= 0:
+                del self.wanted[session_id]
+        try:
             while True:
                 async with self.env.transaction() as conn:
                     session = await records.get(conn, session_id)
@@ -409,6 +437,8 @@ class Deliverer:
                     return
                 if not await self._head(session, rows[0]):
                     return
+        finally:
+            lock.release()
 
     async def _head(self, session: LocalSession, head: queue.Delivery) -> bool:
         """Act on the head row; True when the next row may be looked at at once (this one was refused)."""
@@ -416,13 +446,24 @@ class Deliverer:
         if head.state != "pending":
             in_start = state in records.START_CHAIN
             ready = state in SENDABLE and not (in_start and head.channel == "start")
-            due = (head.state == "registered" and head.channel == "prompt") or head.age >= TYPED_RETRY_S
+            due = (head.state == "registered" and head.channel == "prompt") or (
+                head.age >= TYPED_RETRY_S and self._ready_for(session) >= TYPED_RETRY_S
+            )
             if ready and due:
                 await self._send(session, head)
-            elif state in RESUMABLE and head.channel == "prompt" and head.state == "registered":
+            elif state == WORKING and head.state == "registered" and head.channel == "prompt":
+                if await self._holds_while_working(session):
+                    await self._send(session, head)
+            elif state in RESUMABLE and head.channel == "prompt" and head.state in ("registered", "typed"):
+                if head.state == "typed":
+                    # the guest held it for a working session and let it go with the suspension (a credit or model
+                    # pause, a device restart): to be handed over again, whoever resumes the session and whatever
+                    # state it is in then - also `working` on the pause's own continuation
+                    async with self.env.transaction() as conn:
+                        await queue.set_state(conn, head.event_id, "registered", expected=("typed",))
                 await self._resume_then_send(session, head)
             return False
-        if state in SENDABLE or state in RESUMABLE:
+        if state in SENDABLE or state in RESUMABLE or (state == WORKING and await self._holds_while_working(session)):
             async with self.env.transaction() as conn:
                 held = (
                     head.task_id is not None
@@ -438,11 +479,25 @@ class Deliverer:
                     opened = await self._checked_prompt(conn, session, head)
                 except PromptRefused:
                     return True
-            if state in SENDABLE:
+            if state in SENDABLE or state == WORKING:
                 await self._send(session, head, opened)
             else:
                 await self._resume_then_send(session, head, opened)
         return False
+
+    async def _holds_while_working(self, session: LocalSession) -> bool:
+        """The guest of the session's VM holds a prompt for a working session, tells the agent and keeps it through a
+        pause (`guest_features.INSTRUCTION_WAITING`); an older guest gets the prompt when the turn ends, as before."""
+        async with self.env.transaction() as conn:
+            return await guest_features.current_guest(conn, session.vm_id, guest_features.INSTRUCTION_WAITING)
+
+    def _ready_for(self, session: LocalSession) -> float:
+        """Seconds the session has been ready for a prompt: for `idle` since the journal reported it (counted from now
+        when not seen yet, as for the idle suspension), so a prompt the guest held through a long turn is not sent
+        again the moment that turn ends; for `prompt_delivering` the time is not known here and does not hold back."""
+        if session.state != "idle":
+            return TYPED_RETRY_S
+        return self.env.clock() - self.idle_since.setdefault(session.id, self.env.clock())
 
     async def _resume_then_send(
         self, session: LocalSession, head: queue.Delivery, opened: Opened | None = None
@@ -659,6 +714,9 @@ class Deliverer:
             self.line(f"control_failed session_id={session_id} action={action} code={exc.code}")
             return False
         self.line(f"control session_id={session_id} action={action}")
+        # the turn ended: a waiting prompt goes over now, not with the next round
+        self._settled(session_id)
+        self.wake()
         return True
 
     # -- loop ----------------------------------------------------------------------------------------------------
