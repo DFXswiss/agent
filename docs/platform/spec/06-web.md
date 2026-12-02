@@ -1519,10 +1519,11 @@ VM or session start indicator prohibited by principle 5.
 
 Every piece of information is shown only once on a page, in one clean, professionally ordered presentation (rule of
 2026-12-02). A page never renders the same data a second time in another form: not a card list and a table of the
-same rows, not a summary and a detail view that repeat the same values side by side, not the same count or figure in
-two places. A page that offers several levels of detail (a total, a click its items, a click an item's details) shows
-each value on exactly one level; a field that only a second rendering offered moves into the one presentation, so
-removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
+same rows, not a second list, table or panel that repeats the fields of items the page already shows. The levels of one
+presentation (a total, a click its items, a click an item's details) are not a second rendering: a level summarises
+the level it opens (the total of its items, an item's one figure and when it resets – a total over one item may equal
+that item's figure and stays its own figure), and each field of an item stands on one level only. A field that only a
+second rendering offered moves into the one presentation, so removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
 how it is computed, with the numbers it is computed from) is not a second rendering. Another page may show the same
 information in its own context (the card "My subscriptions" of the home page and the page `/subscriptions`).
 Reviews check this rule for every change of a page of the web client: a second rendering of the same data is a
