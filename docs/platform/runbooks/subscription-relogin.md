@@ -54,8 +54,9 @@ signs in with the account of the first.
    printf '%s' "$CODE" | agent-platform claude login --request <request_id> --code
    ```
 
-8. **Verify.** `agent-platform subscriptions list` must show the subscription `logged_in` with `email` `<address>`.
-   If the address is wrong, log it out at once (`subscriptions logout --id <subscription_id>`) and start again at
+8. **Verify.** `agent-platform subscriptions list` must show the subscription with `email` `<address>` at once. Its
+   `status` turns `logged_in` with the device's next measurement (up to about 15 minutes); until then it may still
+   show the old `check_needed` or `login_needed`. If the address is wrong, log it out at once (`subscriptions logout --id <subscription_id>`) and start again at
    step 1. Then sign out of claude.ai before the next subscription.
 
 ## 3. Read-only subscriptions (measure only)
