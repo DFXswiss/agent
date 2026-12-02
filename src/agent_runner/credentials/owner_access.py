@@ -18,8 +18,8 @@ its owner switched it on:
 - the released body is usable (the kind's `parse` answers an object) - `rights_denied` otherwise (`unusable`: a new
   release does not help, the credential has to be stored again).
 
-`open_released(context, operation, session, kind, parse=..., texts=...)` returns what `parse` made of the body for one use or
-raises `CheckFailed` with the kind's sentence (`Refusals`). The opened body lives only in the returned object, is
+`open_released(context, operation, session, kind, parse=..., texts=...)` returns what `parse` made of the body for one
+use or raises `CheckFailed` with the kind's sentence (`Refusals`). The opened body lives only in the returned object, is
 never logged and never leaves the device; a hub that cannot be reached is `hub_unreachable`.
 
 `plain(text, secrets)` is the one form in which a message of the service a credential signs in to reaches a
