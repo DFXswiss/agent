@@ -728,7 +728,12 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and at a restart. Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
-- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order they came in. A request goes when every
+- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
+  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
+  and in the device's admission (its age); the place ends with the VM, another failure, or the end of the session or
+  task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
+  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).

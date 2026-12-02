@@ -74,6 +74,8 @@ START_CORES = 1.0
 """Cores a VM just admitted takes while it boots (clone 0.2 s, boot about 9 s, then its agents start, 2026-12-02)."""
 START_S = 30.0
 """How long an admitted VM counts as booting (`START_CORES`)."""
+RATE_WINDOW_S = 1800.0
+"""The admissions of this long are the rate a waiting request's estimate extrapolates (`estimate_s`)."""
 SESSION_CORES = 1.0
 """Idle cores a work, browser, test or CI VM leaves for sessions above the host's reserve - the start of one more
 session stays possible, also on a small device: work VMs wait first."""
@@ -191,6 +193,9 @@ class Admission:
         self.sampling = asyncio.Lock()
         self.starts: list[float] = []
         """When the VMs of the last `START_S` were admitted (`started`)."""
+        self.admitted: list[tuple[float, str]] = []
+        """When and of which kind the VMs of the last `RATE_WINDOW_S` were admitted (`estimate_s`)."""
+        self.born = clock()
         self.refusals: dict[str, Verdict] = {}
         """The last refusal per kind (log and status)."""
         self.tickets: list[Ticket] = []
@@ -212,9 +217,12 @@ class Admission:
         return list(self.tickets)
 
     @contextlib.asynccontextmanager
-    async def waits(self, kind: str, memory_mib: int, *, group: str | None = None) -> AsyncIterator[Ticket]:
-        """A request of `kind` waits while inside; the ticket says since when (module docstring)."""
-        ticket = Ticket(kind, memory_mib, self.clock(), group)
+    async def waits(
+        self, kind: str, memory_mib: int, *, group: str | None = None, since: float | None = None
+    ) -> AsyncIterator[Ticket]:
+        """A request of `kind` waits while inside; the ticket says since when (module docstring) - `since` when the
+        request keeps the place of an earlier one of its task or session (`workvm.manager.Place`)."""
+        ticket = Ticket(kind, memory_mib, self.clock() if since is None else since, group)
         self.tickets.append(ticket)
         try:
             yield ticket
@@ -237,6 +245,7 @@ class Admission:
     async def started(self, kind: str) -> None:
         """A VM of `kind` was admitted: it holds `START_CORES` while it boots, and a session's hold ends."""
         self.booting()
+        self.admitted.append((self.clock(), kind))
         self.refusals.pop(kind, None)
         found = self.hold(kind)
         if found is not None:
@@ -246,6 +255,18 @@ class Admission:
     def booting(self) -> None:
         """A VM starts that no request waited for (a warm pool clone): it holds `START_CORES` for `START_S`."""
         self.starts.append(self.clock())
+
+    def estimate_s(self, kind: str, place: int) -> tuple[float | None, int, float]:
+        """How long the request at `place` (1: next) of `kind` will still wait if VMs of `kind` keep being admitted at
+        the rate of the last `RATE_WINDOW_S` (less since the daemon started): `place` times the mean interval. Returns
+        the estimate (None when no VM of `kind` was admitted in that time - then nothing can honestly be said), the
+        number admitted and the seconds they were counted over. An extrapolation, not a promise: running work that
+        ends sooner or later, other kinds that go first and new peaks change it."""
+        now = self.clock()
+        self.admitted = [(at, which) for at, which in self.admitted if now - at < RATE_WINDOW_S]
+        count = sum(1 for _at, which in self.admitted if which == kind)
+        window = min(RATE_WINDOW_S, max(now - self.born, 1.0))
+        return (place * window / count if count else None), count, window
 
     async def mirror(self) -> None:
         """Mirror the holds in `runner.workvm_wait` (kind, since, until) for the status; failures are ignored."""

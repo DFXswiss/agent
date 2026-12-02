@@ -256,6 +256,26 @@ def test_waiting_requests_are_admitted_one_by_one_with_the_ones_just_started() -
     assert sample.calls == 2  # type: ignore[attr-defined]
 
 
+def test_a_kept_place_waits_with_its_first_age_and_the_estimate_follows_the_admissions() -> None:
+    """A request that keeps the place of an earlier one of its task waits with that age (`since`); the estimate is
+    the place times the mean interval of the admissions of its kind in the last half hour - over the time since the
+    daemon started when that is shorter - and None when none was admitted."""
+    now = [100.0]
+    gate = gate_at(now)
+
+    async def body() -> list[Any]:
+        async with gate.waits(WORK, VM, since=40.0) as kept:
+            ages = [now[0] - kept.since]
+        await gate.started(WORK)
+        await gate.started(SESSION)
+        now[0] = 400.0  # 300 s since the daemon started, two admissions, one of them of `work`
+        early = gate.estimate_s(WORK, 3)
+        now[0] = 100.0 + admission.RATE_WINDOW_S + 1
+        return [ages, early, gate.estimate_s(WORK, 1), gate.estimate_s(CI, 1)]
+
+    assert asyncio.run(body()) == [[60.0], (900.0, 1, 300.0), (None, 0, 1800.0), (None, 0, 1800.0)]
+
+
 def test_the_longest_wait_per_kind() -> None:
     now = [100.0]
     gate = gate_at(now)

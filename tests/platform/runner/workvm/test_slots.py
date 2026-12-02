@@ -290,6 +290,92 @@ def test_a_stopped_vm_waits_while_a_starting_pool_entry_holds_its_slot(world: Wo
     assert [row["state"] for row in rows(world)] == ["stopped"]  # nothing is lost: the disk stays
 
 
+def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) -> None:
+    """2026-12-02 05:05 MEZ: under lasting load 34 requests waited, the oldest 26 minutes; a request that timed out
+    and came again stood at the back each time, so a task could never get its turn. The place belongs to the task: the
+    time-out names it with an estimate and keeps it, and the new request of the task goes ahead of a request of another
+    task that came in between - and gets the slot that frees first."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})  # holds the one slot
+        with pytest.raises(OperationFailed) as timed_out:
+            await vms.request(of(TASK_B), {})
+
+        async def no_time(seconds: float) -> None:  # the waits from here on take no time of the world's clock
+            await asyncio.sleep(0.01)
+
+        vms.deps.sleep = no_time
+        other = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        while len(vms.queue) < 1:
+            await asyncio.sleep(0.01)
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        while len(vms.queue) < 2:
+            await asyncio.sleep(0.01)
+        order = [waiter.place for waiter in vms.queue]
+        await vms.delete(await vm_of(vms, TASK), reason="idle")  # the slot frees
+        created = (await again)["created"]
+        still = [waiter.place for waiter in vms.queue]
+        other.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await other
+        return [timed_out.value, order, created, still, sorted(vms.places)]
+
+    error, order, created, still, places = world.run(body)
+    assert (error.code, error.retryable) == ("timeout", True)
+    assert "Place 1 of 1 in its queue" in error.message
+    assert "The place is kept for 1 minute:" in error.message
+    assert order == [("task", TASK_B), ("task", TASK_C)]  # the earlier place goes first
+    assert created is True
+    assert still == [("task", TASK_C)]
+    assert places == []  # TASK_B got its VM, TASK_C's request was cancelled: no place is left
+
+
+def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half_hour(world: World) -> None:
+    """The estimate is the place times the mean interval of the work VMs admitted in the last 30 minutes - or, when
+    none was admitted, says that there is no estimate instead of inventing one."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> list[str]:
+        clock = [0.0]
+        vms.deps.admission.clock = lambda: clock[0]
+        vms.deps.admission.born = -3600.0
+        await vms.request(of(TASK), {})  # one VM admitted at 0 s
+        clock[0] = 1500.0
+        with pytest.raises(OperationFailed) as estimated:
+            await vms.request(of(TASK_B), {})
+        clock[0] = 4000.0  # that admission is older than half an hour now
+        with pytest.raises(OperationFailed) as unknown:
+            await vms.request(of(TASK_C), {})
+        return [str(estimated.value.message), str(unknown.value.message)]
+
+    estimated, unknown = world.run(body)
+    assert "at the rate of the last 30 minutes (1 started) the turn comes in about 30 minutes" in estimated
+    assert "no VM of this kind started on this device in the last 30 minutes, so no estimate" in unknown
+    assert "Place 1 of 1" in unknown  # TASK_B's kept place does not wait now: it is not counted
+
+
+def test_a_kept_place_ends_with_its_session_or_after_the_queue_time(world: World) -> None:
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})
+        for task_id in (TASK_B, TASK_C):
+            with pytest.raises(OperationFailed):
+                await vms.request(of(task_id), {})
+        kept = sorted(vms.places)
+        await vms.session_ended(of(TASK_B))
+        after_end = sorted(vms.places)
+        world.now += timedelta(seconds=5)  # past the kept time of TASK_C's place
+        vms._place(None)
+        return [kept, after_end, sorted(vms.places)]
+
+    kept, after_end, expired = world.run(body)
+    assert kept == [("task", TASK_B), ("task", TASK_C)]
+    assert after_end == [("task", TASK_C)]
+    assert expired == []
+
+
 def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=2)
 
