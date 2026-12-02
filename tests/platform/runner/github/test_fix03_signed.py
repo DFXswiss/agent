@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from agent_runner.credentials import identities
-from agent_runner.github import commit, heavy, identity, push
+from agent_runner.github import commit, heavy, identity, merge_base, push
 from agent_runner.github.client import GitHubOptions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import store_scope_key
@@ -180,6 +180,11 @@ def test_without_a_choice_an_identity_that_signs_and_may_write_is_preferred(
         assert op.checked["data"]["github_identity"] == hidden
         assert op.result is not None
         assert verification(github, op.result["commit_sha"]) == (True, "valid")
+        # reads keep the order of ADR-078: no preference, no extra request (`identity.PREFERRING`)
+        read = await r.run(sid, "github.get_pull_request", {"repo": REPO, "number": 1})
+        assert read.state == "succeeded", read.answer
+        assert read.checked is not None
+        assert read.checked["data"]["github_identity"] != hidden
         # the push names GitHub's verification of the new commit
         sha = op.result["commit_sha"]
         pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})
@@ -292,6 +297,23 @@ def test_verification_reads_githubs_answer_or_says_unknown(answer: object, expec
     assert push.verification(answer) == expected
 
 
+def test_the_commit_pre_check_logs_its_phases_as_a_merge_base_does() -> None:
+    """`merge_base.Progress` in a pre-check (no session environment): the commit's phase lines name the operation;
+    without a log stream the phases are still noted."""
+    lines: list[str] = []
+    progress = merge_base.Progress(what="commit", operation_id="op-1", log=lines.append)
+    progress.phase("identity")
+    progress.phase("export", files=3)
+    assert [line.split(" elapsed_ms=")[0] for line in lines] == [
+        "runner.github commit_phase operation_id=op-1 phase=identity",
+        "runner.github commit_phase operation_id=op-1 phase=export",
+    ]
+    assert lines[1].endswith(" files=3")
+    quiet = merge_base.Progress(what="commit", operation_id="op-2")
+    quiet.phase("end")
+    assert [entry.split(":")[0] for entry in quiet.phases] == ["end"]
+
+
 def test_the_line_writer_writes_into_the_daemon_log() -> None:
     """`heavy.line_writer`: the pre-checks log an export slot wait into the daemon's log stream (FIX-03)."""
     assert heavy.line_writer(SimpleNamespace()) is None
@@ -344,9 +366,13 @@ def test_may_write_needs_a_write_right_and_is_kept(store_dsn: str, start_github:
         assert len(found) == 1
         assert await identity.may_write(kit.env.context, op, found[0], REPO) is True
         assert await identity.may_write(kit.env.context, op, found[0], "octo-org/hidden") is False
-        kept = getattr(kit.env.context, identity.WRITERS)
-        assert kept[(bot, found[0].found.version, REPO)][0] is True
-        kept[(bot, found[0].found.version, REPO)] = (False, kept[(bot, found[0].found.version, REPO)][1])
-        assert await identity.may_write(kit.env.context, op, found[0], REPO) is False  # kept
+        # `signs_for`: a key lends itself only to its own account, and only when the token is that account's
+        assert await identity.signs_for(kit.env.context, op, found[0], 103) is True
+        assert await identity.signs_for(kit.env.context, op, found[0], 101) is False
+        claimed = identity_body(login="octo-bot", user_id=104, token=BOT_TOKEN, signing_key=user_signing_key(BOT_SEED))
+        other = kit.hub.add(claimed, owner=ORG_A, kind="org")
+        listed = await identity.keyed(kit.env.context, op, session, book, listed=True)
+        [wrong] = [item for item in listed if item.found.id == other]
+        assert await identity.signs_for(kit.env.context, op, wrong, 104) is False  # its token is octo-bot's (103)
 
     run10(store_dsn, github, tmp_path, body)

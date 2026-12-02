@@ -35,21 +35,27 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
 - Both refusals end with the next step: `github_identity <id> (<login>)` of a record the acting human may act with
   (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may write the repository
   (`identity.keyed_writer`, `identity.may_write`: `GET /repos/{repo}` answers and leaves the push to the token, read
-  with the existing `fork.may_push` of the write types; kept 5 minutes per record version and repository), or, when
-  there is none, what a person can do.
-- Every operation that creates commits goes through this check: `github.commit` (also `merge: true`, the merge and
-  conflict resolution of ADR-084) and `github.rebase` (its pre-check calls `commit_identity`; it has no `signing`
-  parameter). The empty start commit of the open `allow_empty` change goes through `github.commit` as well, so it is
+  with the existing `fork.may_push` of the write types; the answer is kept by the client's existing response cache,
+  HOT-52, and the account check by its existing per-version memory), or, when there is none, what a person can do.
+- Every path that creates a commit of a task goes through this check: `github.commit` (also `merge: true`, the merge
+  and conflict resolution of ADR-084), `github.rebase` (its pre-check calls `commit_identity`; it has no `signing`
+  parameter) and the **branch keeper** of HOT-43, whose merge commits on task branches were unsigned too: it now
+  attributes and signs them with `commit.commit_identity` and `commit.attributed`, and when the commit cannot be
+  signed it does not merge - the outcome is `behind`, the session merges itself and its `github.commit` names the
+  reason. The empty start commit of the open `allow_empty` change goes through `github.commit` as well, so it is
   covered once it is merged; nothing of it is duplicated here.
 
 ## 3. Preferring an identity that signs (`identity._preferred`)
 
 The resolution order of ADR-078 section 3 gains one step after the defaults and before the human's primary record:
-when the operation names a repository and the primary record does not sign (`identity.own_signs`: neither it nor a
-record of the same account the human may use holds a key), the first record the human may act with that holds a key
-and may write the repository is taken. An explicit `github_identity`, a session or task choice and a default stay
-first: a person's choice is never overridden. The operator's account (E-06) only stands in for a person without an
-own account and is never preferred.
+for the types that write a task's branch or open its pull request (`identity.PREFERRING`: commit, push, rebase,
+create branch, create pull request, merge base - and the branch keeper's round, which resolves as a push to the pull
+request's repository), when the primary record does not sign (`identity.own_signs`: neither it nor a record of the
+same account the human may use holds a key whose token is that account's), the first record the human may act with
+that holds a key and may write the repository is taken. So the commits, the push, the pull request and the keeper's
+merges of a task act with one identity. Reads and comments keep the order of ADR-078 and pay nothing for it. An
+explicit `github_identity`, a session or task choice and a default stay first: a person's choice is never
+overridden. The operator's account (E-06) only stands in for a person without an own account and is never preferred.
 
 ## 4. The identity missing from the list at 10:36 (`github.list_identities`)
 
@@ -101,18 +107,35 @@ Measured from the operation list and the audit of the workgroup (2026-12-02, one
 - Commits of other sessions on the same device were registered within seconds during the same minutes (e.g.
   11:22:03 -> 11:22:08, 11:27:45 -> 11:27:54), so it was not a device-wide stop either.
 - The waits ended together, for operations of different identities (personal and company records). The delay is
-  therefore not tied to the signing identity; the start commit of this change (company identity) waited 2 min 7 s in
-  the 15:45 cluster like the others.
+  therefore not tied to the signing identity; the start commit of this change (signed with a key of the person's own
+  account) waited 2 min 7 s like the others around it.
 - Shared waits in the commit pre-check are the export slots (`heavy.slot`, 3 per daemon, HOT-43: a workspace export of
   a busy work VM holds one for minutes) and, for a committer without its own key, the hub listings of
   `account_signer`. The export slot wait of the commit pre-check was **not logged** (`heavy.slot` was called without a
   log), and the pre-check logged no phase times, so the device log could not say which one it was.
 
-Changed: the commit pre-check logs `runner.github commit_check operation_id= identity_ms= github_ms= export_ms=
-total_ms=` for every commit, and the export slot waits of `github.commit` and `github.merge_base` log
-`runner.github heavy_wait what= waited_ms=` (`heavy.line_writer`). The next such delay names its phase. Signing itself
-adds no wait: a commit whose committer holds a key never lists at the hub, and the identity check (`GET /user`) is
-asked once per record version.
+The commits of this change measured it again (operation list of this task):
+
+| commit | requested | finished | wait | files in the commit |
+| --- | --- | --- | --- | --- |
+| `2cae097` | 15:46:47 | 15:48:54 | 2 min 7 s | 1 |
+| `37ecbd6` | 16:51:42 | 17:00:02 | 8 min 20 s | 50, including edits made at about 16:58 during the wait |
+| `95edb45` | 17:05:31 | 17:13:29 | 7 min 58 s | 2: the snapshot of `37ecbd6` already held the other two named files |
+| `bfdb385` | 17:14:30 | 17:18:06 | 3 min 36 s | 2 |
+| `cf0a4b1` | 17:21:09 | 17:22:28 | 1 min 19 s | 1 |
+
+The first commit holds files written while it waited, so its workspace export ran at the **end** of the wait: the
+time went before the export - in the identity resolution and commit identity, or in the wait for an export slot.
+Commits of other tasks finished in clusters in the same minutes (16:48:58 - 16:49:29, 16:52:14 - 16:52:19).
+
+Changed: the commit pre-check logs its phases as `github.merge_base` does (`merge_base.Progress`, now also usable by
+a pre-check: `runner.github commit_phase operation_id= phase=identity|github|export|end elapsed_ms=`), and the export
+slot waits of `github.commit` and `github.merge_base` log `runner.github heavy_wait what= waited_ms=`
+(`heavy.line_writer`). The next such delay names its phase. What signing costs: a committer whose record holds a key
+asks nothing more; a committer without one looks for a key of its account among the cached records first and lists
+the owners at the hub only when none holds one (FIX-02); the preference of section 3 runs only for the writes of a
+task's branch and only while the primary record does not sign, cached records first; the account check (`GET /user`)
+is asked once per record version and `GET /repos` is answered by the response cache.
 
 ## 7. The rules for sessions
 

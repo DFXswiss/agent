@@ -120,6 +120,10 @@ def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
         assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
         merged = repo(github).refs["refs/heads/feature"]
         assert repo(github).objects.commit(merged).parents == (head, tip)
+        # FIX-03: the keeper's merge commit is attributed and signed as every task commit
+        made = repo(github).objects.commit(merged)
+        assert (made.author.name, made.committer.name) == ("octo-user", "octo-user")
+        assert made.signature is not None
         assert files_of(github, merged)["docs/new.md"][1] == b"new\n"
         assert files_of(github, merged)[APP][1] == b"x = 2\n"  # the branch's own change stays
         assert repo(github).item(1).state == "open"  # never merged into the base
@@ -162,6 +166,26 @@ def test_conflicts_are_reported_at_once(store_dsn: str, start_github: Any, tmp_p
             assert await cur.fetchall() == [("conflict", ["src/app.py"])]
 
     run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_merge_the_keeper_cannot_sign_is_left_to_the_session(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """FIX-03: the person's account holds no signing key, so the keeper's merge commit could not be signed - it does
+    not merge (never an unsigned commit), the outcome is `behind` and the session merges itself; the log says why."""
+    github = start_github(world=world())
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged
+        assert "did not merge" in files.prompts[0][2]
+        assert any("unsigned_refused" in line and "identity_unavailable" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, keyed=False)
 
 
 def test_work_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:

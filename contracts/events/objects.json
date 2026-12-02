@@ -671,7 +671,7 @@
         },
         "unsigned_commits": {
           "type": "boolean",
-          "description": "github.commit and github.rebase may leave a commit unsigned when the request asks signing none (FIX-03); default false: every commit of a task is signed or refused"
+          "description": "github.commit may leave a commit unsigned when its request asks signing none (FIX-03; github.rebase and the branch keeper never write an unsigned commit); default false: every commit of a task is signed or refused"
         }
       },
       "required": [

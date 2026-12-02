@@ -179,15 +179,25 @@ def computed(tmp_path: Path, result: dict[str, tuple[str, str]]) -> keeper.Compu
     return keeper.Computed(head, dict(head), result, {}, store, dict(head))
 
 
+class Signed:
+    """A signer with an attribution (FIX-03); never reached where the merge commit is refused before it is made."""
+
+    async def attribution(self) -> dict[str, Any]:
+        return {"signing": "key"}
+
+
+NEVER: Any = (Signed(), {})
+
+
 def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -> None:
     new = {"README.md": ("100644", gitobj.blob_sha(b"new\n"))}
     blobs: Any = Client({"POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="blob_mismatch"):
-        run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new)))
+        run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new), signed=NEVER))
     same = computed(tmp_path / "2", {})  # only a deletion: no blob to upload
     trees: Any = Client({"GET /repos/": {"tree": {"sha": A}}, "POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="tree_mismatch"):
-        run(keeper.merge_commit(trees, REPO, PULL, same))
+        run(keeper.merge_commit(trees, REPO, PULL, same, signed=NEVER))
 
 
 def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -253,7 +263,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
     session: Any = Session()
     for _ in range(2):
         with pytest.raises(keeper.Skip, match="identity"):
-            run(keeper._client_data(env, session, "actor"))
+            run(keeper._client_data(env, session, "actor", REPO))
 
     async def get(_conn: Any, _sid: str) -> Any:
         return Session()
@@ -262,7 +272,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
         return "actor"
 
     async def client_data(*_args: Any) -> Any:
-        return None, {}, await load()
+        return None, {}, await load(), Signed()
 
     class Refused:
         async def __aenter__(self) -> Any:
@@ -327,16 +337,20 @@ class Stage:
             raise merge_base.TooManyBlobs
         return "local"
 
-    async def merge_commit(self, _client: Any, _repo: str, _pull: Any, _found: Any, migrations: str = "") -> str:
+    async def merge_commit(
+        self, _client: Any, _repo: str, _pull: Any, _found: Any, migrations: str = "", *, signed: Any
+    ) -> str:
+        assert signed is not None
         self.messages.append(migrations)
         return C
 
-    def act(self) -> tuple[str, str | None, list[str], str]:
+    def act(self, signer: Any = None) -> tuple[str, str | None, list[str], str]:
         env: Any = Env()
         session: Any = Session()
         client: Any = None
+        stub: Any = signer or Signed()
         found: tuple[str, str | None, list[str], str] = run(
-            keeper.act(env, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path)
+            keeper.act(env, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path, signer=stub)
         )
         return found
 

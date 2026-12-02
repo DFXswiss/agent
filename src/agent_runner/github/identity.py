@@ -28,8 +28,10 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    (refused by the hub, gone, refused by the verification, or not opening - e.g. while the wrap of the organization's
    `cred` epoch has not reached this device), **holds** the operation (`github_not_connected`): it never falls through
    to H's personal account or the operator's;
-6. **signing first** (FIX-03, `_preferred`): for an operation that names a `repo`, when H's primary record does not
-   sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a signing key), the first
+6. **signing first** (FIX-03, `_preferred`): for a write of a task's branch (`PREFERRING`: commit, push, rebase,
+   branch, pull request, merge base; the branch keeper's round resolves as a push) that names a `repo`, when H's
+   primary record does not sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a
+   signing key whose token is that account's), the first
    record H may act with (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may
    write the repository (`keyed_writer`, `may_write`: `GET /repos/{repo}` answers and leaves the push to the token as
    the write types read it, `fork.may_push`, and the account check passes; the cached records first, the owners'
@@ -60,7 +62,6 @@ default); the resolution decides.
 from __future__ import annotations
 
 import functools
-import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -322,34 +323,32 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
     return out
 
 
-WRITERS = "github_identity_writers"
-WRITER_TTL_S = 300.0
-"""How long the answer whether a record may write a repository is kept per daemon (`may_write`)."""
-
-
 async def may_write(context: Any, operation: Any, item: Keyed, repo: str) -> bool:
-    """`GET /repos/{repo}` with the record's token answers and leaves the push to it (`fork.may_push`), and the token
-    is the record's account at GitHub (`check_account`); kept `WRITER_TTL_S` per record version and repository. Any
+    """The token is the record's account at GitHub (`check_account`, asked once per record version) and `GET
+    /repos/{repo}` with it answers and leaves the push to it (`fork.may_push`, as the write types read it). The answer
+    is kept by the client's response cache (HOT-52: asked again with `If-None-Match`, a `304` is not counted). Any
     failure is False."""
-    kept: dict[tuple[str, int, str], tuple[bool, float]] | None = getattr(context, WRITERS, None)
-    if kept is None:
-        kept = {}
-        setattr(context, WRITERS, kept)
-    key, now = (item.found.id, item.found.version, repo.lower()), time.monotonic()
-    found = kept.get(key)
-    if found is not None and now - found[1] < WRITER_TTL_S:
-        return found[0]
     data = item.data(str(operation.actor_id))
     try:
         await check_account(context, operation, data, item.found.version)
         async with ops.identity_client(context, operation, data) as client:
             answer = await client.request("GET", f"/repos/{repo}")
             # the push right as the write types read it (`fork.may_push`, HOT-33): only an explicit `push` false is no
-            allowed = fork.may_push(ops.obj(answer.data))
+            return fork.may_push(ops.obj(answer.data))
     except (CheckFailed, ops.NotConnected, GitHubError):
-        allowed = False
-    kept[key] = (allowed, now)
-    return allowed
+        return False
+
+
+async def signs_for(context: Any, operation: Any, item: Keyed, account: object) -> bool:
+    """The keyed record lends its key to commits of GitHub account `account`: it names that account and its token is
+    that account's at GitHub (`check_account`), as `commit.account_signer` requires (FIX-02)."""
+    if item.account != account:
+        return False
+    try:
+        await check_account(context, operation, item.data(str(operation.actor_id)), item.found.version)
+    except CheckFailed:
+        return False
+    return True
 
 
 async def keyed_writer(
@@ -367,18 +366,36 @@ async def keyed_writer(
 
 async def own_signs(context: Any, operation: Any, session: Any, book: OrgBook, own: Resolved) -> bool:
     """Commits of the acting user's primary record are signed: the record holds a key, or a cached record of the same
-    GitHub account that the user may use does (FIX-02)."""
+    GitHub account that the user may use does and its token is that account's (`signs_for`, FIX-02)."""
     if own.keyed:
         return True
-    return any(item.account == own.account for item in await keyed(context, operation, session, book))
+    for item in await keyed(context, operation, session, book):
+        if await signs_for(context, operation, item, own.account):
+            return True
+    return False
+
+
+PREFERRING = frozenset(
+    {
+        "github.commit",
+        "github.push",
+        "github.rebase",
+        "github.create_branch",
+        "github.create_pull_request",
+        "github.merge_base",
+    }
+)
+"""The types that write a task's branch or open its pull request (and the branch keeper's stand-in, a push): they act
+with the identity that signs the task's commits (`_preferred`). Reads and comments keep the order of ADR-078."""
 
 
 async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | None) -> Resolved | None:
-    """FIX-03: without an explicit choice or default, an operation on a repository prefers an identity whose commits
-    are signed and that may write the repository - the primary record when it signs, else such a record of the user
-    or of the task's organization (enabled for the workgroup). None: none applies (the order goes on as before)."""
+    """FIX-03: without an explicit choice or default, a write of a task's branch (`PREFERRING`) prefers an identity
+    whose commits are signed and that may write the repository - the primary record when it signs, else such a record
+    of the user or of the task's organization (enabled for the workgroup). None: none applies (the order goes on as
+    before)."""
     repo = request.params.get("repo")
-    if not isinstance(repo, str):
+    if request.operation.type not in PREFERRING or not isinstance(repo, str):
         return None
     context, operation, session = request.context, request.operation, request.session
     if own is not None and await own_signs(context, operation, session, book, own):

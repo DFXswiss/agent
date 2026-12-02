@@ -89,9 +89,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import time
 from collections.abc import Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -568,40 +566,22 @@ def _log(request: PrecheckRequest) -> Any:
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
-    """The pre-check (module docstring). FIX-03: the time of each phase is logged
-    (`runner.github commit_check operation_id= identity_ms= github_ms= export_ms= total_ms=`), and a wait for an export
-    slot by `heavy.slot`, so a commit that stays `received` names where it waited."""
-    started = time.monotonic()
+    """The pre-check (module docstring). FIX-03: its phases are logged as `github.merge_base` logs its own
+    (`merge_base.Progress`: `runner.github commit_phase operation_id= phase=identity|github|export|end
+    elapsed_ms=`), and a wait for an export slot by `heavy.slot`, so a commit that stays `received` names where it
+    waited."""
+    progress = merge_base.Progress(what="commit", operation_id=request.operation.id, log=_log(request))
     try:
-        return await _check(request, started)
+        return await _check(request, progress)
     finally:
-        write = _log(request)
-        if write is not None:
-            write(f"runner.github commit_check operation_id={request.operation.id} {_phases(started)}")
+        progress.phase("end")
 
 
-PHASES: ContextVar[dict[str, float]] = ContextVar("commit_phases")
-
-
-def _phase(name: str, since: float) -> float:
-    """Note the end of phase `name` (milliseconds since `since`) and return now."""
-    now = time.monotonic()
-    PHASES.get()[name] = (now - since) * 1000  # set by `_check`, the only caller's frame
-    return now
-
-
-def _phases(started: float) -> str:
-    found = PHASES.get(None) or {}
-    named = " ".join(f"{name}_ms={int(found[name])}" for name in ("identity", "github", "export") if name in found)
-    return f"{named} total_ms={int((time.monotonic() - started) * 1000)}".strip()
-
-
-async def _check(request: PrecheckRequest, started: float) -> PrecheckResult:
-    PHASES.set({})
+async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> PrecheckResult:
     repo, branch = str(request.params["repo"]), str(request.params["branch"])
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
-    mark = _phase("identity", started)
+    progress.phase("identity")
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)
@@ -613,12 +593,12 @@ async def _check(request: PrecheckRequest, started: float) -> PrecheckResult:
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
-        mark = _phase("github", mark)
+        progress.phase("github")
         snapshot.sweep(context)
         scratch = snapshot.fresh(context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
-            _phase("export", mark)
+            progress.phase("export")
             kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
                 found = await asyncio.to_thread(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
@@ -694,7 +674,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     merge = data.get("merge_parent")
     parents = [parent] if merge is None else [parent, ops.text(merge, ops.SHA_RE)]
     body = {"message": str(ctx.params["message"]), "tree": tree_sha, "parents": parents}
-    body = await _attributed(ctx, github, body, data["commit"])
+    body = await attributed(ctx, github, body, data["commit"])
     answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
     commit = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
@@ -747,10 +727,11 @@ async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any], account
         raise OperationFailed("identity_unavailable", message=NO_KEY) from None
 
 
-async def _attributed(
+async def attributed(
     ctx: OperationContext, github: GitHubClient, body: dict[str, Any], found: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """`body` with author, committer, the co-author trailers and, with `signing:"key"`, the signature."""
+    """`body` with author, committer, the co-author trailers and, with `signing:"key"`, the signature; also used by
+    the branch keeper's merge commit (FIX-03)."""
     when = int(github.wall())
     author = signing.Person(found["author"]["name"], found["author"]["email"], when)
     committer = signing.Person(found["committer"]["name"], found["committer"]["email"], when)

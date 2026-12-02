@@ -12,8 +12,10 @@ notice and whose workspace is kept.
 handed over in between) acts only while that session is `idle` or `suspended` - never during a turn, and never while a
 credit or model pause holds it (the notice could not be handed over):
 
-1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
-   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
+1. the identity: the ADR-078 resolution of a write of the task to the pull request's repository
+   (`github.identity.resolve`, so the identity that signs and may write it is preferred as for the task's own writes,
+   FIX-03) whose acting user is the person of the session's last turn (`credentials.acting.turn_actor`, as for the
+   continuations of HOT-28);
    none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only: unchanged
@@ -33,10 +35,13 @@ credit or model pause holds it (the notice could not be handed over):
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
    `github.merge_base`): the keeper merges itself - the new contents as blobs, `POST /git/trees` on the head's tree
    (GitHub's tree must equal the computed one), `POST /git/commits` with the parents `[head, base tip]` and the message
-   `MESSAGE`, then `PATCH /git/refs/heads/<branch> {force: false}` (a branch that moved meanwhile refuses it: the next
-   round tries again). Then the workspace gets the merged files (one import as `github.merge_base` does, the head's
-   contents from the export) and the runner remembers it as clean at the merge commit (`merge_prep.remember`): row and
-   notice `merged`. An import that fails is `stale`: the notice asks to check out the branch before the next commit;
+   `MESSAGE`, attributed and signed as every task commit (FIX-03: `commit.commit_identity` and `commit.attributed`;
+   when it cannot be signed the keeper does not merge and the outcome is `behind`, so the session merges itself and
+   its `github.commit` names the reason), then `PATCH /git/refs/heads/<branch> {force: false}` (a branch that moved
+   meanwhile refuses it: the next round tries again). Then the workspace gets the merged files (one import as
+   `github.merge_base` does, the head's contents from the export) and the runner remembers it as clean at the merge
+   commit (`merge_prep.remember`): row and notice `merged`. An import that fails is `stale`: the notice asks to check
+   out the branch before the next commit;
 6. **clean**, but the workspace holds work that is not on the branch, or the session is suspended: row and notice
    `behind` - the session merges with `github.merge_base` once its work is pushed.
 
@@ -89,6 +94,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import (
     checkout,
+    commit,
     gitobj,
     heavy,
     identity,
@@ -106,7 +112,7 @@ from agent_runner.github import (
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations import settings as workgroup_settings
-from agent_runner.operations.extensions import CheckFailed, OperationFailed, PrecheckRequest
+from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.prompts import speaker
@@ -356,9 +362,47 @@ def tree_entries(found: Computed) -> list[dict[str, Any]]:
     return deleted + changed
 
 
-async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Computed, migrations: str = "") -> str:
+@dataclass(frozen=True)
+class Signer:
+    """What the keeper's merge commit is attributed and signed with (FIX-03): the stand-in operation's pre-check
+    request (with the repository) and the identity the resolution picked."""
+
+    request: PrecheckRequest
+    resolved: identity.Resolved
+    env: Any
+
+    async def attribution(self) -> dict[str, Any] | None:
+        """`commit.commit_identity` for the resolved identity: author, committer, co-authors and the signer - signed
+        as every task commit (never unsigned: the workgroup's permission needs a request that asks for it); None when
+        the commit could not be signed (the session merges itself, and its `github.commit` names the reason)."""
+        token = identity.CURRENT.set(self.resolved)
+        try:
+            return await commit.commit_identity(self.request)
+        except CheckFailed as refused:
+            _line(self.env, f"unsigned_refused session_id={self.request.session.id} code={refused.code}")
+            return None
+        finally:
+            identity.CURRENT.reset(token)
+
+    def context(self) -> OperationContext:
+        """The context `commit.attributed` opens the signer record with."""
+        request = self.request
+        return OperationContext(request.context, request.operation, request.session, {}, {}, 1, self.env)
+
+
+async def merge_commit(
+    client: GitHubClient,
+    repo: str,
+    pull: Pull,
+    found: Computed,
+    migrations: str = "",
+    *,
+    signed: tuple[Signer, dict[str, Any]],
+) -> str:
     """The merge commit at GitHub and the fast-forward of the branch (module docstring, step 5); its SHA. The note of
-    `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message."""
+    `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message.
+    `signed`: the signer and its attribution - the commit carries author, committer and the signature of a task
+    commit (FIX-03, `commit.attributed`)."""
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
@@ -374,6 +418,8 @@ async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Compu
         raise Skip("tree_mismatch")
     message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     created = {"message": message, "tree": expected, "parents": [pull.head_sha, pull.base_sha]}
+    signer, attribution = signed
+    created = await commit.attributed(signer.context(), client, created, attribution)
     answer = await client.request("POST", f"/repos/{repo}/git/commits", body=created)
     sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     ref = f"/repos/{repo}/git/refs/heads/{quote(pull.branch, safe='/')}"
@@ -406,9 +452,17 @@ async def refresh(env: SessionEnv, session: LocalSession, repo: str, found: Comp
 
 
 async def act(
-    env: SessionEnv, session: LocalSession, item: Candidate, *, client: GitHubClient, pull: Pull, scratch: Path
+    env: SessionEnv,
+    session: LocalSession,
+    item: Candidate,
+    *,
+    client: GitHubClient,
+    pull: Pull,
+    scratch: Path,
+    signer: Signer,
 ) -> tuple[str, str | None, list[str], str]:
-    """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`."""
+    """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`. A merge the
+    keeper could not sign is left to the session (`behind`, FIX-03)."""
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     clean = await workspace_is_head(env, session, item.repo, head, scratch)
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
@@ -417,7 +471,8 @@ async def act(
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts), told
-    if not clean:
+    attribution = await signer.attribution() if clean else None
+    if attribution is None:
         return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
     extra = keeper_migrations.base_versions(plan, found.result, found.b)
@@ -440,7 +495,7 @@ async def act(
             keeper_migrations.apply, plan, found.result, found.b, found.store
         )
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
-    sha = await merge_commit(client, item.repo, pull, found, told)
+    sha = await merge_commit(client, item.repo, pull, found, told, signed=(signer, attribution))
     files = merge_base.workspace_view(found.result)
     async with env.transaction() as conn:
         kept = await checkout.modes_kept(conn, session.id, item.repo)
@@ -577,18 +632,21 @@ async def _hand_over(
 
 
 async def _client_data(
-    env: SessionEnv, session: LocalSession, actor: str
-) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
+    env: SessionEnv, session: LocalSession, actor: str, repo: str
+) -> tuple[Any, dict[str, Any], WorkgroupSettings, Signer]:
+    """The identity of the round (module docstring, step 1), resolved for a write to `repo` as the task's own writes
+    are (FIX-03: the identity that signs and may write the repository is preferred), and its `Signer`."""
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
     operation = cast(Any, Stand(actor))
+    request = PrecheckRequest(env.context, operation, session, settings, {"repo": repo})
     try:
-        found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
+        found = await identity.resolve(request)
     except (CheckFailed, HubTransportError):
         raise Skip("identity") from None
     if found is None:
         raise Skip("identity")
-    return operation, found.data(), settings
+    return operation, found.data(), settings, Signer(request, found, env)
 
 
 async def keep(deliverer: Any, item: Candidate) -> str | None:
@@ -601,13 +659,13 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         return None
     if actor is None:
         raise Skip("no_actor")
-    operation, data, settings = await _client_data(env, session, actor)
+    operation, data, settings, signer = await _client_data(env, session, actor, item.repo)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")
     caller = quota.CALLER.set(("keeper", item.session_id))
     try:
         async with ops.identity_client(env.context, operation, data) as client:
-            return await _keep(deliverer, session, item, client, settings)
+            return await _keep(deliverer, session, item, client, settings, signer=signer)
     except ops.NotConnected:
         raise Skip("not_connected") from None
     finally:
@@ -624,7 +682,13 @@ async def _unchanged(client: GitHubClient, item: Candidate, known: tuple[str, st
 
 
 async def _keep(
-    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, settings: WorkgroupSettings
+    deliverer: Any,
+    session: LocalSession,
+    item: Candidate,
+    client: GitHubClient,
+    settings: WorkgroupSettings,
+    *,
+    signer: Signer,
 ) -> str | None:
     env: SessionEnv = deliverer.env
     if client.low():
@@ -656,7 +720,9 @@ async def _keep(
     name = f"keeper-{item.session_id}-{item.number}"
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
-        outcome, sha, paths, migrations = await act(env, session, item, client=client, pull=pull, scratch=scratch)
+        outcome, sha, paths, migrations = await act(
+            env, session, item, client=client, pull=pull, scratch=scratch, signer=signer
+        )
     finally:
         await bulkio.run(snapshot.remove, env.context, name)
     async with env.transaction() as conn:
