@@ -59,6 +59,7 @@ SPA_ROUTES = (
     "/support/{org}/{wg}/{task}",
     "/settings",
     "/subscriptions",
+    "/subscriptions/usage",
     "/platform/invites",
     "/security",
 )

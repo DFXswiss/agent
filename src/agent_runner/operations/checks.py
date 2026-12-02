@@ -396,6 +396,7 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     "subagent.stop": TypeRules({"session_id": UUID}, ("session_id",)),
     "task.set_title": TypeRules({"title": rules.title_valid}, ("title",)),
+    "task.complete": TypeRules({"result": rules.result_valid}, ("result",)),
     # ADR-098 section 3 (KOR-75): whether the quote is the person's is the modes area's pre-check
     "task.mode": TypeRules(
         {

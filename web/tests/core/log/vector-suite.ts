@@ -86,6 +86,7 @@ export class LogContext {
           a.session_device ?? null,
           a.excluded ?? [],
           await this.roster(a),
+          a.session_starter ?? null,
         ),
       check_replay: async (a) => events.checkReplay(a.stored, a.incoming),
     };

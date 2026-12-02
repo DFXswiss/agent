@@ -41,7 +41,7 @@ from agent_runner.install.layout import (
 from agent_runner.install.release import Manifest
 from agent_runner.install.state import Maintenance, read_json, write_state
 from agent_runner.install.system import System
-from agent_runner.vm import golden
+from agent_runner.vm import demand, golden
 
 PKGUTIL = "/usr/sbin/pkgutil"
 TMUTIL = "/usr/bin/tmutil"
@@ -260,7 +260,8 @@ def postinstall(system: System, version: str, keys: Sequence[str]) -> dict[str, 
     result = enroll_pending(ctx, found is not None and found.enrolled)
     if result["enrollment"] in ("enrolled", "already", "already_enrolled"):
         daemons.install_runner(system, ctx.owner, ctx.env)
-        # The maintenance run builds the golden at once instead of at its next interval.
+        # The maintenance run builds the golden of a platform device at once instead of at its next interval (an own
+        # device only on demand, `vm.on_demand`).
         daemons.kickstart(system, MAINTENANCE_LABEL)
     publish(ctx, manifest, memory, host_tools=tools, enrollment=result)
     return {
@@ -441,8 +442,12 @@ def _golden_wanted(system: System) -> tuple[str, str] | None:
     return str(source.versions["claude_code"]), source.guest_version
 
 
-def ensure_golden(ctx: runnerctl.Context) -> str:
-    """`ready` when a ready golden has the payload's pins, else build one as the owner."""
+def ensure_golden(ctx: runnerctl.Context, kind: str = "platform") -> str:
+    """`ready` when a ready golden has the payload's pins, else build one as the owner. An own device (`kind` `org`)
+    builds only on demand (`vm.on_demand`: the marker below the runner's home, written when a VM session needed a
+    golden or ran there): without it `on_demand`, nothing is built."""
+    if kind == "org" and not demand.wanted(ctx.home):
+        return demand.ON_DEMAND
     wanted = _golden_wanted(ctx.system)
     if wanted is None:
         return "source_missing"
@@ -544,7 +549,7 @@ def maintain(
     try:
         if found is not None and found.enrolled and found.revoked == "no":
             try:
-                golden_state = ensure_golden(ctx)
+                golden_state = ensure_golden(ctx, found.kind)
             except RunnerError as error:
                 golden_state = error.code
         if memory.pending is not None:
