@@ -12,7 +12,7 @@ the base's two lines, then
 which sets the next minor version after the current one and the digest of the merged contracts. `--check` (default)
 exits 1 when the stored digest is not the computed one. Older digests are in the history of the file. Every two pull
 requests that change guest contracts still conflict in these lines, and the second needs this step again after the
-first is merged.
+first is merged (the cause: each pull request picks its version before it is merged).
 
 The guest's contracts are every bundled file below `contracts/guest/` and `contracts/mcp/` and every part of another
 bundled file they reference (`$ref`, followed transitively): a new definition in `common.json` that no guest contract
