@@ -1,4 +1,4 @@
-// Volume gate (ADR-086 §4): the other tabs of the volume task – "Claude Code" (its text protocol), its sessions (a subagent tree deeper and wider than
+// Volume gate (ADR-086 §4): the other tabs of the volume task – "Claude Code" (its text protocol), its history, its sessions (a subagent tree deeper and wider than
 // the hub's limits), 10 000 operations and the detail of the largest result, its whiteboard (300 entries), its audit, its 10 000 charges.
 import type { Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -8,6 +8,7 @@ import { knownGap } from './gaps.ts';
 export const COVERS = [
   'tab:terminal',
   'tab:details',
+  'tab:history',
   'tab:sessions',
   'list:task.sessions',
   'tab:operations',
@@ -39,6 +40,16 @@ test('tab:details', async ({ volume }, info) => {
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'details'),
     ready: (page) => page.getByTestId('task.details.summary'),
     primary: (page) => page.getByTestId('task.fields.status'),
+  });
+});
+
+// the history of the task (ADR-455 §1): its own audit actions and its task.meta / task.fields events, oldest first
+test('tab:history', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:history',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'history'),
+    ready: (page) => page.getByTestId('task.history.entry').first(),
+    primary: (page) => page.getByTestId('task.tabs.history'),
   });
 });
 

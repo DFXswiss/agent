@@ -1,7 +1,8 @@
 // The history of a task (ADR-455 section 1, tab "History"): not a store of its own but the join of two verified
 // sources, oldest → newest.
 //
-// 1. The audit rows of the task (`GET /v1/orgs/{org}/audit?task=`; members read the rows of the workgroups they read),
+// 1. The audit rows of the task (`GET /v1/orgs/{org}/audit?task=&action=task`, the task's own actions; members read the
+//    rows of the workgroups they read),
 //    paged back to the start – at most `HISTORY_PAGES` pages of `HISTORY_LIMIT` rows (`loadHistory` says whether it
 //    reached the start). Used: `task.create` (created, captured or imported, with the initial urgency, person and topic
 //    a newer hub records; without them those are "not recorded"), `task.fields` (status, urgency, person, topic: the new
@@ -243,9 +244,12 @@ export interface HistorySource {
   readonly complete: boolean;
 }
 
-/** `GET /v1/orgs/{org}/audit?task=` for a page. */
+/**
+ * `GET /v1/orgs/{org}/audit?task=&action=task` for a page: only the task's own actions (`task.*`; the content changes
+ * come from the events), so a task with thousands of other rows still reads its history in a page or two.
+ */
 export function historyTarget(org: string, task: string, before: string | null): string {
-  const query = new URLSearchParams({ task, limit: String(HISTORY_LIMIT) });
+  const query = new URLSearchParams({ task, action: 'task', limit: String(HISTORY_LIMIT) });
   if (before !== null) query.set('before', before);
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
 }

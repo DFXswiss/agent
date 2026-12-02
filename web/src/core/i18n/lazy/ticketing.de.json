@@ -169,6 +169,6 @@
   "views.delete.no": "Behalten",
   "views.name": "Name der Ansicht",
   "views.shared-label": "Mit der Organisation geteilt",
-  "views.invalid": "Eine Ansicht braucht einen Namen mit 1 bis 60 Zeichen auf einer Zeile.",
+  "views.invalid": "Eine Ansicht braucht einen Namen mit 1 bis 100 Zeichen auf einer Zeile.",
   "views.failed": "Die Ansicht konnte nicht gespeichert werden: {reason}"
 }

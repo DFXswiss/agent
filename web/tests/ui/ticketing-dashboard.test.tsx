@@ -297,9 +297,9 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'forbidden'));
     expect(screen.getByTestId('views.form')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'x'.repeat(61) } });
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'x'.repeat(101) } });
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'request_invalid'));
-    expect(screen.getByTestId('views.error')).toHaveTextContent('1 to 60 characters');
+    expect(screen.getByTestId('views.error')).toHaveTextContent('1 to 100 characters');
   });
 });

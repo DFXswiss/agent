@@ -4,7 +4,15 @@
 // shared view of someone else). Views are sealed `view.profile` events on the hub (the same views in every browser).
 import { useEffect, useId, useMemo, useState } from 'react';
 import { sendErrorCode } from '../../../core/tasks/send';
-import { deleteView, loadViews, saveView, type SavedView, selectViews, type ViewBody } from '../../../core/tasks/views';
+import {
+  deleteView,
+  loadViews,
+  saveView,
+  type SavedView,
+  selectViews,
+  VIEW_NAME_MAX,
+  type ViewBody,
+} from '../../../core/tasks/views';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -211,7 +219,7 @@ export function ViewsBar({
               id={`${id}-name`}
               className={INPUT}
               value={naming.name}
-              maxLength={60}
+              maxLength={VIEW_NAME_MAX}
               disabled={busy}
               onChange={(event) => setNaming({ ...naming, name: event.target.value })}
               data-testid="views.name"

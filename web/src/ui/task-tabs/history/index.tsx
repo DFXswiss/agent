@@ -2,4 +2,5 @@
 import type { TaskTab } from '../../registries/task-tabs';
 import { HistoryTab } from './HistoryTab';
 
-export const tab: TaskTab = { id: 'history', order: 17, labelKey: 'ticketing.history.tab', Component: HistoryTab };
+// beside "Audit" (the task's raw audit rows), after "Whiteboard"
+export const tab: TaskTab = { id: 'history', order: 45, labelKey: 'ticketing.history.tab', Component: HistoryTab };

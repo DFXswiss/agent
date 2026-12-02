@@ -136,8 +136,59 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
   },
   'src/ui/screens/tasks/CaptureForm.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog) and the ' +
+      'custom fields of the chosen topic (at most 50 per topic, ADR-455 section 2)',
+  },
+  // Jira-like tickets (ADR-455)
+  'src/ui/screens/tasks/fieldkit.tsx': {
+    count: 3,
+    reason:
+      'the options of one custom field (at most 100 per field), the two answers of a yes/no field and the labels of ' +
+      'one task (at most 20)',
+  },
+  'src/ui/screens/tasks/FieldsDialog.tsx': {
+    count: 5,
+    reason:
+      'the fields of one topic (at most 50) with their options (at most 100 per field), the six field types (closed ' +
+      'list, twice) and the two bounds of a number',
+  },
+  'src/ui/screens/tasks/LabelsDialog.tsx': {
+    count: 3,
+    reason:
+      'the labels of the organization (a set the members keep, like the topics) in the dialog and in the picker, and ' +
+      'the eight label colors (closed list)',
+  },
+  'src/ui/screens/tasks/TableView.tsx': {
+    count: 11,
+    reason:
+      'a real table of at most TABLE_ROWS (200) rows: the columns to choose (the twelve built-ins and the fields of one ' +
+      'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
+      'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 100 ' +
+      'options of a field), the two bounds of a range, the hints of one value (at most three) and the rows',
+  },
+  'src/ui/screens/tasks/ViewsBar.tsx': {
     count: 1,
-    reason: 'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog)',
+    reason: 'native <option>s of the saved views the user sees (own ones and the shared ones of the organization)',
+  },
+  'src/ui/screens/task/TaskCustomFields.tsx': {
+    count: 3,
+    reason:
+      'the fields of the task topic (at most 50), the values of fields of an earlier topic of the task and the hints ' +
+      'of one value (at most three)',
+  },
+  'src/ui/screens/task/TaskLinks.tsx': {
+    count: 3,
+    reason:
+      'the five link kinds (closed list), at most CANDIDATES (8) tasks to pick and the links of one task (each one a ' +
+      'deliberate link between two tasks, like the pull requests of a task)',
+  },
+  'src/ui/task-tabs/history/HistoryTab.tsx': {
+    count: 1,
+    reason:
+      'the changes of one task: its own audit actions and its task.meta / task.fields events, read bounded (at most ' +
+      'HISTORY_PAGES pages of each, ADR-455 section 1)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   'src/ui/composer/DeviceChoice.tsx': {
@@ -280,10 +331,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 4,
+    count: 6,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the three orders',
+      'the readable workgroups, the three orders and the labels of the organizations (ADR-455), and the two modes of ' +
+      'the view switch',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,

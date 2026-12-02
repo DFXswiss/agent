@@ -138,8 +138,9 @@ export function setFilters(filters: ViewFilters): Partial<ViewFilters> {
 /** The order of a body (null: the default order, the latest activity first). */
 function parseSort(value: unknown): TableSort | null {
   if (!isRecord(value) || !isText(value.column) || !isColumn(value.column)) return null;
-  if (value.direction !== 'asc' && value.direction !== 'desc') return null;
-  const sort = { column: value.column, direction: value.direction };
+  const direction = value.direction;
+  if (direction !== 'asc' && direction !== 'desc') return null;
+  const sort: TableSort = { column: value.column, direction };
   return sort.column === DEFAULT_SORT.column && sort.direction === DEFAULT_SORT.direction ? null : sort;
 }
 
@@ -209,7 +210,7 @@ export function viewName(input: string): string | null {
 }
 
 /** Saves a view (a new one without `id`, else a newer version of the own view `id`); returns its ID. */
-export function saveView(context: TasksContext, org: string, view: ViewBody, id?: string): Promise<string> {
+export async function saveView(context: TasksContext, org: string, view: ViewBody, id?: string): Promise<string> {
   const name = viewName(view.name);
   if (name === null) throw new SendError('request_invalid');
   return writeOrgEvent(context, org, VIEW_KIND, viewBody({ ...view, name }), id);

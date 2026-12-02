@@ -169,6 +169,6 @@
   "views.delete.no": "Keep",
   "views.name": "Name of the view",
   "views.shared-label": "Shared with the organization",
-  "views.invalid": "A view needs a name of 1 to 60 characters on one line.",
+  "views.invalid": "A view needs a name of 1 to 100 characters on one line.",
   "views.failed": "The view could not be saved: {reason}"
 }
