@@ -1256,7 +1256,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Präzisiert [E-32](#e-32): Auf dem Rechner läuft nur das Fenster, solange es offen ist, kein Claude Code. Für
   [E-50](#e-50) gilt die offene Abweichung „Kopplung und Schlüssel eines lokalen Agenten“ auch hier: Ein weiterer
   Rechner braucht das gekoppelte Agentenwerkzeug.
-- **Umsetzung:** offen – Paket CLD-01.
+- **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
+  Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
+  wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
