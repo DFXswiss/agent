@@ -136,8 +136,8 @@
   },
   "credit_exhausted": {
     "title": "Guthaben aufgebraucht",
-    "body": "Bezahlte Ressourcen sind pausiert, bis der Betreiber Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
-    "action": "Bitte den Betreiber, Guthaben aufzuladen."
+    "body": "Bezahlte Ressourcen sind pausiert, bis DFX Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
+    "action": "Bitte DFX, Guthaben aufzuladen."
   },
   "decrypt_failed": {
     "title": "Nicht lesbar",
@@ -552,11 +552,11 @@
   "platform_access_denied": {
     "title": "Keine Plattform-Geräte",
     "body": "Diese Organisation darf keine Ausführungsgeräte der Plattform verwenden.",
-    "action": "Füge ein eigenes Gerät hinzu oder bitte den Betreiber um Plattformzugang."
+    "action": "Füge ein eigenes Gerät hinzu oder bitte DFX um Plattformzugang."
   },
   "platform_access_required": {
     "title": "Noch kein Ausführungsgerät",
-    "body": "Diese Organisation hat noch kein Ausführungsgerät – der Betreiber wurde benachrichtigt.",
+    "body": "Diese Organisation hat noch kein Ausführungsgerät – DFX wurde benachrichtigt.",
     "action": "Keine Aktion nötig; du kannst auch ein eigenes Gerät hinzufügen."
   },
   "platform_invite_required": {
@@ -587,7 +587,7 @@
   "quota_exceeded": {
     "title": "Speichergrenze erreicht",
     "body": "Der gesicherte Kontext dieser Aufgabe überschreitet die Speichergrenze.",
-    "action": "Bitte den Betreiber, die Grenze zu erhöhen; das Gerät behält seine lokale Kopie."
+    "action": "Bitte DFX, die Grenze zu erhöhen; das Gerät behält seine lokale Kopie."
   },
   "rate_limited": {
     "title": "Zu viele Versuche",
@@ -761,7 +761,7 @@
   },
   "vm_set_aside": {
     "title": "VM der Workgroup ausgesondert",
-    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für den Betreiber beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
+    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für DFX beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
     "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
   },
   "vm_start_failed": {
@@ -782,7 +782,7 @@
   "workvm_unavailable": {
     "title": "Arbeits-VM nicht verfügbar",
     "body": "Dieses Gerät kann gerade keine Arbeits-VM starten (kein Platz eingerichtet, kein Arbeits-Image oder die Prüfung der Netzgrenze ist fehlgeschlagen).",
-    "action": "Versuche es später noch einmal oder bitte den Betreiber, das Gerät zu prüfen."
+    "action": "Versuche es später noch einmal oder bitte DFX, das Gerät zu prüfen."
   },
   "wrap_unauthorized": {
     "title": "Unberechtigte Freigabe",

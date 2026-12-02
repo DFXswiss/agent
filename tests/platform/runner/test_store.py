@@ -95,6 +95,8 @@ TABLES = {
         # 0016 (HOT-14): the acting user of the current turn
         "turn_actor",
         "turn_open",
+        # 0057_session_model_label: the access a session last ran on (the pool is no own subscription)
+        "model_label",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent

@@ -136,8 +136,8 @@
   },
   "credit_exhausted": {
     "title": "Credit used up",
-    "body": "Paid resources are paused until the operator adds credit. Own devices with own model access keep working.",
-    "action": "Ask the operator to add credit."
+    "body": "Paid resources are paused until DFX adds credit. Own devices with own model access keep working.",
+    "action": "Ask DFX to add credit."
   },
   "decrypt_failed": {
     "title": "Cannot be opened",
@@ -552,11 +552,11 @@
   "platform_access_denied": {
     "title": "No platform devices",
     "body": "This organization may not use platform execution devices.",
-    "action": "Add your own device or ask the operator for platform access."
+    "action": "Add your own device or ask DFX for platform access."
   },
   "platform_access_required": {
     "title": "No execution device yet",
-    "body": "This organization has no execution device yet – the operator has been notified.",
+    "body": "This organization has no execution device yet – DFX has been notified.",
     "action": "No action needed; you can also add your own device."
   },
   "platform_invite_required": {
@@ -587,7 +587,7 @@
   "quota_exceeded": {
     "title": "Storage limit reached",
     "body": "The saved context of this task exceeds the storage limit.",
-    "action": "Ask the operator to raise the limit; the device keeps its local copy."
+    "action": "Ask DFX to raise the limit; the device keeps its local copy."
   },
   "rate_limited": {
     "title": "Too many attempts",
@@ -761,7 +761,7 @@
   },
   "vm_set_aside": {
     "title": "Workgroup VM set aside",
-    "body": "The virtual machine of this workgroup would not start again and was set aside for the operator; a new one could not be made yet.",
+    "body": "The virtual machine of this workgroup would not start again and was set aside for DFX; a new one could not be made yet.",
     "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
   },
   "vm_start_failed": {
@@ -782,7 +782,7 @@
   "workvm_unavailable": {
     "title": "Work VM unavailable",
     "body": "This device cannot start a work VM right now (no slot configured, no work image, or the network boundary check failed).",
-    "action": "Try again later or ask the operator to check the device."
+    "action": "Try again later or ask DFX to check the device."
   },
   "wrap_unauthorized": {
     "title": "Unauthorized share",

@@ -455,9 +455,7 @@ describe('situation view', () => {
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings');
     expect(within(entry('d')).getByTestId('attention.assign')).toHaveAttribute('href', `/o/${t.org}/devices`);
-    expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent(
-      'Credit has been requested from the operator',
-    );
+    expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent('Credit has been requested from DFX');
     fireEvent.click(within(entry(E)).getByTestId('attention.continue'));
     await waitFor(() => expect(within(entry(E)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, E)).toEqual(['Continue.']);
@@ -1098,9 +1096,9 @@ describe('badge and notifications', () => {
     );
     const time = formatClock(Date.parse(until), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
     expect(screen.getAllByTestId('notifications.text').map((node) => node.textContent)).toEqual([
-      `Task “…”: model switched: Claude subscription → DFX access over OpenRouter because Claude subscription is used up until ${time}`,
+      `Task “…”: model switched: own subscription → DFX access over OpenRouter (own subscription used up until ${time})`,
       'Task “…”: model switched: DFX access over OpenRouter → API key',
-      'Task “…”: model switched: operator subscription → DFX access over OpenRouter',
+      "Task “…”: model switched: organization's subscription → DFX access over OpenRouter",
       'Task “…”: model switched',
     ]);
   });

@@ -37,9 +37,7 @@ describe('credit and usage', () => {
     expect(await screen.findByTestId('billing.balance')).toHaveTextContent('Balance: $4.55');
     expect(screen.getByTestId('billing.prices')).toHaveTextContent('deepseek/flash: $0.60 per million input tokens');
     expect(screen.getByTestId('billing.prices')).toHaveTextContent('VM large: $0.72 per hour');
-    expect(screen.getByTestId('billing.credits')).toHaveTextContent(
-      'Credit by the operator: $2.00 (balance $7.00) – hi',
-    );
+    expect(screen.getByTestId('billing.credits')).toHaveTextContent('Credit by DFX: $2.00 (balance $7.00) – hi');
     expect(screen.getByTestId('billing.credits')).toHaveTextContent('Start credit: $5.00');
     expect(screen.getByTestId('billing.days')).toHaveTextContent('2026-11-21: $0.45 (model $0.45, runtime $0.0030)');
     expect(screen.getByTestId('billing.workgroups')).toHaveTextContent('wg-1 (30 s)');
@@ -58,7 +56,7 @@ describe('credit and usage', () => {
       workgroups: [],
     });
     fireEvent.click(screen.getByTestId('billing.reload'));
-    expect(await screen.findByTestId('billing.exhausted')).toHaveTextContent('paused until the operator adds credit');
+    expect(await screen.findByTestId('billing.exhausted')).toHaveTextContent('paused until DFX adds credit');
     expect(screen.getByTestId('billing.inactive')).toBeVisible();
     expect(screen.getByTestId('billing.credits.empty')).toBeVisible();
     expect(screen.getByTestId('billing.days.empty')).toBeVisible();

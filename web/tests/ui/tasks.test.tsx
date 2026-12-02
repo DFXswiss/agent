@@ -351,7 +351,7 @@ describe('countdown panel', () => {
       ['wg_vm_limit', 'as many VMs as allowed'],
       ['device_offline', 'The execution device is offline'],
       ['keys_pending', 'still receiving the keys'],
-      ['platform_access_required', 'the operator has been notified'],
+      ['platform_access_required', 'DFX has been notified'],
     ];
     for (const [reason, text] of texts) {
       document.body.innerHTML = '';

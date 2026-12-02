@@ -30,7 +30,7 @@
   "actor.device": "Device without a name",
   "actor.session": "a session",
   "actor.hub": "Hub",
-  "actor.operator": "Operator",
+  "actor.operator": "DFX",
   "actor.anonymous": "Anonymous",
   "result.ok": "OK",
   "result.denied": "Denied",

@@ -1,0 +1,104 @@
+"""U-RUN-model (ADR-081 section 5): a resume reports a switch of the model access only when the session really moved.
+
+- A session on the operator's pool is paused (suspended: the renewal drops its binding, it is no longer live), the
+  daemon restarts (nothing held in memory) and the session is resumed: it runs on the pool again, no
+  `access_switched` line and no `session.model_switched` audit - also when its owner keeps an own Claude subscription
+  record that is only measured (a further subscription's body), which counts as no own subscription at all.
+- A session whose former access is not known (`subscription` without a stored label and without a binding) reports no
+  switch either.
+
+Real session starts and resumes against the fake guest over the credential hub and a real store."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.model import access, gateways, operator, pauses
+from agent_runner.prompts.deliver import Deliverer, install
+
+from ..credentials.kit import make_record
+from ..sessions.kit import desired, session_id
+from .fallback_kit import FKit, entry, state
+from .kit import ALICE, TOKEN, store_record
+from .test_fallback import run, running
+from .test_operator import token
+
+MEASURE = {"pool": False, "orgs": []}
+BINDINGS = "SELECT session_id::text, file_name FROM runner.operator_binding"
+LABEL = "SELECT model_label FROM runner.session WHERE id = %s"
+
+
+async def switched(found: FKit) -> list[dict[str, Any]]:
+    return [item["detail"] for item in await found.env.audits() if item["action"] == "session.model_switched"]
+
+
+async def label(found: FKit, sid: str) -> str | None:
+    rows = await found.env.rows(LABEL, sid)
+    return None if not rows else rows[0][0]
+
+
+def restart(found: FKit) -> Deliverer:
+    """The daemon restarts: no pool, no provisioning, no model pause held in memory; a new deliverer."""
+    for attribute in (operator.ATTRIBUTE, access.ATTRIBUTE, pauses.ATTRIBUTE):
+        setattr(found.context, attribute, None)
+    return install(found.context, Deliverer(found.kit.session_env, idle_seconds=3600.0))
+
+
+@pytest.mark.parametrize("own_to_dfx", [False, True])
+def test_a_session_on_the_pool_paused_and_resumed_after_a_restart_reports_no_switch(
+    store_dsn: str, tmp_path: Path, own_to_dfx: bool
+) -> None:
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        # the owner's own record is a further subscription that is only measured
+        store_record(found.env, "claude_subscription", {"token": TOKEN, "name": "Viewed", "use": MEASURE})
+        sid = await running(found, state_="idle")
+        assert found.pool.bindings == {sid: "a"}
+        assert await label(found, sid) == access.OPERATOR
+
+        # paused: suspended, so the renewal drops its binding (the session is no longer live)
+        await found.state(sid, "suspended")
+        await gateways.refresh_all(senv, set())
+        assert await found.env.rows(BINDINGS) == []
+
+        # the daemon restarts, then the session is resumed
+        deliverer = restart(found)
+        found.guest.calls.clear()
+        assert await deliverer.resumer.resume(await found.stored(sid)) == "resumed"
+
+        assert "create_session" in found.guest.names()
+        assert [credential["auth_value"] for _sid, credential in found.credentials()] == [f"Bearer {token(1)}"]
+        assert [tuple(row) for row in await found.env.rows(BINDINGS)] == [(sid, "a")]  # on the pool again
+        assert await label(found, sid) == access.OPERATOR
+        assert (await found.stored(sid)).model_access == "subscription"
+        assert "access_switched" not in found.log()
+        assert "credential_unusable" not in found.log()  # the measured record is no own subscription
+        assert await switched(found) == []
+        await found.env.sync.pusher.drain()
+
+    # without the owner's setting the pool is no crossing either: the measured record is no own subscription
+    run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1, own_to_dfx=own_to_dfx)))
+
+
+def test_a_session_whose_former_access_is_not_known_reports_no_switch(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found)
+        # neither a stored label nor a binding: what it ran on is not known (a session from before the label)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_label = NULL WHERE id = %s", (sid,))
+        await operator.unbind(found.context, sid)
+        # an own record this device cannot open: the walk finds an own credential that is unusable
+        found.env.hub.records[(ALICE, "claude_subscription")] = make_record(
+            {"token": TOKEN, "email": None, "kind": "setup_token"}, kind="claude_subscription", epoch=2
+        )
+        resolved = await access.resolve(senv, desired())
+        assert resolved.label == access.OPERATOR
+        assert "access_switched" not in found.log()
+        assert await switched(found) == []
+        assert await label(found, session_id()) == access.OPERATOR  # known from now on
+
+    run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1, own_to_dfx=True)))
