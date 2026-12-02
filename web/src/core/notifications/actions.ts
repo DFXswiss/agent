@@ -60,11 +60,17 @@ export async function readNotification(context: TasksContext, id: string): Promi
   await context.client.request('POST', '/v1/notifications/read', { body: { ids: [id] } });
   if (context.store.generation !== generation) return;
   markRead(context.store, [id], formatTime(context.now()));
-  const expected = context.store.getState().notifications.unread;
+  const state = context.store.getState();
+  const expected = state.notifications.unread;
+  const expectedProfile = state.me.profile;
   void context.client
     .request('GET', '/v1/me')
     .then((profile) => {
-      if (context.store.generation === generation && isRecord(profile)) {
+      if (
+        context.store.generation === generation &&
+        context.store.getState().me.profile === expectedProfile &&
+        isRecord(profile)
+      ) {
         reconcileUnread(context.store, profile.unread_notifications, expected);
       }
     })

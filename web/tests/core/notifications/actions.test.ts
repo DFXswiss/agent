@@ -125,6 +125,23 @@ describe('marking read', () => {
     expect(selectUnread(w.store.getState())).toBe(0);
   });
 
+  it('does not let an old reconciliation overwrite a newer profile badge', async () => {
+    const w = await boardWorld();
+    const profile = deferred<unknown>();
+    setProfile(w.store, { unread_notifications: 1 });
+    receive(w.store, notification('n1'));
+    w.client.on('POST /v1/notifications/read', () => ({}));
+    w.client.on('GET /v1/me', () => profile.promise);
+
+    await readNotification(w.context, 'n1');
+    expect(w.client.of('GET /v1/me')).toHaveLength(1);
+    setProfile(w.store, { unread_notifications: 7 });
+    profile.resolve({ unread_notifications: 0 });
+    await profile.promise;
+    await Promise.resolve();
+    expect(selectUnread(w.store.getState())).toBe(7);
+  });
+
   it('keeps the accepted local read when the profile refresh fails or has no valid count', async () => {
     const w = await boardWorld();
     setProfile(w.store, { unread_notifications: 2 });
