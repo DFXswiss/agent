@@ -2,7 +2,7 @@
 
 ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` section 1. Storage: hub migration
 `0062_memory_health.sql` (the memory columns of `metric_sample` and `metric_rollup`, the table `hub.job_memory`, the
-outbox receipt kind `job_memory`) and runner migration `0057_job_memory.sql` (the outbox item kind `job_memory`); both
+outbox receipt kind `job_memory`) and runner migration `0058_job_memory.sql` (the outbox item kind `job_memory`); both
 additive.
 
 ## Guest `GET /v1/metrics`: memory health of the VM (additive)
