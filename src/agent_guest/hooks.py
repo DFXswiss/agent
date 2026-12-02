@@ -466,7 +466,7 @@ ANSWER_MARGIN_SECONDS = 1.5
 """The control process decides by `DECISION_SECONDS` less this margin (`answer_by`), so its decision - commit, reply
 and the scheduling of this process included - still reaches the request before the deadline; after it the decision op
 takes the closed answer itself."""
-ROUTER_SECONDS = HANDLER_TIMEOUT - 0.5
+ROUTER_SECONDS = HANDLER_TIMEOUT - 1.5
 """After this time since the request the router may already have sent the closed answer itself (`Route.on_timeout`,
 after `HANDLER_TIMEOUT`): a request whose own thread was held up this long sends the closed answer too and treats a
 decision taken meanwhile as late (`_Answer.take`), so what it records always matches what Claude Code got."""

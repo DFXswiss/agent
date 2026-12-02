@@ -113,21 +113,24 @@ def _new_boot(connection: sqlite3.Connection, boot: str | None) -> bool:
     With `synchronous = NORMAL` a crash of the VM's kernel may take the last commits with it; a VM started again on its
     own disk would then hand out those numbers once more, and the runner, whose cursor already passed them, would skip
     the new records. Above the gap every new record lies beyond its cursor (the runner tolerates gaps). True when the
-    numbers jumped."""
+    stored boot changed (also the first one stored): the caller puts it on the disk at once, so a crash before the
+    first checkpoint cannot lose it."""
     if boot is None:
         return False
     connection.execute("BEGIN IMMEDIATE")
     try:
         row = connection.execute("SELECT value FROM guest_meta WHERE key = 'boot_id'").fetchone()
-        jumped = row is not None and row[0] != boot
-        if jumped:
+        if row is not None and row[0] == boot:
+            connection.execute("ROLLBACK")
+            return False  # the control process started again in the same boot: nothing to do
+        if row is not None:
             connection.execute("UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'journal'", (BOOT_GAP,))
         connection.execute("INSERT OR REPLACE INTO guest_meta (key, value) VALUES ('boot_id', ?)", (boot,))
     except BaseException:
         connection.execute("ROLLBACK")
         raise
     connection.execute("COMMIT")
-    return jumped
+    return True
 
 
 class Journal:
@@ -140,6 +143,7 @@ class Journal:
         self._path = path
         self._checkpointer: sqlite3.Connection | None = None
         self._checkpoint_lock = threading.Lock()
+        self._closing = threading.Event()
         self._cond = threading.Condition(threading.RLock())
         self._closed = False
         self._appended = False
@@ -186,10 +190,10 @@ class Journal:
             raise
         return cls(connection, clock, schemas, path=path)
 
-    @property
-    def closed(self) -> bool:
-        """Whether the journal was closed (read without the lock: a stale answer only delays a ticker by one round)."""
-        return self._closed
+    def wait_closing(self, timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds for ``close()``, without the journal's lock and without waking on commits
+        (the checkpoint ticker); True once the journal is closed."""
+        return self._closing.wait(timeout)
 
     @property
     def head(self) -> int:
@@ -358,6 +362,7 @@ class Journal:
                     self.flush_summaries(every=True)
             finally:
                 self._closed = True
+                self._closing.set()
                 self._cond.notify_all()
                 self._db.close()
                 with self._checkpoint_lock:  # never while a checkpoint runs on it

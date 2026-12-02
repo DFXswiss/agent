@@ -13,8 +13,6 @@ from __future__ import annotations
 import sqlite3
 import sys
 import threading
-import time
-from collections.abc import Callable
 
 from agent_guest.control import ControlContext
 from agent_guest.journal import Journal
@@ -25,16 +23,10 @@ CHECKPOINT_SECONDS = 5.0
 of this time with it (`journal.BOOT_GAP` keeps the runner from skipping the records that follow)."""
 
 
-SLEEP: Callable[[float], None] = time.sleep
-
-
 def tick(journal: Journal, seconds: float = CHECKPOINT_SECONDS) -> None:
-    """A checkpoint every `seconds` until the journal is closed. It sleeps instead of waiting on the journal's
-    condition, so it neither wakes with every commit nor takes the journal's lock."""
-    while True:
-        SLEEP(seconds)
-        if journal.closed:
-            return
+    """A checkpoint every `seconds` until the journal is closed - it ends at once with the close. It waits on the
+    journal's close event, not on its condition, so it neither wakes with every commit nor takes the journal's lock."""
+    while not journal.wait_closing(seconds):
         try:
             journal.checkpoint()
         except sqlite3.Error as error:

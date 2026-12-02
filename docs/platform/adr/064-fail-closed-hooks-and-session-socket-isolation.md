@@ -60,9 +60,9 @@ Status: Accepted (2026-11-24)
   `DECISION_SECONDS` (8 s): the decision, else the closed answer (`PreToolUse` `deny`, `UserPromptSubmit` `block`,
   `{}` for a turn's end); the router sends that closed answer too (`Route.on_timeout`), never `503`, when the API
   process itself stalls past the server's 10 s, when every handler slot is busy, or when the handler fails
-  unexpectedly; a request whose own thread overran the router's time answers closed as well and treats a decision
-  taken meanwhile as late. A worker that cannot be started answers closed and frees its slot. The decision ops carry `answer_by`: a decision the control process
-  takes after it is the closed one (the prompt stays unused and is delivered again, no `human.question` is asked, the
+  unexpectedly; a request whose own thread overran 8.5 s (1.5 s before the router's time) answers closed as well and
+  treats a decision taken meanwhile as late. A worker that cannot be started answers closed and frees its slot. The
+  decision ops carry `answer_by`: a decision the control process takes after it is the closed one (the prompt stays unused and is delivered again, no `human.question` is asked, the
   deny Claude Code got is journaled), and once the closed answer left no decision is asked for at all. The control
   calls of a turn's end are tried again (1, 2, 4 s; its answer is `{}` anyway). The decision workers are bounded like
   the server's handlers; when all are busy, a tool call or prompt is answered closed at once. Ending the session is
@@ -79,7 +79,9 @@ Status: Accepted (2026-11-24)
   Known limits (counted, follow-ups of HOT-51 stage 2): a session notice or ping batch an addon took from the control
   process just before the deadline is lost with the late answer; `session.turn_ended` names no turn, so a turn's end
   delivered after its retries could mark a newer turn `idle`; a turn's end whose session could not even be named
-  after its retries is lost (the runner's checks of a working session take over).
+  after its retries is lost (the runner's checks of a working session take over); a request that took its decision
+  before 8.5 s and then stalled 1.5 s more, until the router's own 10 s, sends the router's closed answer while the
+  decision is recorded.
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.
 - Without the API process there is no gateway either, so no model request at all; prompts are refused

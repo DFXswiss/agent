@@ -356,7 +356,14 @@ class Handler(BaseHTTPRequestHandler):
                 slots.release()
 
         worker = threading.Thread(target=guarded, name="agent-guest-handler", daemon=True)
-        worker.start()
+        try:
+            worker.start()
+        except RuntimeError:  # no thread could be started: the slot is freed, the request still answered
+            slots.release()
+            self.close_connection = True
+            if route.on_timeout is not None:
+                return route.on_timeout()
+            raise HttpError("unavailable") from None
         worker.join(timeout)
         if not outcome:
             # The handler keeps running in the background; its result is discarded.

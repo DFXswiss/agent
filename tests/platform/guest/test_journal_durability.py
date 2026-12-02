@@ -5,6 +5,8 @@ have taken with it."""
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -121,18 +123,39 @@ def test_the_checkpoint_ticker_sleeps_between_checkpoints_and_ends_with_the_jour
 ) -> None:
     journal = Journal.open(str(tmp_path / "journal.db"), clock)
     runs: list[int] = []
-    sleeps: list[float] = []
     monkeypatch.setattr(journal, "checkpoint", lambda: runs.append(1))
+    ticker = threading.Thread(target=journal_checkpoint.tick, args=(journal, 0.05), daemon=True)
+    ticker.start()
+    deadline = time.monotonic() + 5
+    while len(runs) < 2:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    for _ in range(20):
+        journal.append("session.output", OUTPUT, SESSION_ID)  # commits do not wake it
+    started = time.monotonic()
+    journal.close()
+    ticker.join(5)
+    assert not ticker.is_alive()
+    assert time.monotonic() - started < 1.0  # it ends at once with the close, not after its period
+    count = len(runs)
+    time.sleep(0.15)
+    assert len(runs) == count  # none after the close
 
-    def sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        if len(sleeps) == 3:
-            journal.close()
 
-    monkeypatch.setattr(journal_checkpoint, "SLEEP", sleep)
-    journal_checkpoint.tick(journal, 5.0)
-    assert sleeps == [5.0, 5.0, 5.0]
-    assert runs == [1, 1]  # none after the close
+def test_the_ticker_does_not_wake_with_commits(tmp_path: Path, clock: FakeClock) -> None:
+    journal = Journal.open(str(tmp_path / "journal.db"), clock)
+    try:
+        assert journal.wait_closing(0.01) is False
+        commit = threading.Timer(0.05, lambda: journal.append("session.output", OUTPUT, SESSION_ID))
+        started = time.monotonic()
+        commit.start()
+        assert journal.wait_closing(0.3) is False  # a commit during the wait does not end it
+        assert time.monotonic() - started >= 0.25
+        commit.join(5)
+        assert journal.head >= 1
+    finally:
+        journal.close()
+    assert journal.wait_closing(0) is True
 
 
 def test_a_new_boot_puts_the_gap_on_the_disk_at_once(
