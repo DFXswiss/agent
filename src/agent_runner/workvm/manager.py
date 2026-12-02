@@ -88,7 +88,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -462,9 +462,10 @@ class ExecMirrors:
 
     def owed(self, key: tuple[str, str], command: str) -> bool:
         """A mirror of (work VM, session) that a call of `command` answered `MIRRORING` for runs or waits for its
-        repetition: the repetition starts on it, whatever its `sync` and whatever another session did meanwhile."""
+        repetition: the repetition starts on it, whatever its `sync` and whatever another session did meanwhile. A
+        mirror whose call has not answered yet is not owed (a concurrent call with `sync: none` does not wait for it)."""
         running = self.pushing.get(key)
-        if running is not None and not running.done() and self.commands.get(running) == command:
+        if running is not None and running in self.answered and self.commands.get(running) == command:
             return True
         kept = self.unclaimed.get(key)
         return kept is not None and kept[2] == command and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS
@@ -513,6 +514,14 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
 
 
 class WorkVms:
+    outdated: str | None = None
+    """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
+
+    @cached_property
+    def mirrors(self) -> ExecMirrors:
+        """The mirrors of `workvm_exec` that may outlast their call (`_push_within`, HOT-60)."""
+        return ExecMirrors()
+
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
@@ -543,10 +552,6 @@ class WorkVms:
         """The VMs whose alarm is raised (once per silence)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
-        self.outdated: str | None = None
-        """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
-        self.mirrors = ExecMirrors()
-        """The mirrors of `workvm_exec` that may outlast their call (`_push_within`, HOT-60)."""
         self.unavailable: set[str] = set()
         """The VMs of a slot beyond the count whose `slot_unavailable` is logged (`_remove`, HOT-57)."""
         self.enlarged: dict[str, str] = {}

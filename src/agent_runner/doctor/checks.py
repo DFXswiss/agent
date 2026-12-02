@@ -117,8 +117,8 @@ from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
 from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
-from agent_runner.workvm import image as workvm_image
 from agent_runner.workvm import firewall, volume
+from agent_runner.workvm import image as workvm_image
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 
 OK = "ok"
