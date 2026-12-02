@@ -8,6 +8,8 @@ made here:
   process could not see a symlink there) and journals ``session.hook {event: "PreToolUse", tool, decision, rule,
   reason?, path?}``. ``tool_input`` carries only the keys the policy reads (``file_path``, ``path``, ``pattern``,
   ``glob``). The runner turns a deny into the audit item ``hook.denied {tool, rule}`` (never the path).
+  With ``answer_by`` (HOT-51 stage 2, ``control_routes/prompts.answer_by``) a decision taken after that time is the
+  closed deny the API process already gave Claude Code (rule 4, ``input_invalid``): journaled as such, no question.
   Rule 1a (KOR-39, ADR-076 section 3): for ``AskUserQuestion`` the API process adds ``question`` (built by
   ``policy.question_text``, 1-4000 characters). For a main session (depth 0 by the session's stored identity,
   ``session_depth``) the operation ``human.question {question}`` is requested for the session through the same
@@ -37,11 +39,14 @@ Unknown or inactive sessions answer ``not_found``; malformed arguments ``request
 from __future__ import annotations
 
 import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
 from agent_guest import profiles, sessions
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.control import ControlContext
+from agent_guest.control_routes.prompts import answer_by
 from agent_guest.journal import JournalError
 from agent_guest.policy import (
     ASK_TOOL,
@@ -64,6 +69,8 @@ MAX_HINTS = 1024
 MAX_JOURNAL_PATH = 4096
 POLICY_KEYS = frozenset(PATH_KEYS) | frozenset(PATTERN_KEYS.values())
 QUESTION_TYPE = "human.question"
+MONOTONIC: Callable[[], float] = time.monotonic
+"""The clock of ``answer_by`` (system-wide, the API process uses the same)."""
 
 
 class FileHints:
@@ -153,12 +160,29 @@ def _ask(context: ControlContext, session_id: str, question: str) -> None:
         raise JournalError("request_invalid", error.detail) from None
 
 
+def _late(deadline: float | None) -> bool:
+    """The API process has answered Claude Code with the closed answer by now (``answer_by`` passed)."""
+    return deadline is not None and MONOTONIC() > deadline
+
+
+def _record(tool_name: str, decision: Decision) -> dict[str, Any]:
+    """The ``session.hook`` record of a PreToolUse decision."""
+    record: dict[str, Any] = {"event": "PreToolUse", "decision": decision.decision, "rule": decision.rule}
+    if TOOL_NAME_RE.fullmatch(tool_name):
+        record["tool"] = tool_name
+    if decision.reason is not None:
+        record["reason"] = decision.reason
+    if decision.path is not None and len(decision.path) <= MAX_JOURNAL_PATH:
+        record["path"] = decision.path
+    return record
+
+
 def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     tool_name, tool_input = args.get("tool_name"), args.get("tool_input")
     if (
         not {"session_id", "tool_name", "tool_input"}
         <= set(args)
-        <= {"session_id", "tool_name", "tool_input", "question"}
+        <= {"session_id", "tool_name", "tool_input", "question", "answer_by"}
         or not isinstance(tool_name, str)
         or not isinstance(tool_input, dict)
         or not set(tool_input) <= POLICY_KEYS
@@ -166,6 +190,7 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         raise StateError("request_invalid")
     question = _question(args, tool_name)
     session = _session(context, args["session_id"])
+    deadline = answer_by(args)
     profile = session_profile(context, session.id)
     if tool_name not in WRITE_TOOLS and tool_name in profiles.disallowed_tools(profile):
         # withheld by the profile (ADR-320 section 3): denied here as well, not only left out of the offer; rule 2
@@ -177,17 +202,22 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         decision = Policy(session.workspace, harness_path(session.id), writes=writes).evaluate(
             tool_name, tool_input, ask=ask, web_search=web_search
         )
-    if ask:
+    asked = ask and not _late(deadline)
+    if asked:
         assert question is not None
         _ask(context, session.id, question)
-    record: dict[str, Any] = {"event": "PreToolUse", "decision": decision.decision, "rule": decision.rule}
-    if TOOL_NAME_RE.fullmatch(tool_name):
-        record["tool"] = tool_name
-    if decision.reason is not None:
-        record["reason"] = decision.reason
-    if decision.path is not None and len(decision.path) <= MAX_JOURNAL_PATH:
-        record["path"] = decision.path
-    _journal(context, "session.hook", record, session.id)
+    try:
+        with context.journal.transaction() as db:
+            if not asked and _late(deadline):
+                # checked under the journal's lock: the API process already answered Claude Code with the closed
+                # `deny` (HOT-51 stage 2), so that deny is the decision - recorded as Claude Code got it. A question
+                # already asked keeps its own deny (`question_passed`): both deny the call, and the person was asked
+                decision = Decision("deny", 4, deny_reason("input_invalid"))
+            context.journal.insert(db, "session.hook", _record(tool_name, decision), session.id)
+    except JournalError as error:
+        if error.code == "unavailable":
+            raise
+        raise JournalError("request_invalid", error.detail) from None
     answer: dict[str, Any] = {"decision": decision.decision, "rule": decision.rule}
     if decision.reason is not None:
         answer["reason"] = decision.reason
