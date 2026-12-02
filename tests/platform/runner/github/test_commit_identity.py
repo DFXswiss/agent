@@ -271,7 +271,8 @@ def test_the_own_primary_key_signs_for_a_named_record_of_the_same_account(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """FIX-02: the named committer (a company record of the account) holds no key, the acting user's own primary record
-    of the same account does: that key signs."""
+    of the same account does: that key signs. A company committer makes it a company commit (ADR-113 section 3), so the
+    person who gave the instruction is named as co-author."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -280,6 +281,7 @@ def test_the_own_primary_key_signs_for_a_named_record_of_the_same_account(
         await kit.legacy(ALICE, "alice", identity_body(token=TOKEN, signing_key=signing_key()))
         unkeyed = kit.hub.add(identity_body(), owner=ORG_A, kind="org")
         sid = await r.session()
+        await kit.prompts(sid, ALICE)
         await kit.checkout(sid)
         kit.change(sid)
         op = await r.run(sid, "github.commit", {**COMMIT, "committer": unkeyed})
