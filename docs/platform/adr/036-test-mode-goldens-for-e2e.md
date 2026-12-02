@@ -31,6 +31,10 @@ default user keeps sudo.
 - `agent-guest-harden.service` keeps the Lima default user's **unrestricted sudo only in a TEST_MODE golden**
   (`/etc/sudoers.d/91-agent-guest-test`, removed and re-evaluated on every boot; written only when
   `/var/lib/agent-golden/install.json` says `"test_mode": true`). A production golden never has it.
+  *Addendum 2026-12-02 ([ADR-465](465-operator-profiles.md) section 6):* every golden, production included, now
+  gives the Lima default user root through the image's own rule (`/etc/sudoers.d/90-agent-guest`). The TEST_MODE
+  grant of this decision stays exactly as it is and no longer adds anything; TEST_MODE is not used for the operator's
+  root.
 - The E2E orchestrator's test hooks (`orchestrator/guestvm.py`, `routes/sessions_vm.py`, `routes/hooks.py`) use
   `limactl shell <vm> sudo -n …` on VMs with the run prefix only; they are reachable only through the run's control API
   (bearer token), never from the hub, the browser or a session.

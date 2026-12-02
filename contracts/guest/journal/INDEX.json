@@ -32,6 +32,11 @@
       "vm_level": false
     },
     {
+      "kind": "session.pr_missing",
+      "body": "guest/journal/session.pr_missing.json",
+      "vm_level": false
+    },
+    {
       "kind": "usage",
       "body": "guest/journal/usage.json",
       "vm_level": false
