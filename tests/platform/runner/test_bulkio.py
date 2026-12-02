@@ -5,11 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import queue
 import threading
 import time
-from collections.abc import Callable
-from concurrent.futures import Future
 from pathlib import Path
 from typing import BinaryIO
 
@@ -159,7 +156,7 @@ def test_thousands_of_steps_keep_the_threads_bounded_and_they_return_to_the_base
     # one step per stream runs at a time; a thread that just ended its step may not wait yet when its stream submits
     # the next one, so a few more threads than streams can exist - never thousands
     assert max(peaks) <= 4 * streams, peaks
-    assert _settled(baseline) == baseline  # the idle threads ended by themselves
+    assert _settled(baseline) <= baseline  # the idle threads ended by themselves (another test's may have ended too)
     assert bulkio.pool().threads == set()
     assert bulkio.pool().idle == 0
     assert (tmp_path / "sink-0.bin").read_bytes() == b"y" * (steps // 4)
@@ -188,61 +185,6 @@ def test_a_step_is_handed_to_a_waiting_thread_and_an_idle_thread_ends() -> None:
         pool.submit(int)
 
 
-class Handover:
-    """A queue whose first timed wait times out only after a step was submitted to the pool in the meantime - the race
-    of a step that is handed to a thread right when its wait ends."""
-
-    def __init__(self, pool: bulkio.GrowingPool, step: Callable[[], object]) -> None:
-        self.inner = pool.queue
-        self.pool = pool
-        self.step = step
-        self.handed: list[Future[object]] = []
-
-    def put(self, item: object) -> None:
-        self.inner.put(item)  # type: ignore[arg-type]
-
-    def get_nowait(self) -> object:
-        return self.inner.get_nowait()
-
-    def get(self, timeout: float) -> object:
-        if not self.handed:
-            self.handed.append(self.pool.submit(self.step))  # the pool still counts this thread as waiting
-            raise queue.Empty
-        return self.inner.get(timeout=timeout)
-
-
-def test_a_step_handed_over_when_the_wait_ends_is_run_by_that_thread() -> None:
-    pool = bulkio.GrowingPool("test-pool", idle_s=5.0)
-    handover = Handover(pool, threading.current_thread)
-    pool.queue = handover  # type: ignore[assignment]
-    first = pool.submit(threading.current_thread).result(timeout=5)
-    deadline = time.monotonic() + 5
-    while not handover.handed and time.monotonic() < deadline:
-        time.sleep(0.005)
-    assert handover.handed[0].result(timeout=5) is first  # no second thread: the waiting one took it
-    assert len(pool.threads) == 1
-    pool.shutdown()
-    assert pool.threads == set()
-
-
-class Gate:
-    """A queue whose waits return only after `open`: steps stay queued for a waiting thread."""
-
-    def __init__(self, pool: bulkio.GrowingPool) -> None:
-        self.inner = pool.queue
-        self.opened = threading.Event()
-
-    def put(self, item: object) -> None:
-        self.inner.put(item)  # type: ignore[arg-type]
-
-    def get_nowait(self) -> object:
-        return self.inner.get_nowait()
-
-    def get(self, timeout: float) -> object:
-        assert self.opened.wait(10)
-        return self.inner.get(timeout=timeout)
-
-
 def _waiting(pool: bulkio.GrowingPool, count: int) -> None:
     deadline = time.monotonic() + 5
     while pool.idle != count and time.monotonic() < deadline:
@@ -250,46 +192,70 @@ def _waiting(pool: bulkio.GrowingPool, count: int) -> None:
     assert pool.idle == count
 
 
-def test_shutdown_cancels_queued_steps_and_ends_waiting_and_busy_threads() -> None:
-    pool = bulkio.GrowingPool("test-pool", idle_s=5.0)
-    gate = Gate(pool)
-    pool.queue = gate  # type: ignore[assignment]
-    release = threading.Event()
-    pool.submit(lambda: None).result(timeout=5)  # thread 0 waits behind the gate
+def test_a_step_handed_right_after_the_wait_timed_out_is_run_by_that_thread() -> None:
+    """The thread's wait times out while the test holds the pool's lock; the step submitted before the thread gets
+    the lock is still handed to it and run - no second thread, no lost step."""
+    pool = bulkio.GrowingPool("test-pool", idle_s=0.05)
+    first = pool.submit(threading.current_thread).result(timeout=5)
     _waiting(pool, 1)
-    queued = pool.submit(int, "1")  # handed to the waiting thread 0, still queued behind the gate
-    busy = pool.submit(release.wait, 10)  # no thread waits any more: thread 1 runs it until `release`
-    assert pool.submit(int, "2").result(timeout=5) == 2  # thread 2, which then waits behind the gate as well
-    _waiting(pool, 1)
-    late = pool.submit(int, "3")  # handed to thread 2: queued
-    assert late.cancel()
-    assert len(pool.threads) == 3
-    pool.shutdown(wait=False, cancel_futures=True)
-    assert queued.cancelled()
-    assert late.cancelled()
-    pool.shutdown(wait=False, cancel_futures=True)  # again: the wake-ups of the first call are drained, not steps
-    with pytest.raises(RuntimeError, match="after shutdown"):
-        pool.submit(int)
-    gate.opened.set()
-    release.set()
-    assert busy.result(timeout=5) is True
-    pool.shutdown(wait=True)
+    with pool.lock:
+        time.sleep(0.3)  # the wait of the thread times out; it waits for the lock now
+        handed = pool.submit(threading.current_thread)
+        assert pool.idle == 0
+    assert handed.result(timeout=5) is first
+    assert len(pool.threads) <= 1
+    pool.shutdown()
     assert pool.threads == set()
 
 
-def test_a_cancelled_queued_step_is_skipped_by_its_thread() -> None:
-    pool = bulkio.GrowingPool("test-pool", idle_s=5.0)
-    gate = Gate(pool)
-    pool.queue = gate  # type: ignore[assignment]
-    pool.submit(lambda: None).result(timeout=5)
-    _waiting(pool, 1)
-    skipped = pool.submit(int, "1")
-    assert skipped.cancel()
-    gate.opened.set()
-    after = pool.submit(int, "2")  # thread 0 skipped the cancelled step and waits again, or a new thread runs it
-    assert after.result(timeout=5) == 2
-    assert skipped.cancelled()
+def test_after_a_burst_a_trickle_of_single_steps_keeps_one_thread() -> None:
+    """Review 1 of this change: with one shared queue a steady trickle of single steps spread over every idle thread
+    and kept a burst's threads alive for ever. The thread that waited the shortest takes the next step, so the others
+    reach their idle time and end."""
+    pool = bulkio.GrowingPool("test-pool", idle_s=1.0)
+    burst = 40
+    gate = threading.Barrier(burst + 1, timeout=10)
+    started = [pool.submit(gate.wait) for _ in range(burst)]
+    gate.wait()
+    for future in started:
+        future.result(timeout=5)
+    assert len(pool.threads) == burst
+    deadline = time.monotonic() + 3.5
+    while time.monotonic() < deadline:  # a step every 10 ms: each of 40 threads would get one every 0.4 s
+        pool.submit(time.sleep, 0.001).result(timeout=5)
+        time.sleep(0.01)
+    assert len(pool.threads) <= 2
     pool.shutdown()
+    assert pool.threads == set()
+
+
+def test_shutdown_cancels_a_handed_step_and_ends_waiting_and_busy_threads() -> None:
+    pool = bulkio.GrowingPool("test-pool", idle_s=5.0)
+    gate = threading.Barrier(4, timeout=10)
+    started = [pool.submit(gate.wait) for _ in range(3)]
+    gate.wait()
+    for future in started:
+        future.result(timeout=5)
+    _waiting(pool, 3)
+    release = threading.Event()
+    busy = pool.submit(release.wait, 10)  # one thread runs it until `release`; two wait
+    _waiting(pool, 2)
+    deadline = time.monotonic() + 5
+    while not busy.running() and time.monotonic() < deadline:  # taken by its thread, no longer only handed
+        time.sleep(0.005)
+    assert busy.running()
+    with pool.lock:  # the thread a step is handed to cannot take it before the lock is free
+        handed = pool.submit(int, "3")
+        assert pool.idle == 1
+        pool.shutdown(wait=False, cancel_futures=True)
+        assert handed.cancelled()  # handed, not started: cancelled; its thread skips it
+        assert pool.idle == 0  # the last waiting thread is woken to end
+        pool.shutdown(wait=False, cancel_futures=True)  # again: nothing changes
+        with pytest.raises(RuntimeError, match="after shutdown"):
+            pool.submit(int)
+    release.set()
+    assert busy.result(timeout=5) is True  # a busy thread ends its step and then ends itself
+    pool.shutdown(wait=True)
     assert pool.threads == set()
 
 

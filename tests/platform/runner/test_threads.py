@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner import threads
+from agent_runner import bulkio, threads
 from agent_runner.metrics import tasks
 
 
@@ -38,27 +38,36 @@ class Library:
 
 def test_the_threads_of_the_process_are_counted_as_the_system_counts_them() -> None:
     """Linux: the entries of `/proc/self/task`; macOS (the runner's CI runs there too): `proc_pidinfo` of the real
-    libproc. The interpreter's threads are a part of them, and a new thread is counted at once."""
+    libproc. The interpreter's threads are a part of them, and a new thread is counted at once. Other threads of the
+    process (an idle `bulkio` thread of an earlier test) may end meanwhile, so no two reads are compared exactly."""
+    bulkio.shutdown()
     started = threading.Event()
     done = threading.Event()
+    extra = 50
 
     def wait() -> None:
         started.set()
         done.wait(10)
 
-    before = threads.count()
     if sys.platform == "darwin":
-        assert threads.libproc_threads() == before
+        assert threads.libproc_threads() is not None  # the real libproc answers (the count comes from it)
     else:
-        assert before == len(os.listdir(threads.TASK_DIR))
         assert threads.libproc_threads() is None  # the C library of Linux has no `proc_pidinfo`
-    assert before >= threading.active_count()
-    worker = threading.Thread(target=wait)
-    worker.start()
+    assert threads.count() >= threading.active_count()
+    workers = [threading.Thread(target=wait) for _ in range(extra)]
+    before = threads.count()
+    for worker in workers:
+        worker.start()
     assert started.wait(10)
-    assert threads.count() == before + 1
+    during = threads.count()
+    assert during >= threading.active_count() >= extra
+    if sys.platform != "darwin":
+        assert {str(worker.native_id) for worker in workers} <= set(os.listdir(threads.TASK_DIR))
     done.set()
-    worker.join()
+    for worker in workers:
+        worker.join()
+    assert during - threads.count() >= extra - 8  # the fifty are no longer counted
+    assert during - before >= extra - 8
 
 
 def test_without_proc_the_count_comes_from_libproc(tmp_path: Path) -> None:

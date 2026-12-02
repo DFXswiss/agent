@@ -31,10 +31,11 @@ raised it, so the submit of that step used the credit of another, still idle thr
 the next submit starts a new thread although idle ones wait. With 8 threads that cost nothing; with a ceiling of 2^20
 eight streams of small steps started 6000 threads in under three seconds (reproduced on Python 3.12), and the daemon
 held 16 364 idle `bulk-io` threads two hours after its start until macOS refused every new thread of the process
-(`kern.num_taskthreads`, 16 384): no `limactl` call, no subprocess, no work VM any more. `GrowingPool` counts its idle
-threads exactly instead: a submit and the end of a thread's wait change the count under one lock, and a step is put
-into the queue only for a thread that waits for it. The threads of the process are measured and alarmed
-(`agent_runner.threads`).
+(`kern.num_taskthreads`, 16 384): no `limactl` call, no subprocess, no work VM any more. `GrowingPool` hands every
+step to one waiting thread of its own choice instead, under one lock: never a thread more while one waits, and the
+thread that waited the shortest gets the step (last in, first out), so after a burst a trickle of single steps keeps
+one thread busy and the others reach `IDLE_S` and end (review 1 of this change: with one shared queue a trickle kept
+a burst's threads alive). The threads of the process are measured and alarmed (`agent_runner.threads`).
 """
 
 from __future__ import annotations
@@ -43,7 +44,6 @@ import asyncio
 import contextlib
 import functools
 import itertools
-import queue
 import shutil
 import tempfile
 import threading
@@ -62,25 +62,42 @@ PREFIX = "bulk-io"
 _Item = tuple[Future[Any], Callable[..., Any], tuple[Any, ...], dict[str, Any]]
 
 
-class GrowingPool(Executor):
-    """A thread pool without a ceiling that never lets a step wait for a thread and never keeps more threads than
-    the steps of the last `idle_s` seconds needed at once (module docstring).
+class _Waiter:
+    """One waiting thread of a `GrowingPool`: the step handed to it (None until then) and its wake-up."""
 
-    `idle` is the number of threads that wait for a step less the steps queued for them; it changes only under
-    `lock`. A submit hands the step to a waiting thread (`idle` > 0: the step goes into the queue, `idle` drops) or
-    starts a new thread with the step. A thread that ended a step raises `idle` and waits; when its wait times out it
-    takes the lock again and ends unless a step was queued for it meanwhile. A failure to start a thread
-    (`RuntimeError: can't start new thread`) is raised to the caller of `submit`, never swallowed."""
+    __slots__ = ("item", "woken")
+
+    def __init__(self) -> None:
+        self.item: _Item | None = None
+        self.woken = threading.Event()
+
+
+class GrowingPool(Executor):
+    """A thread pool without a ceiling that never lets a step wait for a thread and ends a thread that had no step
+    for `idle_s` (module docstring).
+
+    Under `lock`: a submit takes the thread that waits the shortest (`waiting` is a stack) and hands it the step, or
+    starts a new thread with the step when none waits. A thread that ended a step puts itself on the stack and waits
+    for its own wake-up; when its wait times out it takes the lock and ends unless a step was handed to it meanwhile.
+    The threads at the bottom of the stack are the ones a smaller load no longer reaches. A step handed to a thread
+    that has not started it yet is in `handed` (`shutdown(cancel_futures=True)` cancels it). A failure to start a
+    thread (`RuntimeError: can't start new thread`) is raised to the caller of `submit`, never swallowed. The lock is
+    re-entrant: a test can hold it to place a submit or a shutdown between a thread's wake-up and its next step."""
 
     def __init__(self, prefix: str = PREFIX, idle_s: float = IDLE_S) -> None:
         self.prefix = prefix
         self.idle_s = idle_s
-        self.lock = threading.Lock()
-        self.queue: queue.SimpleQueue[_Item | None] = queue.SimpleQueue()
-        self.idle = 0
+        self.lock = threading.RLock()
+        self.waiting: list[_Waiter] = []
+        self.handed: set[_Waiter] = set()
         self.threads: set[threading.Thread] = set()
         self.closed = False
         self.numbers = itertools.count()
+
+    @property
+    def idle(self) -> int:
+        """The threads that wait for a step."""
+        return len(self.waiting)
 
     def submit[T](self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> Future[T]:
         future: Future[T] = Future()
@@ -88,9 +105,11 @@ class GrowingPool(Executor):
         with self.lock:
             if self.closed:
                 raise RuntimeError("cannot schedule new futures after shutdown")
-            if self.idle > 0:
-                self.idle -= 1
-                self.queue.put(item)
+            if self.waiting:
+                waiter = self.waiting.pop()
+                waiter.item = item
+                self.handed.add(waiter)
+                waiter.woken.set()
                 return future
             thread = threading.Thread(
                 target=self._work, args=(item,), name=f"{self.prefix}_{next(self.numbers)}", daemon=True
@@ -109,34 +128,30 @@ class GrowingPool(Executor):
 
     def _next(self) -> _Item | None:
         """The next step of this thread, or None when it ends (idle too long, or the pool was shut down)."""
+        waiter = _Waiter()
         with self.lock:
             if self.closed:
                 return None
-            self.idle += 1
-        try:
-            return self.queue.get(timeout=self.idle_s)
-        except queue.Empty:
-            with self.lock:
-                try:  # a step handed to this thread after its wait timed out
-                    return self.queue.get_nowait()
-                except queue.Empty:
-                    self.idle -= 1
-                    return None
+            self.waiting.append(waiter)
+        waiter.woken.wait(self.idle_s)
+        with self.lock:
+            # a step handed after the wait timed out still counts; without one the thread leaves the stack and ends
+            self.handed.discard(waiter)
+            if waiter.item is None and waiter in self.waiting:
+                self.waiting.remove(waiter)
+            return waiter.item
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         with self.lock:
             self.closed = True
             if cancel_futures:
-                while True:
-                    try:
-                        found = self.queue.get_nowait()
-                    except queue.Empty:
-                        break
-                    if found is not None:
-                        found[0].cancel()
+                for waiter in self.handed:
+                    assert waiter.item is not None
+                    waiter.item[0].cancel()
+            for waiter in self.waiting:  # wakes every waiting thread; a busy one sees `closed` after its step
+                waiter.woken.set()
+            self.waiting.clear()
             threads = list(self.threads)
-            for _ in threads:  # wakes every waiting thread; a busy one sees `closed` after its step
-                self.queue.put(None)
         if wait:
             for thread in threads:
                 thread.join()
