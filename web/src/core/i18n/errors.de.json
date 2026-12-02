@@ -324,6 +324,11 @@
     "body": "Ein Plattform-Limit wurde erreicht.",
     "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
   },
+  "local_unreachable": {
+    "title": "Lokale Session nicht erreichbar",
+    "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
+    "action": "Die Session ist hier beendet. Starte auf diesem Rechner mit „DFX Agent“ eine neue; beende dort das alte Claude Code, falls es noch läuft."
+  },
   "log_accept": {
     "title": "Ungültige Annahme",
     "body": "Eine Einladungsannahme in der Mitgliederhistorie ist ungültig.",
