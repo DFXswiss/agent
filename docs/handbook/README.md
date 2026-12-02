@@ -1,6 +1,6 @@
 # Agent – visuelles Handbuch
 
-Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten und vergleichen `develop` bei `83cd5936` mit [PR #299](https://github.com/DFXswiss/agent/pull/299) bei `676ddd99`. Auf Desktop verbindet ein weisser 64-Pixel-Balken das DFX-Logo mit dem rechten Fensterrand. Die Seiteninhalte beginnen darunter.
+Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten und vergleichen `develop` bei `83cd5936` mit [PR #299](https://github.com/DFXswiss/agent/pull/299) bei `fb8f850e`. Auf Desktop verbindet ein weisser 64-Pixel-Balken das DFX-Logo mit dem rechten Fensterrand. Die Seiteninhalte beginnen darunter.
 
 ## Anmeldung
 
@@ -71,6 +71,14 @@ Unter «Konto» verwalten Sie Passkeys, die Wiederherstellung und die Anmeldung 
 ## Weitere Desktop-Ansichten
 
 Die folgenden Ansichten zeigen jeweils den Einstieg bei 1440 × 900 Pixeln.
+
+### Pull Requests
+
+Unter «Pull Requests» sehen Sie die Pull Requests der gewählten Workgroup.
+
+| Before | After |
+| --- | --- |
+| <img src="before/desktop-pulls.png" width="460" alt="Pull Requests auf Desktop vor dem Umbau"> | <img src="after/desktop-pulls.png" width="460" alt="Pull Requests auf Desktop mit der durchgehenden weissen Leiste"> |
 
 ### Community
 
