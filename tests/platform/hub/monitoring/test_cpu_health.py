@@ -109,6 +109,23 @@ def test_a_stale_sample_and_a_work_vm(watch: Watch) -> None:
     )
 
 
+def test_a_work_vm_is_busy_against_its_job_limit(watch: Watch) -> None:
+    """#374: the job slice of a work VM may use vCPUs - 1, so 60 % of 4 vCPUs is 80 % of what its jobs may use."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", "wvm-0a1b2c3e", watch.own, session=session, **MEMORY, **{**CPU, "cpu_busy_ratio": 0.6})
+    [workvm] = overview(watch)["workvms"]
+    assert workvm["status"] == {"memory": "ok", "cpu": "tight"}
+    assert workvm["latest"]["cpu_busy_ratio"] == 0.6  # the sample keeps the measured value
+
+
+@pytest.mark.parametrize(
+    ("busy", "vcpus", "expected"),
+    [(0.6, 4, 0.8), (0.75, 4, 1.0), (0.9, 4, 1.0), (0.5, 2, 1.0), (0.3, 2, 0.6), (0.4, 1, 0.4), (0.4, None, 0.4)],
+)
+def test_job_busy(busy: float, vcpus: int | None, expected: float) -> None:
+    assert read.job_busy(busy, vcpus) == pytest.approx(expected)
+
+
 def test_a_session_names_its_vm(watch: Watch) -> None:
     """DEVICE-LOAD: the page lists the tasks whose sessions live in a workgroup VM."""
     vm = watch.vm(watch.own, watch.mine.default_wg)

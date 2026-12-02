@@ -40,6 +40,10 @@
   "memory.oom": "Killed by the OOM killer",
   "memory.job": "Run",
   "memory.available": "Available in the VM",
+  "pressure.title": "Memory pressure in the VM",
+  "pressure.peak": "Highest pressure {value}",
+  "pressure.some": "Some tasks waited",
+  "pressure.full": "All tasks waited",
   "cpu.title": "CPU of the run",
   "cpu.peak": "Peak {cores}",
   "cpu.job": "Cores used"

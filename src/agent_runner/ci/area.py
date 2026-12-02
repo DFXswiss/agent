@@ -8,7 +8,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
-| `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
+| `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
@@ -78,7 +78,8 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 CANCEL_REASONS = frozenset({"superseded", "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
-DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id")
+DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
+"""The keys of a `ci.job` detail; `job_id` (CPU-HEALTH) may be absent (a controller of an earlier version)."""
 REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
@@ -198,6 +199,7 @@ class Check:
             "log": self.log if final else None,
             "reason": self.reason if final else None,
             "workvm_id": self.workvm_id,
+            "job_id": self.job_id,
         }
 
 
@@ -512,7 +514,8 @@ class Area:
             or TARGET.fullmatch(target) is None
             or result not in RESULTS
             or not isinstance(detail, dict)
-            or tuple(sorted(detail)) != tuple(sorted(DETAIL_KEYS))
+            or set(detail) not in (set(DETAIL_KEYS), set(DETAIL_KEYS) - {"job_id"})
+            or not (detail.get("job_id") is None or jobs.JOB_ID_RE.fullmatch(str(detail["job_id"])))
         ):
             raise LinkRefused("request_invalid")
         item = {
@@ -521,7 +524,7 @@ class Area:
             "task_id": task,
             "target_kind": "ci_job",
             "target_id": target,
-            "detail": {key: detail[key] for key in DETAIL_KEYS},
+            "detail": {key: detail[key] for key in DETAIL_KEYS if key in detail},
         }
         await self.enqueue_audit(item)
         return {}

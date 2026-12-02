@@ -9,7 +9,8 @@
 --
 -- `job_memory`: one row per job of a work VM (a `test.run` or a command of `workvm_exec`) with the memory timeline its
 -- job helper sampled inside the VM from start to end: `samples` is a JSON array of `[offset_ms, job_bytes,
--- available_bytes, psi_some_avg10, psi_full_avg10]` (`job_bytes` NULL: a missed sample), `peak_bytes` the cgroup's
+-- available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (the sixth value from 0062_cpu_health; all values
+-- but the offset NULL: a missed sample), `peak_bytes` the cgroup's
 -- `memory.peak`, `oom_kills` its `memory.events oom_kill`. Plaintext metadata (IDs, times, byte counts), no command and
 -- no output. Kept 90 days like the rollups (pruned by the rollup pass).
 --

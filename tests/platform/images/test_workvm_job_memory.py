@@ -161,9 +161,20 @@ def test_fold_keeps_the_worst_values_and_doubles_the_step(helper: Any, monkeypat
     ]
     folded, step = helper.fold(samples, 5000)
     assert step == 20000
-    # the job's CPU time is cumulative: a folded point keeps the later (larger) value
-    assert folded == [[0, 30, 50, 0.1, 0.2, 900], [20000, 5, 70, 0.3, None, 2000]]
+    # the first fold merges 0+5000 (measured) and 10000+15000 (missed); the second merges that measured point with
+    # the missed one: a point with a missed half stays missed, never half a measurement
+    assert folded == [[0, None, None, None, None, None], [20000, 5, 70, 0.3, None, 2000]]
     assert helper.fold(samples[:2], 5000) == (samples[:2], 5000)
+    # the job's CPU time is cumulative: a folded point keeps the later (larger) value
+    assert helper.fold(samples[:2] + samples[4:], 5000) == ([[0, 30, 50, 0.1, 0.2, 900], samples[4]], 10000)
+
+
+def test_fold_keeps_a_point_with_a_missed_half_missed(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(helper, "MEMORY_MAX_POINTS", 2)
+    samples = [[0, 10, 100, 0.1, 0.0, 100], [5000, None, None, None, None, None], [10000, 5, 70, 0.3, 0.0, 200]]
+    assert helper.fold(samples, 5000) == ([[0, None, None, None, None, None], samples[2]], 10000)
+    assert helper.is_missing([0, None, None, None, None, None])
+    assert not helper.is_missing([0, None, 100, None, None, None])
 
 
 def write_job(helper: Any, job_id: str, memory: str | None, state: dict[str, Any]) -> Path:

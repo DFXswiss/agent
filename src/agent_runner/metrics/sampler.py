@@ -190,7 +190,8 @@ class Sampler:
             held = await cur.fetchone()
             assert held is not None
         sync = runtime(context)
-        workvms = self._workvm_cpu(await workvm.entries(context, self.tools, at, self.line))
+        surveyed = await workvm.survey(context, self.tools, at, self.line)
+        workvms = self._workvm_cpu(surveyed.entries)
         self.cpu.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
         found = await load.sample(
             self.tools,
@@ -199,7 +200,7 @@ class Sampler:
             used_cores=values.cpu_ratio,
             prefix=context.config.vm_prefix,
             session_pids={item.vz_pid for item in host.values() if item.vz_pid is not None},
-            work_pids={entry.vz_pid for entry in workvms if entry.vz_pid is not None},
+            work_pids={entry.vz_pid for entry in workvms if entry.vz_pid is not None} | surveyed.pool_pids,
             env=context.host.env,
         )
         if found is not None:

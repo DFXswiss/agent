@@ -4,7 +4,8 @@
 // first with the time as `HH:MM:SS.mmm` (section 12.4), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
-// and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
+// and a link to the referenced event; an ended CI check (`ci.job` with `job_id`) opens its memory and CPU timeline
+// (CPU-HEALTH, `OpenJobMemory`). "Load more" pages with the hub's cursor. Admins verify the chain
 // (`GET /v1/orgs/{org}/audit/verify`) and see the result: head, newest checkpoint, ok or not.
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -43,6 +44,7 @@ import {
   visibleRows,
 } from '../../../core/store/slices/audit';
 import { TITLE_KIND } from '../../../core/tasks/directory';
+import { OpenJobMemory } from '../monitoring/JobMemory';
 import { titles as pullTitles } from '../../../core/tasks/list';
 import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
@@ -369,6 +371,7 @@ function Row({ item }: RowProps<AuditItem>) {
   const target = row.target_kind === null ? null : (item.target ?? `${row.target_kind} ${row.target_id ?? ''}`.trim());
   const link = eventLink(org, row);
   const detail = Object.entries(row.detail);
+  const ciJob = ciJobOf(row);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -424,9 +427,16 @@ function Row({ item }: RowProps<AuditItem>) {
           {detail.map(([name, value]) => `${name}=${String(value)}`).join(' · ')}
         </p>
       )}
+      {ciJob !== null && <OpenJobMemory id={ciJob} />}
     </>
   );
 }
+
+/** The job of an ended CI check (`ci.job` with `job_id`, CPU-HEALTH), whose memory and CPU timeline the row opens. */
+const ciJobOf = (row: AuditRow): string | null =>
+  row.action === 'ci.job' && typeof row.detail.job_id === 'string' && /^j-[0-9a-f]{12}$/.test(row.detail.job_id)
+    ? row.detail.job_id
+    : null;
 
 /**
  * The audit rows of a view: a `WindowedList` newest first (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`

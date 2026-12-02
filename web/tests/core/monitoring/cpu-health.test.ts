@@ -8,6 +8,8 @@ import {
   jobCores,
   jobCpuChartData,
   jobPeakCores,
+  jobPeakPressure,
+  jobPressureChartData,
   parseJobTimeline,
   type JobSample,
 } from '../../../src/core/monitoring/job';
@@ -190,5 +192,25 @@ describe('CPU use of a job between neighbouring points', () => {
     expect(data.series).toEqual([{ metric: 'job_cores', values: [null, 1, 2] }]);
     expect(jobPeakCores(timeline)).toBe(2);
     expect(jobPeakCores(parseJobTimeline(jobBody({ samples: [[0, GIB, null, null, null, null]] })))).toBeNull();
+  });
+
+  it('charts the memory pressure in time order, a missed point as a gap, and names its highest value', () => {
+    const timeline = parseJobTimeline(
+      jobBody({
+        samples: [
+          [10_000, GIB, null, 0.2, 0.05, null],
+          [0, GIB, null, 0, 0, null],
+          [5000, null, null, null, null, null],
+        ],
+      }),
+    );
+    const data = jobPressureChartData(timeline);
+    expect(data.x).toEqual([T0 / 1000, (T0 + 5000) / 1000, (T0 + 10_000) / 1000]);
+    expect(data.series).toEqual([
+      { metric: 'mem_psi_some_avg10', values: [0, null, 0.2] },
+      { metric: 'mem_psi_full_avg10', values: [0, null, 0.05] },
+    ]);
+    expect(jobPeakPressure(timeline)).toBe(0.2);
+    expect(jobPeakPressure(parseJobTimeline(jobBody({ samples: [[0, GIB, null, null, null, null]] })))).toBeNull();
   });
 });

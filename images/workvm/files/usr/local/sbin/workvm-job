@@ -54,7 +54,8 @@ was too busy to wake it) is written as `missing`, never filled in; a value it co
 writes a last point (the exit) and the cgroup's `memory.peak` and `memory.events oom_kill` (a job killed by the OOM
 killer shows a count above 0). `memory ID` answers one JSON line `{interval_ms, step_ms, started_at, ended_at,
 peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_bytes, psi_some, psi_full, job_cpu_usec]`
-(null values for a missed point), folded to at most `MEMORY_MAX_POINTS` (a folded point keeps the larger CPU time); a job without a timeline (started by an older helper) is
+(null values for a missed point), folded to at most `MEMORY_MAX_POINTS` (a folded point keeps the larger CPU time and
+stays missed when one of its halves was); a job without a timeline (started by an older helper) is
 `{"error": "not_found"}`.
 """
 
@@ -523,13 +524,22 @@ def worst(first, second, pick):
     return pick(values) if values else None
 
 
+def is_missing(point: list) -> bool:
+    """A missed point: every value but the offset is null."""
+    return all(value is None for value in point[1:])
+
+
 def fold(samples: list, step_ms: int) -> tuple[list, int]:
-    """At most `MEMORY_MAX_POINTS` points (module docstring): neighbours merged, the step doubled, until they fit."""
+    """At most `MEMORY_MAX_POINTS` points (module docstring): neighbours merged, the step doubled, until they fit. A
+    merged point with a missed half stays missed: its values would only describe half of its time."""
     while len(samples) > MEMORY_MAX_POINTS:
         merged = []
         for index in range(0, len(samples), 2):
             pair = samples[index : index + 2]
             first, second = pair[0], pair[-1]
+            if is_missing(first) or is_missing(second):
+                merged.append([first[0], None, None, None, None, None])
+                continue
             merged.append(
                 [
                     first[0],

@@ -816,6 +816,8 @@ class CiJob(Strict):
     size: Literal["standard", "large", "xlarge"] | None
     duration_ms: Count | None
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
+    """The check's job in its work VM (CPU-HEALTH: its timeline); absent from older runners."""
 
 
 AUDIT_DETAILS: dict[str, type[Strict]] = {

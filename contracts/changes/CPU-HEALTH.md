@@ -44,3 +44,11 @@ device load are read from the newest sample only (no series).
 `job_cpu_usec` (`cpu.stat usage_usec` of the job's cgroup so far; null when not read): a point is now
 `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`. MEMORY-HEALTH introduced the
 point in the same pull request; no released runner, hub or web knows the five-value form.
+
+## Audit `ci.job`: the check's job (additive)
+
+`audit/ci.job.json` (and its copy in `outbox/objects.json#/$defs/body_audit`) gets the optional `job_id` (`j-…` or
+null): the job of an ended check in its work VM, which names the check's memory and CPU timeline
+(`GET /v1/monitoring/job?id=j-…`). A controller before this change omits it; an older hub refuses a detail that carries
+it (closed object), so the hub is rolled out before the runner, as for the samples above. Fixture
+`fixtures/audit/ci.job/valid/ended-job.json`.

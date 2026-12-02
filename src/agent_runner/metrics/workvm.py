@@ -16,6 +16,11 @@ the device load (`agent_runner.metrics.load`, DEVICE-LOAD), and without it the e
 memory and disk sizes, the state and the runtime since the VM was created (`uptime_seconds`, KONZEPT idea 46). A slot
 whose listing fails is left out of the host values (`runner.metrics workvm_list_failed slot=<n> code=<code>`).
 
+The warm pool's VMs (`runner.workvm_pool`, HOT-42) run but belong to no session and run nothing: they are no entry (a
+`workvm` sample names its session) and are not asked inside; `survey` lists their slots as well and hands their VZ
+processes to the device load (`Survey.pool_pids`), so their host RAM and cores count as `workvm`, not as `system`
+(with slot accounts the account already says so).
+
 `slots` is the state of the work VM slots for the device metrics (`agent_runner_workvm_slots{state}`,
 `agent_runner_workvm_requests_waiting`, `agent_runner_workvm_stopped`; ADR-059 addendum 4).
 
@@ -134,14 +139,29 @@ def start_seconds(phase: str) -> Callable[[Any, int], float]:
     return read
 
 
+@dataclass(frozen=True)
+class Survey:
+    """The work VMs of one sampling round: the entries of the live ones and the VZ processes of the warm pool."""
+
+    entries: tuple[WorkvmEntry, ...] = ()
+    pool_pids: frozenset[int] = frozenset()
+    """The VZ processes the host probes found for the warm pool's VMs (`runner.workvm_pool`, self mode)."""
+
+
 async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[WorkvmEntry, ...]:
     """The entries of the live work VMs (module docstring); none without the daemon's work VMs."""
+    return (await survey(context, tools, at, line)).entries
+
+
+async def survey(context: Any, tools: Tools, at: datetime, line: Any) -> Survey:
+    """The entries of the live work VMs and the VZ processes of the warm pool (module docstring)."""
     workvms = existing(context)
     if workvms is None:
-        return ()
+        return Survey()
     rows = await records.live(workvms.deps.db, *SAMPLED_STATES)
-    if not rows:
-        return ()
+    pooled = await records.pool(workvms.deps.db)
+    if not rows and not pooled:
+        return Survey()
     instances: dict[str, Instance] = {}  # by name: in self mode every slot lists the same Lima home
 
     async def listing(slot: int) -> list[Instance]:
@@ -155,7 +175,7 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
             line(f"workvm_list_failed slot={slot} code=timeout")
         return []
 
-    slots = sorted({row.slot for row in rows})
+    slots = sorted({row.slot for row in rows} | {entry.slot for entry in pooled})
     listings, measured = await asyncio.gather(
         asyncio.gather(*(listing(slot) for slot in slots)),
         asyncio.gather(*(guest_health(workvms.deps.shell_for(row)) for row in rows if row.state == "running")),
@@ -164,8 +184,11 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
         instances.update((instance.name, instance) for instance in listed)
     health = dict(zip((row.id for row in rows if row.state == "running"), measured, strict=True))
     nothing: tuple[Memory | None, cpu.Reading | None] = (None, None)
-    known = {row.lima_name for row in rows}
+    known = {row.lima_name for row in rows} | {entry.lima_name for entry in pooled}
     host = await vm.host_values(tools, [instance for name, instance in instances.items() if name in known])
+    pool_pids = frozenset(
+        pid for entry in pooled if (pid := getattr(host.get(entry.lima_name), "vz_pid", None)) is not None
+    )
     found = []
     for row in rows:
         values = host.get(row.lima_name)
@@ -194,7 +217,7 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
                 job_started_at=job_started_at,
             )
         )
-    return tuple(found)
+    return Survey(tuple(found), pool_pids)
 
 
 async def guest_health(shell: Shell) -> tuple[Memory, cpu.Reading | None]:

@@ -5,7 +5,8 @@ Two host commands per round, for all processes together:
 - `ps -A -o pid=,user=,rss=,%cpu=,comm=` (every account's processes; `ps` shows them without root): each process
   counts in one category:
   - `workvm`: a Virtualization.framework process (`VZ_PROCESS`) of a work VM - of a slot account (`<prefix>wvmNN`,
-    ADR-059 addendum 4; its slot is the account's number) or one whose PID the runner found for a work VM's disk;
+    ADR-059 addendum 4; its slot is the account's number) or one whose PID the runner found for a work VM's disk,
+    also of the warm pool (`workvm.Survey.pool_pids`);
   - `sessionvm`: a VZ process the runner found for a workgroup VM's disk (`vm.host_values`);
   - `lima`: Lima's helpers (`limactl` hostagents and the like, `LIMA_PROCESSES`);
   - `runner`: every other process of the runner's account or of a slot account (daemon, gateway, tools);

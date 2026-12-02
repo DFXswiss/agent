@@ -38,7 +38,7 @@ def alerts(found: dict[str, Any], key: str = "vms", ident: str = "vm_id") -> dic
 
 def test_the_overview_flags_low_memory_pressure_and_new_oom_kills(watch: Watch) -> None:
     default = watch.mine.default_wg
-    low, healthy, silent, reset, cleared, first, partial, gap = (watch.vm(watch.own, default) for _ in range(8))
+    low, healthy, silent, reset, cleared, first, partial, gap, old = (watch.vm(watch.own, default) for _ in range(9))
     window = read.OOM_WINDOW.total_seconds()
     # MemAvailable 5 % of MemTotal and 2 % pressure
     watch.sample("vm", low, watch.own, **{**HEALTHY, "mem_available_bytes": 50, "mem_psi_some_avg10": 0.02})
@@ -62,6 +62,9 @@ def test_the_overview_flags_low_memory_pressure_and_new_oom_kills(watch: Watch) 
     watch.sample("vm", gap, watch.own, age=window + 3600, **{**HEALTHY, "oom_kills_total": 0})
     watch.sample("vm", gap, watch.own, age=window + 60, mem_used_bytes=None, mem_probe="unavailable")
     watch.sample("vm", gap, watch.own, age=30, **{**HEALTHY, "oom_kills_total": 2})
+    # low memory and pressure measured long ago (the VM stopped answering): no state of now, no alert
+    age = read.STALE_SECONDS + 60
+    watch.sample("vm", old, watch.own, age=age, **{**HEALTHY, "mem_available_bytes": 50, "mem_psi_some_avg10": 0.02})
     found = overview(watch, watch.member)
     assert alerts(found) == {
         low: ["available_low", "pressure"],
@@ -72,6 +75,7 @@ def test_the_overview_flags_low_memory_pressure_and_new_oom_kills(watch: Watch) 
         first: [],
         partial: [],
         gap: ["oom_kill"],
+        old: [],
     }
     latest = next(item["latest"] for item in found["vms"] if item["vm_id"] == low)
     assert {key: latest[key] for key in HEALTHY} == {**HEALTHY, "mem_available_bytes": 50, "mem_psi_some_avg10": 0.02}

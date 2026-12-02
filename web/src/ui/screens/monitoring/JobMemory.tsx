@@ -1,11 +1,20 @@
 // The memory timeline of an ended test run or work VM job (08-monitoring.md section 4.1): a button opens it below
 // itself and only then reads it (`GET /v1/monitoring/job`, like the log viewer reads a log on demand). It shows the
 // peak of the job's bytes, a clear marker when the OOM killer ended the job, and the monitoring chart of the job's
-// bytes with the VM's available bytes (a missed point is a gap); a job without a timeline (`404`) gets a short note.
+// bytes with the VM's available bytes (a missed point is a gap), then the VM's memory pressure (PSI `some`/`full` avg10
+// with its highest value); a job without a timeline (`404`) gets a short note.
 // Below it the job's CPU use (CPU-HEALTH): its peak and the chart of the cores it used between neighbouring points (a
 // pair with a missed point is a gap, never 0).
 import { useEffect, useState } from 'react';
-import { jobChartData, jobCpuChartData, jobPeak, jobPeakCores, type JobTimeline } from '../../../core/monitoring/job';
+import {
+  jobChartData,
+  jobCpuChartData,
+  jobPeak,
+  jobPeakCores,
+  jobPeakPressure,
+  jobPressureChartData,
+  type JobTimeline,
+} from '../../../core/monitoring/job';
 import { jobEntry, loadJob } from '../../../core/store/slices/monitoring';
 import { Chart } from '../../charts/Chart';
 import { useStore } from '../../hooks/useStore';
@@ -20,6 +29,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
   const units = useUnits();
   const peak = jobPeak(timeline);
   const peakCores = jobPeakCores(timeline);
+  const peakPressure = jobPeakPressure(timeline);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -38,6 +48,18 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         data={jobChartData(timeline)}
         labels={[t('testrun.memory.job'), t('testrun.memory.available')]}
         format={units.bytes}
+        formatTime={(seconds) => units.time(seconds * 1000)}
+        formatTick={units.tick}
+      />
+      <span className="text-sm" data-testid="job.pressure.peak">
+        {t('testrun.pressure.peak', { value: peakPressure === null ? '–' : units.percent(peakPressure) })}
+      </span>
+      <Chart
+        id="job-pressure"
+        title={t('testrun.pressure.title')}
+        data={jobPressureChartData(timeline)}
+        labels={[t('testrun.pressure.some'), t('testrun.pressure.full')]}
+        format={units.percent}
         formatTime={(seconds) => units.time(seconds * 1000)}
         formatTick={units.tick}
       />

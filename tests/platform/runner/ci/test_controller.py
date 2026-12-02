@@ -86,6 +86,7 @@ class FakeLink:
             "summary": {"passed": 3, "failed": 0, "skipped": None, "errors": None},
             "reason": None,
             "workvm_id": "wvm-0000000a",
+            "job_id": "j-00000000000a",
             **changes,
         }
 
@@ -203,7 +204,10 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "size": "standard",
         "duration_ms": 125_000,
         "workvm_id": "wvm-0000000a",
+        "job_id": "j-00000000000a",  # CPU-HEALTH: names the check's memory and CPU timeline
     }
+    assert link.audits[2]["detail"]["job_id"] == "j-00000000000a"
+    assert link.audits[0]["detail"]["job_id"] is None  # accepted: no job yet
     assert control.metrics.accepted == 1
     assert control.metrics.ended == {"passed": 1, "failed": 1}
     assert control.metrics.pickup == [6.0, 2]

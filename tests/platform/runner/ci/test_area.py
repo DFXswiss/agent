@@ -168,6 +168,9 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
     assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
     assert answer["reason"] is None
+    # CPU-HEALTH: the answer names the check's job, whose timeline the controller's audit row carries on
+    assert answer["job_id"] == logs[0][1]
+    assert answer["job_id"].startswith("j-")
     assert world.browser.uploads == [
         ("/workspace", {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"})
     ]
@@ -529,7 +532,13 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
                 "detail": detail,
             }
         ]
+        # CPU-HEALTH: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
+        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "job_id": "j-0123456789ab"}
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
+        assert audits[-1]["detail"] == ended
         for bad in (
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": "tr-0123456789ab"}},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": 5}},
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "maybe", "detail": detail},

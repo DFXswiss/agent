@@ -13,8 +13,9 @@ VM really runs at its memory limit shows only inside the guest:
   restart of the VM resets, read like the other counters).
 
 Session VMs (`runner.vm`, pool included) report the values in the guest's `GET /v1/metrics` (`from_guest`); work VMs
-(`runner.workvm`) have no guest agent: the runner reads the three files over the existing control channel of the work
-VM (`limactl shell`, the channel of the job helper) with one `cat` (`WORKVM_ARGV`, `parse_proc`), bounded by
+(`runner.workvm`) have no guest agent: the runner reads these files and those of the CPU health (`cpu.py`)
+over the existing control channel of the work VM (`limactl shell`, the channel of the job helper) with one `tail -n
++1` of six files, whose headers separate them (`WORKVM_ARGV`, `sections`, `parse_proc`), bounded by
 `PROBE_TIMEOUT_S`. Every value a guest sends is untrusted and checked (a count within `MAX_COUNT`, a ratio within 0..1).
 
 `Memory.probe` names the outcome of a sample: `ok` (MemTotal and MemAvailable measured; PSI and the OOM counter may

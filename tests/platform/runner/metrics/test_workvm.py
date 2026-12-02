@@ -128,6 +128,32 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
     assert lines == [f"workvm_list_failed slot={broken} code=lima_failed"]
 
 
+def test_the_warm_pool_counts_as_work_vms_on_the_device(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """DEVICE-LOAD: a pool VM belongs to no session (no entry, not asked inside), but its VZ process is a work VM's."""
+    POOL = "wp-t-wvm-pool-1"
+
+    async def host_values(_tools: Any, instances: Any) -> dict[str, HostVm]:
+        return {instance.name: HOST for instance in instances if instance.name == POOL}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        world.instances[POOL] = "Running"
+        world.slot_of[POOL] = 1
+        await records.pool_add(vms.deps.db, records.Pooled(POOL, 1, "wp-t-wimg-1", 8192, "starting", START))
+        alone = await workvm_metrics.survey(context, None, START, lambda _: None)  # type: ignore[arg-type]
+        await vms.request(session(), {})
+        both = await workvm_metrics.survey(context, None, START, lambda _: None)  # type: ignore[arg-type]
+        return alone, both, list(world.shell_calls)
+
+    alone, both, shells = world.run(body)
+    assert alone == workvm_metrics.Survey((), frozenset({10}))  # HOST's VZ process
+    assert ([entry.session_id for entry in both.entries], both.pool_pids) == ([SESSION], frozenset({10}))
+    assert not any(POOL in name for name, _ in shells)  # nothing asked inside the pool VM
+
+
 class Hanging:
     """The Lima of a slot whose listing does not answer in time."""
 

@@ -269,6 +269,7 @@ class Controller:
         size: str | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
+        job_id: str | None = None,
     ) -> bool:
         detail = {
             "stage": stage,
@@ -279,6 +280,7 @@ class Controller:
             "size": size,
             "duration_ms": duration_ms,
             "workvm_id": workvm_id,
+            "job_id": job_id,
         }
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
@@ -481,11 +483,19 @@ class Controller:
         self.metrics.ended[state] += 1
         if run.started_at is not None:
             self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
-        workvm = answer.get("workvm_id")
+        workvm, job = answer.get("workvm_id"), answer.get("job_id")
         self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
-        await self._audit_end(head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None)
+        await self._audit_end(
+            head,
+            run,
+            duration_ms=duration_ms,
+            workvm_id=workvm if isinstance(workvm, str) else None,
+            job_id=job if isinstance(job, str) else None,
+        )
 
-    async def _audit_end(self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None) -> None:
+    async def _audit_end(
+        self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None, job_id: str | None = None
+    ) -> None:
         if run.audited or head.attribution is None:
             return
         run.audited = True
@@ -499,6 +509,7 @@ class Controller:
             size=run.check.size,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
+            job_id=job_id,
         )
 
     async def _post(self, head: Head) -> None:

@@ -37,7 +37,8 @@ delays its own teardown by this much)."""
 MAX_POINTS = 4320
 """Points of one timeline at most (`MEMORY_MAX_POINTS` of the helper: 6 hours at 5 s, longer timelines folded)."""
 FETCH_LIMIT = 1024 * 1024
-"""Answer bytes at most: `MAX_POINTS` points of five numbers stay below 400 KiB."""
+"""Answer bytes at most: `MAX_POINTS` points of six numbers (at most about 100 characters each,
+with two floats of full precision) stay below 512 KiB."""
 MAX_COUNT = 2**53 - 1
 MAX_INTERVAL_MS = 3_600_000
 CLOCK_SLACK = timedelta(seconds=60)

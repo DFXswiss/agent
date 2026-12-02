@@ -18,7 +18,7 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 | Metric (logical) | Device (physical Mac) | VM (Lima) | Session (sandbox unit) |
 |---|---|---|---|
 | CPU | `host_statistics` via `sysctl`/`top -l 1` parsing → used cores ratio | VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta | cgroup `cpu.stat usage_usec` delta |
-| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | inside the guest (MEMORY-HEALTH): `/proc/meminfo` `MemTotal`/`MemAvailable` (`mem_used` = their difference), PSI `/proc/pressure/memory` (`some`/`full` avg10, stall time), `/proc/vmstat oom_kill`; the host's VZ physical footprint (`ps rss`; high-water mark) + hostagent RSS only in the textfile | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
+| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | inside the guest (MEMORY-HEALTH): `/proc/meminfo` `MemTotal`/`MemAvailable` (`mem_used` = their difference), PSI `/proc/pressure/memory` (`some`/`full` avg10, stall time), `/proc/vmstat oom_kill`; the host's VZ physical footprint (`ps rss`; high-water mark) + hostagent RSS in the textfile and, as what the VM holds on the device, in the sample's `host_mem_bytes` (DEVICE-LOAD) | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
 | Disk | `df -k` of the volume holding `$LIMA_HOME` | allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total | workspace bytes (scanner), cgroup `io.stat` read/write bytes |
 | Network | `netstat -ib` counters of active interfaces | `nettop -P -L 1 -p <hostagent pid>` bytes (usernet runs in hostagent), guest `/proc/net/dev` | cgroup socket counters are not available: per-session model traffic bytes from the gateway (`usage` records: request/response bytes) |
 | Runtime | `sysctl kern.boottime` | VZ process `etime`, guest `uptime` | session `created_at`/state durations |
@@ -53,7 +53,8 @@ idle and iowait, so neither clock is trusted; null for the first answer of a VM 
 
 **Device load (DEVICE-LOAD).** For the admin page "Device load" of the web, every device sample also carries
 `device_load` (`agent_runner/metrics/load.py`): one `ps -A -o pid=,user=,rss=,%cpu=,comm=` and `vm_stat` per round split
-the device's physical RAM into kernel (`wired`), work VMs, workgroup VMs (the VZ processes of their disks), Lima helpers
+the device's physical RAM into kernel (`wired`), work VMs (the warm pool's included: they hold RAM without a session,
+so they have no sample of their own), workgroup VMs (the VZ processes of their disks), Lima helpers
 (`limactl`), runner software (the runner's and the slot accounts' other processes), macOS services, unassigned (the
 rest: compressor, shared and purgeable pages), file cache (file-backed pages, reclaimable) and free, and its cores into
 the same categories plus unassigned and free (`top`'s use). Resident sizes count shared pages per process, so the split
@@ -154,7 +155,8 @@ costs the job nothing measurable; peaks between two samples are kept by the cgro
 could not take in time (the VM too busy to wake it) is written as missing, never filled in; at the exit it writes a
 last point and the cgroup's `memory.peak` and `memory.events oom_kill` (a job the OOM killer hit shows a count above 0).
 A timeline longer than 6 hours is folded to at most 4320 points (two neighbours into the larger job bytes, the smaller
-available bytes, the larger pressure and the later CPU time; the step doubles), so it still covers the whole runtime.
+available bytes, the larger pressure and the later CPU time; a pair with a missed point stays missed; the step
+doubles), so it still covers the whole runtime.
 
 The runner reads the finished timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`, never while the job runs), and sends it as the outbox item `job_memory`; the hub
@@ -162,7 +164,9 @@ keeps it in `job_memory` for 90 days like the rollups. A job of an older work im
 `runner.workvm job_memory_missing`), and so has a job whose work VM's alarm is raised (`reason=unresponsive`: its
 teardown does not ask it, HOT-45). Read it with `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11),
 `agent-platform test show <tr-…|j-…>` (its `memory`, with a summary) and in the web on the card of an ended test run
-and of an ended work VM job (`workvm.run`).
+and of an ended work VM job (`workvm.run`), with charts of the job's memory, the VM's memory pressure and the job's
+CPU. A CI check's job (`j-…`) is named by its audit row `ci.job` (stage `ended`, detail `job_id`), whose row in the
+web's audit view opens the same timeline.
 
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 
@@ -243,9 +247,12 @@ Status of a VM (CPU-HEALTH, DEVICE-LOAD): the overview gives every VM and work V
 `agent_hub/monitoring/read.py`): memory `at_limit` with a memory alert, `tight` with MemAvailable below 25 %
 (`MEMORY_TIGHT_RATIO`) or PSI some above 0.1 % (`MEMORY_TIGHT_PRESSURE`); CPU `at_limit` above 90 % busy
 (`CPU_SATURATED_BUSY`) or PSI cpu some above 20 % (`CPU_SATURATED_PRESSURE`), `tight` above 70 % (`CPU_TIGHT_BUSY`) or
-5 % (`CPU_TIGHT_PRESSURE`). The VM's charts include the CPU health series.
+5 % (`CPU_TIGHT_PRESSURE`); a work VM's busy share counts against the vCPUs its jobs may use (the job slice keeps
+`WORKVM_RESERVED_VCPUS` = 1 for the guest, #374: busy × vCPUs / (vCPUs − 1), at most 100 %, `job_busy`), so a job
+that uses all it may is `at_limit`. The VM's charts include the CPU health series.
 
-Device load (DEVICE-LOAD): the web's admin page "Device load" (only for org admins) shows, per platform device of the
+Device load (DEVICE-LOAD): the web's admin page "Device load" (only for org admins; `device_load` itself holds device
+totals per category, no VM, session or org, and reaches the members like the device's other totals) shows, per platform device of the
 overview, a switch RAM | CPU above one stacked bar of the device's RAM (or cores) and the list of its categories
 (`device_load`, §1) with GB (cores) and percent; work VMs and workgroup VMs open on click into one row per VM: what it
 holds on the device (`host_mem_bytes`, `host_cpu_ratio`), what it was given (`mem_limit_bytes`, `vcpus`) and its

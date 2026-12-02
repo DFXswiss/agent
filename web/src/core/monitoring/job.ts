@@ -6,7 +6,8 @@
 //
 // CPU-HEALTH: every point also carries the job's CPU time so far (`job_cpu_usec`, the cgroup's `usage_usec`), so two
 // neighbouring points give the cores the job used between them: the CPU time between them over the time between them.
-// A pair with a missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either.
+// A pair with a missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either. The VM's memory
+// pressure (PSI `some`/`full` avg10) of every point has its own chart (`jobPressureChartData`).
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { ChartData } from './series';
@@ -110,6 +111,24 @@ export function jobChartData(timeline: JobTimeline): ChartData {
       { metric: 'mem_available_bytes', values: samples.map((sample) => sample[2]) },
     ],
   };
+}
+
+/** The chart of the VM's memory pressure during the job: x as in `jobChartData`, PSI `some` and `full` avg10 (ratios). */
+export function jobPressureChartData(timeline: JobTimeline): ChartData {
+  const samples = ordered(timeline);
+  return {
+    x: axis(timeline, samples),
+    series: [
+      { metric: 'mem_psi_some_avg10', values: samples.map((sample) => sample[3]) },
+      { metric: 'mem_psi_full_avg10', values: samples.map((sample) => sample[4]) },
+    ],
+  };
+}
+
+/** The highest memory pressure (PSI `some` avg10) during the job, null without a measured point. */
+export function jobPeakPressure(timeline: JobTimeline): number | null {
+  const measured = timeline.samples.map((sample) => sample[3]).filter((value): value is number => value !== null);
+  return measured.length === 0 ? null : Math.max(...measured);
 }
 
 /**
