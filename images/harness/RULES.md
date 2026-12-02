@@ -144,6 +144,9 @@ Operation types and parameter examples:
   `{"type": "github.list_repositories", "params": {}}`
 - `github.checkout` – download a repository into `repos/<owner>/<name>` of your workspace (`ref` optional):
   `{"type": "github.checkout", "params": {"repo": "example-org/example-repo", "ref": "main"}}`
+  The checkout is a file tree without `.git` and without executable bits. Where you need real Git - a clean checkout
+  of a pull request's head with its base commit, as `agent a38 run` does for the local CI report, or the file modes
+  of the commit - use `github.bundle` (below) instead.
 - `github.get_pull_request` – read a pull request with its files and comments:
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
@@ -287,6 +290,15 @@ Operation types and parameter examples:
   conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
   and `expected_sha` optional):
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
+- `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
+  one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
+  for a pull request from a fork (name the target repository and the head SHA), and no credential reaches your work
+  VM. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` makes a clean working tree of
+  `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
+  workspace would write into a clone below it. The local CI report of a pull request is always the
+  output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base); never
+  write or edit one yourself:
+  `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

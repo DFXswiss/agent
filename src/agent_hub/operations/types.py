@@ -56,6 +56,7 @@ OPERATION_TYPES = frozenset(
         "dfx.debug",
         "task.mode",
         "github.rebase",
+        "github.bundle",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

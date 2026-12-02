@@ -247,6 +247,12 @@
       "params": "ops/github.rebase.params.json",
       "result": "ops/github.rebase.result.json",
       "dedupe": false
+    },
+    {
+      "type": "github.bundle",
+      "params": "ops/github.bundle.params.json",
+      "result": "ops/github.bundle.result.json",
+      "dedupe": false
     }
   ]
 }
