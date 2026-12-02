@@ -15,37 +15,42 @@ pull request because the old rule waited for their first commit.
 
 - Kind `session.pr_missing {since, at}` (`guest/journal/session.pr_missing.json`,
   `guest/journal/record.json#/$defs/body_session_pr_missing` and its `record` alternative, `guest/journal/INDEX.json`):
-  the session's task changed a repository - a file written below `repos/<owner>/<name>/` of the workspace, or a
-  `github.commit` / `github.push` it requested - for ten minutes (`agent_guest.draftpr.LIMIT_SECONDS`) without a pull
-  request of the task for it; `since` is the first such change. At most one per task and repository on a VM.
+  the session's task made its first change of a repository - a file written below `repos/<owner>/<name>/` of the
+  workspace, or a `github.commit` / `github.push` the platform accepted (`succeeded`, `duplicate`, `pending`) - for
+  which the guest knows no pull request of the task; `since` = `at` = that change. At most one per task and repository
+  on a VM.
 
 ## Hook answers (guest → session)
 
-- No schema change. The instruction to open the draft now (with the first change) and the note that the task is
-  flagged (after the limit) are `PostToolUse` `additionalContext` texts that start with the session notice prefix, so
-  they are `mcp/objects.json#/$defs/session_notice` (and `hook_context`) as they stand; a ping notice may follow.
+- No schema change. The instruction to open the draft now is a `PostToolUse` `additionalContext` text that starts with
+  the session notice prefix, so it is `mcp/objects.json#/$defs/session_notice` (and `hook_context`) as it stands; a
+  ping notice may follow.
 
 ## Outbox (runner → hub)
 
 - Audit action `session.pr_missing` (`enums/outbox-audit-actions.json`, `enums/audit-actions.json` group `runner`,
-  `audit/session.pr_missing.json`, the `body_audit` alternative in `outbox/objects.json` with `task_id` and
-  `session_id` required): detail `{since}` - a time only, never a repository, branch or path.
+  `audit/session.pr_missing.json`, the `body_audit` alternative in `outbox/objects.json`): detail `{since}` - a time
+  only, never a repository, branch or path. The hub needs `session_id` (`request_invalid` otherwise, like the restore
+  outcomes).
 
 ## API
 
-- `api/objects.json#/$defs/task_row` gains the optional `pr_missing_since` (time): the earliest
-  `session.pr_missing` of the task's sessions while the task has no linked pull request (`hub.pr_link`) that is open
-  or merged (a link whose `outcome` is `closed` does not count); absent otherwise. The task list shows the badge "No PR" / "kein PR" with that time.
+- `api/objects.json#/$defs/task_row` gains the optional `no_pr_at` (time): the earliest `session.pr_missing` of the
+  task's sessions plus ten minutes (`agent_hub.sessions.rows.NO_PR_AFTER`), while the task has no linked pull request
+  (`hub.pr_link`) that is open or merged (a link whose `outcome` is `closed` does not count); absent otherwise. The task
+  list shows the badge "No PR" / "kein PR" from that time on. A change of a task's links (a device's link, a person's
+  link or unlink, an outcome) sends the task's `task` frame when it carries a reported first change.
 
 ## Data
 
 - Hub migration `0061_pr_missing`: `hub.session.draft_missing_since timestamptz NULL` (the first report of a session
-  stays; no hub column is named after pull requests, `tests/platform/hub/test_schema.py`). No guest table: the guest keeps its per-task state in `guest_meta` (key `draft_pr:<task_id>`).
+  stays; no hub column is named after pull requests, `tests/platform/hub/test_schema.py`). No guest table: the guest
+  keeps its per-task state in `guest_meta` (key `draft_pr:<task_id>`).
 
 ## Compatibility
 
 Additive. An older hub refuses the new audit action as the content of that one item (`outbox.rejected`, the
-sequence continues), so the runner sends it without a device-state switch; the task is then simply not flagged. An
+sequence continues), so the runner sends it without a device-state switch; the task is then simply not marked. An
 older runner has no handler for the new journal kind and skips the record with a fact line. An older guest never
-writes it and never instructs. An older web ignores `pr_missing_since`. An older runner refuses `allow_empty` in its
-formal checks (`params_invalid`).
+writes it and never instructs. An older web ignores `no_pr_at`. An older runner refuses `allow_empty` in its formal
+checks (`params_invalid`).

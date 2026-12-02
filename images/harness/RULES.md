@@ -330,11 +330,13 @@ the first file is written in `repos/<owner>/<name>`, are:
 4. `github.create_pull_request` with `draft: true`.
 
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
-repository's own rules make it ready. A task that only reads or researches opens no pull request. When you write a
-file in a checkout, or request `github.commit` or `github.push`, and no pull request of this task is known for that
-repository (or for that branch), the platform tells you at once with a session notice to open the draft now. If
-ten minutes pass after your first change without a pull request, the task is marked "no PR" in the task list for
-the people of the workgroup, until the task has one. The repository's own rules on pull requests
+repository's own rules make it ready. A task that only reads or researches opens no pull request. When you first
+write a file in a checkout, or the platform accepts a `github.commit` or `github.push`, and no pull request of this
+task is known to your session for that repository, the platform tells you at once with a session notice to open the
+draft now. Ten minutes after that first change the task is marked "no PR" in the task list for the people of the
+workgroup, while it has no linked pull request that is open or merged. If the task already has a pull request your
+session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
+base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
 (`CONTRIBUTING.md` and the documents it names) apply in addition.
 
 ## Migrations and references in parallel branches

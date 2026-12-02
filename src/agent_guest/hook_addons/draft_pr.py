@@ -1,55 +1,51 @@
 """Hook addon: open the draft pull request before the code (``draftpr.py``; contracts/changes/DRAFT-PR.md).
 
 For a decorated ``PostToolUse`` of a file tool (``Write``, ``Edit``, ``MultiEdit``: ``file_path``; ``NotebookEdit``:
-``notebook_path``) or of ``mcp__platform__request_operation`` with the type ``github.commit`` or ``github.push`` (its
-``repo`` and ``branch``), the addon hands the change to the control process (api.sock op ``draft_pr.observe``); the
-text it answers - the instruction to open the draft pull request now, or that the task is now flagged - becomes
-``additionalContext``. It starts with the session notice prefix (``contracts/mcp/objects.json#/$defs/session_notice``)
-and runs before ``notice`` and ``pings`` (module order), whose texts follow after a blank line. Every other tool,
-event or argument shape says nothing. A failure of the op is counted by ``hooks.py`` as ``guest.error
-hook_handler_failed``; the hook decision is unchanged.
+``notebook_path``) the addon hands the written path to the control process (api.sock op ``draft_pr.observe``); for one
+of ``mcp__platform__request_operation`` it asks with ``path`` null for the notice the tool left (an accepted
+``github.commit`` / ``github.push`` that was a first change; the tool knows the answer, the hook body does not). The
+text answered - the instruction to open the draft pull request now - becomes ``additionalContext``. It starts with the
+session notice prefix (``contracts/mcp/objects.json#/$defs/session_notice``) and runs before ``notice`` and ``pings``
+(module order), whose texts follow after a blank line. Every other tool, event or argument shape says nothing. A
+failure of the op is counted by ``hooks.py`` as ``guest.error hook_handler_failed``; the hook decision is unchanged.
 """
 
 from __future__ import annotations
 
-from typing import Any, TypeGuard
+from typing import Any
 
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.server import ApiContext
 
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 REQUEST_TOOL = "mcp__platform__request_operation"
-COMMIT_TYPES = frozenset({"github.commit", "github.push"})
 MAX_TEXT = 4096
+NOTHING = object()
+"""``written`` of a body that asks for nothing."""
 
 
-def _text(value: Any) -> TypeGuard[str]:
-    return isinstance(value, str) and 0 < len(value) <= MAX_TEXT and "\x00" not in value
-
-
-def change(body: Any) -> dict[str, str] | None:
-    """The ``draft_pr.observe`` arguments of a PostToolUse body (module docstring), None when it changes nothing."""
+def written(body: Any) -> object:
+    """The ``draft_pr.observe`` ``path`` of a PostToolUse body: the written path of a file tool, None for a
+    ``request_operation`` call, ``NOTHING`` for anything else (module docstring)."""
     tool = body.get("tool_name")
+    if tool == REQUEST_TOOL:
+        return None
     arguments = body.get("tool_input")
-    if not isinstance(arguments, dict):
-        return None
-    if tool in FILE_TOOLS:
-        path = arguments.get(FILE_TOOLS[tool])
-        return {"kind": "write", "path": path} if _text(path) else None
-    params = arguments.get("params")
-    if tool != REQUEST_TOOL or arguments.get("type") not in COMMIT_TYPES or not isinstance(params, dict):
-        return None
-    repo, branch = params.get("repo"), params.get("branch")
-    return {"kind": "commit", "repo": repo, "branch": branch} if _text(repo) and _text(branch) else None
+    if tool not in FILE_TOOLS or not isinstance(arguments, dict):
+        return NOTHING
+    path = arguments.get(FILE_TOOLS[tool])
+    if not isinstance(path, str) or not 0 < len(path) <= MAX_TEXT or "\x00" in path:
+        return NOTHING
+    return path
 
 
 def handle(context: ApiContext, call: HookCall) -> str | None:
     if not call.decorate or call.body is None:
         return None
-    found = change(call.body)
-    if found is None:
+    path = written(call.body)
+    if path is NOTHING:
         return None
-    notice = context.control.call("draft_pr.observe", {"session_id": call.session_id, **found})["notice"]
+    notice = context.control.call("draft_pr.observe", {"session_id": call.session_id, "path": path})["notice"]
     return notice if isinstance(notice, str) else None
 
 

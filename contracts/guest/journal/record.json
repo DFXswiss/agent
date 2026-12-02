@@ -2129,7 +2129,7 @@
     },
     "body_session_pr_missing": {
       "type": "object",
-      "description": "a task changed a repository (files in its checkout directory, a github.commit or github.push) for LIMIT_SECONDS (ten minutes) without a pull request of the task for it (agent_guest.draftpr; contracts/changes/DRAFT-PR.md): since = the first such change; at most one per task and repository",
+      "description": "the session's task made its first change of a repository (a file in its checkout directory, an accepted github.commit or github.push) for which the guest knows no pull request of the task (agent_guest.draftpr; contracts/changes/DRAFT-PR.md): since = at = the time of that change; at most one per task and repository on a VM",
       "properties": {
         "since": {
           "$ref": "../../common.json#/$defs/time"

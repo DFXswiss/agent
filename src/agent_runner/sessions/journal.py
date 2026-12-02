@@ -21,10 +21,11 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   (never the path).
 - `session.tools_ready {tools, at}` (HOT-09): the session's agent listed the platform tools; only measured - the start
   step `tools_ready` of the start budget (`start.Starter.observe_journal`), nothing is stored or sent.
-- `session.pr_missing {since, at}` (contracts/changes/DRAFT-PR.md): the session's task changed a repository for ten
-  minutes without a pull request (`agent_guest.draftpr`); it becomes the outbox audit `session.pr_missing {since}`
-  with the session as target - the hub marks the task "no PR" while it has no linked pull request that is open or
-  merged (`agent_hub.contexts.outbox`). An older hub rejects that one item (`outbox.rejected`); nothing else changes.
+- `session.pr_missing {since, at}` (contracts/changes/DRAFT-PR.md): the session's task made its first change of a
+  repository without a pull request its guest knew (`agent_guest.draftpr`); it becomes the outbox audit
+  `session.pr_missing {since}` with the session as target - the hub marks the task "no PR" ten minutes later while it
+  has no linked pull request that is open or merged (`agent_hub.contexts.outbox`). An older hub rejects that one item
+  (`outbox.rejected`); nothing else changes.
 - `usage`: handled by the model area (`model/journal.py`, RUN-12).
 - `guest.error`: a fact line `runner.journal guest_error` with the code; a record of a session on this VM with a code
   of the closed list (`GUEST_ERROR_CODES`, `contracts/guest/journal/record.json`) also becomes the device event

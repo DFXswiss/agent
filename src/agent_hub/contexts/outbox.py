@@ -19,13 +19,14 @@ unchanged. The base handler already refused a session that is unknown or not the
 `session_id` (`400 request_invalid` otherwise, the item is `rejected`).
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, docs/pull-request-lifecycle.md "Draft publication"): for
-`session.pr_missing {since}` - the session's task changed a repository for ten minutes without a pull request
-(`agent_guest.draftpr`) - it stores `since` on the session row (`pr_missing_since`; the first report stays) and records
-the `task` frame, so the task list shows the mark at once. The task row names the earliest mark of its sessions while
-the task has no linked pull request that is open or merged (`agent_hub.sessions.rows`; a link whose `outcome` is
-`closed` does not count): such a link clears it without a write here, and the
-browsers see that with the task's next frame. Like the restore outcomes it writes the session row after the audit row
-of the base handler and takes no task lock. The action needs `session_id` as well.
+`session.pr_missing {since}` - the session's task made its first change of a repository for which its guest knew no
+pull request (`agent_guest.draftpr`) - it stores `since` on the session row (`draft_missing_since`; the first report
+stays) and records the `task` frame. The task row names `no_pr_at` - the earliest first change of its sessions plus
+`agent_hub.sessions.rows.NO_PR_AFTER` - while the task has no linked pull request that is open or merged (a link whose
+`outcome` is `closed` does not count); the task list shows "No PR" from that time on, so nothing has to be written
+when it passes. A change of the task's links sends the frame again (`agent_hub.contexts.store.mark_frame`). Like the
+restore outcomes it writes the session row after the audit row of the base handler and takes no task lock. The action
+needs `session_id` as well.
 """
 
 from __future__ import annotations

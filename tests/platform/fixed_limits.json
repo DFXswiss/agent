@@ -69,9 +69,6 @@
   "src/agent_guest/delivery.py": {
    "TYPED_MAX": "size"
   },
-  "src/agent_guest/draftpr.py": {
-   "LIMIT_SECONDS": "time"
-  },
   "src/agent_guest/files.py": {
    "MAX_DEPTH": "structure",
    "MAX_ENTRIES": "open",

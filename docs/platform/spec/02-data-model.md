@@ -128,9 +128,10 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0061_pr_missing`): `session.draft_missing_since` timestamptz
-NULL is the first change of a repository the session's task made without a pull request, as the device reported it
-ten minutes later (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names
-the earliest of its sessions as `pr_missing_since` while the task has no `pr_link` whose `outcome` is not `closed`.
+NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
+reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names
+`no_pr_at` = the earliest of its sessions plus ten minutes (`NO_PR_AFTER`) while the task has no `pr_link` whose
+`outcome` is not `closed`; the task list shows "No PR" from that time on.
 
 Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration
 `0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
@@ -340,8 +341,8 @@ only queries the bounds count) and added columns are listed in
 Journal kinds: `session.state`, `session.output`, `session.tool`, `session.hook`, `session.file`,
 `session.terminal`, `session.tools_ready`, `session.pr_missing`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
 Bodies are defined in `03-api.md` §7.2. The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
-keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: {<owner/name>: {first, flagged}},
-prs: [[<owner/name>, <head>]]}`), not in a table of its own.
+keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> told], prs:
+[<owner/name> with a known pull request], notices: {<session>: text}}`), not in a table of its own.
 
 ## 6. Migrations
 

@@ -10,7 +10,7 @@
   "title.unverifiable": "Nicht überprüfbarer Titel ({code})",
   "owner.unknown": "Mitglied",
   "no-pr": "kein PR",
-  "no-pr.title": "Ändert seit {time} ein Repository ohne Pull Request",
+  "no-pr.title": "Ändert ein Repository ohne Pull Request (markiert seit {time})",
   "state.scheduling": "Wartet",
   "state.starting": "Startet",
   "state.working": "Arbeitet",
