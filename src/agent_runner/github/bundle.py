@@ -3,7 +3,8 @@ bundle in the session workspace, so a session gets a real Git repository in its 
 their history, a clean working tree, the file modes of the commit - also for a private repository, while the
 credential never leaves the runner.
 
-`github.checkout` gives a file tree without `.git` (the guest refuses `.git` paths, ATK-40) and with every file `0600`;
+`github.checkout` gives a file tree without `.git` (the guest refuses `.git` paths, ATK-40), with the commit's execute
+bits since HOT-62 but no Git repository;
 the work VM has no credential and must not get one; but `agent a38 run` needs a clean Git checkout of the head that
 contains the base commit (`docs/a38.md`). A bundle is one regular file: it crosses the guest import and the work VM
 mirror like any other file, and `git clone` in the work VM makes the repository from it.
@@ -35,7 +36,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner import bulkio
-from agent_runner.github import access, archives, checkout, gitwire, heavy, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, checkout, gitwire, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -127,13 +128,14 @@ async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
-        async with heavy.slot(ctx.context, "bundle", ctx.env.log):
-            answer = scratch / "answer"
-            async with bulkio.FileSink(answer) as sink:
-                bounded = snapshot.BoundedSink(sink, LIMIT)
-                await github.upload_pack(repo, gitwire.fetch_request(wants), bounded.write)
-            objects, size = await bulkio.run(build, answer, named, scratch / "import.tar")
-            await checkout.import_tar(ctx, directory(repo), scratch / "import.tar")
+        # no slot: the fetch streams, the build runs in the `bulkio` pool (review of HOT-43: nothing waits for a fixed
+        # number of heavy parts)
+        answer = scratch / "answer"
+        async with bulkio.FileSink(answer) as sink:
+            bounded = snapshot.BoundedSink(sink, LIMIT)
+            await github.upload_pack(repo, gitwire.fetch_request(wants), bounded.write)
+        objects, size = await bulkio.run(build, answer, named, scratch / "import.tar")
+        await checkout.import_tar(ctx, directory(repo), scratch / "import.tar")
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except gitwire.FetchRefused:

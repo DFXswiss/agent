@@ -268,11 +268,41 @@
             "$ref": "#/$defs/session_metrics"
           },
           "minItems": 0
+        },
+        "services": {
+          "type": "object",
+          "description": "optional (HOT-55): resident memory and threads of the guest services, summed over the processes of each unit's cgroup; a unit without a cgroup is left out",
+          "properties": {
+            "control": {
+              "$ref": "#/$defs/service_memory"
+            },
+            "api": {
+              "$ref": "#/$defs/service_memory"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
         "vm",
         "sessions"
+      ],
+      "additionalProperties": false
+    },
+    "service_memory": {
+      "type": "object",
+      "description": "one guest service (HOT-55): VmRSS and Threads of /proc/<pid>/status, summed",
+      "properties": {
+        "rss_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "threads": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "rss_bytes",
+        "threads"
       ],
       "additionalProperties": false
     },
@@ -287,6 +317,14 @@
         },
         "sha256": {
           "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "mode": {
+          "description": "HOT-62: git's mode of the file, 100755 when its owner execute bit is set, else 100644. Every guest from 0.24.0 names it; an older guest leaves it out.",
+          "type": "string",
+          "enum": [
+            "100644",
+            "100755"
+          ]
         }
       },
       "required": [

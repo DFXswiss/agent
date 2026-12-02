@@ -13,7 +13,8 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
 * ``Route.body == "raw"`` hands the handler a bounded reader instead (tar streams, model requests)
 * handlers return a ``Response``; raising ``HttpError`` produces the error body ``{"error": code, "detail"?}``; any
   other exception is logged to stderr and answered ``503 unavailable`` without exception text
-* ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable``
+* ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable`` (or the
+  route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import json
 import re
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -72,6 +74,9 @@ class Request:
     """Client address of a TCP connection (``None`` on the unix sockets)."""
     server: tuple[str, int] | None = None
     """The server's own TCP address (``None`` on the unix sockets)."""
+    arrived: float | None = None
+    """``time.monotonic()`` when the handler took the request, before its body was read and before the router's
+    timer started (HOT-51 stage 2: a decision hook's deadlines count from here, not from a late handler thread)."""
 
 
 @dataclass
@@ -116,6 +121,9 @@ class Route:
     max_body: int = MAX_JSON_BODY
     path_params: Mapping[str, str] = field(default_factory=dict)
     timeout: float | None = None
+    on_timeout: Callable[[], Response] | None = None
+    """The answer instead of ``503 unavailable`` - after the handler's time, when every handler is busy, or after an
+    unexpected error of the handler (HOT-51 stage 2: a decision hook always gets its closed answer)."""
 
 
 class BodyReader:
@@ -149,8 +157,28 @@ def _no_constant(name: str) -> object:
     raise ValueError(name)
 
 
-def parse_json(data: bytes) -> Any:
-    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``."""
+LARGE_JSON = 1024 * 1024
+"""Bodies above this size are parsed at most ``LARGE_PARSES`` at a time (HOT-55)."""
+LARGE_PARSES = 2
+_large_parses = threading.BoundedSemaphore(LARGE_PARSES)
+
+
+def parse_json(data: bytes, *, gated: bool = True) -> Any:
+    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``.
+
+    Parsing needs several times the size of the text (the decoded string and one object per value): a body above
+    ``LARGE_JSON`` (model requests up to 32 MiB) waits until fewer than ``LARGE_PARSES`` are parsed, so many parallel
+    sessions cannot add up their peaks (HOT-55). Dense JSON parses at about 20 ms per MiB, so a 32 MiB body holds the
+    gate for about half a second. ``gated=False`` skips the gate: hook bodies (at most 16 MiB, one decision per session
+    at a time) must never wait behind model requests, because their answer has to arrive within Claude Code's hook
+    timeout."""
+    if not gated or len(data) <= LARGE_JSON:
+        return _parse(data)
+    with _large_parses:
+        return _parse(data)
+
+
+def _parse(data: bytes) -> Any:
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
     except RecursionError:
@@ -244,8 +272,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self) -> None:
         self._reset()
+        arrived = time.monotonic()
         try:
             request, route = self._prepare()
+            request.arrived = arrived
             response = self._run(route, request)
         except HttpError as error:
             response = error_response(error)
@@ -331,6 +361,10 @@ class Handler(BaseHTTPRequestHandler):
         # A server with a handler limit also bounds the handler threads (``handler_slots``).
         slots: threading.BoundedSemaphore = server.handler_slots
         if not slots.acquire(blocking=False):
+            if route.on_timeout is not None:
+                # every handler is busy: a decision hook gets its closed answer (HOT-51 stage 2)
+                self.close_connection = True
+                return route.on_timeout()
             raise HttpError("unavailable")
 
         def guarded() -> None:
@@ -340,11 +374,20 @@ class Handler(BaseHTTPRequestHandler):
                 slots.release()
 
         worker = threading.Thread(target=guarded, name="agent-guest-handler", daemon=True)
-        worker.start()
+        try:
+            worker.start()
+        except RuntimeError:  # no thread could be started: the slot is freed, the request still answered
+            slots.release()
+            self.close_connection = True
+            if route.on_timeout is not None:
+                return route.on_timeout()
+            raise HttpError("unavailable") from None
         worker.join(timeout)
         if not outcome:
             # The handler keeps running in the background; its result is discarded.
             self.close_connection = True
+            if route.on_timeout is not None:
+                return route.on_timeout()
             raise HttpError("unavailable")
         return outcome[0]
 
@@ -357,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             sys.stderr.write(f"{self.server_version}: handler {route.method} {route.path} failed\n")
             traceback.print_exc(file=sys.stderr)
+            if route.on_timeout is not None:
+                return route.on_timeout()  # a decision hook answers closed, never 503 (HOT-51 stage 2)
             return error_response(HttpError("unavailable"))
 
     def _send(self, response: Response) -> None:

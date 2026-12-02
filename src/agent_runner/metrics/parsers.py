@@ -248,6 +248,16 @@ class GuestSession:
     values: Mapping[str, int | None]
 
 
+GUEST_SERVICES = ("control", "api")
+"""The guest services whose memory `GET /v1/metrics` may report (`services`, HOT-55)."""
+
+
+@dataclass(frozen=True)
+class GuestService:
+    rss_bytes: int
+    threads: int
+
+
 @dataclass(frozen=True)
 class GuestMetrics:
     vm: Mapping[str, int]
@@ -257,6 +267,21 @@ class GuestMetrics:
     """The VM's memory pressure (`VM_PRESSURE`, percent); empty when the guest sent none."""
     health: Mapping[str, int] = field(default_factory=dict)
     """The VM's OOM kills and swap (`VM_OPTIONAL`), each only when the guest sent it."""
+    services: Mapping[str, GuestService] = field(default_factory=dict)
+    """Memory of the guest services (HOT-55); empty for a guest image that does not report it."""
+
+
+def _services(value: object) -> dict[str, GuestService]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not set(value) <= set(GUEST_SERVICES):
+        raise ProbeError("guest")
+    found: dict[str, GuestService] = {}
+    for name, item in value.items():
+        if not isinstance(item, dict) or set(item) != {"rss_bytes", "threads"}:
+            raise ProbeError("guest")
+        found[name] = GuestService(_count(item["rss_bytes"]), _count(item["threads"]))
+    return found
 
 
 def _count(value: object) -> int:
@@ -298,12 +323,14 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
         raise ProbeError("guest")
     pressure = {name: _percent(vm[name]) for name in VM_PRESSURE if vm.get(name) is not None}
     health = {name: _count(vm[name]) for name in VM_OPTIONAL if vm.get(name) is not None}
+    services = _services(data.get("services"))
     return GuestMetrics(
         {name: _count(vm.get(name)) for name in VM_FIELDS},
         float(load),
         parsed,
         pressure if len(pressure) == len(VM_PRESSURE) else {},
         health,
+        services,
     )
 
 

@@ -362,6 +362,10 @@ class Admission:
         left = float(found["idle_cores"]) - float(found["starting_cores"]) - float(found["reserve_cores"])
         return left >= START_CORES
 
+    def cpu_within(self, load: float) -> bool:
+        """Whether the host's CPU `load` (per core) admits a new VM: at most `cpu_load_max`."""
+        return load <= self.cpu_load_max
+
     async def judge(self, demand: Demand, device: Device, own: Ticket | None = None) -> Verdict:
         """Whether `demand` may start now on `device` (module docstring); call it under `lock`. A refusal names its
         numbers and is kept as the kind's last one (`refusals`)."""

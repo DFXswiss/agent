@@ -21,7 +21,7 @@ async def request_workvm(ctx: OperationContext) -> dict[str, Any]:
     workvms = workvms_for(ctx.context)
     if workvms is None:
         raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
-    return await workvms.request(ctx.session, ctx.params, triggered_by=ctx.operation.actor_id)
+    return await workvms.request(ctx.session, ctx.params, triggered_by=ctx.operation.actor_id, env=ctx.env)
 
 
 async def release_workvm(ctx: OperationContext) -> dict[str, Any]:

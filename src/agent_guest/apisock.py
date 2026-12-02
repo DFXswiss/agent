@@ -41,6 +41,9 @@ from agent_guest.routing import parse_json
 MAX_LINE = 4 * 1024 * 1024
 POOL_SIZE = 8
 WAIT_MARGIN = 5.0
+SENT = "sent"
+"""``ApiSockError.detail`` of an ``unavailable`` after the request was sent: the op may have run, so it must not be
+repeated blindly (HOT-51 stage 2, ``hooks._again``)."""
 
 ApiOp = Callable[[Any, dict[str, Any]], dict[str, Any]]
 
@@ -94,7 +97,9 @@ class ApiSockHandler(socketserver.StreamRequestHandler):
 
     def _answer(self, line: bytes) -> dict[str, Any]:
         try:
-            message = parse_json(line)
+            # not behind the gate for large bodies (routing.py): a line comes only from the local API process, at most
+            # MAX_LINE, and may be a hook decision, which must never wait for other parses (HOT-55)
+            message = parse_json(line, gated=False)
         except ValueError:
             return {"id": None, "ok": False, "error": "request_invalid"}
         ident = message.get("id") if isinstance(message, dict) else None
@@ -227,7 +232,7 @@ class ApiClient:
                     raise ValueError("answer does not match the request")
             except (OSError, ValueError):
                 connection.close()
-                raise ApiSockError("unavailable") from None
+                raise ApiSockError("unavailable", [SENT]) from None
             break
         self._release(connection)
         if answer.get("ok") is not True:

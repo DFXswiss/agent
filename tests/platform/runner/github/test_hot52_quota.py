@@ -30,7 +30,7 @@ from agent_runner.sessions import records as session_records
 from .conftest import REPO, TOKEN, GitHub
 from .run10_kit import R10, run10
 from .test_client import Sleeps, answering, make, mock_client
-from .test_keeper import guest, item, ready
+from .test_keeper import SIGNED, guest, item, ready
 from .test_merge_base import advance, repo, root_of, world
 
 SHA = "a" * 40
@@ -314,6 +314,11 @@ def test_an_archive_is_downloaded_once_per_token_repository_and_commit(
             other, _ = make(github, token="double-other-token")
             async with other:  # another token never gets the kept file
                 assert archives.name_of(other, REPO, sha) != archives.name_of(client, REPO, sha)
+            with monkeypatch.context() as older:  # a kept file of the format before HOT-62 is never taken
+                older.setattr(archives, "FORMAT", "")
+                assert archives.name_of(client, REPO, sha) != archives.name_of(other, REPO, sha)
+                former = archives.name_of(client, REPO, sha)
+            assert former != archives.name_of(client, REPO, sha)
             with monkeypatch.context() as smaller:  # a kept file over the limit is refused like its download
                 smaller.setattr(archives, "ARCHIVE_LIMIT", 10)
                 with pytest.raises(snapshot.TooLarge):
@@ -508,7 +513,7 @@ def test_a_failing_candidate_does_not_stop_the_round(
         await keeper.run_once(deliverer)
         assert any("keeper failed" in line and "error=OperationFailed" in line for line in r.ok.lines)
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_merge_with_many_missing_contents_takes_the_kept_base_archive(
@@ -577,7 +582,7 @@ def test_the_keeper_leaves_a_low_quota_to_the_steps_people_wait_for(
         budget.remaining = 5000
         assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_told_conflict_costs_one_free_ref_read_per_round(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -599,7 +604,7 @@ def test_a_told_conflict_costs_one_free_ref_read_per_round(store_dsn: str, start
         assert new == {("keeper", "GET /repos/{r}/git/ref/heads/*", "not_modified"): 3}  # none of them counted
         assert len(files.prompts) == 1
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -619,7 +624,7 @@ def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_p
         assert any("reason=github_server_error" in line for line in skipped)
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_the_keeper_merges_many_base_files_from_the_kept_archive(
@@ -636,7 +641,7 @@ def test_the_keeper_merges_many_base_files_from_the_kept_archive(
         assert (root_of(r, sid) / "docs" / "07.md").read_text() == "7\n"
         assert repo(github).refs["refs/heads/feature"] != repo(github).refs["refs/heads/main"]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 async def empty_archive(*args: Any) -> Path:
@@ -662,7 +667,7 @@ def test_the_keeper_does_not_merge_what_it_cannot_read(
         # nothing both sides changed, but the base's new files can be read neither from an archive nor one by one
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_the_keeper_skips_a_merge_with_more_contents_than_it_reads(
@@ -680,4 +685,4 @@ def test_the_keeper_skips_a_merge_with_more_contents_than_it_reads(
         with pytest.raises(keeper.Skip, match="too_many_blobs"):
             await keeper.keep(deliverer, item(sid))
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

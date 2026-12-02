@@ -10,8 +10,16 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
    (`snapshot.take`);
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
-   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. Executable bits of
-   existing files are kept (`100755`), new files are `100644`. Symbolic links and submodules of the parent stay as they
+   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. A build or test
+   artefact the parent does not track (`artefacts.untracked`: `__pycache__/`, `*.pyc`, `node_modules/`, `.venv/`, …;
+   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. **Modes** (HOT-62):
+   a file gets the mode it has in the workspace (the export names git's `100644` or `100755` for each file), and a
+   change of the mode alone is a change - a session sets or removes the execute bit with `chmod` in the workspace or
+   in its work VM. For a file the parent already has, this holds while the directory holds git's modes
+   (`checkout.modes_kept`: the latest import of it by the platform kept them); in a directory imported before HOT-62
+   every file was written without its execute bit, so there an existing file keeps the parent's mode, and a new file
+   still gets its workspace mode. A guest before HOT-62 names no modes: existing files keep the parent's mode, new
+   files are `100644`. Symbolic links (`120000`) and submodules of the parent stay as they
    are (the checkout never creates them, so their absence in the workspace is no deletion), and so does every parent
    entry at or below a path the export skipped (a link, a special or unreadable file is no deletion either); a new
    file replaces a link, submodule or directory at its path. Protected names (`tarsafe.protected`: `.claude/`,
@@ -49,8 +57,11 @@ organization), author and committer must be the same record (`identity_forbidden
 of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
 `identity_forbidden`; without any such key `identity_unavailable`), and the acting
 user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
-not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity; without one
-`identity_unavailable`: the person connects an own account first). Further co-authors follow as above. The pull
+not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
+without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
+the committer - is left out of the trailers, and the commit goes on: the commit is the company account's either way,
+and a missing own account of the person never blocks the tasks of a company account (Release 45). Further co-authors
+follow as above (a named co-author without an own identity stays `identity_unavailable`). The pull
 request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
 operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
 `source:"operator"`; only for a person without an own account, never in a private organization) is no company account
@@ -75,13 +86,13 @@ after a retryable failure for the next attempt; the snapshot never leaves the de
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
@@ -93,7 +104,6 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
-    heavy,
     identity,
     merge3,
     merge_base,
@@ -125,16 +135,15 @@ MAX_TOTAL = COMMIT_LIMITS["total_bytes"]
 SNAPSHOT_MISSING = "The workspace snapshot of the commit is missing."
 UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
-NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
+NO_COAUTHOR = (
+    "A co-author has no own GitHub identity that can be named. Next step: commit without that co-author, or that"
+    " person connects an own GitHub account first."
+)
 NO_KEY = "The committer identity holds no signing key."
 COMPANY_SAME = "A commit of a company account has that account as author and committer."
 COMPANY_SIGNED = "A commit of a company account is signed with the key of that account."
 COMPANY_NO_KEY = (
     "The company account holds no signing key: an admin of the organization connects it again with a signing key."
-)
-COMPANY_NO_PERSON = (
-    "A commit of a company account names the person who gave the instruction as co-author: that person connects an"
-    " own GitHub account first."
 )
 OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
 MERGE_PENDING = (
@@ -168,11 +177,25 @@ def _ancestors(path: str) -> list[str]:
     return ["/".join(parts[:depth]) for depth in range(1, len(parts))]
 
 
+def file_mode(old: tuple[str, str] | None, found: snapshot.SnapFile, *, kept: bool) -> str:
+    """The mode of a snapshot file in the new tree (module docstring, step 3): its workspace mode for a new file and,
+    where the directory holds git's modes (`kept`), for an existing one; else the parent's mode of an existing regular
+    file, and `100644`."""
+    existing = old is not None and old[0] in gitobj.REGULAR_MODES
+    if found.mode is not None and (kept or not existing):
+        return found.mode
+    return old[0] if old is not None and existing else gitobj.FILE_MODE
+
+
 def new_tree(
-    base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None
+    base: Mapping[str, tuple[str, str]],
+    snap: snapshot.Snapshot,
+    scope: Sequence[str] | None,
+    *,
+    kept: bool = False,
 ) -> dict[str, tuple[str, str]]:
-    """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3). Linear in the
-    number of files (each path is compared with its ancestors only)."""
+    """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3); `kept`: the
+    directory holds git's modes. Linear in the number of files (each path is compared with its ancestors only)."""
     left_out = artefacts.untracked(snap.files, base)
     files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path) and path not in left_out}
     present = set(files)
@@ -180,8 +203,8 @@ def new_tree(
     new: dict[str, tuple[str, str]] = {}
     for path, entry in base.items():
         lineage = [path, *_ancestors(path)]
-        kept = tarsafe.protected(path) or any(item in skipped for item in lineage)
-        if entry[0] in gitobj.REGULAR_MODES and _in_scope(path, scope) and path not in present and not kept:
+        stays = tarsafe.protected(path) or any(item in skipped for item in lineage)
+        if entry[0] in gitobj.REGULAR_MODES and _in_scope(path, scope) and path not in present and not stays:
             continue  # deleted in the workspace
         if any(item in present for item in lineage[1:]):
             continue  # below a path that is a file now
@@ -190,9 +213,7 @@ def new_tree(
         for ancestor in _ancestors(path):
             new.pop(ancestor, None)
     for path, found in files.items():
-        old = base.get(path)
-        mode = old[0] if old is not None and old[0] in gitobj.REGULAR_MODES else gitobj.FILE_MODE
-        new[path] = (mode, found.blob)
+        new[path] = (file_mode(base.get(path), found, kept=kept), found.blob)
     return new
 
 
@@ -225,9 +246,12 @@ def finish(
     return Plan(gitobj.build_tree(new), entries, len(deleted) + len(changed))
 
 
-def plan(base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None) -> Plan:
+def plan(
+    base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None, *, kept: bool = False
+) -> Plan:
     """The new tree and its entries relative to `base` (see the module docstring); `CheckFailed` on a refusal."""
-    return finish(base, new_tree(base, snap, scope), {path: found.size for path, found in snap.files.items()})
+    sizes = {path: found.size for path, found in snap.files.items()}
+    return finish(base, new_tree(base, snap, scope, kept=kept), sizes)
 
 
 def scan(scratch: Any, entries: Sequence[Mapping[str, Any]]) -> None:
@@ -272,6 +296,11 @@ async def _parent_files(github: GitHubClient, repo: str, parent: str) -> tuple[s
         raise ops.invalid() from None
 
 
+async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
+    async with store_session(request.context.pool) as conn:
+        return await checkout.modes_kept(conn, request.session.id, repo)
+
+
 async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapshot.Snapshot:
     paths = request.params.get("paths")
     try:
@@ -279,7 +308,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest, heavy.slot(request.context, "commit_export"):
+        async with guest:
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -442,8 +471,13 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if found is None:
-            raise _unavailable(COMPANY_NO_PERSON if company and human == resolved.acting_user else NO_COAUTHOR)
+        if company and human == resolved.acting_user:
+            # named when the person has an own account apart from the committing one; never a refusal (module
+            # docstring): the commit is the company account's either way
+            if found is None or found[0] == committer["account"]:
+                continue
+        elif found is None:
+            raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
     signer: dict[str, Any] | None = committer["data"]
     if not committer["signing"] and params.get("signing") != "none":
@@ -484,7 +518,7 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
 async def _marked(
     github: GitHubClient, repo: str, scratch: Any, merged: merge_commit.MergePlan, *, prep: merge_prep.Prep, sides: Any
 ) -> None:
-    bad, suspects = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep)
+    bad, suspects = await bulkio.run(merge_commit.marked, scratch, merged, prep)
     merge_commit.refuse_marked(bad)
     if not suspects:
         return
@@ -495,7 +529,7 @@ async def _marked(
             if path in files:
                 lines |= merge3.marker_lines(await merge_base.blob(github, repo, files[path][1]))
         known[path] = frozenset(lines)
-    bad, _ = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep, known)
+    bad, _ = await bulkio.run(merge_commit.marked, scratch, merged, prep, known)
     merge_commit.refuse_marked(bad)
 
 
@@ -518,12 +552,13 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         scratch = snapshot.fresh(context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
+            kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
-                found = await asyncio.to_thread(plan, base, snap, request.params.get("paths"))
+                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await asyncio.to_thread(merge_commit.plan, base, theirs, snap, prep, decisions)
+                merged = await bulkio.run(lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept))
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
@@ -534,11 +569,12 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 )
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
-            await asyncio.to_thread(scan, scratch, uploaded)
+            await bulkio.run(scan, scratch, uploaded)
             snapshot.trim(scratch, set(upload))
         except BaseException:
             snapshot.remove(context, op_id)
             raise
+    tracked = {**theirs, **base}
     data: dict[str, Any] = {
         "parent_sha": parent,
         "parent_tree": parent_tree,
@@ -546,7 +582,14 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        "workspace_digest": merge_prep.digest((path, found.blob) for path, found in snap.files.items()),
+        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`), with the
+        # execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+        "workspace_digest": merge_prep.digest(
+            ((path, item.blob) for path, item in snap.files.items()),
+            tracked,
+            {path for path, item in snap.files.items() if item.mode == gitobj.EXEC_MODE} if kept else frozenset(),
+        ),
+        "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
     if routed is not None:
         data["fork"] = routed
@@ -596,7 +639,8 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         digest = data.get("workspace_digest")
         directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
-            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
+            tracked = tuple(str(path) for path in data.get("workspace_artefacts", []))
+            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
         # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
         await gittree.record_commit(

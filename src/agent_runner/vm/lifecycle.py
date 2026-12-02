@@ -144,7 +144,7 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import guest_stand, records
-from agent_runner.vm.capacity import Candidate, Capacity, lru_victim, vm_footprint_mib
+from agent_runner.vm.capacity import Candidate, Capacity, cpu_percents, lru_victim, vm_footprint_mib
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
@@ -299,10 +299,16 @@ class VmManager:
 
     async def report(self) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
-        section 2 (`cpus` and `disk_free_mib` only when known); no free slot without a ready golden and a VM."""
+        section 2 (`cpus` and `disk_free_mib` only when known) and both inputs of the capacity warning, the memory free
+        for a new VM and the CPU load with the admission's bound (contracts/changes/DEVICE-CPU.md); no free slot
+        without a ready golden and a VM."""
         env = self.env
-        # a CPU over its bound admits no VM: the hub sees no room and the warning is true (ADR-364)
-        capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=not await env.admission.cpu_ok())
+        admission = env.admission
+        load = await admission.cpu_load()
+        # a CPU on which the admission would refuse a session admits no VM: the hub sees no room and the warning
+        # is true (ADR-364); since Release 44 that is the idle cores' verdict, not the load average's
+        cpu_short = not await admission.cpu_ok(SESSION)
+        capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=cpu_short)
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None:
@@ -314,6 +320,8 @@ class VmManager:
             "vms_running": vms,
             "sessions_active": sessions,
             "work_vms_running": capacity.other_vms,
+            "memory_free_mib": capacity.memory_free_mib,
+            **cpu_percents(load, admission.cpu_load_max, short=cpu_short),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:

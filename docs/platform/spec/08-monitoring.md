@@ -75,6 +75,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_admission_wait_seconds` (the longest wait of a request of the kind in the device's admission, 0 when none waits; Release 44) | gauge | `kind` |
 | `agent_runner_admission_cpu_idle_cores` (idle cores of the admission's last CPU measurement, `top`; it admits by them, not by the load average; Release 44) | gauge | – |
 | `agent_runner_workvm_unresponsive` (running work VMs whose control channel has not answered for 2 minutes - the alarm of HOT-45, 13-work-vm.md §7; alert when above 0; on a device with work VMs) | gauge | – |
+| `agent_runner_workvm_boundary_ok` (1 while the network boundary of the work VMs holds - the watcher runs with a fresh state and the loaded anchor matches -, 0 otherwise; HOT-57, 13-work-vm.md §6.4; alert `agent-runner-workvm-boundary` when 0; on a device with work VMs) | gauge | – |
 | `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total` | counter | – |
 | `agent_runner_device_start_timeouts_total` (session starts that timed out, `agent_start_timeout`: no progress of the agent or too long; the runner sets a main session's start up again on another VM; HOT-42) | counter | – |
 | `agent_runner_device_outbox_rejected_total` (outbox items the hub acknowledged as `rejected`; the log line `runner.sync item_rejected` names kind and code, for a session transition also the hub's and the reported state; HOT-44, `05-runner.md` §2.3) | counter | – |
@@ -98,6 +99,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_memory_pressure_ratio` (PSI of `/proc/pressure/memory` in the VM; left out from a guest without PSI) | gauge | `vm`, `wg`, `kind` (`some`, `full`), `window` (`10s`, `60s`) |
 | `agent_runner_vm_oom_kills_total` (`oom_kill` of `/proc/vmstat` in the VM, since its boot) | counter | `vm`, `wg` |
 | `agent_runner_vm_swap_bytes` (swap of the VM) | gauge | `vm`, `wg`, `state` (`total`, `used`) |
+| `agent_runner_vm_guest_service_memory_bytes`, `agent_runner_vm_guest_service_threads` (resident memory and threads of `agent-guest-control` and `agent-guest-api` inside the VM, guest `GET /v1/metrics` `services`; HOT-55) | gauge | `vm`, `wg`, `service` (`control`, `api`) |
 | `agent_runner_session_cpu_ratio`, `agent_runner_session_memory_bytes`, `agent_runner_session_memory_limit_bytes`, `agent_runner_session_workspace_bytes`, `agent_runner_session_runtime_seconds` | gauge | `vm`, `session` |
 | `agent_runner_session_io_read_bytes_total` / `_write_bytes_total`, `agent_runner_session_oom_kills_total`, `agent_runner_session_hook_denies_total`, `agent_runner_session_hook_errors_total`, `agent_runner_session_sandbox_denials_total`, `agent_runner_session_egress_denied_total`, `agent_runner_session_model_tokens_total` (`direction`) | counter | `vm`, `session` |
 
@@ -149,6 +151,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-agent-start-timeout` (HOT-42) | `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session) | 0m |
 | `agent-runner-outbox-rejected` | `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44) | 0m |
 | `agent-runner-subscription-unmeasurable` | `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age) | 0m |
+| `agent-runner-workvm-boundary` (critical, HOT-57) | `max by (server) (1 - agent_runner_workvm_boundary_ok) > 0` (the watcher of the work VMs' boundary does not run or the anchor does not match; log line `runner.alert workvm_boundary` names the problems) | 0m |
+| `agent-runner-guest-memory-high` (HOT-55) | `sum by (server, vm)(agent_runner_vm_guest_service_memory_bytes) > 300 MB` (a fresh VM: about 50 MB; restart: `runbooks/guest-services-restart.md`) | 15m |
+| `agent-runner-guest-memory-growing` (HOT-55) | `min_over_time(sum by (server, vm)(…)[1h:1m]) - min_over_time(sum by (server, vm)(…)[1h:1m] offset 2h) > 100 MB` (the floor of the last hour rose; short peaks do not count) | 30m |
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.
@@ -169,8 +174,12 @@ the pass catches it and goes on, so `task_failing` never sees it; HOT-59) and
 once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49), `open_files_high
 open=<n> limit=<n> percent=<p>` (log line only; the daemon's open descriptors passed 70 % of its limit, task
 `files-watch`), `open_files_exhausted task=<name> errno=EMFILE|ENFILE reason=<text> open=<n|unknown> limit=<n>` (a
-daemon task failed for want of descriptors) and `open_files_limit_low limit=<n> need=<n>` (the start could not raise
-the limit to the need; all three `05-runner.md` §1.1, HOT-61). No alert rule watches them yet; they are read in the audit log
+daemon task failed for want of descriptors), `open_files_limit_low limit=<n> need=<n>` (the start could not raise
+the limit to the need; all three `05-runner.md` §1.1, HOT-61) and `memory_growing rss_bytes=<peak>
+grown_bytes=<growth> seconds=<s>` (log line only; the daemon's own peak resident memory grew by 256 MiB or more within
+30 s, read by the thread of `loop-watch` with `getrusage`, without a `fork`, once per episode; `runner.memory settled`
+ends it; the peak only rises, so growth below an earlier peak is not seen; no other figure of the monitoring measures
+the runner process itself; HOT-63). No alert rule watches them yet; they are read in the audit log
 and the runner log.
 
 ## 6. Display in agent.dfx.swiss

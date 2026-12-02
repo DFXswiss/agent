@@ -165,10 +165,12 @@ def test_every_spa_route_serves_the_page(web: HubHarness, path: str) -> None:
 
 
 def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
-    assert len(SPA_ROUTES) == 32  # 27 + the support area (ADR-096) + the hosted orchestrator and unassigned monitoring
+    # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring and "Who used how much"
+    assert len(SPA_ROUTES) == 33
     assert "/orchestrator" in SPA_ROUTES
     assert "/o/{org}/monitoring/unassigned" in SPA_ROUTES
     assert "/subscriptions" in SPA_ROUTES
+    assert "/subscriptions/usage" in SPA_ROUTES
     assert "/invite" in SPA_ROUTES
     assert "/connect" in SPA_ROUTES
     assert "/o/{org}/s/{session}" in SPA_ROUTES

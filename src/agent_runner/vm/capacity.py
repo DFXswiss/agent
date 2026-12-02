@@ -23,7 +23,9 @@ The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the 
 `common.json#/$defs/capacity`, no schema change): they now say how many VMs of the default size (`VM_MEMORY_MIB`) the
 RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
 `vm_memory_used_mib` is the measured use. `capacity_low` is the true warning: less than 10 % of the RAM above the
-reserve is really free, or the CPU is over its bound.
+reserve is really free, or the CPU is over its bound. The heartbeat names both inputs of that warning as optional
+counters (contracts/changes/DEVICE-CPU.md): `memory_free_mib` (`Capacity.memory_free_mib`, the room whatever the CPU)
+and `cpu_load_pct` with its bound `cpu_load_max_pct` (`cpu_percents`), so the hub and the web show which one is short.
 
 `lru_victim(...)` picks the VM to stop when a session needs a slot and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than
@@ -103,6 +105,9 @@ class Capacity:
     """Memory promised to the VMs of every kind (their memory and host share)."""
     cpu_short: bool = False
     """The host's CPU load is over the admission's bound (no VM is admitted now)."""
+    memory_free_mib: int = 0
+    """`room_mib` whatever the CPU (the same before the CPU cut), at most `budget_mib`: the RAM a new VM may take as far
+    as the memory goes, the heartbeat's `memory_free_mib`."""
 
     @property
     def slots_free_now(self) -> int:
@@ -161,6 +166,8 @@ def compute(
     balance = min(real, promise_room)
     room_now = max(balance, 0)
     room = max(min(real + yielding, promise_room + yielding), 0)
+    # what idle work VMs give back may count beyond what they really use: never more free than the RAM above the reserve
+    memory_free = min(room, budget)
     if cpu_short:
         room_now = room = 0
     free, now = room // size, room_now // size
@@ -177,6 +184,7 @@ def compute(
         balance_mib=balance,
         promised_mib=promised,
         cpu_short=cpu_short,
+        memory_free_mib=memory_free,
     )
 
 
@@ -293,6 +301,24 @@ def cpu_load_per_core(
 ) -> float:
     """The host's CPU load: the 1-minute load average per core (1.0 = every core busy; work VMs, ADR-059 addendum 4)."""
     return loadavg()[0] / (cpus() or 1)
+
+
+def cpu_percents(load: float, bound: float, *, short: bool | None = None) -> dict[str, int]:
+    """The heartbeat's `cpu_load_pct` and `cpu_load_max_pct`: the load per core and the admission's bound for it
+    in whole percent, so that whoever compares the two whole numbers (the hub's warning, the web's CPU bar) comes to
+    the admission's verdict. `short` is that verdict when the admission judges by the idle cores
+    (`admission.Admission.cpu_ok`, Release 44): a load over the bound with idle cores left is shown at the bound, a
+    refusal at least one percent over it. Without `short` the former rule (`admission.Admission.cpu_within`: over
+    the bound when `load > bound`): rounding keeps the order, so a load at or under the bound never passes it; a
+    load over the bound that rounds to the bound counts one percent more (at most one percent off, only within half
+    a percent of the bound)."""
+    bound_pct = round(bound * 100)
+    load_pct = round(load * 100)
+    over = load > bound if short is None else short
+    return {
+        "cpu_load_pct": max(load_pct, bound_pct + 1) if over else min(load_pct, bound_pct),
+        "cpu_load_max_pct": bound_pct,
+    }
 
 
 @dataclass(frozen=True)

@@ -122,6 +122,8 @@ def test_only_what_is_physically_free_is_admitted() -> None:
         False, "cpu", {"load_pct": 90, "max_pct": 85, "source": "load"},
     )  # fmt: skip
     assert gate.refusals[WORK] == refused
+    # the same verdict on a load read once (the heartbeat reports that load with it, DEVICE-CPU)
+    assert (gate.cpu_within(0.85), gate.cpu_within(0.9)) == (True, False)
 
 
 class Store:

@@ -85,6 +85,8 @@ export interface OperationView {
   readonly type: string;
   readonly state: string;
   readonly errorCode: string | null;
+  /** The device's sentence of a failed operation (verified result), which names the one next step where there is one. */
+  readonly errorMessage: string | null;
   readonly duplicateOf: string | null;
   readonly sessionId: string | null;
   readonly createdAt: string | null;
@@ -151,6 +153,12 @@ function testSubject(params: Readonly<Record<string, unknown>>): string | null {
   return `${text(params.kind) ?? 'custom'}: ${shortened(command)}`;
 }
 
+/** The start of the `command` a `workvm.request` is for, or null without one. */
+function commandOf(params: Readonly<Record<string, unknown>>): string | null {
+  const command = text(params.command);
+  return command === null ? null : shortened(command);
+}
+
 /** A short description of the parameters (module comment). */
 export function subjectOf(type: string, params: Readonly<Record<string, unknown>>): string | null {
   if (type === 'subagent.request') return text(params.purpose);
@@ -160,7 +168,8 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   }
   if (type === 'subagent.stop') return text(params.session_id);
   if (type === 'task.set_title') return text(params.title);
-  if (type === 'workvm.request') return text(params.size) ?? 'standard';
+  // ADR-390: a request for a command gets the size its script declares, not `size`
+  if (type === 'workvm.request') return commandOf(params) ?? text(params.size) ?? 'standard';
   if (type === 'workvm.release') return text(params.scope) ?? 'task';
   if (type === 'mac.request') return text(params.purpose);
   if (type === 'mac.release') return text(params.scope) ?? 'task';
@@ -332,11 +341,15 @@ export function operationView(
   const type = row?.type ?? (params.status === 'verified' ? params.value.type : 'unknown');
   const state = row?.state ?? (result.status === 'verified' ? result.value.status : 'received');
   const succeeded = result.status === 'verified' && result.value.result !== null ? result.value.result : null;
+  const failure = result.status === 'verified' ? result.value.error : null;
+  const errorCode = row?.error_code ?? failure?.code ?? null;
   return {
     id: operation,
     type,
     state,
-    errorCode: row?.error_code ?? (result.status === 'verified' ? (result.value.error?.code ?? null) : null),
+    errorCode,
+    // the sentence only of the failure the card names (the row's code may be newer than the result)
+    errorMessage: failure !== null && failure.code === errorCode ? failure.message : null,
     duplicateOf: row?.duplicate_of ?? null,
     sessionId: row?.session_id ?? null,
     createdAt: row?.created_at ?? null,

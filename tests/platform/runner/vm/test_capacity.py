@@ -118,6 +118,13 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
     assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
     busy = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], cpu_short=True)
     assert (busy.room_mib, busy.slots_free, busy.balance_mib, busy.capacity_low) == (0, 0, 10 * VM, True)
+    # the heartbeat still says how much memory is free: the warning names the CPU, not the memory (DEVICE-CPU)
+    assert busy.memory_free_mib == 10 * VM
+    assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, VM)
+    # idle work VMs that really use nothing yet still give back what they were promised: the room may pass the RAM
+    # above the reserve, the free memory the heartbeat reports does not
+    empty = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=0)
+    assert (empty.room_mib, empty.memory_free_mib, empty.budget_mib) == (12 * VM, 10 * VM, 10 * VM)
 
 
 def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
@@ -277,6 +284,26 @@ def test_cpu_load_per_core() -> None:
     assert capacity.cpu_load_per_core(lambda: (6.0, 1.0, 1.0), lambda: 8) == 0.75
     assert capacity.cpu_load_per_core(lambda: (2.0, 1.0, 1.0), lambda: None) == 2.0
     assert capacity.cpu_load_per_core() >= 0.0
+
+
+def test_the_cpu_load_and_its_bound_in_whole_percent_keep_the_admissions_verdict() -> None:
+    """DEVICE-CPU: the heartbeat reports the load per core and the admission's bound in whole percent; whoever compares
+    the two integers (`cpu_load_pct > cpu_load_max_pct`) comes to the admission's verdict (`load > bound`)."""
+    bound = capacity.host_cpu_ratio(36)  # 34 of 36 cores: 94.4 %
+    # the finding of 2026-12-02: load 60 on 36 cores
+    assert capacity.cpu_percents(60 / 36, bound) == {"cpu_load_pct": 167, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
+    # just over the bound rounds to the bound: one more, so the integers say "over" as the admission does
+    assert capacity.cpu_percents(0.9445, bound) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
+    assert bound < 0.9445
+    # on the bound or under it: rounding never passes the rounded bound (it keeps the order), so the load stays
+    assert capacity.cpu_percents(bound, bound) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.703, 0.704) == {"cpu_load_pct": 70, "cpu_load_max_pct": 70}
+    assert capacity.cpu_percents(0.0, 1.0) == {"cpu_load_pct": 0, "cpu_load_max_pct": 100}
+    # the verdict of the idle cores (Release 44) decides the side, whatever the load
+    assert capacity.cpu_percents(60 / 36, bound, short=False) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound, short=True) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound, short=False) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
 
 
 def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:

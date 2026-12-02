@@ -65,8 +65,14 @@ HOSTILE_TEXT = "$(id > /tmp/atk33) `id` ; id | id && id\n--upload-pack=/bin/sh\r
 ACCOUNT_CHECK = "GET /user"
 ROUTES = {
     "github.create_branch": ("GET /repos/{r}", "GET /repos/{r}/git/ref/heads/.+", "POST /repos/{r}/git/refs"),
-    "github.create_pull_request": ("GET /repos/{r}", "GET /repos/{r}/pulls", "POST /repos/{r}/pulls"),
-    "github.comment": ("GET /repos/{r}", "POST /repos/{r}/issues/1/comments"),
+    # the comment gate reads the repository's CONTRIBUTING.md at the base branch (ADR-382)
+    "github.create_pull_request": (
+        "GET /repos/{r}",
+        "GET /repos/{r}/contents/.+",
+        "GET /repos/{r}/pulls",
+        "POST /repos/{r}/pulls",
+    ),
+    "github.comment": ("GET /repos/{r}", "GET /repos/{r}/contents/.+", "POST /repos/{r}/issues/1/comments"),
     "github.checkout": (
         "GET /repos/{r}",
         "GET /repos/{r}/commits/.+",
@@ -183,7 +189,9 @@ def test_hostile_free_text_reaches_github_as_data_only(
         state = pr.state if pr.state == "succeeded" else refused(pr)
         assert on_routes(r.journal()[start:], "github.create_pull_request") == []
         start = len(r.journal())
-        comment = await r.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": HOSTILE_TEXT})
+        # the comment rules (ADR-382) want one visible summary sentence; the hostile text goes into <details>
+        text = f"Hostile text follows.\n<details>\n\n{HOSTILE_TEXT}\n\n</details>"
+        comment = await r.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": text})
         assert comment.state == "succeeded", comment.answer
         assert on_routes(r.journal()[start:], "github.comment") == []
         repo = hello(r.github)
@@ -191,7 +199,7 @@ def test_hostile_free_text_reaches_github_as_data_only(
             assert any(pull.body == HOSTILE_TEXT for pull in repo.pulls.values()), repo.pulls
         else:
             assert state in ("params_invalid", "secret_detected"), state
-        assert any(item.body == HOSTILE_TEXT for item in repo.comments), repo.comments
+        assert any(item.body == text for item in repo.comments), repo.comments
         # a NUL character cannot be stored (PostgreSQL `jsonb`): the runner drops the journal record, nothing is sent
         start = len(r.journal())
         with pytest.raises(AssertionError):

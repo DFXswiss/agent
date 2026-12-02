@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import harness, registry, sessions, tmux, toolsready
+from agent_guest import harness, registry, sessions, ticker, tmux, toolsready
 from agent_guest.apisock import token_sha256
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import hooks as control_hooks
@@ -611,6 +612,110 @@ def test_a_running_agent_is_watched_until_its_status_appears(
     wait_for(lambda: "failed" in states(context))
 
 
+def test_one_tmux_listing_serves_every_watched_session(
+    manager: sessions.SessionManager, context: ControlContext, tmux_runner: TmuxRunner, session_paths: sessions.Paths
+) -> None:
+    """HOT-55: the watchers ask tmux once per ``tmux_check`` for the names of all sessions; a listed pane needs no
+    ``has-session`` of its own."""
+    tmux_runner.stdout = f"{tmux.session_name(SESSION)}\nother\n"
+    manager.create(request())
+    manager.start(SESSION)
+    wait_for(lambda: tmux_runner.subcommands().count("list-sessions") >= 3)
+    assert "has-session" not in tmux_runner.subcommands()
+    assert states(context)[-1] == "agent_starting"
+    assert [thread.name for thread in threading.enumerate()].count("agent-guest-session") == 1
+    tmux_runner.stdout = "other\n"  # the pane is gone: has-session confirms it once, then the run has ended
+    tmux_runner.codes = {"has-session": 1}
+    wait_for(lambda: "failed" in states(context))
+    assert failure(context) in {"agent_exited", "agent_start_failed"}
+
+
+def test_a_failed_listing_asks_each_pane_on_its_own(manager: sessions.SessionManager, tmux_runner: TmuxRunner) -> None:
+    tmux_runner.codes = {"list-sessions": 1}  # no tmux server answered
+    assert manager._pane_alive(tmux.session_name(SESSION))
+    assert tmux_runner.subcommands() == ["list-sessions", "has-session"]
+
+
+def test_a_tmux_call_that_fails_is_logged_and_the_watcher_goes_on(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    session_paths: sessions.Paths,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ticker, "RETRY_SECONDS", 0.01)
+    calls = [0]
+
+    def hanging(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls[0] += 1
+        if calls[0] == 1:
+            raise subprocess.TimeoutExpired(argv, 10)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    manager.create(request())
+    manager.start(SESSION)
+    manager.tmux = tmux.Tmux(run=hanging, scope=False)
+    wait_for(lambda: calls[0] >= 2)
+    assert "agent-guest-session job failed" in capsys.readouterr().err
+    finish(manager, 0)
+    wait_for(lambda: "failed" in states(context))
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/fd"), reason="inotify is Linux only")
+def test_a_status_file_wakes_its_watcher_at_once(
+    manager: sessions.SessionManager, context: ControlContext, session_paths: sessions.Paths
+) -> None:
+    manager.watch_interval = 30.0  # without the watch the status would be seen only after this
+    manager.tmux_check = 30.0
+    manager.create(request())
+    manager.start(SESSION)
+    running = manager._running[SESSION]
+    assert manager._watcher is not None
+    wait_for(lambda: manager._watcher is not None and manager._watcher.watching(running))
+    started = time.monotonic()
+    temporary = Path(running.status_file + ".tmp")
+    temporary.write_text("0\n")
+    os.replace(temporary, running.status_file)  # as tmux.py writes it
+    wait_for(lambda: "failed" in states(context))
+    assert time.monotonic() - started < 5
+
+
+def test_a_slow_end_does_not_hold_up_the_watchers_of_other_sessions(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    """The end of a run (stopping the unit, the capture's last read and scan) runs in a thread of its own: the one
+    watchers' thread goes on with the other sessions meanwhile (review of #424)."""
+    release = threading.Event()
+    ended: list[str] = []
+
+    def slow_end(session_id: str, running: sessions._Running, code: int, elapsed: float) -> None:
+        ended.append(session_id)
+        if session_id == "first":
+            release.wait(10)
+
+    manager._ended = slow_end  # type: ignore[method-assign]
+    launch = Path(session_paths.launch_dir)
+    launch.mkdir(parents=True, exist_ok=True)
+    try:
+        for name in ("first", "second"):
+            status = launch / f"{name}.status"
+            status.write_text("0\n")
+            manager._start_watch(name, sessions._Running(status_file=str(status), started=0.0))
+            wait_for(functools.partial(list.__contains__, ended, name))
+    finally:
+        release.set()
+    manager.close()  # waits for the threads of the ends
+    assert all(not thread.is_alive() for thread in manager._ending)
+
+
+def test_a_closed_manager_watches_nothing_more(manager: sessions.SessionManager, session_paths: sessions.Paths) -> None:
+    running = sessions._Running(status_file="", started=0.0)
+    manager._start_watch(SESSION, running)
+    assert manager._watcher is not None
+    manager._closed.set()
+    assert manager._watch_pass(SESSION, running) is None
+
+
 def test_stop_without_meta_file(
     manager: sessions.SessionManager, context: ControlContext, session_paths: sessions.Paths
 ) -> None:
@@ -642,15 +747,16 @@ def test_stop_stops_the_unit_closes_the_window_and_keeps_the_directories(
 ) -> None:
     manager.create(request())
     manager.start(SESSION)
-    watcher = manager._running[SESSION].thread
-    assert watcher is not None
+    running = manager._running[SESSION]
+    assert manager._watcher is not None
     manager.stop(SESSION)
     finish(manager, -15)
-    watcher.join(5)  # the watcher polls `has-session` until it sees the end of the pane: let it finish first
-    assert not watcher.is_alive()
+    # the watcher looks at the pane until it sees the end of the run: let it finish first
+    wait_for(lambda: manager._watcher is not None and running not in manager._watcher._jobs)
     assert fake_system.stopped == [f"agent-session-{SESSION}"] * 2
-    # after the closed window nothing but the watcher's polling reaches tmux
-    assert [sub for sub in tmux_runner.subcommands() if sub != "has-session"][-1] == "kill-session"
+    # after the closed window nothing but the watcher's looks reach tmux
+    polls = {"has-session", "list-sessions"}
+    assert [sub for sub in tmux_runner.subcommands() if sub not in polls][-1] == "kill-session"
     assert states(context) == ["sandbox_ready", "agent_starting", "stopping", "stopped"]
     assert Path(session_paths.sessions_root, SESSION, "work").is_dir()
     assert Path(session_paths.harness_file(SESSION)).exists()

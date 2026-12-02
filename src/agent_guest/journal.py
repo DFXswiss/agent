@@ -22,7 +22,8 @@ Interface:
   waits for ``close()`` (the ticker of ``control_routes/hook_summary.py``)
 * ``Journal.read(after, limit, wait) -> (records, head)`` - records with ``seq > after`` ascending; waits up to
   ``wait`` seconds for the first record (long poll), returns early on ``close()``
-* ``Journal.ack(through)`` - marks records ``seq <= through`` acknowledged (``state_conflict`` if beyond the head)
+* ``Journal.ack(through)`` - marks records ``seq <= through`` acknowledged (``state_conflict`` if beyond the head);
+  only the records after the highest acknowledged one are touched (HOT-55)
 * ``Journal.prune() -> int`` - deletes records acknowledged more than ``RETENTION_SECONDS`` ago
 * ``Journal.prune_pending() -> list[str]`` - pending MCP calls (``pending``) older than ``PENDING_SECONDS``: an
   unanswered one is expired - removed, with ``guest.error pending_expired`` of its session in the same transaction (its
@@ -91,11 +92,59 @@ def canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+BOOT_GAP = 1_000_000
+"""How far the record numbers jump after a new boot of the VM (`_new_boot`): far more than the records of the few
+seconds since the last checkpoint that a crash of the kernel can take with it."""
+BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
+
+
+def _boot_id() -> str | None:
+    try:
+        with open(BOOT_ID_FILE, encoding="ascii") as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
+
+
+BOOT_ID: Callable[[], str | None] = _boot_id
+
+
+def _new_boot(connection: sqlite3.Connection, boot: str | None) -> bool:
+    """After a new boot of the VM the record numbers continue `BOOT_GAP` higher (HOT-51 stage 2, ADR-022 addendum).
+    With `synchronous = NORMAL` a crash of the VM's kernel may take the last commits with it; a VM started again on its
+    own disk would then hand out those numbers once more, and the runner, whose cursor already passed them, would skip
+    the new records. Above the gap every new record lies beyond its cursor (the runner tolerates gaps). True when the
+    stored boot changed (also the first one stored): the caller puts it on the disk at once, so a crash before the
+    first checkpoint cannot lose it."""
+    if boot is None:
+        return False
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = connection.execute("SELECT value FROM guest_meta WHERE key = 'boot_id'").fetchone()
+        if row is not None and row[0] == boot:
+            connection.execute("ROLLBACK")
+            return False  # the control process started again in the same boot: nothing to do
+        if row is not None:
+            connection.execute("UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'journal'", (BOOT_GAP,))
+        connection.execute("INSERT OR REPLACE INTO guest_meta (key, value) VALUES ('boot_id', ?)", (boot,))
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    connection.execute("COMMIT")
+    return True
+
+
 class Journal:
-    def __init__(self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None) -> None:
+    def __init__(
+        self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None, *, path: str | None = None
+    ) -> None:
         self._db = connection
         self._clock = clock
         self._schemas = schemas
+        self._path = path
+        self._checkpointer: sqlite3.Connection | None = None
+        self._checkpoint_lock = threading.Lock()
+        self._closing = threading.Event()
         self._cond = threading.Condition(threading.RLock())
         self._closed = False
         self._appended = False
@@ -103,6 +152,10 @@ class Journal:
         self.summaries = HookSummaries()
         row = self._db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'journal'").fetchone()
         self._head = int(row[0]) if row else 0
+        # The highest seq acknowledged by this process (0 after a start: the first ack reads from the oldest record
+        # once). Raised only after the ack's commit (``after_commit``): a failed commit leaves it, so the runner's
+        # repeated ack covers the same range again.
+        self._acked = 0
 
     @classmethod
     def open(cls, path: str, clock: Clock, schemas: SchemaSet | None = None) -> Journal:
@@ -114,8 +167,19 @@ class Journal:
         connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         try:
             connection.execute("PRAGMA busy_timeout = 5000")
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = FULL")
+            # NORMAL is safe against corruption only in WAL mode: a journal that cannot run in it is not opened
+            if str(connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower() != "wal":
+                raise JournalError("journal_mode_invalid")
+            # NORMAL, not FULL (HOT-51 stage 2, ADR-022 addendum): in WAL mode a commit no longer waits for the disk.
+            # Every hook decision and every record of every session on the VM commits under the one lock of this
+            # connection; with FULL each commit waited for a flush, and under IO pressure of the host (2026-12-01,
+            # HOT-61) for seconds, so decisions missed their deadline. A crash of the control process or of the guest
+            # loses nothing (the operating system still holds the pages); only a crash of the VM's kernel may lose the
+            # last commits (`_new_boot`).
+            connection.execute("PRAGMA synchronous = NORMAL")
+            # no checkpoint inside a commit (it would flush to the disk under the lock): `checkpoint` runs them on a
+            # connection of its own (`control_routes/journal_checkpoint.py`)
+            connection.execute("PRAGMA wal_autocheckpoint = 0")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_FILE.read_text(encoding="utf-8") + "\nCOMMIT;")
@@ -123,10 +187,18 @@ class Journal:
                 raise JournalError("journal_schema_mismatch")
             marks = ", ".join("?" for _ in REMOVED_KINDS)
             connection.execute(f"DELETE FROM journal WHERE kind IN ({marks})", REMOVED_KINDS)
+            if _new_boot(connection, BOOT_ID()):
+                # the gap must survive a second crash of the kernel before the first checkpoint: on the disk at once
+                connection.execute("PRAGMA wal_checkpoint(FULL)")
         except BaseException:
             connection.close()
             raise
-        return cls(connection, clock, schemas)
+        return cls(connection, clock, schemas, path=path)
+
+    def wait_closing(self, timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds for ``close()``, without the journal's lock and without waking on commits
+        (the checkpoint ticker); True once the journal is closed."""
+        return self._closing.wait(timeout)
 
     @property
     def head(self) -> int:
@@ -257,12 +329,25 @@ class Journal:
             return records, self._head
 
     def ack(self, through: int) -> None:
-        with self.transaction() as db:
-            if through > self._head:
-                raise JournalError("state_conflict")
-            db.execute(
-                "UPDATE journal SET acked_at = ? WHERE seq <= ? AND acked_at IS NULL", (self._clock.now(), through)
-            )
+        """Acknowledge everything up to ``through``. Acknowledgements are cumulative: only the records after the
+        highest one acknowledged so far are touched, so an ack costs what it acknowledges, not the length of the
+        journal (HOT-55: the records stay 24 h and every ack used to read all of them). An ack at or behind the last one
+        opens no write transaction."""
+        with self._cond:  # the lock of every transaction (re-entrant): the check and the update see the same _acked
+            if through <= self._acked:
+                return
+            with self.transaction() as db:
+                if through > self._head:
+                    raise JournalError("state_conflict")
+                db.execute(
+                    "UPDATE journal SET acked_at = ? WHERE seq > ? AND seq <= ? AND acked_at IS NULL",
+                    (self._clock.now(), self._acked, through),
+                )
+                self.after_commit(lambda: self._acked_through(through))
+
+    def _acked_through(self, through: int) -> None:
+        with self._cond:
+            self._acked = max(self._acked, through)
 
     def prune(self) -> int:
         with self.transaction() as db:
@@ -295,5 +380,25 @@ class Journal:
                     self.flush_summaries(every=True)
             finally:
                 self._closed = True
+                self._closing.set()
                 self._cond.notify_all()
                 self._db.close()
+                with self._checkpoint_lock:  # never while a checkpoint runs on it
+                    if self._checkpointer is not None:
+                        self._checkpointer.close()
+                        self._checkpointer = None
+
+    def checkpoint(self) -> None:
+        """Copy the WAL into the database on a connection of its own (`PRAGMA wal_checkpoint(PASSIVE)`), never under
+        the journal's lock: the flush to the disk a checkpoint needs does not hold up a commit (HOT-51 stage 2); a
+        passive checkpoint does not wait for the writers either. Its own lock keeps `close` from closing the
+        connection while it runs, and a closed journal opens none."""
+        if self._path is None:
+            return
+        with self._checkpoint_lock:
+            if self._closed:
+                return
+            if self._checkpointer is None:
+                self._checkpointer = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
+                self._checkpointer.execute("PRAGMA synchronous = NORMAL")
+            self._checkpointer.execute("PRAGMA wal_checkpoint(PASSIVE)")
