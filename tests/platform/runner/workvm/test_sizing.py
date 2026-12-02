@@ -413,6 +413,39 @@ def test_every_tool_and_the_status_look_at_the_own_scope_until_the_task_vm_is_re
     assert (after["workvm"]["workvm_id"], after["workvm"]["scope"]) == (task_vm["workvm_id"], "task")
 
 
+def test_requesting_the_task_vm_cancels_the_own_replacement_in_flight(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #452: the task VM is requested while the own replacement still starts; that start is cancelled, so
+    it keeps no failure and the session works in the task VM at once."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+
+        async def broken(slot: int, image: str) -> str:
+            await gate.base_for(slot, image)
+            raise RuntimeError("clone failed")
+
+        vms.deps.base_for = broken
+        vms.deps.sleep = poll
+        assert (await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))["state"] == "starting"
+        task_vm = await vms.request(session(), {})
+        gate.event.set()
+        assert vms.starting == {}
+        assert vms.start_failed == {}
+        status = await vms.call(None, session(), "workvm_status", {})
+        return task_vm, status, await vms.call(None, session(), "workvm_exec", run("jest"))
+
+    task_vm, status, job = world.run(body)
+    assert status["workvm"]["workvm_id"] == task_vm["workvm_id"]
+    assert job.get("exit_code") == 0  # the job ran (in the only live VM, the task VM)
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+
+
 def test_an_own_scope_ends_with_its_session(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
 

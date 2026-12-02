@@ -560,9 +560,7 @@ class WorkVms:
         # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
         scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
         if scope == "task" and session.parent_id is None:
-            # the session asked for the task VM: its calls look there again, a kept failure of its own scope is stale
-            self.own_scope.discard(session.id)
-            self.start_failed.pop(("session", session.id), None)
+            await self._leave_own_scope(session)  # the session asked for the task VM: its calls look there again
         started = self.deps.now()
         own = session.id if scope == "session" else None
         existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
@@ -1225,14 +1223,20 @@ class WorkVms:
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
         own = session.id if params.get("scope", "task") == "session" else None
         if own is not None and session.parent_id is None:
-            # a main session that gives its own VM back works in the task VM again (`_own_scope`, ADR-390)
-            self.own_scope.discard(session.id)
-            self.start_failed.pop(("session", session.id), None)
+            await self._leave_own_scope(session)  # a main session that gives its own VM back works in the task VM
         vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if vm is None:
             return {"released": False}
         await self.delete(vm, reason="released")
         return {"released": True, "workvm_id": vm.id}
+
+    async def _leave_own_scope(self, session: LocalSession) -> None:
+        """The session leaves its own scope - a main session works in the task VM again (`_own_scope`, ADR-390): a
+        start of its own scope still in flight is cancelled (`_cancel_starts`), and its own scope and its kept start
+        failure are forgotten."""
+        await self._cancel_starts([("session", session.id)])
+        self.own_scope.discard(session.id)
+        self.start_failed.pop(("session", session.id), None)
 
     async def delete(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
@@ -1856,9 +1860,7 @@ class WorkVms:
         observer (`testrun.TestRuns.cancel`). An implicit start of its session scope still in flight is cancelled
         (`_cancel_starts`) and a kept start failure of that scope forgotten - for the task scope too when no other
         session of the task is active - before the VMs go."""
-        await self._cancel_starts([("session", session.id)])
-        self.start_failed.pop(("session", session.id), None)
-        self.own_scope.discard(session.id)
+        await self._leave_own_scope(session)  # also a subagent's own scope (it has no `own_scope` entry)
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None:
             await self.delete(own, reason=reason)
