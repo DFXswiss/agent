@@ -345,6 +345,22 @@ def test_a_failed_own_replacement_is_answered_and_keeps_the_task_vm(
     assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
 
 
+def test_a_smaller_vm_already_deleted_by_another_call_lets_the_replacement_go_on(world: World) -> None:
+    """`delete` answers False because another call removed the VM first: nothing holds the scope, so `_replace`
+    does not refuse."""
+
+    async def body(vms: WorkVms) -> None:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        [small] = await records.live(vms.deps.db)
+        await vms.delete(small, reason="released")
+        choice = vms.size_for(resources.parse("cpus=8 memory=16GiB", "ci.sh", 2))
+        await vms._replace(small, choice)
+
+    world.run(body)
+    assert live(world) == []
+
+
 def test_a_main_sessions_own_vm_is_replaced_by_an_own_vm(world: World) -> None:
     """A main session that works in its own session VM keeps working in its own one, not in the task VM."""
 
