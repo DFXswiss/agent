@@ -225,8 +225,10 @@ agent (`agent-platform local bridge`) reports it with `POST /v1/sessions/{sessio
 (`session.output`, `session.tool`, `session.status`, right `local_session_starter`, 04-crypto.md §4.3); without a call
 for 10 minutes it fails with `local_unreachable` (a computer asleep that long: the bridge's status line then says that
 the session is no longer on the platform and that `local start` starts a new one). Closing the task stops a live
-local session and keeps a `stop` for it: the agent's next call, refused otherwise for an ended session, answers its
-final state with `control: "stop"` once, so Claude Code ends on the person's computer as well. A task in
+local session and keeps a `stop` for it: the agent's calls, refused otherwise for an ended session, answer its final
+state with `control: "stop"` until the agent reports that final state (a lost answer loses no stop), so Claude Code
+ends on the person's computer as well; a session closed before the agent took it is asked once by the agent, which
+ends the tmux session first and reports the end only once it is gone. A task in
 `scheduling` whose newest main session is local has the attention record `working/starting`, never
 `needs_decision/device_missing`. While the task's newest main session is local and has not ended,
 `POST /v1/tasks/{task}/prompts` answers `409 session_local`. Session rows carry `local_session`.
