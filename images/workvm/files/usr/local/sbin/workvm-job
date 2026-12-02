@@ -530,6 +530,14 @@ def cmd_selftest() -> None:
     else:
         die("selftest: no output")
     cmd_kill(probe, "KILL")
+    # HOT-60: the probe leaves nothing behind - before, every work image carried its build's self-test jobs, `killed`.
+    # Its supervisor records the end first (it is not in the killed process group), then the directory goes.
+    deadline = time.monotonic() + 15
+    while read_json(os.path.join(job_dir(probe), "state.json")).get("state") not in FINAL:
+        if time.monotonic() >= deadline:
+            die("selftest: the probe did not end")
+        time.sleep(0.1)
+    shutil.rmtree(job_dir(probe))
     print("ok")
 
 

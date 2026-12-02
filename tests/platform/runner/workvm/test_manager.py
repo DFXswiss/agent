@@ -506,6 +506,12 @@ def test_sync_to_vm_of_a_path_and_from_vm(world: World) -> None:
     }
     assert part["path"] == "repos/o/r"
     assert part["files"] == 2
+    # HOT-60: applied below /workspace/repos/o/r with names relative to it, never /workspace/repos/o/r/repos/o/r/...
+    root, pushed = world.helper.applied[-1]
+    assert root == "repos/o/r"
+    with tarfile.open(fileobj=io.BytesIO(pushed)) as archive:
+        names = sorted(member.name for member in archive if member.isfile())
+    assert names == [".workvm-deletions.json", "a.py", "keep.env"]
     assert back["direction"] == "from_vm"
     assert back["path"] == "repos/o/r"
     assert (back["files"], back["deleted"]) == (2, 0)

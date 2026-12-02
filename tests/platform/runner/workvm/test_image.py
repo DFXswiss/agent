@@ -367,9 +367,10 @@ def test_socket_dir_only_removed_when_a_real_directory(rig: Rig, sock: str) -> N
 
 def test_the_smoke_test_checks_the_job_helper_and_the_platform_browser() -> None:
     steps = image.SMOKE_SCRIPT.split(" && ")
-    assert steps[-6:] == [
+    assert steps[-7:] == [
         "/usr/local/sbin/workvm-job selftest",
         f'[ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]',  # HOT-60: the runner's helper
+        '[ "$(/usr/local/sbin/workvm-job list)" = "[]" ]',  # HOT-60: no job of the build is left in the image
         f"bash {image.GUEST_BUNDLE_DIR}/images/no-auto-updates-check.sh",  # HOT-60: no automatic package updates
         "/usr/local/bin/workvm-browser selftest",
         "{ systemctl stop workvm-browser.service || true; }",

@@ -2251,7 +2251,9 @@ class WorkVms:
         files, size = len(plan.changed), 0
         if plan.changed or plan.deleted:
             packed = exported.with_name(exported.name + ".push")
-            files, size = await bulkio.run(sync.write_push_tar, exported, plan, packed, "" if root == "." else root)
+            # names relative to ROOT: the helper applies below /workspace/ROOT (HOT-60: with `root` as the prefix too,
+            # a `path` landed in /workspace/<path>/<path>/)
+            files, size = await bulkio.run(sync.write_push_tar, exported, plan, packed, "")
             shell = self.deps.shell_for(vm)
             applied = await shell(
                 ["sudo", "-n", jobs.HELPER, "apply", root], stdin=packed, timeout=SYNC_TIMEOUT, limit=4096

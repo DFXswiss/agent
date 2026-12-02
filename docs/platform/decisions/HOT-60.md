@@ -136,6 +136,19 @@ every other end must say why.
    `to_vm` does not send them back; (4) `from_vm` under the mirror lock of the VM and session, waited for within the
    guest's budget like `workvm_exec`'s mirror here (answer in time that it goes on, the next call joins it).
    Until then: bring back a small directory (`path` of the new files only), not a large tree.
-7. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+7. **Two defects found by other tasks (HOT-59, 2026-12-02).**
+   - **Self-test jobs in the image.** Even the image rebuilt at 02:25 MEZ carried two `killed` jobs of its own build
+     (`echo selftest-$((6*7)); sleep 30`): `workvm-job selftest` (run by the provisioning and again by the smoke step)
+     killed its probe and left its directory, so every VM of the image listed them in `workvm_status`. Now the
+     self-test waits for the probe's recorded end and removes its directory, and the smoke step checks that a VM of
+     the image knows no job (`workvm-job list` = `[]`).
+   - **`workvm_sync to_vm` with `path` nested the files twice.** The runner wrote the push tar with `path` as the
+     prefix of every name and had the helper apply it below `/workspace/<path>` (`apply ROOT`): the files landed in
+     `/workspace/<path>/<path>/...` while the answer counted them as transferred (`WorkVms._mirror`,
+     `src/agent_runner/workvm/manager.py`; the same in `Macs.push`, `src/agent_runner/mac/manager.py`). The names are
+     now relative to ROOT (prefix empty); the manager tests check the applied root and the member names. A `path`
+     mirrored before this fix left its doubled copy in the VM; a later `to_vm` of the whole workspace does not remove
+     it (it is outside the mirror manifest of that path).
+8. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

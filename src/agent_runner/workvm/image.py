@@ -68,12 +68,14 @@ NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
 SMOKE_SCRIPT = (
     "python3 --version && node --version && /usr/local/sbin/workvm-job selftest"
     f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
+    ' && [ "$(/usr/local/sbin/workvm-job list)" = "[]" ]'
     f" && bash {GUEST_BUNDLE_DIR}/{NO_AUTO_UPDATES_CHECK}"
     " && /usr/local/bin/workvm-browser selftest"
     " && { systemctl stop workvm-browser.service || true; }"
     " && rm -rf /var/lib/workvm-browser /run/workvm-browser.sock"
 )
-"""The smoke test of a new work image: the toolchains, the job helper (its version is the runner's, HOT-60), no
+"""The smoke test of a new work image: the toolchains, the job helper (its version is the runner's, and no job is left
+from the build: a fresh VM knows no job, HOT-60), no
 automatic package updates (HOT-60) and the platform browser (KOR-44); the browser the selftest started is stopped and
 its profile removed, so no clone starts with a used profile."""
 CHUNK = 1 << 20

@@ -819,6 +819,10 @@ def test_sync_both_ways(world: MacWorld) -> None:
     world.workspace = {"app/a.txt": b"a", "b.txt": b"b"}
     pushed = call(world, "workvm_sync", {"direction": "to_vm", "path": "app"})
     assert (pushed["files"], pushed["path"], pushed["skipped"]) == (1, "app", 0)
+    root, archive_bytes = world.helper.applied[-1]  # HOT-60: below /workspace/app, names relative to it
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
+        names = sorted(member.name for member in archive if member.isfile())
+    assert (root, names) == ("app", [".workvm-deletions.json", "a.txt"])
     world.helper.pack = pack_tar({"build.log": b"ok"})
     world.events.clear()
     pulled = call(world, "workvm_sync", {"direction": "from_vm", "path": "build"})
