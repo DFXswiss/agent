@@ -6,8 +6,9 @@ the device lists ask here). The device WebSocket (`agent_hub.stream.ws`) writes 
 
 - `connect`: the device must be usable by the rule of the signature gate (`agent_hub.device.keys`: `active`, its
   principal enabled, an org device still an active member of its org); the row is (re)written for this connection
-  (`hub_instance`, `connected_at`, heartbeat = now), `device.offline_since` is cleared and `device.connect` is
-  audited;
+  (`hub_instance`, `connected_at`, heartbeat = now, no `inbox_drained`: the drained scopes of an earlier pull no
+  longer say anything after the device was away, `agent_hub.device.pull`), `device.offline_since` is cleared and
+  `device.connect` is audited;
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection and the device is still usable (otherwise the connection was superseded by a newer one, or the device was
   decertified or removed, and the socket closes);
@@ -118,7 +119,7 @@ def connect(
     connection.execute(
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
         " VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
-        " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at",
+        " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL",
         (device_id, instance, now, now),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))

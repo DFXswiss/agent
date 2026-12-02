@@ -89,6 +89,9 @@
         "stuck": {
           "$ref": "../common.json#/$defs/count"
         },
+        "paused": {
+          "$ref": "../common.json#/$defs/count"
+        },
         "result": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -105,6 +108,7 @@
         "merge",
         "decision",
         "stuck",
+        "paused",
         "result",
         "todo",
         "working"

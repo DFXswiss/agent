@@ -10,6 +10,17 @@
   answers. A new VM keeps the person whose turn requested it (`triggered_by`, ADR-083 section 2): the operation's
   acting user, or for a VM obtained implicitly by a tool call the session's acting user at that moment
   (`credentials.acting.stamp`).
+- **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
+  command runs (the files through the guest's export of listed paths) before it chooses or obtains the VM, and the
+  implicit start, `workvm.request` with `command` and the size check of an existing VM use the smallest size that
+  gives it. A running or stopped VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason
+  `resized`) unless a call or a job is in progress in it (then the tool error `unavailable`, or `limit_exceeded` of
+  `workvm.request`: a VM never shrinks and a running job is never ended); an implicit start in flight that is smaller
+  is cancelled and started again with the larger size. Every exec job records `resources` (declared need, size,
+  reason `declared` / `not_declared` / `enlarged`, a sentence) in its `workvm.run` event and its result; no
+  declaration is `standard`, shown as "No resource declaration - standard 4 CPU / 8 GiB." An invalid declaration is
+  `params_invalid` naming the file and line, a declaration the device cannot give `params_invalid` (`limit_exceeded`
+  of the operations) naming the largest size. A guest before `guest_features.RESOURCES` gets no `resources`.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
@@ -86,15 +97,18 @@ from agent_runner.admission import CI, WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import PassAlarm, describe, note
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.registry import TEARDOWN
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
-from agent_runner.subagents.guest_features import START_ANSWER, current_guest
+from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, jobs, records, sync
+from agent_runner.workvm import firewall, jobs, records, resources, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
+from agent_runner.workvm.resources import Choice, Need
 
 SIZES: Mapping[str, tuple[int, int, int]] = {
     "standard": (4, 8192, 50),
@@ -132,6 +146,8 @@ NOT_READY = (
     " state of the platform: tell the user, then request it again in a few minutes."
 )
 NO_VM = "No work VM: request one with request_operation type workvm.request."
+SIZE_LIMIT = "This work VM size is above the limit of the device."
+"""`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 START_JOIN_SECONDS = 15.0
 """How long an implicit-start call waits at most for the start it began or joined (less when the guest's budget is
@@ -362,6 +378,20 @@ class Run:
     kind: str
     command: str
     started_at: datetime
+    resources: Mapping[str, Any] | None = None
+    """The declared need, the size and the reason of an `exec` job (`resources.Choice.body`, ADR-390)."""
+
+
+class InUse(Exception):
+    """A VM to be replaced by a larger one has a call or a job in progress, or is starting or being removed: it stays
+    (`delete(..., unless_busy=True)`, ADR-390)."""
+
+
+@dataclass(frozen=True)
+class TooSmall:
+    """The VM of a call's scope is smaller than the declaration of the call's script needs (`_call_vm`)."""
+
+    vm: WorkVm
 
 
 @dataclass
@@ -374,6 +404,8 @@ class Starting:
     task: asyncio.Task[WorkVm] = field(init=False)
     ticket: str | None = None
     failure: str | None = None
+    resized: bool = False
+    """Cancelled because a call needs a larger VM (ADR-390): what it left goes with reason `resized`."""
 
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
@@ -449,6 +481,18 @@ class WorkVms:
         """The VMs whose alarm is raised (once per silence)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
+        self.enlarged: dict[str, str] = {}
+        """Per VM begun in place of a smaller one: that one's size, until its first job records `enlarged` (ADR-390)."""
+        self.left: list[WorkVm] | None = None
+        """The live VMs when this daemon started (`left_over`, taken once)."""
+        self.alarm = PassAlarm(self._alarm_line, "workvm")
+        """The alarm of the passes of the tasks `workvm` and `workvm_health` (`failplace.PassAlarm`, HOT-59)."""
+        self.pool_cleared = False
+        """The pool entries and waits of the old daemon are gone (the first `reconcile`)."""
+        self.runs_reconciled = False
+        """The test runs of the old daemon were ended (`tasks.run_workvm`, once per daemon)."""
+        self.reconciled = False
+        """The start reconciliation ran to its end in this daemon (`reconcile`; the daemon task does not repeat it)."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
         deps.admission.counters[CI] = self.active_ci
@@ -493,13 +537,34 @@ class WorkVms:
         *,
         implicit: bool = False,
         triggered_by: str | None = None,
+        env: Any = None,
     ) -> dict[str, Any]:
-        size = str(params.get("size", "standard"))
+        """The VM of the scope, at least of the requested `size` and of what the declaration of `command` needs
+        (ADR-390): an existing VM that is smaller is replaced (`resized`) unless a job runs in it (`limit_exceeded`);
+        a larger one is returned as it is - a VM never shrinks."""
+        requested = str(params.get("size", "standard"))
+        command = params.get("command")
+        need = None
+        if command is not None:
+            try:
+                need = await self._declared(env, session, str(command), str(params.get("cwd", WORKSPACE)))
+            except CallFailed as failed:
+                raise OperationFailed(failed.error, message=failed.message) from None
+        choice = self.size_for(need, floor=requested)
         # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
         scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
         started = self.deps.now()
         own = session.id if scope == "session" else None
         existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
+        previous: str | None = None
+        if existing is not None and resources.larger(choice.size, existing.size, SIZE_ORDER):
+            await self.check_new(session, size=choice.size)  # the new VM may start before the old one goes
+            previous = existing.size
+            try:
+                await self._replace(existing, choice)
+            except CallFailed as busy:
+                raise OperationFailed("limit_exceeded", retryable=True, message=busy.message) from None
+            existing = None
         if existing is not None and existing.state == "stopped":
             self._check_credit(session)
             existing = await self._resume(existing)
@@ -507,10 +572,81 @@ class WorkVms:
         if existing is not None:
             vm = await self.ensure_running(existing)
             self.start_failed.pop(key, None)  # the scope that got the VM: its kept failure is stale
-            return self._result(vm, created=False, started=started)
-        vm = await self.obtain(session, scope=scope, size=size, implicit=implicit, triggered_by=triggered_by)
+            return self._result(vm, created=False, started=started, choice=self._ran(need, vm, None, command))
+        vm = await self.obtain(session, scope=scope, size=choice.size, implicit=implicit, triggered_by=triggered_by)
         self.start_failed.pop(key, None)
-        return self._result(vm, created=True, started=started)
+        if previous is not None:  # it replaced a smaller VM: its first job records `enlarged` and gets the workspace
+            self.enlarged[vm.id] = previous
+        return self._result(vm, created=True, started=started, choice=self._ran(need, vm, previous, command))
+
+    def size_for(self, need: Need | None, *, floor: str | None = None) -> Choice:
+        """The size for `need` (at least `floor`) on this device; a declaration it cannot give is `limit_exceeded`
+        with the sentence of a size above the limit (`SIZE_LIMIT`) and what the declaration asked for."""
+        try:
+            return resources.choose(need, SIZES, SIZE_ORDER, max_size=self.deps.settings.max_size, floor=floor)
+        except resources.TooLarge as error:
+            raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
+
+    def _ran(self, need: Need | None, vm: WorkVm, previous: str | None, command: Any = True) -> Choice | None:
+        """What a job (or a request with a `command`; None without one) records: the declaration, the size of the VM
+        it runs on and why - `enlarged` when a VM of size `previous` was replaced for it."""
+        if command is None:
+            return None
+        choice = resources.choose(need, SIZES, SIZE_ORDER, max_size=vm.size, floor=vm.size)
+        return choice if previous is None else resources.enlarged(choice, previous)
+
+    async def _replace(self, vm: WorkVm, choice: Choice) -> None:
+        """Delete the VM that is too small for `choice` (`resized`) so the scope gets one of the needed size; a VM in
+        which a call or a job runs, or that is starting or being removed, is never ended (`delete(...,
+        unless_busy=True)` decides under the VM's lock; else `CallFailed` `unavailable`: try again once it is done). A
+        deletion Lima did not finish leaves the row `deleting` for the sweep and still holds the scope: `CallFailed`
+        `unavailable`, try again once the sweep removed it."""
+        self.deps.log(f"runner.workvm resizing workvm_id={vm.id} size={vm.size} needed={choice.size}")
+        try:
+            if not await self.delete(vm, reason="resized", unless_busy=True):
+                row = await records.get(self.deps.db, vm.id)
+                if row is not None and row.state != "deleted":
+                    raise CallFailed(
+                        "unavailable",
+                        _ascii(
+                            f"{choice.message()} The work VM {vm.id} ({vm.size}) could not be removed yet; it is"
+                            f" removed again shortly. Call again then: the work VM is then replaced by a"
+                            f" {choice.size} one."
+                        ),
+                    )
+        except InUse:
+            raise CallFailed(
+                "unavailable",
+                _ascii(
+                    f"{choice.message()} The work VM {vm.id} ({vm.size}) is smaller and still in use (a job runs or"
+                    f" it is starting or being removed); a VM never shrinks or ends a running job. Let the job end or"
+                    f" kill it, then call again: the work VM is then replaced by a {choice.size} one."
+                ),
+            ) from None
+
+    async def _declared(self, env: Any, session: LocalSession, command: str, cwd: str) -> Need | None:
+        """The declaration of the scripts `command` runs (`resources.declared`), the files read from the session's
+        workspace through the guest; an invalid declaration is the tool error `params_invalid` naming file and line."""
+
+        async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
+            wanted = [path for path in paths if sync.valid_path(path) and not sync.is_git(path)]
+            if not wanted:
+                return {}
+            async with bulkio.scratch_dir(self.deps.scratch) as scratch:
+                target = Path(scratch) / "declared.tar"
+                try:
+                    # only the bytes a declaration is read from (`READ_LIMIT`): a large binary is not sent whole
+                    await _export(env, session, ".", target, paths=wanted, head=resources.READ_LIMIT)
+                except CallFailed as failed:
+                    if failed.error == "params_invalid":  # a path the guest does not export: no declaration
+                        return {}
+                    raise
+                return await bulkio.run(sync.read_files, target, wanted, resources.READ_LIMIT)
+
+        try:
+            return await resources.declared(command, cwd, read)
+        except resources.DeclarationError as error:
+            raise CallFailed("params_invalid", _ascii(str(error))) from None
 
     def _check_credit(self, session: LocalSession) -> None:
         if self.deps.exhausted(session.org_id):
@@ -521,7 +657,7 @@ class WorkVms:
         no number of VMs per task, organization or owner: the free resources decide (`_fits`, ADR-075 addendum 2)."""
         self._check_credit(session)
         if SIZE_ORDER.index(size) > SIZE_ORDER.index(self.deps.settings.max_size):
-            raise OperationFailed("limit_exceeded", message="This work VM size is above the limit of the device.")
+            raise OperationFailed("limit_exceeded", message=SIZE_LIMIT)
         image = await self.available()
         if image is None:
             raise OperationFailed("workvm_unavailable", message=NOT_READY)
@@ -983,7 +1119,7 @@ class WorkVms:
         image = await self.available()
         for entry in await records.pool(self.deps.db):
             if entry.image != image:
-                await self._drop(entry)
+                await self._step("pool_pass", "pool_entry", self._drop(entry))
         memory_mib = SIZES[POOL_SIZE][1]
         if image is None or self.queue:
             return 0
@@ -1002,9 +1138,10 @@ class WorkVms:
         begun = time.monotonic()
         try:
             await self._clone_and_start(self._probe(entry), POOL_SIZE)
-        except (LimaError, WorkVmError) as error:
+        except Exception as error:  # any failure: the entry goes, so it never holds its slot (HOT-59)
             self.start_times.failures += 1
-            self.deps.log(f"runner.workvm pool_failed slot={slot} {failure(error)}")
+            cause = failure(error) if isinstance(error, (LimaError, WorkVmError)) else self._unexpected(error)
+            self.deps.log(f"runner.workvm pool_failed slot={slot} {cause}")
             await self._drop(entry)
             return 0
         if not await records.pool_ready(self.deps.db, entry.lima_name, self.deps.now()):
@@ -1027,6 +1164,8 @@ class WorkVms:
             await asyncio.to_thread(self.deps.lima_for(entry.slot).delete, entry.lima_name)
         except LimaError as error:
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {failure(error)}")
+        except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
+            self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
 
     async def _disk_fits(self, disk_gib: int) -> bool:
         """The disk of a new VM fits the volume quota (always when no quota is configured)."""
@@ -1056,9 +1195,9 @@ class WorkVms:
                 raise WorkVmError("workvm_not_ready")
             await self.deps.sleep(0.5)
 
-    def _result(self, vm: WorkVm, *, created: bool, started: datetime) -> dict[str, Any]:
+    def _result(self, vm: WorkVm, *, created: bool, started: datetime, choice: Choice | None = None) -> dict[str, Any]:
         ready_ms = max(0, int((self.deps.now() - started).total_seconds() * 1000))
-        return {
+        result: dict[str, Any] = {
             "workvm_id": vm.id,
             "state": "running",
             "scope": vm.scope,
@@ -1069,6 +1208,9 @@ class WorkVms:
             "created": created,
             "ready_ms": ready_ms,
         }
+        if choice is not None:
+            result["resources"] = choice.body()
+        return result
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
         own = session.id if params.get("scope", "task") == "session" else None
@@ -1078,25 +1220,42 @@ class WorkVms:
         await self.delete(vm, reason="released")
         return {"released": True, "workvm_id": vm.id}
 
-    async def delete(self, vm: WorkVm, *, reason: str) -> None:
+    async def delete(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
-        its runtime. Shielded: a cancelled caller never leaves a VM half torn down."""
-        await asyncio.shield(asyncio.ensure_future(self._delete(vm, reason=reason)))
+        its runtime. Shielded: a cancelled caller never leaves a VM half torn down. True when this call deleted it (a
+        failed deletion leaves the row `deleting` for the sweep). With `unless_busy` (a VM replaced by a larger one,
+        ADR-390) only a running VM without a call or a job in progress, or a stopped one, goes - checked under the
+        VM's lock before it is marked `deleting`, and the calls again after, as `stop` does; else `InUse` and the VM
+        stays as it was."""
+        return await asyncio.shield(
+            asyncio.create_task(self._delete(vm, reason=reason, unless_busy=unless_busy), name=f"{TEARDOWN}{vm.id}")
+        )
 
-    async def _delete(self, vm: WorkVm, *, reason: str) -> None:
+    async def _delete(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
             if current is None or current.state == "deleted":
-                return
-            await records.update(self.deps.db, vm.id, state="deleting")
+                return False
+            if unless_busy and (
+                current.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(current)
+            ):
+                raise InUse  # it stays as it was, never marked
+            # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile); a call
+            # that begins now finds the VM not running and starts nothing in it (`ensure_running`)
+            await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+            if unless_busy and self.calls[vm.id]:
+                # a call began while the state changed: it saw the VM as it was, so the VM stays
+                await records.update(self.deps.db, vm.id, state=current.state, delete_reason=None)
+                raise InUse
             if current.state == "running":
                 await self._settle_runs(current, at_teardown=True)
             await self.wait_captures(vm.id)
             if not await self._remove(current, reason=reason):
-                return
+                return False
             if current.scope not in OWNED_SCOPES:
                 await self._emit_state(current, "deleted", reason=reason)
         self.deps.log(f"runner.workvm deleted workvm_id={vm.id} reason={reason}")
+        return True
 
     async def wait_captures(self, workvm_id: str) -> None:
         """Wait (at most `CAPTURE_TIMEOUT`) for the running log captures of the VM."""
@@ -1110,13 +1269,15 @@ class WorkVms:
         lima = self.deps.lima_for(vm.slot)
         try:
             await asyncio.to_thread(lima.delete, vm.lima_name)
-        except LimaError as error:
-            self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {failure(error)}")
+        except Exception as error:  # Lima's failure or any other: the sweep tries again (HOT-59)
+            cause = failure(error) if isinstance(error, LimaError) else self._unexpected(error)
+            self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {cause}")
             await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
             return False
         await records.update(self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason=reason)
         self._wake()
         self.last_call.pop(vm.id, None)
+        self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
         self.alerted.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
@@ -1149,15 +1310,25 @@ class WorkVms:
         try:
             await self.deps.emit(identity, kind, body)
         except Exception as error:  # an event that cannot be written must not break the VM; the log keeps the fact
-            self.deps.log(f"runner.workvm event_failed kind={kind} error={type(error).__name__}")
+            self.deps.log(f"runner.workvm event_failed kind={kind} {describe(error)}")
 
-    def _started(self, vm: WorkVm, session: LocalSession, job_id: str, kind: str, command: str) -> Run:
+    def _started(
+        self,
+        vm: WorkVm,
+        session: LocalSession,
+        job_id: str,
+        kind: str,
+        command: str,
+        *,
+        resources: Mapping[str, Any] | None = None,
+    ) -> Run:
         run = Run(
             identity=Identity(session.org_id, session.wg_id, session.task_id, session.id),
             workvm_id=vm.id,
             kind=kind,
             command=command,
             started_at=self.deps.now(),
+            resources=resources,
         )
         self.runs[job_id] = run
         return run
@@ -1187,7 +1358,7 @@ class WorkVms:
             try:
                 log = await capture(vm, run.identity, job_id, view.output_bytes)
             except Exception as error:  # the run is recorded without its log; the log line keeps the fact
-                self.deps.log(f"runner.workvm capture_failed job_id={job_id} error={type(error).__name__}")
+                self.deps.log(f"runner.workvm capture_failed job_id={job_id} {describe(error)}")
         await self._write_run(run, job_id, view, state=state, final=True, log=log)
 
     async def _write_run(
@@ -1215,6 +1386,8 @@ class WorkVms:
         }
         if log is not None:
             body["log"] = log
+        if run.resources is not None:
+            body["resources"] = dict(run.resources)
         await self._emit(run.identity, "workvm.run", body)
 
     async def _settle_runs(self, vm: WorkVm, *, at_teardown: bool) -> None:
@@ -1464,35 +1637,23 @@ class WorkVms:
     async def sweep(self) -> int:
         """Delete again the VMs whose deletion failed (rows left `deleting` and not being deleted now), and every own
         `wvm-` instance of a slot that has neither a live row nor a pool entry; returns the number deleted."""
-        swept = 0
+        swept: list[str] = []
         for vm in await records.live(self.deps.db, "deleting"):
             if self._lock(vm.id).locked():
                 continue
-            async with self._lock(vm.id):
-                current = await records.get(self.deps.db, vm.id)
-                if current is None or current.state != "deleting":
-                    continue
-                reason = await records.delete_reason(self.deps.db, vm.id) or "failed"
-                if await self._remove(current, reason=reason):
-                    swept += 1
-                    if current.scope not in OWNED_SCOPES:
-                        await self._emit_state(current, "deleted", reason=reason)
-        known = {vm.lima_name for vm in await records.live(self.deps.db)}
-        known |= {entry.lima_name for entry in await records.pool(self.deps.db)}
-        async with self.slot_lock:
-            for slot in range(self.deps.settings.slots):
-                lima = self.deps.lima_for(slot)
-                marker = lima.prefix + "wvm-"
-                for instance in await self._instances(slot, lima):
-                    if instance.name.startswith(marker) and instance.name not in known:
-                        try:
-                            await asyncio.to_thread(lima.delete, instance.name)
-                        except LimaError as error:
-                            self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
-                            continue
-                        swept += 1
-                        self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
-        return swept
+            await self._step("sweep", f"workvm_id={vm.id}", self._sweep_one(vm, swept))
+        return len(swept) + await self._delete_orphans("sweep")
+
+    async def _sweep_one(self, vm: WorkVm, swept: list[str]) -> None:
+        async with self._lock(vm.id):
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state != "deleting":
+                return
+            reason = await records.delete_reason(self.deps.db, vm.id) or "failed"
+            if await self._remove(current, reason=reason):
+                swept.append(vm.id)
+                if current.scope not in OWNED_SCOPES:
+                    await self._emit_state(current, "deleted", reason=reason)
 
     async def idle_pass(self) -> list[str]:
         """Stop the VMs idle for `WORKVM_IDLE_SECONDS` - no call and no running job in that time and no call in
@@ -1502,24 +1663,27 @@ class WorkVms:
         changed: list[str] = []
         keep = timedelta(seconds=self.deps.settings.keep_stopped_seconds)
         for vm in await records.live(self.deps.db, "stopped"):
-            if self.deps.now() - (vm.stopped_at or vm.last_used_at) >= keep:
-                await self.delete(vm, reason="idle")
+            if self.deps.now() - (vm.stopped_at or vm.last_used_at) >= keep and await self._step(
+                "idle_pass", f"workvm_id={vm.id}", self.delete(vm, reason="idle")
+            ):
                 changed.append(vm.id)
-        limit = timedelta(seconds=self.deps.settings.idle_seconds)
         for vm in await records.live(self.deps.db, "running"):
             if vm.scope in OWNED_SCOPES or self.calls[vm.id]:
                 continue
-            await self._settle_runs(vm, at_teardown=False)
-            last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
-            if self.deps.now() - last < limit:
-                continue
-            try:
-                running = [job for job in await self._jobs(vm) if job["state"] == "running"]
-            except WorkVmError:
-                running = []
-            if not running and await self.stop(vm, reason="idle"):
-                changed.append(vm.id)
+            await self._step("idle_pass", f"workvm_id={vm.id}", self._idle_one(vm, changed))
         return changed
+
+    async def _idle_one(self, vm: WorkVm, changed: list[str]) -> None:
+        await self._settle_runs(vm, at_teardown=False)
+        last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
+        if self.deps.now() - last < timedelta(seconds=self.deps.settings.idle_seconds):
+            return
+        try:
+            running = [job for job in await self._jobs(vm) if job["state"] == "running"]
+        except WorkVmError:
+            running = []
+        if not running and await self.stop(vm, reason="idle"):
+            changed.append(vm.id)
 
     async def slot_pass(self) -> list[str]:
         """Reconcile the slots with the VMs that really exist (05-runner.md section 3.7): every row of a VM is compared
@@ -1534,24 +1698,38 @@ class WorkVms:
         changed: list[str] = []
         rows = [vm for vm in await records.live(self.deps.db) if vm.state != "deleting"]  # the sweep's
         listed: dict[int, dict[str, str]] = {}
+        refused: list[LimaError] = []
         for slot in sorted({vm.slot for vm in rows}):
             try:
                 instances = await asyncio.to_thread(self.deps.lima_for(slot).list)
             except LimaError as error:
                 self.deps.log(f"runner.workvm slot_check_failed slot={slot} {failure(error)}")
+                refused.append(error)
+                continue
+            except Exception as error:  # HOT-59: the slot is left alone this time
+                self.deps.log(f"runner.workvm slot_check_failed slot={slot} {self._unexpected(error)}")
                 continue
             listed[slot] = {instance.name: instance.status for instance in instances}
-        starting = {waiter.workvm_id for waiter in self.queue}
+        if refused and not listed:  # Lima fails on every slot: the alarm of the pass (review of HOT-59)
+            note(refused[-1])
         for vm in rows:
-            idle = vm.slot in listed and vm.id not in starting and not self._lock(vm.id).locked()
-            if idle and await self._settle_slot(vm, listed[vm.slot].get(vm.lima_name)):
-                changed.append(vm.id)
+            if vm.slot in listed and not self._busy_here(vm):
+                await self._step("slot_pass", f"workvm_id={vm.id}", self._settle_one(vm, listed[vm.slot], changed))
         for vm in await records.live(self.deps.db, "running", "stopped"):
-            if vm.scope not in OWNED_SCOPES and vm.id not in changed and not await self._needed(vm):
-                self.deps.log(f"runner.workvm slot_released workvm_id={vm.id} cause=sessions_ended")
-                await self.delete(vm, reason="session_ended")
-                changed.append(vm.id)
+            if vm.scope not in OWNED_SCOPES and vm.id not in changed:
+                await self._step("slot_pass", f"workvm_id={vm.id}", self._release_unneeded(vm, changed))
         return changed
+
+    async def _settle_one(self, vm: WorkVm, statuses: Mapping[str, str], changed: list[str]) -> None:
+        if await self._settle_slot(vm, statuses.get(vm.lima_name)):
+            changed.append(vm.id)
+
+    async def _release_unneeded(self, vm: WorkVm, changed: list[str]) -> None:
+        if await self._needed(vm):
+            return
+        self.deps.log(f"runner.workvm slot_released workvm_id={vm.id} cause=sessions_ended")
+        await self.delete(vm, reason="session_ended")
+        changed.append(vm.id)
 
     async def _settle_slot(self, vm: WorkVm, status: str | None) -> bool:  # noqa: PLR0911 - one return per case
         """One row against its instance's Lima status (None: no such instance); True when the row changed."""
@@ -1636,7 +1814,8 @@ class WorkVms:
             else:
                 await self.unheard(vm)
 
-        await asyncio.gather(*(probe(vm) for vm in running))
+        # one VM whose probe fails (the shell cannot even be started) is logged; the others are still asked (HOT-59)
+        await asyncio.gather(*(self._step("health_pass", f"workvm_id={vm.id}", probe(vm)) for vm in running))
 
     async def guard_pass(self) -> list[str]:
         """Tear down every live VM and pool entry when the boundary check fails (spec 11 section 6.4); returns the
@@ -1644,14 +1823,18 @@ class WorkVms:
         if self.deps.settings.slots == 0 or await self.deps.boundary_ok():
             return []
         for entry in await records.pool(self.deps.db):
-            await self._drop(entry)
+            await self._step("guard_pass", "pool_entry", self._drop(entry))
         removed: list[str] = []
         for vm in await records.live(self.deps.db, "starting", "running"):
-            await self.delete(vm, reason="failed")
-            removed.append(vm.id)
+            await self._step("guard_pass", f"workvm_id={vm.id}", self._guard_one(vm, removed))
         if removed:
             self.deps.log(f"runner.workvm boundary_failed deleted={len(removed)}")
         return removed
+
+    async def _guard_one(self, vm: WorkVm, removed: list[str]) -> None:
+        """Delete one VM for the guard; counted only when it was really deleted (review of HOT-59)."""
+        if await self.delete(vm, reason="failed"):
+            removed.append(vm.id)
 
     async def session_ended(self, session: LocalSession, *, reason: str = "session_ended") -> None:
         """Its session VM goes; the task VM goes when no other session of the task is active (decision 8); `reason`
@@ -1682,8 +1865,21 @@ class WorkVms:
             await asyncio.wait(tasks)
 
     async def left_over(self) -> list[WorkVm]:
-        """The live VMs at the start of the daemon (taken before the test-run reconciliation, `tasks.py`)."""
-        return await records.live(self.deps.db)
+        """The live VMs at the start of the daemon (taken before the test-run reconciliation, `tasks.py`), taken once
+        per daemon: a restart of the daemon task after a failure gets the same list again, never the VMs sessions
+        started since - those are no leftover of the old daemon (HOT-59: a task restart took the `starting` rows of
+        starts in flight for starts the restart cut off and deleted them while they cloned)."""
+        if self.left is None:
+            self.left = await records.live(self.deps.db)
+        return list(self.left)
+
+    def _busy_here(self, vm: WorkVm) -> bool:
+        """This daemon works on the VM now: its start waits or runs (queue, implicit start) or its lock is held."""
+        return (
+            any(waiter.workvm_id == vm.id for waiter in self.queue)
+            or any(start.vm.id == vm.id for start in self.starting.values())
+            or self._lock(vm.id).locked()
+        )
 
     async def reconcile(self, left: Sequence[WorkVm] | None = None) -> None:
         """After a restart of the runner the work VMs of the sessions go on (HOT-42): every VM `left` over from before
@@ -1692,31 +1888,43 @@ class WorkVms:
         the VMs whose owner went with the old daemon (run, browser, login and CI VMs), a start or deletion the restart
         cut off, and a VM whose instance is gone. A VM a session obtained while the test-run reconciliation kept the
         logs of the runs is not in `left` and stays; own `wvm-` instances without a live row are deleted. Requests that
-        waited for a slot before the restart are gone with their operations' turns: their mirror rows are removed."""
-        if cleared := await records.wait_clear(self.deps.db, keep=[waiter.ticket for waiter in self.queue]):
-            self.deps.log(f"runner.workvm waits_cleared count={cleared}")
-        for entry in await records.pool(self.deps.db):
-            await self._drop(entry)
+        waited for a slot before the restart are gone with their operations' turns: their mirror rows are removed.
+
+        A VM this daemon works on now (`_busy_here`: a start in flight, a held lock) is never touched, and one VM or
+        instance that fails is logged with its place and the next one follows (`_step`, HOT-59). Each VM is judged by
+        its row as it is now (one deleted meanwhile is skipped). When every VM was settled `reconciled` is set: a
+        restart of the daemon task does not reconcile again. A VM whose step failed stays the leftover (`left`) and
+        the daemon task tries it again in its next round (`tasks.run_workvm`), so a real leftover never stays."""
+        if not self.pool_cleared:  # once: a retry never drops the pool entries this daemon made since
+            if cleared := await records.wait_clear(self.deps.db, keep=[waiter.ticket for waiter in self.queue]):
+                self.deps.log(f"runner.workvm waits_cleared count={cleared}")
+            for entry in await records.pool(self.deps.db):
+                await self._step("reconcile", "pool_entry", self._drop(entry))
+            self.pool_cleared = True
         listed: dict[int, dict[str, str] | None] = {}
+        failed: list[WorkVm] = []
         for vm in await records.live(self.deps.db) if left is None else left:
-            if vm.slot not in listed:
-                listed[vm.slot] = await self._statuses(vm.slot)
-            if not await self._adopt(vm, listed[vm.slot]):
-                await self.delete(vm, reason="restart")
-        known: dict[int, set[str]] = {}
-        for vm in await records.live(self.deps.db):
-            known.setdefault(vm.slot, set()).add(vm.lima_name)
-        for slot in range(self.deps.settings.slots):
-            lima = self.deps.lima_for(slot)
-            marker = lima.prefix + "wvm-"
-            for instance in await self._instances(slot, lima):
-                if instance.name.startswith(marker) and instance.name not in known.get(slot, set()):
-                    try:
-                        await asyncio.to_thread(lima.delete, instance.name)
-                    except LimaError as error:
-                        self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
-                        continue
-                    self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state == "deleted":
+                continue
+            if self._busy_here(current):  # this daemon works on it now: judged again in the next round
+                failed.append(current)
+                continue
+            if current.slot not in listed:
+                listed[current.slot] = await self._statuses(current.slot)
+            if not await self._step("reconcile", f"workvm_id={vm.id}", self._take_up(current, listed[current.slot])):
+                failed.append(current)
+        await self._delete_orphans("reconcile")
+        self.left = failed
+        self.reconciled = not failed
+
+    async def _take_up(self, vm: WorkVm, statuses: dict[str, str] | None) -> None:
+        """Take one leftover VM up again, or delete it: reason `restart`, or for a deletion the restart cut off the
+        reason it was begun with (the sweep keeps it the same way)."""
+        if await self._adopt(vm, statuses):
+            return
+        reason = await records.delete_reason(self.deps.db, vm.id) if vm.state == "deleting" else None
+        await self.delete(vm, reason=reason or "restart")
 
     async def _statuses(self, slot: int) -> dict[str, str] | None:
         """Lima's status of every instance of the slot; None when Lima cannot list them now."""
@@ -1724,6 +1932,9 @@ class WorkVms:
             instances = await asyncio.to_thread(self.deps.lima_for(slot).list)
         except LimaError as error:
             self.deps.log(f"runner.workvm list_failed slot={slot} {failure(error)}")
+            return None
+        except Exception as error:  # HOT-59: an unreadable slot, never the end of the task
+            self.deps.log(f"runner.workvm list_failed slot={slot} {self._unexpected(error)}")
             return None
         return {instance.name: instance.status for instance in instances}
 
@@ -1743,21 +1954,95 @@ class WorkVms:
         fields: dict[str, Any] = {"state": state, "last_used_at": self.deps.now()}  # no idle stop right away
         if state == "stopped" and vm.state != "stopped":
             fields["stopped_at"] = self.deps.now()
-        changed = await records.update(self.deps.db, vm.id, **fields)
-        assert changed is not None  # the reconciliation runs before any other work of the work VMs
+        # one conditional update: a row this daemon changed since the look (a start, stop or deletion that ended in
+        # between) is left as it is (review of HOT-59)
+        changed = await records.update(self.deps.db, vm.id, expect=(vm.state,), **fields)
+        if changed is None:
+            self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state=changed")
+            return True
         if state == "stopped" and vm.state == "running":
             await self._emit_state(changed, "stopped", reason="failed")
         self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={state}")
         return True
 
-    async def _instances(self, slot: int, lima: Lima) -> list[Instance]:
-        """The slot's instances; none (logged) when Lima cannot list them, so one broken slot never stops the
-        reconciliation or the sweep (and with it the daemon task, HOT-25)."""
+    async def _instances(self, slot: int, lima: Lima) -> tuple[list[Instance] | None, LimaError | None]:
+        """The slot's instances, or None (logged) when they cannot be listed, so one broken slot never stops the
+        reconciliation or the sweep (and with it the daemon task, HOT-25); with Lima's own failure, if any."""
         try:
-            return await asyncio.to_thread(lima.list)
+            return await asyncio.to_thread(lima.list), None
         except LimaError as error:
             self.deps.log(f"runner.workvm list_failed slot={slot} {failure(error)}")
-            return []
+            return None, error
+        except Exception as error:  # the slot is left alone this time (HOT-59)
+            self.deps.log(f"runner.workvm list_failed slot={slot} {self._unexpected(error)}")
+            return None, None
+
+    def _alarm_line(self, text: str) -> None:
+        """A line of the passes' alarm, written through the log of the deps at the time it is raised."""
+        self.deps.log(text)
+
+    @staticmethod
+    def _unexpected(error: BaseException) -> str:
+        """The log text of a failure outside Lima's own that a pass caught (`failplace.describe`), noted for the alarm
+        of the running pass (`failplace.note`, `PassAlarm`; HOT-59)."""
+        return note(error)
+
+    async def _step(self, step: str, subject: str, work: Awaitable[Any]) -> bool:
+        """One step of a pass for one VM, pool entry or instance (HOT-59): an unexpected failure is logged with its
+        place (`runner.workvm step_failed step=<pass> <subject> error= at=`, `failplace.describe`) and the pass goes
+        on with the next one, so no single VM or instance ends the daemon task. False when it failed."""
+        try:
+            await work
+        except Exception as error:
+            self.deps.log(f"runner.workvm step_failed step={step} {subject} {self._unexpected(error)}")
+            return False
+        return True
+
+    async def _delete_orphans(self, step: str) -> int:
+        """Delete every own `wvm-` instance of a slot that has neither a live row nor a pool entry; one failure is
+        logged and the next instance follows. Returns the number deleted.
+
+        The slots are listed first and the names read after: a start inserts its row (or pool entry) with its random
+        name before it clones, so an instance in the listing either has its row by the time the names are read or
+        never gets one - a clone in flight is never taken for an orphan (review of HOT-59: the names were read before
+        the listing, and the wrapper's removal of an interrupted clone would have removed the directory a running
+        `limactl clone` wrote into). The pool entries are read before the rows: an assignment turns an entry into a row
+        in one transaction, so its name is in one of the two reads. No lock is held, so starts and the admission of
+        workgroup VMs never wait for the listings. When Lima fails on every slot, that failure is noted for the alarm of
+        the pass (`failplace.note`)."""
+        listed: list[tuple[int, Lima, list[Instance]]] = []
+        refused: list[LimaError] = []
+        for slot in range(self.deps.settings.slots):
+            lima = self.deps.lima_for(slot)
+            instances, error = await self._instances(slot, lima)
+            if instances is not None:
+                listed.append((slot, lima, instances))
+            elif error is not None:
+                refused.append(error)
+        if refused and not listed:
+            note(refused[-1])
+        known = {entry.lima_name for entry in await records.pool(self.deps.db)}
+        known |= {vm.lima_name for vm in await records.live(self.deps.db)}
+        deleted = 0
+        for slot, lima, instances in listed:
+            marker = lima.prefix + "wvm-"
+            for instance in instances:
+                if instance.name.startswith(marker) and instance.name not in known:
+                    deleted += await self._delete_orphan(step, slot, lima, instance.name)
+        return deleted
+
+    async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str) -> int:
+        try:
+            if not await asyncio.to_thread(lima.delete, name):
+                return 0  # gone meanwhile: nothing was deleted here
+        except LimaError as error:
+            self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
+            return 0
+        except Exception as error:
+            self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
+            return 0
+        self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+        return 1
 
     # -- tool calls --------------------------------------------------------------------------------------------
 
@@ -1767,9 +2052,32 @@ class WorkVms:
             return await self._status(session)
         self._check_lease(session, tool)
         begun = time.monotonic()
-        found = await self._call_vm(session, tool, arguments, begun)
+        need: Need | None = None
+        choice: Choice | None = None
+        if tool == "workvm_exec":  # the size comes from the script the command runs (ADR-390)
+            need = await self._declared(env, session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
+            try:
+                choice = self.size_for(need)
+            except OperationFailed as failed:
+                raise CallFailed("params_invalid", str(failed.message)) from None
+        previous: str | None = None
+        scope: str | None = None  # of the VM replaced: its replacement keeps it (a main session's own session VM)
+        while isinstance(
+            found := await self._call_vm(
+                session, tool, arguments, begun, choice=choice, previous=previous, scope=scope
+            ),
+            TooSmall,
+        ):
+            previous = previous or found.vm.size
+            scope = scope or found.vm.scope
+            assert choice is not None  # only a call with a choice finds its VM too small
+            try:
+                await self.check_new(session, size=choice.size)  # the new VM may start before the old one goes
+            except OperationFailed as failed:
+                raise CallFailed("unavailable", str(failed.message)) from None
+            await self._replace(found.vm, choice)
         if isinstance(found, dict):
-            return found
+            return await self._for_guest(session, found)
         # counted before the state is read: an idle stop either sees the call or the call sees the VM stopping (`stop`)
         self.calls[found.id] += 1
         try:
@@ -1778,19 +2086,40 @@ class WorkVms:
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
             self.last_call[vm.id] = self.deps.now()
+            # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`); only a job
+            # (`workvm_exec`) records it, another tool leaves the mark for the job, and `_exec` drops it only once
+            # the job started (a failed mirror or start keeps it for the next job)
+            marked = self.enlarged.get(vm.id) if tool == "workvm_exec" else None
+            ran = self._ran(need, vm, marked or previous)
             try:
-                return await self._tool(env, vm, session, tool, arguments=arguments, begun=begun)
+                result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:
                 self.last_call[vm.id] = self.deps.now()
         finally:
             self.calls -= Counter({found.id: 1})  # drops the entry at zero
+        return await self._for_guest(session, result)
+
+    async def _for_guest(self, session: LocalSession, answer: dict[str, Any]) -> dict[str, Any]:
+        """The answer without `resources` for a guest before `RESOURCES` (its contracts do not know the field)."""
+        if "resources" in answer and not await current_guest(self.deps.db, session.vm_id, RESOURCES):
+            return {key: value for key, value in answer.items() if key != "resources"}
+        return answer
 
     async def _tool(
-        self, env: Any, vm: WorkVm, session: LocalSession, tool: str, *, arguments: Mapping[str, Any], begun: float
+        self,
+        env: Any,
+        vm: WorkVm,
+        session: LocalSession,
+        tool: str,
+        *,
+        arguments: Mapping[str, Any],
+        begun: float,
+        choice: Choice | None = None,
     ) -> dict[str, Any]:
         try:
             if tool == "workvm_exec":
-                return await self._exec(env, vm, session, arguments, begun)
+                assert choice is not None  # `call` sizes every exec
+                return await self._exec(env, vm, session, arguments, begun, choice=choice)
             if tool == "workvm_browse":
                 return await self._browse(env, vm, session, arguments, begun)
             if tool == "workvm_output":
@@ -1807,11 +2136,39 @@ class WorkVms:
             raise CallFailed("unavailable", "The work VM did not answer as expected. Try again.") from None
 
     async def _call_vm(
-        self, session: LocalSession, tool: str, arguments: Mapping[str, Any], begun: float
-    ) -> WorkVm | dict[str, Any]:
+        self,
+        session: LocalSession,
+        tool: str,
+        arguments: Mapping[str, Any],
+        begun: float,
+        *,
+        choice: Choice | None = None,
+        previous: str | None = None,
+        scope: str | None = None,
+    ) -> WorkVm | dict[str, Any] | TooSmall:
         """The VM of a call: a stopped one is started again; `workvm_exec` and `workvm_browse` without one start it or
-        join the start in flight (its `starting` answer while it goes on); the other tools wait for no start."""
-        vm = await self._vm_of(session)
+        join the start in flight (its `starting` answer while it goes on) - with the size of `choice` (`workvm_exec`,
+        ADR-390; else standard); the other tools wait for no start. A VM smaller than `choice`, in whatever state, is
+        `TooSmall` (the caller replaces it, or says it is in use) - except the implicit start in flight, which
+        `_implicit` starts again larger. After a replacement (`scope`, ADR-390) only the VM of the replaced VM's scope
+        counts: a main session whose own VM was replaced does not fall back to the task VM - also in a later call while
+        the start of its own replacement is still in flight (it has no row before the capacity queue grants a slot) or
+        failed while no call waited for it (`_implicit` answers that failure first)."""
+        own_key = _start_key(session, "session")
+        if scope is None and session.parent_id is None and (own_key in self.starting or own_key in self.start_failed):
+            scope = "session"
+        if scope is None:
+            vm = await self._vm_of(session)
+        else:
+            own = session.id if scope == "session" else None
+            vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
+        if (
+            choice is not None
+            and vm is not None
+            and self._in_flight(session, vm) is None
+            and resources.larger(choice.size, vm.size, SIZE_ORDER)
+        ):
+            return TooSmall(vm)
         if vm is not None and vm.state == "stopped":
             if self.deps.exhausted(session.org_id):
                 raise CallFailed("unavailable", NO_CREDIT)
@@ -1822,7 +2179,7 @@ class WorkVms:
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
-            found = await self._implicit(session, _join_seconds(tool, arguments, begun))
+            found = await self._implicit(session, _join_seconds(tool, arguments, begun), choice, previous, scope)
         elif start is not None:
             raise CallFailed("unavailable", NOT_RUNNING)
         if found is None:
@@ -1843,28 +2200,53 @@ class WorkVms:
         return await records.for_session(self.deps.db, task_id=session.task_id, session_id=session.id)
 
     def _in_flight(self, session: LocalSession, vm: WorkVm | None) -> Starting | None:
-        """The implicit start of the session's scope while it runs, unless the session works in another VM."""
-        start = self.starting.get(_start_key(session))
+        """The implicit start of the session's scope while it runs (also a main session's own one, ADR-390), unless the
+        session works in another VM."""
+        start = self.starting.get(_start_key(session, "session")) or self.starting.get(_start_key(session))
         return start if start is not None and (vm is None or vm.id == start.vm.id) else None
 
-    async def _implicit(self, session: LocalSession, wait: float) -> WorkVm | dict[str, Any] | None:
-        """A standard VM for a tool call without one: the start of the scope that is in flight is joined, else a new
-        one begins (`_begin`) - unless the last start of the scope failed while no call waited for it: that failure is
-        answered first, once. The call waits for the start at most `wait` seconds, then answers `starting` (a guest
+    async def _implicit(
+        self,
+        session: LocalSession,
+        wait: float,
+        choice: Choice | None = None,
+        previous: str | None = None,
+        scope: str | None = None,
+    ) -> WorkVm | dict[str, Any] | None:
+        """A VM of the size of `choice` (standard without one) for a tool call without one: the start of the scope that
+        is in flight is joined - a start of a smaller size is cancelled first and a new one begins (ADR-390) -, else a
+        new one begins (`_begin`) - unless the last start of the scope failed while no call waited for it: that failure
+        is answered first, once. The call waits for the start at most `wait` seconds, then answers `starting` (a guest
         before `START_ANSWER` does not know that answer: it gets `NOT_RUNNING` as the tool error `unavailable`); the
-        start goes on without the call."""
-        key = _start_key(session)
-        start = self.starting.get(key)
+        start goes on without the call. `scope` is the scope of the VM it replaces (ADR-390): a main session's own
+        session VM is replaced by a session VM, and its start in flight is joined."""
+        key = _start_key(session, scope)
+        if _start_key(session, "session") in self.starting:
+            key = _start_key(session, "session")
+        size = POOL_SIZE if choice is None else choice.size
+        while (start := self.starting.get(key)) is not None and resources.larger(size, start.vm.size, SIZE_ORDER):
+            self.deps.log(f"runner.workvm start_resized workvm_id={start.vm.id} size={start.vm.size} needed={size}")
+            # a start that replaced a smaller VM hands its mark on: the larger start replaces that VM as well
+            previous = previous or self.enlarged.get(start.vm.id)
+            start.resized = True
+            await self._cancel_starts([key])
         if start is None:
             failed = self.start_failed.pop(key, None)
             if failed is not None:
                 raise CallFailed("unavailable", str(failed.failure))
-            start = self._begin(session)
+            start = self._begin(session, size, key)
+            if previous is not None:  # it replaces a smaller VM: its first job records `enlarged` (`call`)
+                self.enlarged[start.vm.id] = previous
         done, _ = await asyncio.wait({start.task}, timeout=wait)
         if not done:
             if not await current_guest(self.deps.db, session.vm_id, START_ANSWER):
                 raise CallFailed("unavailable", NOT_RUNNING)
-            return self._starting_answer(start)
+            answer = self._starting_answer(start)
+            if choice is not None:
+                shown = resources.choose(choice.need, SIZES, SIZE_ORDER, max_size=start.vm.size, floor=start.vm.size)
+                replaced = self.enlarged.get(start.vm.id)
+                answer["resources"] = (shown if replaced is None else resources.enlarged(shown, replaced)).body()
+            return answer
         if start.task.cancelled():
             raise CallFailed("unavailable", START_CANCELLED)
         if start.failure is not None:
@@ -1873,11 +2255,12 @@ class WorkVms:
             raise CallFailed("unavailable", start.failure)
         return await self._vm_of(session)
 
-    def _begin(self, session: LocalSession) -> Starting:
-        """Remember the start of the scope and run it as its own task; the marker goes when the task ends, however it
-        ends. No `await` between the lookup in `_implicit` and the insertion, so concurrent calls never start twice."""
-        key = _start_key(session)
-        start = Starting(self._starting(session, key[0], new_workvm_id()))
+    def _begin(self, session: LocalSession, size: str = POOL_SIZE, key: tuple[str, str] | None = None) -> Starting:
+        """Remember the start of the scope `key` (default `_start_key`; a VM of `size`) and run it as its own task; the
+        marker goes when the task ends, however it ends. No `await` between the lookup in `_implicit` and the
+        insertion, so concurrent calls never start twice."""
+        key = key or _start_key(session)
+        start = Starting(self._starting(session, key[0], new_workvm_id(), size))
         start.task = asyncio.ensure_future(self._start(session, start))
         self.starting[key] = start
         start.task.add_done_callback(partial(self._start_done, key, start))
@@ -1887,8 +2270,10 @@ class WorkVms:
         """Remove the marker; log a start that failed or was cancelled, and keep a failure for the next call of the
         scope (`start_failed`). It runs before any waiting call resumes (its callback was added first)."""
         del self.starting[key]
+        if task.cancelled() or task.exception() is not None:
+            self.enlarged.pop(start.vm.id, None)  # no VM came of it: nothing records `enlarged`
         if task.cancelled():
-            error = "cancelled"
+            error = "resized" if start.resized else "cancelled"
         else:
             failure = task.exception()
             if failure is None:
@@ -1906,28 +2291,31 @@ class WorkVms:
         for `workvm.request` (ADR-080 section 5). It keeps the session's acting user at this moment as the person who
         triggered it (ADR-083 section 2)."""
         _START.set(start)
-        scope = start.vm.scope
+        scope, size = start.vm.scope, start.vm.size
         async with self.deps.db.connection() as conn:
             stamp = await acting.stamp(conn, session)
-        await self.check_new(session, size="standard")
+        await self.check_new(session, size=size)
         await self._emit_state(start.vm, "starting")
         try:
             return await self.obtain(
-                session, scope=scope, size="standard", implicit=True, workvm_id=start.vm.id, triggered_by=stamp
+                session, scope=scope, size=size, implicit=True, workvm_id=start.vm.id, triggered_by=stamp
             )
         except BaseException:  # a failure, an unexpected error or the cancellation: the countdown ends, then re-raised
-            await _to_the_end(self._end_start(start.vm))
+            reason = "resized" if start.resized else "failed"
+            await _to_the_end(
+                asyncio.create_task(self._end_start(start.vm, reason=reason), name=f"{TEARDOWN}{start.vm.id}")
+            )
             raise
 
-    async def _end_start(self, shape: WorkVm) -> None:
-        """End a start that did not succeed with one `deleted` event: a row it left (cancelled or broken during clone,
-        boot or ready check) is torn down like any VM (`delete`, shielded, which writes the event); else only the
-        event is written."""
+    async def _end_start(self, shape: WorkVm, *, reason: str = "failed") -> None:
+        """End a start that did not succeed with one `deleted` event (`resized`: cancelled for a larger one): a row it
+        left (cancelled or broken during clone, boot or ready check) is torn down like any VM (`delete`, shielded,
+        which writes the event); else only the event is written."""
         row = await records.get(self.deps.db, shape.id)
         if row is not None and row.state != "deleted":
-            await self.delete(row, reason="failed")
+            await self.delete(row, reason=reason)
         else:
-            await self._emit_state(shape, "deleted", reason="failed")
+            await self._emit_state(shape, "deleted", reason=reason)
 
     def _starting_answer(self, start: Starting) -> dict[str, Any]:
         """The answer of `workvm_exec` and `workvm_browse` while the start goes on (`mcp/objects.json#/$defs/
@@ -1947,12 +2335,12 @@ class WorkVms:
             return None
         return tickets.index(start.ticket) + 1
 
-    def _starting(self, session: LocalSession, scope: str, workvm_id: str) -> WorkVm:
+    def _starting(self, session: LocalSession, scope: str, workvm_id: str, size: str = POOL_SIZE) -> WorkVm:
         """The shape of the VM about to start (for its `starting` event; no row exists yet)."""
         return self._row(
             session,
             scope=scope,
-            size="standard",
+            size=size,
             image="",
             slot=0,
             lima_name="",
@@ -1970,6 +2358,7 @@ class WorkVms:
         spec: bytes,
         cwd: str,
         timeout: int | None,
+        resources: Mapping[str, Any] | None = None,
     ) -> str:
         job_id = jobs.new_job_id()
         started = await self.deps.shell_for(vm)(
@@ -1977,18 +2366,32 @@ class WorkVms:
         )
         if started.returncode != 0:
             raise WorkVmError("workvm_answer_invalid")
-        self._started(vm, session, job_id, kind, command)
+        self._started(vm, session, job_id, kind, command, resources=resources)
         await self._record(job_id, JobView(job_id, command, "running", None, "", 0, 0, 0), initial=True)
         return job_id
 
     async def _exec(
-        self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any], begun: float
+        self,
+        env: Any,
+        vm: WorkVm,
+        session: LocalSession,
+        arguments: Mapping[str, Any],
+        begun: float,
+        *,
+        choice: Choice,
     ) -> dict[str, Any]:
         synced: dict[str, int] | None = None
-        if arguments.get("sync", "to_vm") == "to_vm":
+        # the first job on a VM that replaced a smaller one gets the workspace even with `sync: none` (ADR-390): the
+        # new VM's /workspace is empty
+        if arguments.get("sync", "to_vm") == "to_vm" or choice.reason == resources.ENLARGED:
             pushed = await self.push(env, vm, session, ".")
             synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
         command = str(arguments["command"])
+        body = choice.body()
+        self.deps.log(
+            f"runner.workvm sized workvm_id={vm.id} size={choice.size} reason={choice.reason}"
+            f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
+        )
         job_id = await self._start_job(
             vm,
             session,
@@ -1997,13 +2400,17 @@ class WorkVms:
             spec=jobs.start_input(command, arguments.get("env", []), arguments.get("stdin")),
             cwd=str(arguments.get("cwd", WORKSPACE)),
             timeout=arguments.get("timeout_seconds"),
+            resources=body,
         )
+        if choice.reason == resources.ENLARGED:
+            self.enlarged.pop(vm.id, None)  # the first job on the replacement VM started: the mark is used
         wait = _remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
         view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait}, command)
         await self._record(job_id, view)
         result = view.result()
         if synced is not None:
             result["synced"] = synced
+        result["resources"] = body
         return result
 
     async def _browse(
@@ -2270,9 +2677,11 @@ def _join_seconds(tool: str, arguments: Mapping[str, Any], begun: float) -> floa
     return max(0.0, min(START_JOIN_SECONDS, _budget(requested, begun, reserve)))
 
 
-def _start_key(session: LocalSession) -> tuple[str, str]:
-    """The scope of a session's implicit VM, as `_vm_of` resolves it: a subagent's own session VM, else the task VM."""
-    return ("session", session.id) if session.parent_id is not None else ("task", session.task_id)
+def _start_key(session: LocalSession, scope: str | None = None) -> tuple[str, str]:
+    """The scope of a session's implicit VM, as `_vm_of` resolves it: a subagent's own session VM, and a main session's
+    own one when it replaces its own session VM (`scope`, ADR-390); else the task VM."""
+    own = session.parent_id is not None or scope == "session"
+    return ("session", session.id) if own else ("task", session.task_id)
 
 
 async def _to_the_end(coroutine: Awaitable[None]) -> None:
@@ -2392,18 +2801,25 @@ async def _export(
     *,
     missing_ok: bool = False,
     known: Sequence[str] | None = None,
+    paths: Sequence[str] | None = None,
+    head: int | None = None,
 ) -> None:
+    """Export `root` of the session's workspace into `target`; `known` (FIX-02) and `head` (only the first bytes of
+    each file, ADR-390) are left out again for a guest that refuses them (`OLD_GUEST_REFUSALS`)."""
     from agent_runner.github import snapshot  # noqa: PLC0415 - the github area imports the operation pipeline
     from agent_runner.guestlink.errors import GuestError, GuestRefused  # noqa: PLC0415
 
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest, bulkio.FileSink(target) as sink:
-            await guest.export_files(session.id, root, sink.write, known=known)
+            if paths is None:
+                await guest.export_files(session.id, root, sink.write, known=known)
+            else:  # only the listed files (the resource declarations, ADR-390)
+                await guest.export_files(session.id, root, sink.write, paths=paths, head=head)
     except GuestRefused as error:
         target.unlink(missing_ok=True)
-        if known is not None and error.error in OLD_GUEST_REFUSALS:
-            await _export(env, session, root, target, missing_ok=missing_ok)
+        if (known is not None or head is not None) and error.error in OLD_GUEST_REFUSALS:
+            await _export(env, session, root, target, missing_ok=missing_ok, paths=paths)
             return
         if missing_ok and error.error == "not_found":
             return
@@ -2427,6 +2843,9 @@ async def _import(env: Any, session: LocalSession, root: str, archive: Path) -> 
         raise CallFailed(code, _guest_text(error.error)) from None
     except (GuestError, snapshot.NoGuest):
         raise CallFailed("unavailable", "The workspace could not be written. Try again.") from None
+
+
+_ascii = resources.printable
 
 
 def _guest_text(code: str) -> str:

@@ -6,9 +6,10 @@
 //   muss es auch im system so gebucht und angezeigt werden"): "Waiting for an answer" (`open_answer`: a question or an
 //   approval waits for its person), "With a person" (`open_person`: a task assigned to a person who has not begun),
 //   "Waiting for the merge" (`open_merge`: its pull request is ready), "Needs a decision" (`open_decision`: a
-//   connection, credit, a device or model quota), "Stuck" (`open_stuck`), "Result ready" (`open_result`: the agent ended
-//   its turn and nobody booked the task done), "Not started" (`open_todo`: nobody started an agent on it) and "Running"
-//   (`open_working`). Every task that is not closed counts in
+//   connection, credit, a device or model quota), "Stuck" (`open_stuck`: somebody must push it), "Paused" (`open_paused`: it waits for model
+//   quota and continues by itself), "Result ready" (`open_result`: the agent ended its turn and nobody booked the task
+//   done), "No agent started" (`open_todo`) and "Running" (`open_working`). Each tile's words are those of the card
+//   state of its tasks (`core/attention/agent-state.ts`, #376), so tile, list heading, counter, filter and card agree. Every task that is not closed counts in
 //   exactly one of them, so their sum is every open task – the same numbers as the task overview and `task overview`.
 // - "Finished today" (`closed_since`, since local midnight) stands beside them and is not part of the sum: the tasks
 //   closed today, by a person, by the system (its pull requests ended) or by its agent.
@@ -45,6 +46,7 @@ export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
   merge: 'open_merge',
   decision: 'open_decision',
   stuck: 'open_stuck',
+  paused: 'open_paused',
   result: 'open_result',
   todo: 'open_todo',
   working: 'open_working',
@@ -64,6 +66,32 @@ export function tileCounts(
   const sum = (field: keyof AttentionSummary) => known.reduce((total, summary) => total + summary[field], 0);
   const counts = Object.fromEntries(TILES.map((tile) => [tile, sum(TILE_FIELD[tile])])) as Record<Tile, number>;
   return { ...counts, open: OPEN_TILES.reduce((total, tile) => total + counts[tile], 0) };
+}
+
+/** A tile's number split into the shown org (`here`, what its list shows) and every org of the tile (`total`). */
+export interface TileSplit {
+  readonly here: number;
+  readonly total: number;
+}
+
+/**
+ * The number of `tile` in `org` and in all `orgs` (06-web.md section 4.0: the list below a tile shows the shown org's
+ * tasks, the tile counts every org; where they differ the list says so); null while the counters of `org` are unknown.
+ * `lead` counts the entries that stand both in the tile and at the head of the list (the subscriptions that need
+ * their owner in "Needs a decision"), so the split adds up to the tile's number.
+ */
+export function tileSplit(
+  tile: Tile,
+  org: string,
+  orgs: readonly string[],
+  summaries: Readonly<Record<string, AttentionSummary>>,
+  lead = 0,
+): TileSplit | null {
+  const shown = summaries[org];
+  if (shown === undefined) return null;
+  const all = new Set([org, ...orgs]);
+  const total = [...all].reduce((sum, id) => sum + (summaries[id]?.[TILE_FIELD[tile]] ?? 0), 0);
+  return { here: shown[TILE_FIELD[tile]] + lead, total: total + lead };
 }
 
 /** The open tasks of one org's counters (the sum of its open tiles). */

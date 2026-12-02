@@ -266,6 +266,7 @@ describe('selectors', () => {
       open_merge: 0,
       open_decision: 0,
       open_stuck: 0,
+      open_paused: 0,
       open_result: 0,
       open_todo: 0,
     };

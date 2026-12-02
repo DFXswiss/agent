@@ -7,7 +7,8 @@ still has the former contracts: `get_context.limits` with depth at most 2, paral
 nulls; `get_subagent_result` without a result while `idle`; no `subagent.instruct` or `subagent.stop`. A guest before
 `NAMES` knows no `agent` and no `children` in `get_context` (KOR-52, ADR-095 section 3; HOT-23). A guest before
 `START_ANSWER` knows neither the `starting` answer of `workvm_exec` and `workvm_browse` nor `started_at` and
-`queue_position` in `workvm_status` (13-work-vm.md section 3, contracts/changes/KOR-29-implicit-start.md). The runner
+`queue_position` in `workvm_status` (13-work-vm.md section 3, contracts/changes/KOR-29-implicit-start.md). A guest
+before `FILE_MODES` writes every imported file `0600` and names no `mode` in an export (HOT-62). The runner
 reads the guest version from the VM's golden record (`runner.vm.golden_version` -> `runner.golden.guest_version`).
 
 - `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least `version` - also for no VM
@@ -17,6 +18,9 @@ reads the guest version from the VM's golden record (`runner.vm.golden_version` 
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
+- A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
+  (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
+  answer; `answer_for(db, vm_id, answer)` applies both older forms the guest of the VM needs.
 """
 
 from __future__ import annotations
@@ -39,6 +43,12 @@ OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
 """Operation error codes of a newer contract -> the code an older guest knows."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
+FILE_MODES = (0, 24, 0)
+"""The first guest version whose `files/import` keeps the owner execute bit and whose `files/export` names each file's
+`mode` (HOT-62)."""
+RESOURCES = (0, 25, 0)
+"""The first guest version that knows `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`,
+`command`/`cwd` in the parameters of `workvm.request` and `head` of `files/export` (ADR-390)."""
 
 
 def older_code(code: Any) -> Any:
@@ -54,6 +64,26 @@ def older_answer(answer: Mapping[str, Any]) -> dict[str, Any]:
         out["result"] = {key: value for key, value in result.items() if key != "fork"}
     if isinstance(error, dict):
         out["error"] = {**error, "code": older_code(error.get("code"))}
+    return out
+
+
+def without_resources(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RESOURCES` accepts: its result without `resources`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = {key: value for key, value in result.items() if key != "resources"}
+    return out
+
+
+async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
+    `without_resources` before `RESOURCES`)."""
+    out = dict(answer)
+    if not await current_guest(db_or_conn, vm_id, FORKS):
+        out = older_answer(out)
+    if not await current_guest(db_or_conn, vm_id, RESOURCES):
+        out = without_resources(out)
     return out
 
 

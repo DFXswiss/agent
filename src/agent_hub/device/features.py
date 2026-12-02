@@ -18,6 +18,10 @@ session itself (the hub then takes `session.vm_id` from the session transitions 
 store a task or session choice or a default while an active device assigned to a workgroup of the org has not
 announced it (`agent_hub.github.identities.require_feature`, `409 peer_outdated`).
 
+`github.enablement` (ADR-113): the runner uses a company GitHub account only in the workgroups it is enabled for
+(`github_enablement` of the device state) and never in a private organization. The hub refuses to store a non-empty
+enablement while an active device assigned to a workgroup of the org has not announced it (`409 peer_outdated`).
+
 `log.policy` (ADR-079): the runner verifies the platform-log entries `platform_policy` and `org_operator_subscriptions`
 and the platform role `operator` (the hub refuses to append them while an active platform device has not announced it,
 `agent_hub.platform.log`).
@@ -61,10 +65,13 @@ LOG_SUPPORT = "log.support"
 VM_CHOICE = "vm.choice"
 """The runner chooses the VM of each session and names it in `session_transition` (ADR-075 section 4)."""
 GITHUB_IDENTITIES = "github.identities"
+GITHUB_ENABLEMENT = "github.enablement"
+"""The runner applies the enablement of company GitHub accounts per workgroup and the private organization (ADR-113)."""
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
-MAX_FEATURES = 16
+MAX_FEATURES = 24
+"""Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

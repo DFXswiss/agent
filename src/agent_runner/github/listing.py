@@ -17,7 +17,8 @@ Executor (`execute`, no GitHub request):
   choice and by the workgroup's and organization's default, and every cached identity record; the acting user's own
   records and the task organization's company records are listed at the hub first when none of them is cached
   (`identities.known`). `source` says why it is usable (`own`, `task_org`, `operator`), `signing` whether the body
-  holds a signing key;
+  holds a signing key. In a private organization this is the user's own records only, and a company record only
+  where it is enabled for the session's workgroup (`identity.usable`, ADR-113);
 - `co_authors`: every author of a delivered prompt of the task stored on this device (`acting.instructors`; the task
   owner through the prompt that created the task) whose own primary identity is no copy of the operator's account
   (`people.account`: login and account ID only, never the token), with its login.
@@ -91,7 +92,7 @@ async def _named(ctx: OperationContext, user: str, identity_id: str) -> dict[str
         if found is None:
             return None
         book = await identity.loaded(ctx.context)
-        source = identity.usable(ctx.context, book, found.owner, found.owner_kind, user=user, org_id=session.org_id)
+        source = await identity.usable_in(ctx.context, book, found, user=user, session=session)
         if source is None:
             return None
         async with acting.opened_identity(ctx.context, ctx.operation, found) as body:

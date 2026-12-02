@@ -946,6 +946,10 @@
       "group": "credential"
     },
     {
+      "action": "github.enablement",
+      "group": "credential"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },
@@ -1015,6 +1019,10 @@
     },
     {
       "action": "read.me.subscriptions.usage",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.history",
       "group": "read"
     },
     {

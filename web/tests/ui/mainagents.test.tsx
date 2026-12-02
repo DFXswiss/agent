@@ -274,14 +274,23 @@ describe("a person's agents", () => {
     expect(within(first).getByTestId('agents.item.name')).toHaveTextContent('Fix the login bug in');
     expect(within(first).getByTestId('agents.item.name')).toHaveAttribute('data-status', 'automatic');
     expect(within(first).getByTestId('agents.item.handle')).toHaveTextContent('#1');
+    // one state per card (06-web.md section 4.0): the state word, the reason only where it says more
+    expect(within(first).getByTestId('agents.item.state')).toHaveTextContent(
+      /^Agent is working · Helpers are working$/,
+    );
     expect(within(first).getByTestId('agents.item.reason')).toHaveTextContent('Helpers are working');
+    expect(within(first).queryByTestId('tasks.row.state')).toBeNull();
+    expect(within(first).queryByTestId('tasks.row.status')).toBeNull();
     expect(within(first).getByTestId('agents.item.identity')).toHaveTextContent('GitHub: Automatic');
     expect(within(first).getByTestId('agents.item.subagents')).toHaveTextContent('1 of 2 helpers active');
     expect(within(first).getByTestId('agents.item.open')).toHaveAttribute('href', `/o/${t.org}/t/${T1}`);
     const second = agentRow(T2);
     expect(within(second).getByTestId('agents.item.name')).toHaveTextContent('Login doctor');
     expect(within(second).getByTestId('agents.item.handle')).toHaveTextContent('#2');
-    expect(within(second).getByTestId('agents.item.reason')).toHaveTextContent('No situation known yet');
+    // no attention record and no main session: no agent started
+    expect(within(second).getByTestId('agents.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(second).getByTestId('agents.item.state')).toHaveAttribute('data-category', '');
+    expect(within(second).queryByTestId('agents.item.reason')).toBeNull();
     expect(within(second).getByTestId('agents.item.identity')).toHaveTextContent('GitHub: another account');
     expect(within(second).queryByTestId('agents.item.subagents')).toBeNull();
     // the main agent's role is its task's rights profile (KOR-51); a task without one shows none

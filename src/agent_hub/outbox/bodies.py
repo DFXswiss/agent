@@ -390,7 +390,8 @@ class RuntimeBody(Strict):
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
     vm_kind: Literal["session", "work", "ci", "mac"]
-    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`: a dedicated Mac (ADR-325)."""
+    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`:
+    a dedicated Mac (ADR-325)."""
     size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
     from_: Time = Field(alias="from")
     to: Time

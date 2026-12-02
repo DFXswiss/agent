@@ -329,6 +329,18 @@ agent-platform task overview --overview no-agent   # open tasks: working | waiti
 # and urgency (counts); the same filters, --search and --order work for task list --wg|--org
 ```
 
+**Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
+tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+complete the task. Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
+findings and decisions about the content of a pull request.
+
+```sh
+agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -
+agent-platform task replies --task <task_id> --wait 600          # answered: someone else wrote, or completed
+agent-platform whiteboard add --org <org_id> --task <task_id> --text "Morning or afternoon?"   # a follow-up question
+agent-platform task replies --task <task_id> --after <next_after> --wait 600
+```
+
 Status is `todo` (captured), `inProgress` (an agent was started, or set by hand) or `completed` (the task is closed;
 `completed` closes it, `todo`/`inProgress` reopen it without an agent). Title, description, organisation, repository
 and topic names are encrypted here; the hub sees only status, urgency, the person's ID and the topic's ID.
@@ -383,10 +395,13 @@ agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
+agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
+agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
 agent-platform local list                        # the local sessions of this Mac
 agent-platform local open <session_id>           # attach a terminal to a local session again
+agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
@@ -422,7 +437,9 @@ for `github_access` the `action` and its link `url` (`install_app`, `approve_app
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
 it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`).
+the session's `runtime_s` and whether the hub reaches its device (`device_reachable`). `task show` names the state of
+the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
+`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
 Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
@@ -430,6 +447,13 @@ runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelle
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).
+
+A session that needs real Apple hardware orders a **dedicated Mac** (operation `mac.request`, ADR-325): a whole Mac mini
+of the device's stock, only for its task, erased completely before another task gets it. `session mac` gives the
+session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` and `reason`, `assigned` with `box`,
+`model`, `chip` and `until`, or `released` with `reason` and `runtime_ms`) and the runtime of the session's and the
+task's Macs. Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
+`mac_id`).
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
 usage, audit, operations and metrics of the workgroups your user may read and answers with proposals; it changes
@@ -602,6 +626,7 @@ agent-platform github remove --identity <identity_id>
 agent-platform github rewrap               # further own accounts under the newest credential key (also after rotate)
 agent-platform github connect --org <org_id> --wait 120                # a company account (admins of the org)
 agent-platform github default set --org <org_id> --identity <identity_id>   # or --wg <wg_id>; --none clears it
+agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
 ```
@@ -629,6 +654,22 @@ your user nor you can read it back, and `github accounts` shows it by organizati
 with `hub_error: peer_outdated` names the execution `devices` that need a newer runner first; tell your user.
 `task operations` names the account each operation acted with (`github_account`) and who triggered it
 (`triggered_by`).
+
+**Personal rules**
+
+```sh
+agent-platform rules show                                        # the rules every new session of your user reads
+agent-platform rules set < rules.md                              # Markdown on stdin, at most 20000 characters
+agent-platform rules clear
+agent-platform rules sync                                        # the copy for Claude Code on this computer
+```
+
+Personal rules (ADR-344, rule E-48): your user's standing instructions, like a personal `CLAUDE.md`, sealed under your
+user's credential key as the record `personal_rules`; the hub never reads them. Every new session of your user has
+them in its context: on DFX devices and own devices the runner puts them into the harness, and `rules sync` writes
+them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of
+every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
+A running session keeps the rules it started with.
 
 **Mailboxes**
 
@@ -720,6 +761,7 @@ agent-platform quotas                                            # unreadable_si
 agent-platform quotas [--org <org_id>]                           # with --org: own and operator subscriptions, DFX access, release
 agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -734,6 +776,10 @@ agent-platform vnc --login <request_id>   # the user takes the screen of a check
 agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
+printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
+agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
+agent-platform subscriptions mailbox --from-kas --all-missing   # REPLACES each matched mailbox password at the provider
+agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one subscription only
 agent-platform subscriptions login --id <subscription_id>        # log it in again ("not_logged_in", refused token)
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
@@ -770,6 +816,26 @@ connect`) serves your user's own sessions. `status` per subscription: `logged_in
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+When a subscription shows "Check needed", "Login needed" or "no data", the operator runbook
+`docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
+step.
+
+**Own mailboxes from the KAS account.** A subscription logs in again by itself (`subscriptions login --automatic`) only
+with its own mailbox. When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
+`subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
+own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
+sealed like every credential; `credentials list` shows the login only). The command lists the provider's mail accounts
+and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
+mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
+(`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
+its webmail autologin switch (`autologin_unknown`). While a subscription or mailbox record does not open, nothing
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove). **Warning: without
+`--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
+using the old password is locked out. Run `--dry-run` first and show your user the plan; then, one subscription at a time, it sets a new random password (nothing else of
+the mail account changes, and no unmatched mail account is touched), stores the own mailbox (IMAP host
+`<KAS login>.kasserver.com`, port 993) and lets a device check it. Each subscription ends `unchanged`, `set_checked`
+or `failed` with its reason; any failure is the error `kas_incomplete` with the same list, and the others are done. A
+KAS account with two-factor sign-in is not supported: the provider refuses the login (`kas_refused` with its code).
 
 `recovery new` needs your user's own key: with your own key (`identity: "own"`) it opens the settings page in your
 user's browser instead (`opened`), as `passkey add` does; tell your user to choose "New recovery code" there. For the
@@ -787,8 +853,8 @@ are paused until credit is added, then paused tasks continue; own devices with o
 A used-up subscription is passed over: the next operator subscription, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
-`quotas --org` shows the subscriptions with their state, the next release (`summary.next_release`) and, where a quota
-cannot be read, the last time a limit was observed (`limited_at`). Change `--fallback` only on your user's word.
+`quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
+the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:
@@ -831,7 +897,8 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-`working/quota_wait` waits for model quota and continues by itself at `wait_until`. `needs_decision/quota_choice`: the
+`blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
+session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 

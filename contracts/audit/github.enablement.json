@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/github.enablement.json",
+  "title": "audit detail github.enablement",
+  "description": "detail of audit rows with action github.enablement: an admin set the workgroups in which a company GitHub account may be used (target the credential record, ADR-113): how many workgroups the list names now, how many were added and how many removed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "workgroups": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "added": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "removed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    }
+  },
+  "required": [
+    "workgroups",
+    "added",
+    "removed"
+  ],
+  "additionalProperties": false
+}

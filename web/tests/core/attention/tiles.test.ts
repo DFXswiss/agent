@@ -16,6 +16,7 @@ import {
   TILES,
   tileCounts,
   tileList,
+  tileSplit,
 } from '../../../src/core/attention/tiles';
 import { formatTime } from '../../../src/core/encoding/time';
 import {
@@ -62,6 +63,7 @@ function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSumma
     open_merge: count((row) => situationOf(row) === 'merge'),
     open_decision: count((row) => situationOf(row) === 'decision'),
     open_stuck: count((row) => situationOf(row) === 'stuck'),
+    open_paused: count((row) => situationOf(row) === 'paused'),
     open_result: count((row) => situationOf(row) === 'result'),
     open_todo: count((row) => situationOf(row) === 'todo'),
   };
@@ -99,6 +101,7 @@ describe('the one overview of all tasks', () => {
     expect(of('needs_decision', 'credit_empty')).toBe('decision');
     expect(of('needs_decision', 'a_later_reason')).toBe('decision');
     expect(of('blocked', 'session_failed')).toBe('stuck');
+    expect(of('blocked', 'quota_wait')).toBe('paused');
     expect(of('done', 'idle')).toBe('result');
     expect(of('done', 'unstarted')).toBe('todo');
     expect(of('done', 'closed')).toBeNull();
@@ -118,12 +121,36 @@ describe('the one overview of all tasks', () => {
     // the situations split the three overviews of the hub
     const sum = (field: keyof AttentionSummary) => summaries.a[field] + summaries.b[field];
     expect(counts.answer + counts.person + counts.merge + counts.decision).toBe(sum('open_waiting'));
-    expect(counts.stuck + counts.result + counts.todo).toBe(sum('open_no_agent'));
+    expect(counts.stuck + counts.paused + counts.result + counts.todo).toBe(sum('open_no_agent'));
     expect(counts.working).toBe(sum('open_working'));
     // "Finished today": the closed records since the bound, by whoever closed them
     const closedToday = [...a, ...b].filter((row) => row.category === 'done' && row.reason === 'closed');
     expect(counts.done).toBe(closedToday.filter((row) => row.since >= at(1)).length);
     expect(counts.done).toBe(3);
+  });
+
+  it('splits a tile into the shown organization, whose tasks its list shows, and all of them', () => {
+    // the owner's case: 57 in the tile, 55 in the list, 2 in the private organization
+    const base = summaryOf([], at(0));
+    const summaries = {
+      dfx: { ...base, open_stuck: 55, open_working: 3 },
+      private: { ...base, open_stuck: 2 },
+    };
+    const orgs = ['dfx', 'private', 'unknown'];
+    expect(tileSplit('stuck', 'dfx', orgs, summaries)).toEqual({ here: 55, total: 57 });
+    expect(tileCounts(orgs, summaries)!.stuck).toBe(tileSplit('stuck', 'dfx', orgs, summaries)!.total);
+    // the same number where the other organizations count none of the tile
+    expect(tileSplit('working', 'dfx', orgs, summaries)).toEqual({ here: 3, total: 3 });
+    // the shown organization is counted once, also when the list of all names it
+    expect(tileSplit('stuck', 'private', ['private', 'dfx'], summaries)).toEqual({ here: 2, total: 57 });
+    // nothing to say while the shown organization's counters are unknown
+    expect(tileSplit('stuck', 'unknown', orgs, summaries)).toBeNull();
+    // the subscriptions at the head of "Needs a decision" stand in the tile and in the list: both sides count them
+    const waiting = tileSplit('decision', 'dfx', orgs, summaries)!;
+    expect(tileSplit('decision', 'dfx', orgs, summaries, 1)).toEqual({
+      here: waiting.here + 1,
+      total: waiting.total + 1,
+    });
   });
 
   it('knows no number while no organization has counters', () => {
@@ -133,7 +160,18 @@ describe('the one overview of all tasks', () => {
 
   it('names the tiles, the first one and the list of each', () => {
     const now = Date.parse('2026-12-01T15:30:00.000Z');
-    expect(TILES).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'todo', 'working', 'done']);
+    expect(TILES).toEqual([
+      'answer',
+      'person',
+      'merge',
+      'decision',
+      'stuck',
+      'paused',
+      'result',
+      'todo',
+      'working',
+      'done',
+    ]);
     expect(FIRST_TILE).toBe('answer');
     expect(isTile('done')).toBe(true);
     expect(isTile('no_agent')).toBe(false);

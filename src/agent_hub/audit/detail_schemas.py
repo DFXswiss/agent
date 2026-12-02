@@ -324,6 +324,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -344,6 +345,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -565,6 +567,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["scope", "identity_id"],
+    },
+    "github.enablement": {
+        "properties": {
+            "workgroups": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+            "added": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+            "removed": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+        },
+        "required": ["workgroups", "added", "removed"],
     },
     "github.primary": {
         "properties": {
@@ -1553,6 +1563,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
+    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},

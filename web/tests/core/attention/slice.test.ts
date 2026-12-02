@@ -88,6 +88,7 @@ describe('validation', () => {
       open_merge: 0,
       open_decision: 0,
       open_stuck: 2,
+      open_paused: 0,
       open_result: 3,
       open_todo: 0,
     };
@@ -155,6 +156,7 @@ describe('groups', () => {
       open_merge: 0,
       open_decision: 0,
       open_stuck: 0,
+      open_paused: 0,
       open_result: 0,
       open_todo: 0,
     };
@@ -325,6 +327,7 @@ describe('the situations of the open tasks (HOT-53)', () => {
       merge: 'waiting',
       decision: 'waiting',
       stuck: 'no_agent',
+      paused: 'no_agent',
       result: 'no_agent',
       todo: 'no_agent',
       working: 'working',
@@ -336,6 +339,7 @@ describe('the situations of the open tasks (HOT-53)', () => {
         'merge',
         'credit_empty',
         'session_failed',
+        'quota_wait',
         'idle',
         'unstarted',
         'queued',

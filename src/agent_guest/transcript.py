@@ -23,12 +23,14 @@ Claude Code writes its transcript to ``<session base>/home/.claude/projects/<cwd
 * ``claude_session_id`` is the ``sessionId`` of the entries (informational; the follower reports the file name).
 * an entry whose ``uuid`` was already fed is skipped (a file read again does not repeat records or turns).
 
-``TranscriptFollower`` (one per session, a thread of the control process) polls every ``POLL_SECONDS``: it opens the
-newest ``<uuid>.jsonl`` of the project directory (or the one of the known Claude session ID) through
-``scanner.open_dir``/``open_file`` (no symlinks, owner the session user), reads the complete lines after its offset
-and keeps an unfinished last line for the next poll (``LineReader``); a file whose inode changed (replaced) or that
-became shorter (truncated) is read again from its start, a newer transcript file (``/clear``, a resume under a new
-ID) is switched to after the old one was read to its end. Records already in the journal (same ``message_id`` /
+``TranscriptFollower`` (one per session, a thread of the control process) polls every ``POLL_SECONDS`` while the
+transcript is written to, and backs off to ``QUIET_POLL_SECONDS`` once the session waits for a prompt and
+``ACTIVE_SECONDS`` passed without new lines (``next_wait``): it opens the newest ``<uuid>.jsonl`` of the project
+directory (or the one of the known Claude session ID) through ``scanner.open_dir``/``open_file`` (no symlinks, owner
+the session user), reads the complete lines after its offset and keeps an unfinished last line for the next poll
+(``LineReader``); a file whose inode changed (replaced) or that became shorter (truncated) is read again from its
+start, a newer transcript file (``/clear``, a resume under a new ID) is switched to after the old one was read to its
+end. Records already in the journal (same ``message_id`` /
 ``tool_use_id`` of the session) are never written twice, so a restart of the control process may read the file again.
 
 Work per poll is bounded (``MAX_READ`` bytes; text of one message beyond ``MAX_TEXT`` is not kept). When the Claude
@@ -63,6 +65,13 @@ from agent_guest.scanner import open_dir, open_file
 from agent_guest.state import State
 
 POLL_SECONDS = 0.2
+QUIET_POLL_SECONDS = 2.0
+"""The longest wait between two polls of a transcript nobody writes to (HOT-55)."""
+QUIET_STATES = frozenset({"idle"})
+"""States in which the agent waits for a prompt: the follower backs off and the workspace scanner pauses
+(``control_routes/capture.py``)."""
+ACTIVE_SECONDS = 10.0
+"""A transcript written to within this time is polled every ``POLL_SECONDS``."""
 QUIET_SECONDS = 1.0
 HOOK_GRACE_SECONDS = 5.0
 MAX_TEXT = 64 * 1024
@@ -463,6 +472,8 @@ class TranscriptFollower:
         self._keys = journaled_keys(journal, session_id) | load_baseline(base)
         self._deferred: list[_Deferred] = []
         self._last_data = monotonic()
+        self.lines_read = 0
+        """Complete lines read so far; it moves with every turn (``capture.py`` scans an idle session again)."""
         self._reported: str | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -512,6 +523,7 @@ class TranscriptFollower:
             records.extend(self.parser.feed(entry))
         if lines:
             self._last_data = self.monotonic()
+            self.lines_read += len(lines)
         return records
 
     def step(self) -> int:
@@ -584,13 +596,28 @@ class TranscriptFollower:
         self._thread = threading.Thread(target=self._run, name="agent-guest-transcript", daemon=True)
         self._thread.start()
 
+    def next_wait(self, wait: float) -> float:
+        """The wait before the next poll: twice the last wait up to ``QUIET_POLL_SECONDS`` only while the session waits
+        for a prompt (``QUIET_STATES``) and nothing was read for ``ACTIVE_SECONDS``; else ``poll``. A working session
+        (its final message may come after a long silence, and the runner reads it 2 s after the turn ended), a record
+        waiting for its hook and a line read only in part keep the short poll (HOT-55: a session that waits for a
+        prompt costs almost nothing)."""
+        if self._deferred or self.reader.more or self.monotonic() - self._last_data < ACTIVE_SECONDS:
+            return self.poll
+        session = self.state.session(self.session_id)
+        if session is None or session.state not in QUIET_STATES:
+            return self.poll
+        return min(max(wait, self.poll) * 2, max(QUIET_POLL_SECONDS, self.poll))
+
     def _run(self) -> None:
-        while not self._stop.wait(self.poll):
+        wait = self.poll
+        while not self._stop.wait(wait):
             try:
                 self.step()
             except Exception:
                 sys.stderr.write("agent-guest-control: transcript capture failed\n")
                 traceback.print_exc(file=sys.stderr)
+            wait = self.next_wait(wait)
 
     def stop(self, final: bool = True) -> None:
         self._stop.set()

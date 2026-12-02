@@ -69,7 +69,7 @@ test('a question waits under "Waiting for an answer" and is answered from the pa
   await ask(await working(task), 'human.question', 'Which version should the notes cover?');
   await home(page);
   const entry = entryIn(page, 'answer', 'Prepare the release notes');
-  await expect(entry.getByTestId('attention.item.reason')).toHaveText('The agent has a question');
+  await expect(entry.getByTestId('attention.item.state')).toHaveText('Question for you');
   await expect(entry.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
   await expect(entry.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
   await expect(tile(page, 'answer')).toHaveAttribute('data-count', '1');
@@ -169,7 +169,7 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await home(page);
   await show(page, 'working');
   const entry = entryIn(page, 'working', 'Review the repository');
-  await expect(entry.getByTestId('attention.item.reason')).toHaveText('Working');
+  await expect(entry.getByTestId('attention.item.state')).toHaveText('Agent is working');
   await expect(entry.getByTestId('attention.item.since')).toContainText('Running for');
   await expect(entry.getByTestId('attention.tree')).toHaveCount(0);
   await entry.getByTestId('attention.item.toggle').click();

@@ -33,7 +33,7 @@ export type Category = (typeof CATEGORIES)[number];
 
 /**
  * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md; the hub counts them,
- * `agent_hub.attention.derive.OVERVIEW`): "In progress" are the records of `working`, "Waiting for a person" those of
+ * `agent_hub.attention.derive.OVERVIEW`): "Running" are the records of `working`, "Needs a decision" those of
  * `needs_decision`, "No agent" those of `blocked` and `done` except `done/closed` (a closed task is not open).
  */
 export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
@@ -54,10 +54,21 @@ export function overviewOf(row: Pick<AttentionRow, 'category' | 'reason'>): Over
  * The situation of an open task (HOT-53; the hub counts them, `agent_hub.attention.derive.SITUATIONS`): what really is
  * the matter, one per record – a question or approval waits for its person (`answer`), a task assigned to a person who
  * has not begun (`person`), a pull request waits for the merge (`merge`), another decision of a person (`decision`),
- * stuck (`stuck`, every `blocked` record), the agent's result is ready and nobody booked it done (`result`,
+ * stuck (`stuck`, every other `blocked` record), it waits for model quota (`paused`, `blocked/quota_wait`), the
+ * agent's result is ready and nobody booked it done (`result`,
  * `done/idle`), nobody started an agent on it (`todo`, `done/unstarted`), an agent works (`working`). In the order of the start page's tiles.
  */
-export const SITUATIONS = ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'todo', 'working'] as const;
+export const SITUATIONS = [
+  'answer',
+  'person',
+  'merge',
+  'decision',
+  'stuck',
+  'paused',
+  'result',
+  'todo',
+  'working',
+] as const;
 export type Situation = (typeof SITUATIONS)[number];
 /** The reasons of a situation inside its category; null: every other reason of the category. */
 const SITUATION_RULES: Readonly<Record<Situation, readonly [Category, readonly string[] | null]>> = {
@@ -66,6 +77,7 @@ const SITUATION_RULES: Readonly<Record<Situation, readonly [Category, readonly s
   merge: ['needs_decision', ['merge']],
   decision: ['needs_decision', null],
   stuck: ['blocked', null],
+  paused: ['blocked', ['quota_wait']],
   result: ['done', null],
   todo: ['done', ['unstarted']],
   working: ['working', null],
@@ -161,6 +173,7 @@ export interface AttentionSummary {
   readonly open_merge: number;
   readonly open_decision: number;
   readonly open_stuck: number;
+  readonly open_paused: number;
   readonly open_result: number;
   readonly open_todo: number;
 }
@@ -267,6 +280,7 @@ const SUMMARY_FIELDS = [
   'open_merge',
   'open_decision',
   'open_stuck',
+  'open_paused',
   'open_result',
   'open_todo',
 ] as const;

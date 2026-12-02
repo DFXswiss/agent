@@ -38,8 +38,18 @@ const counts = (todo: number, progress: number, urgent: number) => ({
   by_status: { todo, inProgress: progress, completed: 0 },
   by_urgency: { low: 0, normal: todo + progress - urgent, high: 0, urgent },
   by_overview: { working: progress, waiting: 0, no_agent: todo },
-  // the situations (HOT-53): a captured task never started is "Not started"
-  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, result: 0, todo, working: progress },
+  // the situations (HOT-53): a captured task never started is "No agent started"
+  by_situation: {
+    answer: 0,
+    person: 0,
+    merge: 0,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    result: 0,
+    todo,
+    working: progress,
+  },
   total: todo + progress,
 });
 const SITUATION_OF: Readonly<Record<string, string>> = { todo: 'todo', inProgress: 'working' };
@@ -173,7 +183,7 @@ describe('task dashboard', () => {
     expect(count('overview.working')).toBe('1');
     expect(count('overview.answer')).toBe('0');
     expect(count('overview.todo')).toBe('2');
-    expect(screen.getByTestId('dashboard.count.overview.todo')).toHaveTextContent('Not started');
+    expect(screen.getByTestId('dashboard.count.overview.todo')).toHaveTextContent('No agent started');
     expect(screen.queryByTestId('dashboard.count.overview.no_agent')).toBeNull();
     expect(screen.getByTestId('dashboard.counts.total')).toHaveTextContent('Tasks: 3');
     const orgs = within(screen.getByTestId('tasks.filter.org')).getAllByRole('option');
@@ -221,7 +231,7 @@ describe('task dashboard', () => {
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('urgent');
     fireEvent.click(screen.getByTestId('dashboard.count.urgency.urgent'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    // "Not started": the captured tasks that were never started (the hub's situation filter)
+    // "No agent started": the captured tasks that were never started (the hub's situation filter)
     fireEvent.click(screen.getByTestId('dashboard.count.overview.todo'));
     await waitFor(() => expect(titles()).toEqual(['Write docs', 'Fix payments']));
     expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('todo');

@@ -4,7 +4,7 @@ Status: Accepted (2026-12-01)
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no
-- Summary: A task whose pull requests all ended (merged or closed) and on which no agent works is booked as completed by the system: the device that opened the pull requests reads their state at GitHub and reports it to the hub (`POST /v1/device/pr-outcomes`), the hub closes the task with the reason and the pull requests in the audit row `task.close` and names who booked it (`completed_by` `user`, `system` or `agent`); a prompt afterwards opens it again; the first rounds after the update apply the rule to every existing task; a main session books its own task as done with `task.complete` at the end of its turn while nothing is open (stage 2); the start page shows one situation per open task instead of "Kein Agent" (Wartet auf Antwort, Bei einer Person, Wartet auf Merge, Braucht eine Entscheidung, Steckt fest, Ergebnis liegt vor, Läuft) and "Heute fertig" counts every task closed today, by whoever booked it
+- Summary: A task whose pull requests all ended (merged or closed) and on which no agent works is booked as completed by the system: the device that opened the pull requests reads their state at GitHub and reports it to the hub (`POST /v1/device/pr-outcomes`), the hub closes the task with the reason and the pull requests in the audit row `task.close` and names who booked it (`completed_by` `user`, `system` or `agent`); a prompt afterwards opens it again; the first rounds after the update apply the rule to every existing task; a main session books its own task as done with `task.complete` at the end of its turn while nothing is open (stage 2); the start page shows one situation per open task instead of "Kein Agent" (Wartet auf Antwort, Bei einer Person, Wartet auf Merge, Braucht eine Entscheidung, Steckt fest, Pausiert, Ergebnis liegt vor, Kein Agent gestartet, Läuft – each in the words of its cards) and "Heute fertig" counts every task closed today, by whoever booked it
 
 Implements HOT-53. On 2026-12-01 the owner saw the page "Alle Tasks" ("71 Kein Agent – Steckt fest oder ist fertig und
 nicht abgeschlossen") and asked: "72 tasks haben keinen agent, warum???". Of 72 tasks without an agent, 31 were long
@@ -82,7 +82,7 @@ und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rüc
 ### 4. Showing what really is the matter
 
 The collective tile "No agent" („Steckt fest oder ist fertig und nicht abgeschlossen“) gives way to one situation per
-open task (`agent_hub.attention.derive.SITUATIONS`), each in exactly one of the hub's three overviews, so the start page,
+open task (each tile in the words of its cards, the one state per card of #376) (`agent_hub.attention.derive.SITUATIONS`), each in exactly one of the hub's three overviews, so the start page,
 the task dashboard and `task overview` count the same tasks:
 
 | Situation | Records | Overview |
@@ -91,9 +91,10 @@ the task dashboard and `task overview` count the same tasks:
 | "Bei einer Person" (`person`) | `needs_decision/assigned` - with the person's name ("Wartet auf Ada") | waiting |
 | "Wartet auf Merge" (`merge`) | `needs_decision/merge` (new reason: an idle task whose own pull request is neither merged nor closed) - with the link to the pull request | waiting |
 | "Braucht eine Entscheidung" (`decision`) | every other `needs_decision` (connection, credit, computer, model quota) | waiting |
-| "Steckt fest" (`stuck`) | `blocked` - what somebody must push (its restarts and their display are HOT-51's, #371) | no_agent |
+| "Steckt fest" (`stuck`) | `blocked` except `quota_wait` - what somebody must push (its restarts and their display are HOT-51's, #371) | no_agent |
+| "Pausiert" (`paused`) | `blocked/quota_wait`: it waits for model quota and continues by itself | no_agent |
 | "Ergebnis liegt vor" (`result`) | `done/idle` (and every later `done` reason except `closed` and `unstarted`): the agent ended its turn and nobody booked the task done | no_agent |
-| "Nicht begonnen" (`todo`) | `done/unstarted` (new reason: a task that never had a main session, a captured task nobody started; `attention.recheck` re-derives the records of before once) | no_agent |
+| "Kein Agent gestartet" (`todo`) | `done/unstarted` (new reason: a task that never had a main session, a captured task nobody started; `attention.recheck` re-derives the records of before once) | no_agent |
 | "Läuft" (`working`) | `working` | working |
 | "Fertig" | `done/closed`: not open; "Heute fertig" counts the tasks closed since local midnight | - |
 
@@ -114,7 +115,7 @@ the task dashboard and `task overview` count the same tasks:
   (stage 2).
 - A pull request opened by another device or linked by a person by its address does not count for the rule.
 - A task without a pull request of its own is booked by its agent (section 3) or a person; until then it stands under
-  "Ergebnis liegt vor" (or "Nicht begonnen" when no agent ever worked on it), never under "Steckt fest".
+  "Ergebnis liegt vor" (or "Kein Agent gestartet" when no agent ever worked on it), never under "Steckt fest".
 - An old address or bookmark of a former tile opens the tile that holds its tasks now (`no_agent` → "Steckt fest",
   `waiting` → "Wartet auf Antwort").
 - An older web client reads the new reason `merge` with the generic text of `needs_decision` and keeps its three

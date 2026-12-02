@@ -56,7 +56,9 @@ def test_every_category_is_in_one_overview() -> None:
         ("needs_decision", "credit_empty", "decision"),
         # a reason a later release adds stays in its category's situation for every other reason
         ("needs_decision", "later_reason", "decision"),
-        ("blocked", "quota_wait", "stuck"),
+        # waiting for model quota continues by itself: "Paused", not "Stuck" (the card's word, #376)
+        ("blocked", "quota_wait", "paused"),
+        ("blocked", "session_failed", "stuck"),
         ("done", "idle", "result"),
         ("done", "unstarted", "todo"),
         ("done", "later_reason", "result"),

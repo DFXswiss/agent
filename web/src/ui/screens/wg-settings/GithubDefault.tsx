@@ -1,13 +1,17 @@
-// The default GitHub identity of a workgroup (ADR-078 section 3, `PUT /v1/github-defaults/wg/{wg}`): only company
-// accounts of the workgroup's organization, chosen by its admins and the writers of the workgroup; "none" lets the
-// organization's default apply. Readers see the current choice. A `409 peer_outdated` names the devices to update.
+// The default GitHub identity of a workgroup (ADR-078 section 3, ADR-113, `PUT /v1/github-defaults/wg/{wg}`): only
+// company accounts of the workgroup's organization that an admin enabled for this workgroup, chosen by its admins and
+// the writers of the workgroup; "none" lets the organization's default apply where it is enabled, else each person's
+// own account. Readers see the current choice. A `409 peer_outdated` names the devices to update. In a private
+// organization there is no choice: a line says that every GitHub action uses the person's own account.
 import { useId, useState } from 'react';
-import { type CompanyIdentity, loadIdentities, setGithubDefault } from '../../../core/github/identities';
+import { type CompanyIdentity, isEnabled, loadIdentities, setGithubDefault } from '../../../core/github/identities';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
 import { ChangeFailed } from '../github-accounts/Outdated';
+import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/wg-settings';
+import '../../../core/i18n/lazy/identities';
 
 const NONE = '';
 
@@ -26,11 +30,13 @@ export function GithubDefault({
   const { t } = useI18n();
   const id = useId();
   const { state } = useIdentities();
+  const { state: log } = useOrgView(org);
   const text = useIdentityText(state.knownLogins, orgName);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
   const accounts = state.identities.filter(
-    (item): item is CompanyIdentity => item.status === 'company' && item.ownerId === org,
+    (item): item is CompanyIdentity =>
+      item.status === 'company' && item.ownerId === org && isEnabled(state.enablement, item.id, wg),
   );
   const current = state.defaults.find((item) => item.scope === 'wg' && item.scopeId === wg)?.identityId ?? NONE;
   const change = async (value: string) => {
@@ -45,7 +51,7 @@ export function GithubDefault({
       setBusy(false);
     }
   };
-  if (state.status === 'unknown') return null;
+  if (state.status === 'unknown' || log === null) return null;
   const chosen = accounts.find((item) => item.id === current);
   const shown = chosen === undefined ? t('identities.wg-default.none') : text(chosen);
   return (
@@ -53,8 +59,14 @@ export function GithubDefault({
       <h2 id={`${id}-title`} className="font-medium">
         {t('identities.wg-default.title')}
       </h2>
-      <p className="text-sm text-gray-700">{t('identities.wg-default.intro')}</p>
-      {editable ? (
+      {log.private ? (
+        <p className="text-sm text-gray-700" data-testid="wg-settings.github.private">
+          {t('identities.wg-default.private')}
+        </p>
+      ) : (
+        <p className="text-sm text-gray-700">{t('identities.wg-default.intro')}</p>
+      )}
+      {log.private ? null : editable ? (
         <>
           <label htmlFor={id} className="sr-only">
             {t('identities.wg-default.title')}

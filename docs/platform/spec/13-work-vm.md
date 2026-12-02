@@ -22,13 +22,17 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 
 | Type | Params | Result | Dedupe |
 |---|---|---|---|
-| `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session"}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms}` | none (idempotent: an existing VM of the scope is returned with `created:false`) |
+| `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session", command?, cwd?}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}` | none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`) |
 | `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?}` | none (idempotent: nothing to release is `released:false`) |
-| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason}` | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
+| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
 - Sizes: `standard` 4 CPU / 8192 MiB / 50 GiB (default), `large` 8 / 16384 / 100, `xlarge` 16 / 32768 / 200. A size
-  above `AGENT_RUNNER_WORKVM_MAX_SIZE` (default `large`) is `limit_exceeded`. An existing VM keeps its size.
+  above `AGENT_RUNNER_WORKVM_MAX_SIZE` (default `large`) is `limit_exceeded`. The size a job needs comes from the
+  script itself (§2.1, ADR-390): `workvm.request` gives at least `size` and what the declaration of `command` needs.
+  An existing VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason `resized`), unless a call
+  or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
+  as it is. A VM never shrinks.
 - Scope `task` (default for the main session): the VM of the task. Scope `session`: a VM of the requesting session
   only; a subagent always gets scope `session` (its request's `scope` is ignored), because a VM's `/workspace`
   mirrors one workspace. Commands of a main session use its own `session` VM when it has one, else the task VM;
@@ -44,6 +48,108 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
+
+### 2.1 The size comes from the script (ADR-390)
+
+A script states in its own code how many CPUs and how much memory (and optionally disk) it needs; the runner reads
+that **before** it chooses or obtains the VM (`agent_runner.workvm.resources`).
+
+**Format** – one line, the same in every language:
+
+```text
+agent-resources: cpus=8 memory=16GiB disk=100GiB
+```
+
+| Where | How |
+|---|---|
+| a script file (shell, Python, JS/TS, Ruby, …; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`) | a comment line in the first 20 lines: comment marker (`#`, `//`, `--`, `;`, `%`, `/*`, `*`, `<!--`, `'`, `rem`), then `agent-resources:`; a closing `*/` or `-->` is allowed; a shebang may come first |
+| `package.json` | top-level key `"agent-resources": {"<script name>": "cpus=8 memory=16GiB"}` next to `"scripts"` |
+| Makefile | a comment line in the comment block directly above the target's rule line (a recipe line, which starts with a tab, is shell and no part of it); a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own |
+
+`cpus` (1–256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4096 GiB) are required, `disk` (`<n>GiB`) is optional;
+every key at most once, nothing else. **Strict**: a line that starts like a declaration but does not follow the
+format (also a missing colon, `agent-resources=` or another casing such as `Agent-Resources:`), two declarations in
+one header or comment block (a UTF-8 byte-order mark before line 1 is no part of it), or a `package.json` entry that is not
+such a text is an error naming the file and the line (`workvm_exec`: tool error `params_invalid`; `workvm.request`,
+`test.run`: `params_invalid`). It is never ignored.
+
+Examples:
+
+```bash
+#!/usr/bin/env bash
+# agent-resources: cpus=8 memory=16GiB
+set -euo pipefail
+npx jest --coverage
+```
+
+```python
+# agent-resources: cpus=4 memory=8GiB disk=60GiB
+import pytest
+```
+
+```makefile
+# agent-resources: cpus=16 memory=32GiB
+test-all:
+	pytest -n 16
+```
+
+```json
+{"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=8 memory=16GiB"}}
+```
+
+**Which file** – the command is split like the shell splits it (quotes, lines, `;`, `&&`, `||`, `|`, `&`, also written
+together as in `(…)>log`, sub-shells, redirections; a command substitution `$(…)` or process substitution `<(…)` is
+resolved on its own and stays a word of the command around it; a quoted operator or `#` is text; a line continuation joins lines, a `#` that starts a word outside quotes
+begins a comment to the line end, the lines of a here-document `<<EOF` … `EOF` are text); `cd`, `cd -`, `pushd` and `popd` move the working directory (inside a
+sub-shell until it closes; a brace group `{ …; }` and the words of `if`/`while` keep it; an absolute path inside
+`/workspace` needs no known directory); prefixes are skipped (`VAR=value`,
+`sudo`, `env`, `time`, `nice`, `nohup`, `exec`, `command`, `timeout`, `uv`/`poetry`/`pipenv`/`pdm run`, `npx`). Per
+simple command:
+
+| Command | Declaration read |
+|---|---|
+| `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (a shell's FILE needs a file extension or a `/`, an interpreter's a file extension: `python app` and `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
+| `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd` before or after NAME, up to `--`; the value of `--loglevel`, `--registry`, `--network-timeout` and the like is no NAME) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
+| `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
+| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from the common ancestor of the path arguments, as pytest finds it (`.`, or words with a `/`, `::` or `.py` whose last part is a directory or a `.py` file - a number, a file of another kind or a hidden file is an option's value; without such a word the bare names, `pytest tests`; a file stands for its directory, `path::test` for its path), else from the working directory; `--rootdir` does not choose the file |
+
+Anything else (a program on the PATH, inline code, a path outside `/workspace`, a `--workspace` of npm) has no
+declaration. Several declarations in one command need the largest value of each. The files are read from the
+session's workspace, not from the VM, through the guest's export of listed paths, each only up to 1 MiB
+(`files/export {dir: ".", paths, head: 1048576}`; a guest before 0.25.0 refuses `head` and is asked again without it;
+`test.run` reads its own export). A file that exists only in the VM has no declaration.
+
+**Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
+requested `size`). A declaration no size of the device can give fails: `params_invalid` of `workvm_exec`,
+`limit_exceeded` of `workvm.request` and `test.run`, with the sentence of a size above the limit followed by the
+declaration: "This work VM size is above the limit of the device. The resource declaration <path:line> (<values>)
+needs more than its largest work VM, …".
+
+- **Implicit start** (`workvm_exec` without a VM): the VM starts with the chosen size; an implicit start of the scope
+  in flight that is smaller is cancelled (what it left is deleted with reason `resized`, log `implicit_start_failed
+  error=resized`) and started again with the larger size. `workvm_browse` runs no script and starts `standard`; its
+  starting answer has no `resources`.
+- **Existing VM too small**: a running or stopped VM of the call's scope that is smaller is replaced (deleted, reason
+  `resized`; the next VM starts with the chosen size, in the scope of the replaced one, and its first job gets a full
+  mirror of the workspace, also with `sync: none`). First the new VM must be allowed (credit, size limit, work image:
+  `check_new`); otherwise nothing is deleted and the call fails with that reason. Under the VM's lock it is checked
+  first: while a call or a job is in progress in it, or while it is starting or being removed, it is kept as it was,
+  never marked, and the call fails `unavailable` with the sentence of the declaration, "…a VM never shrinks or ends a
+  running job. Let the job end or kill it, then call again"; then it is marked `deleting` (a call that begins now
+  starts nothing in it) and a call that began meanwhile keeps it as well, as `stop` does. The replacement ends what
+  is left in the VM besides jobs - background processes, services, containers and files only in the VM (the owner's
+  decision of ADR-390: the size comes from the script automatically); the tool description tells agents to run the
+  declaring script before they start such work.
+- **No declaration**: `standard`, never silent: recorded and shown as "No resource declaration - standard 4 CPU /
+  8 GiB." (or the size of the VM the job runs on).
+
+**Record** – every `workvm_exec` job and every `test.run` carries `resources` (`ops/objects.json#/$defs/
+workvm_resources`): `declared` (`{cpus, memory_mib, disk_gib, sources: ["path:line"]}` or null), `size`, `reason`
+(`declared`, `not_declared`, `enlarged` – a smaller VM or requested size was replaced), `message`. It is in the
+tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
+`command`; the runner logs `runner.workvm sized` / `runner.testrun sized`. A guest before 0.25.0 gets results without
+`resources` and cannot send `command` (`guest_features.RESOURCES`); a test run an older runner began has none either,
+so the field is optional in the contract.
 
 ## 3. Tools in the session (03-api.md §8.1)
 
@@ -82,7 +188,8 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   output, else the bytes from `offset` (at most `limit`, default 32768). `output_start` is the byte offset of the
   returned text, `output_bytes` the total so far.
 - Background work: `wait_seconds: 0` returns at once; processes started in the background (`&`, `nohup`, `setsid`)
-  survive the end of the job (`KillMode=process`); `systemctl` services are real services of the VM.
+  survive the end of the job (`KillMode=process`); `systemctl` services are real services of the VM. They end with
+  the VM: release, idle teardown, session end, and the replacement of a VM too small for a job's declaration (§2.1).
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
   last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,
@@ -112,6 +219,15 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   pushed and the VM removed, keeps every workspace file that was excluded on the VM side, re-packs one canonical tar
   on the host and imports it (`replace=true`). The answer counts added/changed (`files`), `deleted` and `skipped`.
   Limits of the guest import (512 MiB, 100 000 entries) apply.
+- **File modes** (HOT-62, both directions and `test.run`): git's mode of a file survives the mirror. The guest's export
+  names each file's `mode` (`100755` when its owner execute bit is set, else `100644`); `to_vm` writes a file `0755` or
+  `0644` accordingly, and a change of the execute bit alone is a change that is pushed (the mirror manifest marks an
+  executable file with `+x` after its SHA-256). `from_vm`: the helper's `pack` names the files whose owner execute bit
+  is set (`executable`, §5); the runner writes them `0700`, every other file `0600`, and the guest's import keeps that
+  bit. A work image from before HOT-62 names no modes: then a VM file keeps the mode of the workspace file of the same
+  path, whatever its content, and a VM file the workspace does not have is not executable. The duplicate key of
+  `test.run` (§12) names each file's execute bit, so a run after a `chmod` never joins one on the old modes. A guest
+  before `guest_features.FILE_MODES` names no modes and writes every imported file `0600`, as before.
 - Errors (`tool_error`): no VM → `not_found` ("No work VM: request one with workvm.request."); VM starting or
   stopped → the call starts it and waits (counts against `wait_seconds`; still starting → `unavailable`, but
   `workvm_exec` and `workvm_browse` during an implicit start answer `starting`, above); a VM being removed, and
@@ -131,8 +247,24 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755). Nothing is restricted for root.
-- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → smoke (`docker
-  run --rm hello-world` skipped offline, `python3 --version`, `node --version`, `workvm-job selftest`) → stop →
+- Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
+  `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
+  for every disk attached later) to `write through`, so the guest sends no flush requests. With `vmType: vz` every
+  guest flush is an `fsync` of the disk image on the host (Lima 2.3.0 attaches every disk with
+  `DiskImageSynchronizationModeFsync`, fixed in its driver, no template setting). Measured on a runner host (36 cores,
+  31 work VMs, 7 session VMs): the work VMs sent 2 299 flushes per second (nine with test runs, 65 to 449 each), the
+  host ran about 3 250 `fsync` per second, a 200-byte append of any host process took 7.14 ms on average and up to
+  3.1 s, and the runner's event loop stalled while writing a log line (sessions ended when a hook decision took more
+  than 10 s). With write through: `fsync` 2 392/s → 44/s, the append 0.42 ms on average, at most 187 ms; the VM's
+  writes rose from 985/s to 1 290/s. **Given up:** after a crash of the host (power, kernel) the last writes of a work
+  VM may be missing or its file system may need a repair; work VMs are throwaway machines (§7), whatever must survive
+  goes back into the workspace. A guest crash alone loses nothing (the data is on the host already).
+  **Session VMs keep `write back`** and their flushes: together 37 per second in the same measurement, and their
+  state (journals, checkpoints) must survive a power cut. Do not carry the rule over to the golden "for uniformity".
+- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
+  start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
+  `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
+  `workvm-job selftest`) → stop →
   rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
@@ -143,6 +275,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`.
+- `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
+  on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
+  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
 
@@ -176,7 +311,11 @@ state file while it waits and asks systemd once, for its answer.
   fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
-  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself;
+  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself. Its one
+  verb of its own, `--agent-remove-partial NAME`, removes the leftover of an interrupted clone (an instance directory
+  without `lima.yaml`, which `limactl delete -f` refuses) in the account's own Lima home - only a name of Lima's rule,
+  only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
+  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
   read-only `pfctl` commands of the boundary check.
 - Each slot has a pinned Lima SSH port `WORKVM_SSH_PORT_BASE + slot` (default base 47200, `ssh.localPort` in the
@@ -303,7 +442,8 @@ machine-id at first boot (cloud-init new instance-id).
   without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `WORKVM_IDLE_SECONDS` or gave its
-  slot to a waiting request; no longer written). Runs still `running` at teardown are recorded with
+  slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
+  job's script and was replaced by a larger one, §2.1). Runs still `running` at teardown are recorded with
   state `lost`. The teardown is shielded from cancellation and waits (at most 300 s) for the log captures of the VM.
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
   it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry.
@@ -477,8 +617,9 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the
   operation succeeds with the run's state.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
-  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes) while a run is queued,
-  starting or running joins it (same `run_id` and result). A finished run is never joined.
+  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
+  `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
+  `run_id` and result). A finished run is never joined.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,

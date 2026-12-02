@@ -6,12 +6,16 @@ started the session's turn, stamped at the receipt (`operation.actor_id`, `crede
 acting user acts with no identity at all (`github_not_connected`; the pipeline rejects it at once). Every opening of a
 record goes through `credentials.acting` (`acting.opened`, `acting.opened_identity`).
 
-**Usable** (`usable`): for an operation of a task in organization O, an identity record is usable by H when it is H's
-own (owner = H, source `own`), a company record of O while H is an active user member of O in the verified membership
-log (`task_org`), or a company record of the operator's organization (`config.operator_github_org`, ADR-078 section
-7) while H is an active user member of that organization (`operator`). Never another person's personal record and
-never another organization's. The owner and its kind come from the verified record (`credentials.identities`); a hub
-cannot change them.
+**Usable** (`usable`): for an operation of a task in organization O and workgroup W, an identity record is usable by H
+when it is H's own (owner = H, source `own`), a company record of O enabled for W (`selection.enabled`, ADR-113) while
+H is an active user member of O in the verified membership log (`task_org`), or a company record of the operator's
+organization (`config.operator_github_org`, ADR-078 section 7) of another organization than O while H is an active
+user member of that organization (`operator`). Never another person's personal record and never another
+organization's. **In a private organization** (the `private` flag of O's verified genesis, ADR-113 section 1) only
+H's own record is usable: no company record, no default, no operator's account - every `github.*` write acts with the
+connection of the person who gave the instruction, and without one the operation waits for it. An organization whose
+log is not loaded counts as private. The owner and its kind come from the verified record (`credentials.identities`);
+a hub cannot change them. `usable_in` reads the enablement for one record and calls `usable`.
 
 **Resolution** (`resolve`, run first by every `github.*` pre-check, `resolved(check)`): the first of
 
@@ -25,9 +29,9 @@ cannot change them.
    `cred` epoch has not reached this device), **holds** the operation (`github_not_connected`): it never falls through
    to H's personal account or the operator's;
 6. H's own primary record (`acting.opened`, fetched on demand);
-7. the operator's account: the newest company record (header time) of the operator's organization whose body has
-   `source:"operator"`, among the cached records of that organization (listed at the hub first when none is cached,
-   `identities.known`).
+7. the operator's account (never in a private organization): the newest company record (header time) of the
+   operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
+   at the hub first when none is cached, `identities.known`).
 
 Nothing usable is `github_not_connected` (held). A hub that cannot be reached while a record is needed is
 `upstream_error` (a pre-check is not retried; the session may ask again).
@@ -67,7 +71,12 @@ from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-FORBIDDEN = "The GitHub identity may not be used for the person who gave this instruction."
+FORBIDDEN = (
+    "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
+    " company account not enabled for this workgroup). Next step for that person: choose another GitHub account or"
+    " Automatic for the task on its page, or ask an admin of the organization to enable the company account for this"
+    " workgroup."
+)
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
@@ -137,16 +146,34 @@ def member(book: OrgBook, org: str, user: str) -> bool:
     return found is not None and found.kind == "user"
 
 
-def usable(context: Any, book: OrgBook, owner: str, owner_kind: str, *, user: str, org_id: str) -> str | None:
-    """Why `user` may use a record of `owner` in a task of `org_id` (`own`, `task_org`, `operator`), else None."""
+def private(book: OrgBook, org_id: str) -> bool:
+    """The organization is a private one (module docstring; True while its log is not loaded)."""
+    log = book.log(org_id)
+    return log is None or log.state.private
+
+
+def usable(
+    context: Any, book: OrgBook, owner: str, owner_kind: str, *, user: str, org_id: str, enabled: bool
+) -> str | None:
+    """Why `user` may use a record of `owner` in a task of `org_id` (`own`, `task_org`, `operator`), else None;
+    `enabled`: the record is enabled for the task's workgroup."""
     if owner_kind == USER:
         return OWN if owner == user else None
-    if owner == org_id and member(book, org_id, user):
-        return TASK_ORG
+    if private(book, org_id):
+        return None
+    if owner == org_id:
+        return TASK_ORG if enabled and member(book, org_id, user) else None
     operator = operator_org(context)
     if operator is not None and owner == operator and member(book, operator, user):
         return OPERATOR
     return None
+
+
+async def usable_in(context: Any, book: OrgBook, found: Identity, *, user: str, session: Any) -> str | None:
+    """`usable` for the record `found` in the session's task (the enablement read from the store)."""
+    async with store_session(context.pool) as conn:
+        enabled = await selection.enabled(conn, found.id, session.wg_id)
+    return usable(context, book, found.owner, found.owner_kind, user=user, org_id=session.org_id, enabled=enabled)
 
 
 def valid_token(body: Mapping[str, Any]) -> bool:
@@ -172,7 +199,7 @@ async def _explicit(context: Any, book: OrgBook, request: PrecheckRequest, user:
         raise not_connected() from None
     if found is None:
         raise not_connected()
-    source = usable(context, book, found.owner, found.owner_kind, user=user, org_id=request.session.org_id)
+    source = await usable_in(context, book, found, user=user, session=request.session)
     if source is None:
         raise forbidden()
     if not await opens(context, request.operation, found):
@@ -191,7 +218,7 @@ async def _default(
     if found is None:
         raise Held
     org = request.session.org_id
-    source = usable(context, book, found.owner, found.owner_kind, user=user, org_id=org)
+    source = await usable_in(context, book, found, user=user, session=request.session)
     if found.owner_kind != ORG or found.owner != org or source is None:
         return None
     if not await opens(context, request.operation, found):
@@ -218,13 +245,14 @@ async def primary(context: Any, operation: Any) -> Resolved | None:
 
 async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user: str) -> Resolved | None:
     org = operator_org(context)
-    if org is None or not member(book, org, user):
+    if org is None or not member(book, org, user) or private(book, request.session.org_id):
         return None
     found = await identities.known(context, org)
     for item in sorted(found, key=lambda item: str(item.record["header"]["ts"]), reverse=True):
         if await opens(context, request.operation, item, operator=True):
             # a company record of an organization H is a member of: `task_org` when it is the task's own organization
-            source = usable(context, book, item.owner, item.owner_kind, user=user, org_id=request.session.org_id)
+            # and enabled for the workgroup, else the operator's account of E-06
+            source = await usable_in(context, book, item, user=user, session=request.session)
             return Resolved(item.id, item.owner, item.owner_kind, False, source or OPERATOR, user, item.version)
     return None
 

@@ -26,6 +26,7 @@
         "merge",
         "decision",
         "stuck",
+        "paused",
         "result",
         "todo",
         "working",

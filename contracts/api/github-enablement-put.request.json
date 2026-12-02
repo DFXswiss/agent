@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/github-enablement-put.request.json",
+  "title": "PUT /v1/github-identities/{id}/workgroups request",
+  "description": "The complete list of the workgroups of its organization in which a company GitHub account may be chosen for a task, be the workgroup's default and act through the organization's default (03-api.md section 4.8, ADR-113); org admins only; an empty list withdraws it everywhere; a workgroup named twice is 400 request_invalid. Never for a personal record or in a private organization (403 identity_forbidden); a workgroup of another organization or an archived one is 404 not_found.",
+  "type": "object",
+  "properties": {
+    "wg_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    }
+  },
+  "required": [
+    "wg_ids"
+  ],
+  "additionalProperties": false
+}

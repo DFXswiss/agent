@@ -302,9 +302,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   | `person` | With a person | Bei einer Person | `open_person`: `needs_decision/assigned` (the entry names the person: "Waiting for Ada" / "Wartet auf Ada") |
   | `merge` | Waiting for the merge | Wartet auf Merge | `open_merge`: `needs_decision/merge` (the entry names its pull requests, `PullLine`) |
   | `decision` | Needs a decision | Braucht eine Entscheidung | `open_decision`: every other `needs_decision` (a connection, credit, a computer, model quota) and the user's subscriptions that need their owner |
-  | `stuck` | Stuck | Steckt fest | `open_stuck`: `blocked` (what somebody must push; its restart is HOT-51's) |
+  | `stuck` | Stuck | Steckt fest | `open_stuck`: `blocked` except `quota_wait` (what somebody must push; its restart is HOT-51's); cards "Failed" |
+  | `paused` | Paused | Pausiert | `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused" |
   | `result` | Result ready | Ergebnis liegt vor | `open_result`: `done` without `done/closed` and `done/unstarted` – the agent ended its turn and nobody booked the task done |
-  | `todo` | Not started | Nicht begonnen | `open_todo`: `done/unstarted` – nobody started an agent on the task (a captured task) |
+  | `todo` | No agent started | Kein Agent gestartet | `open_todo`: `done/unstarted` – nobody started an agent on the task (a captured task); cards "No agent started" |
   | `working` | Running | Läuft | `open_working`: `working` |
 
   Every task that is not closed counts in exactly one of them; their sum is shown as "n open" (the same numbers as
@@ -359,21 +360,31 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
-  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
-  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
+  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
+  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
+  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
+  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
+  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
-  with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
-  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
-  figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
-  reset (its time),
-  measuring device, checked (time of the
-  reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
-  page.
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
+  with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
+  The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
+  (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
+  level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
+  "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
+  release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
+  one with several lists a provider line each. The third level of the page adds what the former table showed and the
+  levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
+  (time of the record), and the way to the settings section where a subscription is renamed, noted, its use set,
+  logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line. The table
+  is gone. Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
+  sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
+  (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
+  less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
+  the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
+  (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
-  be measured, or soon will not be, shows on the card, the page and in the table what is to be done, with its button
+  be measured, or soon will not be, shows on the card and the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
   being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
   platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
@@ -385,11 +396,13 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
   they are no task) as long as the hub names the need; a `subscription.attention`
-  notification arriving live (the stream is opened with `account=1`) loads them again at once.
+  notification arriving live (the stream is opened with `account=1`) loads them again at once. The page has its own
+  navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
+  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`); the settings keep their link to it.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
-  `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
+  `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
-  its name as in the table, another person's as "Subscription of <name>"), the span, the measured use of the window
+  its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
   with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
   "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
   the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
@@ -400,12 +413,55 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   every minute.
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
-  an empty list shows one short line. It carries no number of its own: the tile does.
+  an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
+  organization, the list only the shown one; where the two differ, the line right below the list's heading names the
+  split (`tileSplit`: "55 here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
+  Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
+  list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
-  title (opened in the browser), workgroup, responsible person (the signed owner), main agent with its state, the
-  reason in plain words (ADR-076 §1 table), last activity and running time; "Running" also shows the phase and the
-  number of active subagents. Expanding an entry loads its session tree (`GET /v1/tasks/{task}`): main agent,
-  subagents indented below the agent they report to, each with its state (at most 100 shown, the rest counted).
+  title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
+  activity and running time; "Running" also shows the number of active subagents. Expanding an entry loads its session
+  tree (`GET /v1/tasks/{task}`): main agent, subagents indented below the agent they report to, each with its state (at
+  most 100 shown, the rest counted).
+- **One state per card** (2026-12-01: „es steht "niemand arbeitet daran" und gleichzeitig "in Arbeit" ???“): an
+  entry, and a main agent of "By person" (§4.0a), shows exactly one state of its agent, in one vocabulary derived from
+  the real data (`core/attention/agent-state.ts`): the task's attention record, the state of its main session and the
+  task row – never the ticket status of ADR-107. The entry shows neither the ticket status, nor the task's state
+  badge, nor "Main agent: …".
+
+  | State | English | Deutsch | When |
+  |---|---|---|---|
+  | `working` | Agent is working | Agent arbeitet | only while a session works: `working/working` while the main session is unknown or `working`; `working/operation`, `working/subagents` |
+  | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle`; a `working` record whose main session is already `idle`, `stopping` or `stopped` |
+  | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` and `merge` |
+  | `merge` | Waiting for the merge | Wartet auf Merge | `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53) |
+  | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned`; with the person's name where the directory knows it: "Waiting for Ada" / "Wartet auf Ada" (HOT-53) |
+  | `starting` | Starting | Startet | `working/queued`, `working/starting`, a main session in a start state |
+  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait`, a failed main session |
+  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself), a suspended main session |
+  | `closed` | Closed | Abgeschlossen | a closed task; `done/closed` while the row is not open again (a reopened row overtakes it) |
+  | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41): the hub's `done/unstarted` (HOT-53), from an older hub `done/idle` |
+
+  Without a record (or with a category the release does not know) the main session's state decides, then the task
+  row's. Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
+  their time; the words of the states themselves are this table's) only where it says more than the word ("Failed ·
+  The computer is not reachable", "Question for you · The agent asks for your approval"); `question`, `assigned`,
+  `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word,
+  never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
+  `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
+  (`none`); the subagents only while the agent works. Each tile of the start page holds the tasks of one situation
+  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
+  "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
+  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting" (and a
+  card whose session already ended its turn before the record followed), "Waiting for an answer" and "Needs a
+  decision" the cards "Question for you" (with the reason beside it), "With a person" the cards "Waiting for …".
+- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
+  ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
+  them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
+  decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
+  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
+  head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
+  person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
@@ -446,7 +502,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
   sorted by name. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
-  50, at most 50 in the DOM): name and handle, title, workgroup, state, the attention reason, the GitHub identity
+  50, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
   rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand. Works on a phone (single column,
   controls ≥ 44 px).
@@ -540,9 +596,10 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 5.1 Task list (`/o/:org/w/:wg`)
 
-Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge,
-owner display name, last activity; filter by state. Composer at the top (same as §4.1) for users with `wg:write`. Task
-creation is possible in any workgroup with write access.
+Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge
+(the one state of §4.0; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
+state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
+write access.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
@@ -589,7 +646,10 @@ further" button that starts the next request of at most 10 pages. While a search
 "Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
-starts. Rows show status, urgency, person and topic. Both lists filter by person, topic, urgency and status at the hub
+starts. Rows show status, urgency, person and topic. The status is the person's bookkeeping, not the agent's state,
+and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
+progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
+of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
 (`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
 search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
 organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
@@ -600,7 +660,7 @@ user reads: every organization of `GET /v1/me` with a verified log and every rea
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
 offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
 tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
-has no agent and counts as "Not started"), then per status and per urgency
+has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
@@ -688,11 +748,12 @@ Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Det
 the task keeps working.
 
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
-  ("Workgroup without a name" until its name is known), the state of the task's agent – "In progress", "Waiting for a
-  question", "No agent" (the start page's three groups and words, from the task's attention record: `attention` of
-  `GET /v1/tasks/{task}`, then the `attention` frames), "Task closed", or "Not known yet" for a started task whose
-  record has not arrived (a task never started has no agent) –, created by (the signed author, KOR-04) and when, the
-  last change (the later of the last activity and the last state change), and the total of the task's charges as a link
+  ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
+  page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
+  started", …, from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames;
+  before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the
+  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
+  total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
@@ -1041,8 +1102,14 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.3 Devices (`/o/:org/devices`)
 
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
-  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, capacity bar,
-  **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2), and the details CPUs, memory, free disk, running
+  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
+  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
+  load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
+  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
+  that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
+  (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
+  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold,
+  and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1148,6 +1215,19 @@ settings offer the workgroup's default (company accounts of its organization; ad
 shows "as <login>, triggered by <member>" (or "a company account of <org>", "another account"). `409 peer_outdated`
 reads "some devices of this organization must be updated first". A job re-seals own non-primary records under the
 newest `CK` after a rotation.
+
+**Which account writes (ADR-113).** On the screen **GitHub** of an organization each company account shows the
+workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no
+enablement); admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups,
+`PUT /v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the
+own account of the person who gives the instruction, and offers no company account. The workgroup's default and the
+composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
+where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
+header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
+else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits,
+signs and opens the pull requests and names that person as co-author. Each row of the pull-request list says which
+GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
+English.
 
 ### 8.2 Model access
 
@@ -1383,7 +1463,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 ### 12.1 Layout
 
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
+  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring and Subscriptions ("Abos", the
+  page "My subscriptions" of ADR-091, its own entry in every navigation) under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
   (orgs, workgroups) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -1422,7 +1503,8 @@ chunk after the first load.
 
 
 The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` (`core/i18n/lazy/pulls.ts`); only its
-navigation label and tab title are in the first load, as the area `pullnav`. The areas `terminal` (terminal and Claude
+navigation label and tab title are in the first load, as the area `pullnav`; the page "My subscriptions" likewise
+keeps only its navigation label in the first load, as the area `subscriptionsnav`, and its screen stays lazy. The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
@@ -1462,6 +1544,20 @@ Work sidebar with medium neutral links and an active entry in `blue-800` on `blu
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
 VM or session start indicator prohibited by principle 5.
+
+### 12.3b One presentation per piece of information
+
+Every piece of information is shown only once on a page, in one clean, professionally ordered presentation (rule of
+2026-12-02). A page never renders the same data a second time in another form: not a card list and a table of the
+same rows, not a second list, table or panel that repeats the fields of items the page already shows. The levels of one
+presentation (a total, a click its items, a click an item's details) are not a second rendering: a level summarises
+the level it opens (the total of its items, an item's one figure and when it resets – a total over one item may equal
+that item's figure and stays its own figure), and each field of an item stands on one level only. A field that only a
+second rendering offered moves into the one presentation, so removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
+how it is computed, with the numbers it is computed from) is not a second rendering. Another page may show the same
+information in its own context (the card "My subscriptions" of the home page and the page `/subscriptions`).
+Reviews check this rule for every change of a page of the web client: a second rendering of the same data is a
+defect.
 
 ### 12.4 Lists and time
 

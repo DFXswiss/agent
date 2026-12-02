@@ -41,10 +41,11 @@ open.
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull request waits for the merge), `decision` (another
-decision of a person: a connection, credit, a device, model quota), `stuck` (every `blocked` record), `result`
-(`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`: nobody
-started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview and the
-tools count the same tasks.
+decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked` record: somebody must
+push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the card's "Paused"),
+`result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`:
+nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview
+and the tools count the same tasks.
 """
 
 from __future__ import annotations
@@ -194,7 +195,8 @@ OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
 """The overview of the open tasks (the start page's three numbers): overview → the categories it counts. Every record
 falls into exactly one overview except `done/closed` (a closed task is not open); see `overview_of`."""
 SITUATION_ANSWER, SITUATION_PERSON, SITUATION_MERGE, SITUATION_DECISION = "answer", "person", "merge", "decision"
-SITUATION_STUCK, SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "stuck", "result", "todo", "working"
+SITUATION_STUCK, SITUATION_PAUSED = "stuck", "paused"
+SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "result", "todo", "working"
 SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
     {
         # in the order of the start page: what a person must do first
@@ -203,6 +205,7 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
+        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1],)),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
         SITUATION_WORKING: (WORKING, None),
@@ -217,6 +220,7 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
         SITUATION_MERGE: OVERVIEW_WAITING,
         SITUATION_DECISION: OVERVIEW_WAITING,
         SITUATION_STUCK: OVERVIEW_NO_AGENT,
+        SITUATION_PAUSED: OVERVIEW_NO_AGENT,
         SITUATION_RESULT: OVERVIEW_NO_AGENT,
         SITUATION_TODO: OVERVIEW_NO_AGENT,
         SITUATION_WORKING: OVERVIEW_WORKING,

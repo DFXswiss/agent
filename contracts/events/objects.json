@@ -2313,6 +2313,9 @@
         },
         "log": {
           "$ref": "../ops/objects.json#/$defs/log_ref"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -2519,7 +2522,8 @@
                 "failed",
                 "restart",
                 "session_paused",
-                "credit_exhausted"
+                "credit_exhausted",
+                "resized"
               ]
             },
             {
@@ -2630,6 +2634,9 @@
         },
         "reason": {
           "$ref": "../ops/objects.json#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
