@@ -65,7 +65,7 @@ no shell on the device.
 ## Consequences
 - An operator gets speedscope JSON, an SVG flame graph and the hottest frames on their own computer
   (`runbooks/profiling.md`).
-- Work VMs run no guest process and have no target; a guest older than 0.28.0 has no route.
+- Work VMs run no guest process and have no target; a guest older than 0.29.0 has no route.
 - On macOS the runner account gains exactly one root command: the wrapper, which picks the runner's own PID itself.
 - With decision 6 an operator can also run py-spy by hand (`limactl shell <vm> sudo /opt/agent-guest/bin/py-spy
   dump --pid …`); `agent-platform device profile` stays the path that is journaled, bounded and free of local

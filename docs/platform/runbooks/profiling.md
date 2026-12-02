@@ -9,7 +9,7 @@ Scope: taking a CPU profile of a guest VM's `agent_guest.control` or `agent_gues
 
 - The platform role `operator` (the root key's command `grant-role operator --user ID`,
   [platform-root-key.md](platform-root-key.md) §3).
-- Guest VMs of a golden that has py-spy (guest 0.28.0 or newer; an older one answers `failed` `upstream_error`, log
+- Guest VMs of a golden that has py-spy (guest 0.29.0 or newer; an older one answers `failed` `upstream_error`, log
   `result=guest_not_found`).
 - For the runner itself: the device installed with `agent-runner service install --profile platform` as root
   ([runner-installation.md](runner-installation.md) §3). It installs the pinned py-spy, the root-owned wrapper
