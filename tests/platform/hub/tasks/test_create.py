@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device.features import CODEX_APP_SERVER
 from agent_hub.scheduler import load
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
@@ -69,6 +70,103 @@ def test_first_task_is_placed_with_an_estimate(
     assert [row[3] for row in audit_rows(desk, "session.requested")] == [
         {"reason": None, "model_access": None, "model_id": None}
     ]
+
+
+def test_authenticated_codex_selection_requires_and_pins_an_explicit_device_capability(desk: Desk) -> None:
+    writer, device = desk.scene.writer, desk.scene.device
+    task_id = new_id()
+    events = desk.task_events(writer, task_id)
+    body = {"task_id": task_id, "wg_id": desk.wg, "events": events, "agent_kind": "codex-app-server"}
+    absent = writer.browser.post("/v1/tasks", json=body)
+    assert (absent.status_code, absent.json()["error"]) == (409, "peer_outdated")
+    assert desk.rows("SELECT 1 FROM hub.task WHERE id = %s", task_id) == []
+
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CODEX_APP_SERVER], device.id)
+    created = writer.browser.post("/v1/tasks", json=body)
+    assert created.status_code == 200, created.text
+    session_id = created.json()["session"]["session_id"]
+    assert desk.session(session_id)["agent_kind"] == "codex-app-server"
+
+    desk.transition(session_id, "stopped")
+    successor = desk.prompt(writer, task_id).json()["session_id"]
+    assert desk.session(successor)["agent_kind"] == "codex-app-server"
+
+    changed = writer.browser.post("/v1/tasks", json={key: value for key, value in body.items() if key != "agent_kind"})
+    assert (changed.status_code, changed.json()["error"]) == (409, "id_conflict")
+
+    desk.online(desk.scene.other_device)
+    other_task = new_id()
+    pinned = writer.browser.post(
+        "/v1/tasks",
+        json={
+            "task_id": other_task,
+            "wg_id": desk.wg,
+            "events": desk.task_events(writer, other_task),
+            "agent_kind": "codex-app-server",
+            "placement": {"device_id": desk.scene.other_device.id},
+        },
+    )
+    assert (pinned.status_code, pinned.json()["error"]) == (409, "peer_outdated")
+
+
+@pytest.mark.parametrize("form", ["captured", "started", "orchestrator", "analysis"])
+def test_codex_selection_refuses_captured_started_orchestrator_and_analysis_tasks(
+    desk: Desk, world: World, form: str
+) -> None:
+    writer = desk.scene.writer
+    task_id = new_id()
+    events = desk.task_events(writer, task_id)
+    body: dict[str, Any] = {"task_id": task_id, "wg_id": desk.wg, "events": events}
+
+    if form == "captured":
+        body["events"] = events[:1]
+    elif form == "started":
+        body["events"] = events[:1]
+        body["start"] = True
+    elif form == "orchestrator":
+        draft = world.private_org(writer)
+        meta = draft.event(
+            writer, "task.meta", scope="wg", scope_id=draft.default_wg, wg=draft.default_wg, task=task_id
+        )
+        prompt = draft.event(writer, "prompt", scope="wg", scope_id=draft.default_wg, wg=draft.default_wg, task=task_id)
+        body = {
+            "task_id": task_id,
+            "wg_id": draft.default_wg,
+            "events": [meta, prompt],
+            "orchestrator": True,
+        }
+    else:
+        body["analysis"] = {"scope": "wg"}
+    body["agent_kind"] = "codex-app-server"
+
+    response = writer.browser.post("/v1/tasks", json=body)
+
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/agent_kind"]}},
+    )
+    assert desk.rows("SELECT 1 FROM hub.task WHERE id = %s", task_id) == []
+
+
+def test_codex_selection_refuses_a_model_before_writing_the_task(desk: Desk) -> None:
+    writer = desk.scene.writer
+    task_id = new_id()
+    response = writer.browser.post(
+        "/v1/tasks",
+        json={
+            "task_id": task_id,
+            "wg_id": desk.wg,
+            "events": desk.task_events(writer, task_id),
+            "agent_kind": "codex-app-server",
+            "model_id": desk.hub.config.model_catalog.platform_default,
+        },
+    )
+
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/model_id"]}},
+    )
+    assert desk.rows("SELECT 1 FROM hub.task WHERE id = %s", task_id) == []
 
 
 @pytest.mark.parametrize(

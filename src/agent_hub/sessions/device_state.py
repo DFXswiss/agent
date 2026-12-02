@@ -189,6 +189,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
     }
     if row[19]:
         item["model_required"] = True  # the task's model (ADR-641 section 2)
+    if row[23] != "claude-code":
+        item["agent_kind"] = row[23]
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
     if row[18]:
@@ -218,13 +220,14 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        f" COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
+        f" CASE WHEN s.agent_kind = 'codex-app-server' THEN 'api_key' ELSE COALESCE(u.model_access, 'auto') END,"
+        " CASE WHEN s.agent_kind = 'codex-app-server' THEN NULL ELSE COALESCE(t.model_id, {PARENT_MODEL}, u.model_id) END,"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
-        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)), s.agent_kind"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

@@ -83,6 +83,7 @@ class CreateTaskRequest(BaseModel):
     placement: Placement | Literal["automatic"] | None = None
     """A device (and VM), or `"automatic"`: the scheduler chooses and the workgroup default does not apply."""
     github_identity: str | None = None
+    agent_kind: Literal["codex-app-server"] | None = None
     analysis: dict[str, Any] | None = None
     modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(
         default_factory=list, max_length=16
@@ -210,6 +211,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         service.create_task,
         requested=requested,
         github_identity=identity,
+        agent_kind=body.agent_kind,
         author=actor(principal).id,
         analysis=body.analysis,
         modes=list(dict.fromkeys(body.modes)),

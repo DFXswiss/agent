@@ -80,6 +80,7 @@ from agent_hub.sessions.derive import (
     step,
 )
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import task_agent_feature
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, lock_task, refresh_task
 from agent_hub.usage import binding
 
@@ -474,6 +475,7 @@ def _continue(
         binding.online_window(),
         pin=load.task_pin(connection, task.id),
         owner=task.owner_id,
+        required_feature=task_agent_feature(connection, task.id),
     )
     found = failover.successor(
         connection,

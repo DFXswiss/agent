@@ -28,6 +28,7 @@ import {
   SendError,
   sendErrorCode,
   prepareFollowUp,
+  CODEX_AGENT_KIND,
   sendFollowUp,
   sendTask,
   wrapCredentialKey,
@@ -139,6 +140,26 @@ describe('prepareTask', () => {
     expect(chosen.body.model_id).toBe('claude-opus-5-5');
     const fallback = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x' });
     expect(fallback.body).not.toHaveProperty('model_id');
+  });
+
+  it('binds an explicit Codex selection inside signed metadata and leaves the default absent', async () => {
+    const t = await taskWorld();
+    const selected = await prepareTask(t.context, {
+      org: t.org,
+      wg: t.wg,
+      prompt: 'Use Codex',
+      agentKind: CODEX_AGENT_KIND,
+    });
+    expect(selected.body.agent_kind).toBe(CODEX_AGENT_KIND);
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const [meta] = selected.body.events as { header: Record<string, unknown> }[];
+    const sig = b64uDecode(t.me.identity.public().sig);
+    expect(JSON.parse(fromUtf8(await openEvent(key, meta, sig)))).toEqual({
+      title: 'Use Codex',
+      agent_kind: CODEX_AGENT_KIND,
+    });
+    const normal = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'Default' });
+    expect(normal.body).not.toHaveProperty('agent_kind');
   });
 
   it('refuses without write access, without text, above the size limit and in a blocked org', async () => {

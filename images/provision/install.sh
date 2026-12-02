@@ -120,6 +120,59 @@ PY
 chmod 0644 /opt/claude/install.json
 rm -rf "$prefix"
 
+codex_version=$(version codex)
+codex_url=$(version codex_tarball_url)
+codex_sha256=$(version codex_tarball_sha256)
+codex_member=$(version codex_tarball_member)
+codex_member_size=$(version codex_tarball_member_size)
+log "codex $codex_version"
+codex_archive=$(fetch "$codex_url" "$codex_sha256" "codex.tar.gz")
+codex_stage=$CACHE/codex
+rm -rf "$codex_stage"
+install -d -m 0755 "$codex_stage"
+# Read exactly the pinned regular member instead of asking tar to materialise archive paths. Extra members,
+# links, devices and a payload whose size differs from the release pin all make provisioning fail closed.
+python3 -I - "$codex_archive" "$codex_member" "$codex_member_size" "$codex_stage/codex" <<'PY'
+import os, shutil, sys, tarfile
+
+archive_path, expected_name, expected_size_text, target = sys.argv[1:]
+expected_size = int(expected_size_text)
+with tarfile.open(archive_path, mode="r:gz") as archive:
+    members = archive.getmembers()
+    if len(members) != 1 or members[0].name != expected_name or not members[0].isreg():
+        raise SystemExit("codex archive does not contain exactly the pinned regular member")
+    member = members[0]
+    if member.size != expected_size:
+        raise SystemExit("codex archive member size is invalid")
+    source = archive.extractfile(member)
+    if source is None:
+        raise SystemExit("codex archive member is unreadable")
+    with source, open(target, "xb") as output:
+        shutil.copyfileobj(source, output)
+        if output.tell() != expected_size:
+            raise SystemExit("codex archive member size is invalid")
+os.chmod(target, 0o755)
+PY
+install -d -m 0755 /opt/codex
+rm -f /opt/codex/codex /opt/codex/install.json
+install -m 0755 -o root -g root "$codex_stage/codex" /opt/codex/codex
+[ "$(/opt/codex/codex --version)" = "codex-cli $codex_version" ] || die "codex version mismatch"
+/opt/codex/codex app-server --help >/dev/null || die "codex app-server probe failed"
+python3 -I - "$codex_version" "$codex_url" "$codex_sha256" "$codex_member" >/opt/codex/install.json <<'PY'
+import hashlib, json, sys
+
+with open("/opt/codex/codex", "rb") as handle:
+    binary_sha256 = hashlib.sha256(handle.read()).hexdigest()
+print(json.dumps({
+    "archive": {"member": sys.argv[4], "sha256": sys.argv[3], "url": sys.argv[2]},
+    "binary_sha256": binary_sha256,
+    "path": "/opt/codex/codex",
+    "version": sys.argv[1],
+}, sort_keys=True))
+PY
+chmod 0644 /opt/codex/install.json
+rm -rf "$codex_stage"
+
 log "users and groups"
 getent group agent-ctl >/dev/null || groupadd --system agent-ctl
 if ! id -u platform >/dev/null 2>&1; then
@@ -295,10 +348,11 @@ systemctl enable --now nftables.service
 systemctl restart nftables.service
 systemctl enable agent-guest-harden.service agent-guest-control.service agent-guest-api.service
 
-python3 -I - "$claude_version" "$node_version" "$TEST_MODEL_PORT" >/var/lib/agent-golden/install.json <<'PY'
+python3 -I - "$claude_version" "$codex_version" "$node_version" "$TEST_MODEL_PORT" \
+  >/var/lib/agent-golden/install.json <<'PY'
 import json, sys
-port = sys.argv[3]
-print(json.dumps({"claude_code": sys.argv[1], "node": sys.argv[2], "test_mode": bool(port),
+port = sys.argv[4]
+print(json.dumps({"claude_code": sys.argv[1], "codex": sys.argv[2], "node": sys.argv[3], "test_mode": bool(port),
                   "test_model_port": int(port) if port else None}, sort_keys=True))
 PY
 rm -rf "$CACHE"

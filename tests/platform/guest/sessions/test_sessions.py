@@ -134,6 +134,8 @@ def test_create_builds_user_directories_harness_and_records(
     tree = [base / "work", base / "home", base / "home" / ".claude"]
     for path in tree:
         assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    assert not (base / unit.CODEX_STATE_DIR).exists()
+    assert not (base / unit.CODEX_CONFIG_SOURCE).exists()
     seeded = base / "home" / ".claude" / ".claude.json"
     assert stat.S_IMODE(seeded.stat().st_mode) == 0o600
     assert json.loads(seeded.read_text())["projects"] == {str(base / "work"): {"hasTrustDialogAccepted": True}}

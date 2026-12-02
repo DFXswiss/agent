@@ -132,6 +132,14 @@
                 "$ref": "../common.json#/$defs/model_binding",
                 "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of, else - for a child with parent_elsewhere for which neither its task nor its subagent.request named a model (hub.session.requested_model, ADR-818 section 5) - its parent's binding, ADR-791 section 2; the device still drops a listed binding for a child whose subagent.request named a model_id, also one to that model, as its safeguard); the runner serves it only from that family and on that model; absent while the session is not bound"
               },
+              "agent_kind": {
+                "type": "string",
+                "enum": [
+                  "claude-code",
+                  "codex-app-server"
+                ],
+                "description": "pinned runtime of the task; absent from older hubs means claude-code"
+              },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"
               },

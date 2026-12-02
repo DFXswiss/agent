@@ -53,7 +53,7 @@ from agent_runner.loki import reads as log_reads
 from agent_runner.model import limits, operator, policy, provision, selection, uncounted
 from agent_runner.model.selection import Choice
 from agent_runner.orgs.db import session as store_session
-from agent_runner.sessions import records
+from agent_runner.sessions import profiles, records
 from agent_runner.sessions.desired import Desired
 
 UNAVAILABLE = "model_access_unavailable"
@@ -64,6 +64,7 @@ BUDGET = "budget_exceeded"
 DEFAULT_UPSTREAM_ANTHROPIC = "https://api.anthropic.com"
 ATTRIBUTE = "model_provisions"
 OPERATOR = "operator"
+CODEX_AGENT = "codex-app-server"
 """The access label of a subscription of the organization (reported as the access kind `subscription`)."""
 CLAUDE, OPENROUTER = "claude", "openrouter"
 FAMILY_OF = {"subscription": CLAUDE, "api_key": CLAUDE, OPERATOR: CLAUDE, "platform": OPENROUTER}
@@ -319,6 +320,32 @@ async def on_entry(
 def dfx_key(env: Any) -> str | None:
     """The access key of DFX access on this device: the limited DFX key of an org device, None on a platform device."""
     return limits.dfx_key(env.device_id) if env.device_kind == "org" else None
+
+
+async def task_agent(env: Any, desired: Desired) -> str:
+    """The runtime selected in the starter-signed metadata; Codex never trusts the hub field alone."""
+    if env.context is None:
+        return profiles.ROUTE_MISSING
+
+    async def read() -> str:
+        async with env.transaction() as conn:
+            return await profiles.task_agent_kind(
+                conn,
+                env.storage_key,
+                org_id=desired.org_id,
+                wg_id=desired.wg_id,
+                task_id=desired.task_id,
+                owner_id=desired.owner_id,
+            )
+
+    found = await read()
+    if found == profiles.ROUTE_MISSING and desired.agent_kind == CODEX_AGENT:
+        try:
+            await env.refresh_profiles()
+        except Exception:
+            return profiles.ROUTE_INVALID
+        found = await read()
+    return found
 
 
 def serves(env: Any, desired: Desired, step: str) -> bool:

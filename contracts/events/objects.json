@@ -514,6 +514,11 @@
           "type": "string",
           "description": "the repository owner/name of the task (ADR-107 section 4); empty clears it",
           "pattern": "^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100})?$"
+        },
+        "agent_kind": {
+          "type": "string",
+          "const": "codex-app-server",
+          "description": "explicit non-default runtime selected by the task starter; absence means claude-code"
         }
       },
       "required": [

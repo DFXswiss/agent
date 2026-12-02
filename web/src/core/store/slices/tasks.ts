@@ -116,6 +116,8 @@ export interface SessionRow {
   readonly model_id?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
+  /** The runtime of this session; absent from older hubs and sessions created before runtime selection. */
+  readonly agent_kind?: string;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

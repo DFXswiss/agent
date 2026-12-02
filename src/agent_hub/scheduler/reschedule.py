@@ -26,7 +26,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate, NoPlacement, Placement, choose
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import place
+from agent_hub.sessions.lifecycle import place, task_agent_feature
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, lock_session
 
@@ -73,7 +73,11 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 session = cast(SessionRow, lock_session(connection, session_id))
                 if task.state == "closed" or session.device_id is not None or session.state != "requested":
                     continue
-                pick, pinned = load.pinned(load.with_owner(connection, found, task.owner_id), pins[str(task_id)])
+                eligible = load.with_owner(connection, found, task.owner_id)
+                required = task_agent_feature(connection, task.id)
+                if required is not None:
+                    eligible = [item for item in eligible if required in item.features]
+                pick, pinned = load.pinned(eligible, pins[str(task_id)])
                 decision = choose(pick, now=now, pinned=pinned) if pick else load.without_device(connection, wg)
                 if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
                     continue

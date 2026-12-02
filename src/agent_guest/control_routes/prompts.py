@@ -4,8 +4,9 @@
   prompt hash enters ``prompt_registry`` (05 section 4.6 no. 7), with the sender line of its verified author
   (ADR-083 section 1). Unknown session ``404 not_found``; stopped or failed session,
   or a ``prompt_id`` that was already accepted, ``409 state_conflict``; the same ``prompt_id`` with another text
-  ``409 id_conflict``. The registered prompt is then queued for delivery into the TUI (``delivery.py``, GST-06); the
-  result arrives through the journal (``session.state`` ``prompt_accepted`` / ``prompt_refused``).
+  ``409 id_conflict``. The registered prompt is then queued for the explicitly selected Codex lifecycle or for
+  delivery into the Claude TUI (``delivery.py``, GST-06); the result arrives through the journal
+  (``session.state`` ``prompt_accepted`` / ``prompt_refused``).
 * op ``prompt.check {session_id, prompt: string | null} -> {accepted, speaker}`` - the UserPromptSubmit decision of
   the API process (``prompts.PromptRegistry.decide``) with the sender line of exactly the row it accepted, read in
   the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
@@ -24,7 +25,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from agent_guest import delivery
+from agent_guest import delivery, sessions
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
@@ -39,7 +40,13 @@ def register(context: ControlContext, request: Request) -> Response:
         )
     except StateError as error:
         raise HttpError(error.code) from None
-    delivery.manager(context).submit(request.params["id"], request.data["prompt_id"], request.data["text"])
+    manager = sessions.manager(context)
+    try:
+        codex = manager.submit_codex(request.params["id"], request.data["prompt_id"], request.data["text"])
+    except sessions.SessionError as error:
+        raise HttpError(error.code) from None
+    if not codex:
+        delivery.manager(context).submit(request.params["id"], request.data["prompt_id"], request.data["text"])
     return json_response({"state": "registered"})
 
 
@@ -82,12 +89,13 @@ API_OPS = {"prompt.check": check}
 
 
 def agent_starting(context: ControlContext, session_id: str) -> None:
-    delivery.manager(context).agent_starting(session_id)
+    if sessions.manager(context).agent_kind(session_id) == "claude":
+        delivery.manager(context).agent_starting(session_id)
 
 
 def startup(context: ControlContext) -> None:
     for session in context.state.sessions():
-        if session.state == "agent_starting":
+        if session.state == "agent_starting" and sessions.manager(context).agent_kind(session.id) == "claude":
             delivery.manager(context).agent_starting(session.id)
 
 

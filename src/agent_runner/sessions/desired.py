@@ -43,6 +43,7 @@ SESSION_STATES = frozenset(
     }
 )
 PREFERENCES = frozenset({"auto", "subscription", "api_key", "platform"})
+AGENT_KINDS = frozenset({"claude-code", "codex-app-server"})
 _VM_ID_RE = re.compile(r"^vm-[0-9a-f]{8}$")
 
 
@@ -58,6 +59,7 @@ class Desired:
     owner_id: str
     model_access_pref: str
     model_id_pref: str | None
+    agent_kind: str = "claude-code"
     resume_from: str | None = None
     vm_id_pref: str | None = None
     vm_dedicated: bool = False
@@ -131,6 +133,7 @@ def parse(item: object) -> Desired:
         owner_id=wire.uuid_text(data.get("owner_id"), "sessions"),
         model_access_pref=_text(data.get("model_access_pref"), "sessions", PREFERENCES),
         model_id_pref=None if model is None else _text(model, "sessions"),
+        agent_kind=_text(data.get("agent_kind", "claude-code"), "sessions", AGENT_KINDS),
         resume_from=None if resume is None else wire.uuid_text(resume, "sessions"),
         vm_id_pref=vm,
         vm_dedicated=dedicated,

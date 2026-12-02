@@ -53,6 +53,7 @@ def test_config(hub: HubHarness) -> None:
     assert body["defaults"] == {"platform": "deepseek/deepseek-v4.1-flash-1017"}
     assert body["models"]["platform"] == ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro"]
     assert "claude-opus-5-5" in body["models"]["api_key"]
+    assert body["models"]["openai_api_key"] == []
     assert body["models"]["subscription"] == body["models"]["api_key"]
 
 

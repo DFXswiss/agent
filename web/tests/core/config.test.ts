@@ -78,4 +78,10 @@ describe('isPlatformConfig', () => {
     expect(isPlatformConfig(null)).toBe(false);
     expect(isPlatformConfig(valid)).toBe(true);
   });
+
+  it('keeps accepting an older hub without the OpenAI model route', () => {
+    const models = { ...valid.models };
+    delete (models as Partial<typeof models>).openai_api_key;
+    expect(isPlatformConfig({ ...valid, models })).toBe(true);
+  });
 });

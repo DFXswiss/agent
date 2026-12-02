@@ -1,0 +1,9 @@
+{
+  "wire_api": "openai_chat_completions",
+  "upstream_base_url": "https://api.openai.com",
+  "auth_header": "authorization",
+  "auth_value": "Bearer test-openai-key-not-real",
+  "extra_headers": [],
+  "access": "api_key",
+  "models_allowed": []
+}

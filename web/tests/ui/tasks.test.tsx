@@ -24,6 +24,7 @@ import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
 import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
 import { MOVE_ACTION } from '../../src/core/sessions/moves';
 import { FROM, moveRow, TO } from '../core/sessions/move-rows';
+import { MODELS } from '../core/tasks/models-fixtures';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 
@@ -61,6 +62,100 @@ function created(t: TaskWorld, body: unknown) {
 }
 
 describe('composer', () => {
+  it('offers Codex only for a capable device, hides its model choice and sends no model', async () => {
+    const t = await taskWorld();
+    const device = '0190f000-0000-7000-8000-0000000000d1';
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [{ device_id: device, kind: 'org', online: true, vms: [] }],
+      placement: null,
+    }));
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: device,
+          kind: 'org',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: '2026-11-21T12:00:00.000Z',
+          features: ['agent.codex-app-server'],
+        },
+      ],
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
+    t.client.on('POST /v1/tasks', (body) => created(t, body));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('composer.agent-kind')).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId('composer.model')).toBeVisible());
+    fireEvent.change(screen.getByTestId('composer.model'), { target: { value: 'claude-opus-5-5' } });
+    fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'codex-app-server' } });
+    expect(screen.queryByTestId('composer.model')).toBeNull();
+    fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'claude-code' } });
+    expect(screen.getByTestId('composer.model')).toHaveValue('claude-opus-5-5');
+    fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'codex-app-server' } });
+    expect(screen.queryByTestId('composer.model')).toBeNull();
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Use Codex' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    const body = t.client.of('POST /v1/tasks')[0]!.body;
+    expect(body).toMatchObject({ agent_kind: 'codex-app-server' });
+    expect(body).not.toHaveProperty('model_id');
+  });
+
+  it('does not offer Codex when the authenticated device list lacks the capability', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices')).toHaveLength(1));
+    expect(screen.queryByTestId('composer.agent-kind')).toBeNull();
+  });
+
+  it('keeps Codex selected and refuses submission when its capability disappears', async () => {
+    const t = await taskWorld();
+    const device = '0190f000-0000-7000-8000-0000000000d1';
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [{ device_id: device, kind: 'org', online: true, vms: [] }],
+      placement: null,
+    }));
+    let reads = 0;
+    t.client.on('GET /v1/me/devices', () => {
+      reads += 1;
+      return {
+        devices:
+          reads === 1
+            ? [
+                {
+                  device_id: device,
+                  kind: 'org',
+                  org_id: t.org,
+                  wg_ids: [t.wg],
+                  online: true,
+                  last_seen_at: '2026-11-21T12:00:00.000Z',
+                  features: ['agent.codex-app-server'],
+                },
+              ]
+            : [],
+      };
+    });
+    t.client.on('POST /v1/tasks', (body) => created(t, body));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('composer.agent-kind')).toBeVisible());
+    fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'codex-app-server' } });
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Keep Codex' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(screen.getByTestId('composer.codex-unavailable')).toBeVisible());
+    expect(screen.getByTestId('composer.agent-kind')).toHaveValue('codex-app-server');
+    expect(screen.getByTestId('composer.send')).toBeDisabled();
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+
+    fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'claude-code' } });
+    expect(screen.queryByTestId('composer.codex-unavailable')).toBeNull();
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('agent_kind');
+  });
+
   it('fills from the chips, shows the GitHub hint and sends with Ctrl+Enter to the task page', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));

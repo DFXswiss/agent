@@ -33,9 +33,13 @@ def test_the_packaged_catalog_is_the_contract_example_and_matches_the_schema() -
     catalog = load_catalog(None)
     assert catalog.policy("platform").default == FLASH
     assert catalog.policy("api_key").default is None
+    assert catalog.policy("openai_api_key").default is None
     assert catalog.policy("subscription").default is None
     assert OPUS in catalog.policy("subscription").allowed
     assert catalog.models[FLASH].price == Price(input=0.15, output=0.6, cache_read=0.003, cache_write=0.15)
+    compatible = packaged()
+    del compatible["access"]["openai_api_key"]
+    assert parse_catalog(compatible).policy("openai_api_key").allowed == ()
 
 
 def test_list_cost_is_tokens_times_the_price_per_million_tokens() -> None:
@@ -63,6 +67,32 @@ def test_catalog_file_is_loaded(tmp_path: Path) -> None:
     assert (caught.value.code, caught.value.name) == ("model_catalog_invalid", "file")
     with pytest.raises(RunnerError):
         load_catalog(tmp_path / "missing.json")
+
+
+def test_optional_openai_route_is_separate_from_claude_access() -> None:
+    data = packaged()
+    data["access"]["openai_api_key"] = {"default": OPUS, "allowed": [OPUS]}
+    catalog = parse_catalog(data)
+    assert catalog.policy("openai_api_key").default == OPUS
+    assert catalog.policy("openai_api_key").allowed == (OPUS,)
+    assert catalog.enabled_default("openai_api_key") == OPUS
+
+
+def test_optional_openai_route_may_be_explicitly_disabled() -> None:
+    data = packaged()
+    data["access"]["openai_api_key"] = {"default": None, "allowed": []}
+    catalog = parse_catalog(data)
+    assert catalog.policy("openai_api_key").default is None
+    assert catalog.enabled_default("openai_api_key") is None
+
+
+@pytest.mark.parametrize("route", [[], {"default": OPUS, "allowed": []}, {"default": OPUS, "allowed": ["x"]}])
+def test_malformed_optional_openai_route_is_disabled_without_breaking_claude(route: object) -> None:
+    data = packaged()
+    data["access"]["openai_api_key"] = route
+    catalog = parse_catalog(data)
+    assert catalog.policy("openai_api_key").default is None
+    assert catalog.policy("platform").default == FLASH
 
 
 def _broken(mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:

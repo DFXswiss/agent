@@ -104,6 +104,41 @@ describe('task page', () => {
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
   });
 
+  it('opens a plain Codex link on Details and its terminal link in the shared Chat', async () => {
+    const { t, router } = await taskPage({
+      search: '',
+      session: { state: 'working', agent_kind: 'codex-app-server' },
+    });
+    expect(screen.queryByTestId('task.tabs.terminal')).toBeNull();
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('task.details.summary')).toBeVisible();
+
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/t/${TASK}?tab=terminal`);
+    });
+    expect(router.state.location.search).toBe('?tab=terminal');
+    expect(screen.getByTestId('task.tabs.chat')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('chat')).toBeVisible();
+    expect(screen.getByTestId('chat.composer')).toBeVisible();
+    expect(screen.getByTestId('chat.control.stop')).toBeVisible();
+
+    put(t, verified(t, 'session.output', { text: 'Streaming from Codex' }, { session: MAIN }));
+    expect(await screen.findByTestId('markdown')).toHaveTextContent('Streaming from Codex');
+
+    fireEvent.click(screen.getByTestId('task.tabs.sessions'));
+    await screen.findByTestId('sessions');
+    expect(router.state.location.search).toBe('?tab=sessions');
+    expect(screen.getByTestId('task.tabs.sessions')).toHaveAttribute('aria-current', 'page');
+
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/t/${TASK}?tab=terminal`);
+    });
+    expect(router.state.location.search).toBe('?tab=terminal');
+    expect(screen.getByTestId('task.tabs.chat')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('chat')).toBeVisible();
+    expect(screen.queryByTestId('task.tabs.terminal')).toBeNull();
+  });
+
   it('shows the loading state, then the catalog error of a task that cannot be loaded', async () => {
     const t = await taskWorld();
     let fail: () => void = () => undefined;

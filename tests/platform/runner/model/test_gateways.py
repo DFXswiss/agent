@@ -20,7 +20,7 @@ from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.model import access, gateways, uncounted
+from agent_runner.model import access, gateways, operator, uncounted
 from agent_runner.model.access import provisions
 from agent_runner.model.reconcile import STEPS
 from agent_runner.model.uncounted import usd_of
@@ -293,6 +293,44 @@ def test_a_deleted_credential_is_withdrawn_at_once(store_dsn: str) -> None:
         await gateways.on_purge(env.context, desired().owner_id, "github")
 
     run(store_dsn, body)
+
+
+def test_a_deleted_openai_key_withdraws_only_the_codex_api_key_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = SimpleNamespace(id=session_id(), owner_id=desired().owner_id, model_access="api_key")
+    service = SimpleNamespace(env=object(), tasks={session.id: object()})
+    withdrawn: list[tuple[object, str]] = []
+
+    async def live(*_args: object) -> list[object]:
+        return [session]
+
+    async def selected(*_args: object) -> str:
+        return access.CODEX_AGENT
+
+    async def unbound(*_args: object) -> None:
+        return None
+
+    async def take(_env: object, found: object, cause: str) -> None:
+        withdrawn.append((found, cause))
+
+    monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+    monkeypatch.setattr(gateways, "live_sessions", live)
+    monkeypatch.setattr(gateways, "desired_of", lambda *_args: desired(agent_kind=access.CODEX_AGENT))
+    monkeypatch.setattr(access, "task_agent", selected)
+    monkeypatch.setattr(operator, "bound", unbound)
+    monkeypatch.setattr(gateways, "withdraw", take)
+
+    asyncio.run(gateways.on_purge(object(), session.owner_id, "anthropic_api_key"))
+    assert withdrawn == []
+    asyncio.run(gateways.on_purge(object(), session.owner_id, "openai_api_key"))
+    assert withdrawn == [(session, "credential_deleted")]
+    withdrawn.clear()
+
+    async def mismatched(*_args: object) -> str:
+        return "claude-code"
+
+    monkeypatch.setattr(access, "task_agent", mismatched)
+    asyncio.run(gateways.on_purge(object(), session.owner_id, "openai_api_key"))
+    assert withdrawn == [(session, "route_invalid")]
 
 
 def test_the_renewal_withdraws_what_is_gone(store_dsn: str) -> None:

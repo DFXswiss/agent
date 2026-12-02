@@ -75,7 +75,7 @@ from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions.derive import DEVICE_FAILED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
+from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session, task_agent_feature
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 from agent_hub.usage import binding
 
@@ -641,6 +641,7 @@ def carry_over(
             binding.online_window(),
             pin=load.task_pin(connection, task.id),
             owner=task.owner_id,
+        required_feature=task_agent_feature(connection, task.id),
         )
     )
     new_id = UUID(uuid7(int(created.timestamp() * 1000)))

@@ -325,7 +325,24 @@ def write(tmp_path: Path, content: bytes | str) -> str:
 def test_the_example_catalog_is_valid() -> None:
     catalog = parse_model_catalog(example_catalog())
     assert catalog.allowed["api_key"][0] == "claude-opus-5-5"
+    assert catalog.allowed["openai_api_key"] == ()
     assert catalog.document["version"] == 1
+
+
+def test_catalog_without_optional_openai_access_stays_compatible(tmp_path: Path) -> None:
+    document = example_catalog()
+    del document["access"]["openai_api_key"]
+    config = load_config(hub_environ(AGENT_HUB_MODEL_CATALOG=write(tmp_path, json.dumps(document))))
+    assert config.model_catalog.allowed["openai_api_key"] == ()
+
+
+def test_catalog_accepts_an_explicit_openai_route() -> None:
+    document = example_catalog()
+    model = "gpt-5.3-codex"
+    document["models"][model] = copy.deepcopy(document["models"]["claude-haiku-5-5"])
+    document["access"]["openai_api_key"] = {"default": model, "allowed": [model]}
+    catalog = parse_model_catalog(document)
+    assert catalog.allowed["openai_api_key"] == (model,)
 
 
 @pytest.mark.parametrize(
@@ -345,6 +362,17 @@ def test_catalog_file_refusals(tmp_path: Path, content: bytes | str, rule: str) 
     assert rule in message
 
 
+def test_catalog_file_refuses_a_repeated_model(tmp_path: Path) -> None:
+    document = example_catalog()
+    model = next(iter(document["models"]))
+    declaration = f"{json.dumps(model)}: {json.dumps(document['models'][model])}"
+    serialized = json.dumps(document)
+    repeated = serialized.replace(f'"models": {{{declaration}', f'"models": {{{declaration}, {declaration}', 1)
+    assert repeated != serialized
+    message = refused(hub_environ(AGENT_HUB_MODEL_CATALOG=write(tmp_path, repeated)))
+    assert "repeats a key" in message
+
+
 def test_catalog_rules(tmp_path: Path) -> None:
     document = example_catalog()
     document["access"]["platform"]["allowed"] = ["deepseek/deepseek-v4-pro"]
@@ -357,6 +385,18 @@ def test_catalog_rules(tmp_path: Path) -> None:
     document = example_catalog()
     document["access"]["subscription"]["default"] = "claude-unlisted"
     with pytest.raises(CatalogInvalid, match="listed under models"):
+        parse_model_catalog(document)
+    document = example_catalog()
+    document["access"]["openai_api_key"]["default"] = "claude-opus-5-5"
+    with pytest.raises(CatalogInvalid, match=r"access\.openai_api_key\.default must be an allowed"):
+        parse_model_catalog(document)
+    document = example_catalog()
+    document["access"]["unexpected"] = {"default": None, "allowed": []}
+    with pytest.raises(CatalogInvalid, match="optional key openai_api_key"):
+        parse_model_catalog(document)
+    document = example_catalog()
+    document["access"]["openai_api_key"]["allowed"] = "gpt-5.3-codex"
+    with pytest.raises(CatalogInvalid, match=r"access\.openai_api_key\.allowed must be a list"):
         parse_model_catalog(document)
 
 
@@ -407,14 +447,16 @@ def replaced(document: Any, path: tuple[Any, ...], value: Any) -> Any:
 
 
 def schema_and_rules_accept(contracts: Contracts, document: Any) -> bool:
-    """The reference: the JSON Schema plus the three catalog rules a schema cannot state (the third, ADR-641 section 5:
-    a withheld model is never a default or an allowed one)."""
+    """The reference: the JSON Schema plus the catalog rules a schema cannot state, including ADR-641 section 5:
+    a withheld model is never a default or an allowed one."""
     if contracts.errors("model-catalog.json", document):
         return False
     access = document["access"]
-    listed = {access["platform"]["default"]} | {
-        access[kind]["default"] for kind in ("api_key", "subscription") if access[kind]["default"] is not None
-    }
+    defaults = {entry["default"] for entry in access.values() if entry["default"] is not None}
+    openai = access.get("openai_api_key")
+    if openai is not None and openai["default"] is not None and openai["default"] not in openai["allowed"]:
+        return False
+    listed = defaults
     listed |= set(itertools.chain.from_iterable(access[kind]["allowed"] for kind in access))
     withheld = set(document.get("withheld", {})) & listed
     return (

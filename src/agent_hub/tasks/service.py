@@ -1,9 +1,11 @@
 """Writing tasks: creation, follow-up prompts and closing (03-api.md sections 4.6, 4.6.1, 4.6.3; ADR-002).
 
-**`create_task`** (`POST /v1/tasks`, `wg:write`): the body is `{task_id, wg_id, events:[task.meta, prompt]}`; both
+**`create_task`** (`POST /v1/tasks`, `wg:write`): the body is
+`{task_id, wg_id, events:[task.meta, prompt], agent_kind?}`; both
 events must be wg-scope events of that workgroup that name the task (`400 request_invalid` with the pointer
 otherwise). One transaction (03-api.md section 4.6.1 step 3): the events through `append_events`, the task
-(`scheduling`, first `task_transition`), the main session (`requested`, depth 0, `claude-code`), the scheduler's
+(`scheduling`, first `task_transition`), the main session (`requested`, depth 0, Claude by default or an explicitly
+capability-gated Codex app-server), the scheduler's
 decision (device and `estimate_ms` and the task `starting`, or the task stays `scheduling` with a waiting reason of
 03-api.md section 4.6.2), the audit row `task.create`. The task is always created (ADR-075 section 7): a workgroup
 without any active assigned device waits with `no_device` or `platform_access_required`. An optional `placement`
@@ -78,6 +80,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.capacity import rebalance, room
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import CODEX_APP_SERVER
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
@@ -96,7 +99,7 @@ from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, N
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import CODEX_AGENT_KIND, DEFAULT_AGENT_KIND, create_main_session, task_agent_feature
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock_task, refresh_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 from agent_hub.stream import presence
@@ -176,6 +179,7 @@ class Given:
 
     github_identity: UUID | None
     requested: placement.Requested
+    agent_kind: str = DEFAULT_AGENT_KIND
     analysis: dict[str, Any] | None = None
     """The analysis fields the request named (scope, and `since`/`until` when given; ADR-097 section 1): a repetition
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
@@ -235,6 +239,13 @@ def _replayed_create(
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
         raise HubError("id_conflict")
     if _was_imported(connection, task_id) != given.imported:
+        raise HubError("id_conflict")
+    first_kind = connection.execute(
+        "SELECT agent_kind FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at, id LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    stored_kind = DEFAULT_AGENT_KIND if first_kind is None else str(first_kind[0])
+    if stored_kind != given.agent_kind:
         raise HubError("id_conflict")
     results = []
     for event in events:
@@ -336,30 +347,49 @@ def _placed(
     requested: placement.Requested,
     now: datetime,
     captured: bool,
+    agent_kind: str,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107)."""
     pin = placement.for_new_task(connection, wg_id, requested)
     if captured:
         return pin, None
-    return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
+    required = CODEX_APP_SERVER if agent_kind == CODEX_AGENT_KIND else None
+    if required is not None:
+        available = load.inputs(
+            connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user
+        ).candidates
+        if not any(item.online and item.keys and required in item.features for item in available):
+            raise HubError("peer_outdated", detail={"devices": [item.device_id for item in available]})
+    return pin, load.decide(
+        connection,
+        wg_id,
+        now,
+        context.config.device_online_seconds,
+        pin=pin,
+        owner=user,
+        required_feature=required,
+    )
 
 
-def _captured(
+def _create_checks(
     events: Sequence[dict[str, Any]],
     *,
     start: bool,
-    analysis: Mapping[str, Any] | None,
     orchestrator: bool,
+    analysis: Mapping[str, Any] | None,
     imported: bool,
+    agent_kind: str,
+    model_id: str | None,
 ) -> bool:
-    """Whether the request captures a task without an agent (only the `task.meta`, no `start`), after the checks of
-    the request's form that need no database: `start` takes only the `task.meta` and never an analysis or the hosted
-    orchestrator, a captured task is no analysis, and only a captured task may be `imported` (`400 request_invalid`
-    with the pointer)."""
+    """Validate the request-only create combinations and return whether the task is captured."""
     if start and (len(events) != 1 or analysis is not None or orchestrator):
         raise HubError("request_invalid", detail={"pointers": ["/start"]})
     captured = len(events) == 1 and not start
+    if agent_kind == CODEX_AGENT_KIND and (captured or start or orchestrator or analysis is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/agent_kind"]})
+    if agent_kind == CODEX_AGENT_KIND and model_id is not None:
+        raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
     if imported and not captured:
@@ -385,6 +415,7 @@ def create_task(
     start: bool = False,
     model_id: str | None = None,
     imported: bool = False,
+    agent_kind: str | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -401,14 +432,17 @@ def create_task(
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
     (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
-    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`). `imported` (ADR-455 section 7): a
+    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`); Codex with a model is `400
+    request_invalid` at `/model_id`. `imported` (ADR-455 section 7): a
     captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
     for any other task)."""
     now = context.clock()
     fields_given = ticket or Ticket()
+    selected_agent = agent_kind or DEFAULT_AGENT_KIND
     given = Given(
         github_identity=github_identity,
         requested=requested,
+        agent_kind=selected_agent,
         analysis=None if analysis is None else dict(analysis),
         ticket=fields_given,
         orchestrator=orchestrator,
@@ -417,7 +451,15 @@ def create_task(
         imported=imported,
     )
     actor = Actor("user", user)
-    captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
+    captured = _create_checks(
+        events,
+        start=start,
+        orchestrator=orchestrator,
+        analysis=analysis,
+        imported=imported,
+        agent_kind=selected_agent,
+        model_id=model_id,
+    )
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -442,7 +484,14 @@ def create_task(
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         pin, decision = _placed(
-            context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            requested=requested,
+            now=now,
+            captured=captured,
+            agent_kind=selected_agent,
         )
         stored = append_events(
             connection,
@@ -515,6 +564,7 @@ def create_task(
             actor=actor,
             effects=outcome.effects,
             triggered_by=user,
+            agent_kind=selected_agent,
         )
         outcome.body = {
             "task": rows.task_json(connection, task_id),
@@ -597,7 +647,13 @@ def _follow_up_placement(
     if move is not None:
         return move, prompts.moved_to(connection, task, move, now, plan=plan)
     return None, load.decide(
-        connection, task.wg_id, now, window, pin=load.task_pin(connection, task.id), owner=task.owner_id
+        connection,
+        task.wg_id,
+        now,
+        window,
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        required_feature=task_agent_feature(connection, task.id),
     )
 
 

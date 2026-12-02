@@ -19,6 +19,8 @@ from tests.platform.hub.kept import history
         ("", ()),
         ("log.admit", ("log.admit",)),
         (" log.admit , beta_1,log.admit ", ("beta_1", "log.admit")),
+        ("agent.codex-app-server", ("agent.codex-app-server",)),
+        ("agent_kind=claude-code,agent_kind=codex", ()),
         ("Log.Admit,-x,.y,a b,é", ()),
         ("a" * 32 + "," + "b" * 33, ("a" * 32,)),
         (

@@ -10,6 +10,8 @@ which keeps it in memory only. This module builds that request for every access 
   catalog's API-key models;
 - `subscription` (the owner's `claude_subscription`): upstream `MODEL_UPSTREAM_ANTHROPIC`, header `Authorization:
   Bearer <token>` (the gateway adds `oauth-2025-04-20` to `anthropic-beta`), the catalog's subscription models.
+- an explicitly selected Codex task (the owner's `openai_api_key`): fixed upstream `https://api.openai.com`,
+  Responses wire, bearer authorization, no extra headers and only the installed `openai_api_key` catalog default.
 
 - `read_platform_key(path)`: the key in `AGENT_RUNNER_OPENROUTER_KEY_FILE`. The file must be a regular file of this
   user, not a symbolic link, readable by nobody else (0600 or stricter) and contain one printable token; otherwise
@@ -37,13 +39,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from agent_runner.model.catalog import Catalog
+from agent_runner.model.catalog import OPENAI_CATALOG_ACCESS, Catalog
 
 MAX_KEY_BYTES = 4096
 WITHDRAWN = "withdrawn"
 # the credential kind of the owner behind an access kind
 CREDENTIAL_KINDS = {"api_key": "anthropic_api_key", "subscription": "claude_subscription"}
 SECRET_FIELDS = {"anthropic_api_key": "key", "claude_subscription": "token"}
+OPENAI_API_KEY = "openai_api_key"
+OPENAI_UPSTREAM = "https://api.openai.com"
 _TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 
 
@@ -135,7 +139,10 @@ def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
     of a further subscription)."""
     if further(credential_kind, body):
         return None
-    value = body.get(SECRET_FIELDS[credential_kind])
+    field = "key" if credential_kind == OPENAI_API_KEY else SECRET_FIELDS.get(credential_kind)
+    if field is None:
+        return None
+    value = body.get(field)
     return value if isinstance(value, str) and _TOKEN_RE.fullmatch(value) else None
 
 
@@ -152,10 +159,27 @@ def owner_credential(*, kind: str, secret: str, upstream: str, catalog: Catalog)
     }
 
 
-def withdrawn_credential(*, kind: str, upstream: str) -> dict[str, Any]:
-    """A provisioning without secret and without allowed models (the access was taken away)."""
-    api_key = kind == "api_key"
+def openai_credential(*, secret: str, catalog: Catalog, model_id: str) -> dict[str, Any]:
+    """The fixed Responses credential for an explicitly selected Codex task."""
+    if model_id not in catalog.policy(OPENAI_CATALOG_ACCESS).allowed or model_id not in catalog.models:
+        raise ValueError("model is not authorized for OpenAI API-key access")
     return {
+        "wire_api": "openai_responses",
+        "upstream_base_url": OPENAI_UPSTREAM,
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {secret}",
+        "extra_headers": [],
+        "access": "api_key",
+        "models_allowed": [{"model_id": model_id, "context_window": catalog.models[model_id].context_window}],
+    }
+
+
+def withdrawn_credential(*, kind: str, upstream: str, wire_api: str | None = None) -> dict[str, Any]:
+    """A provisioning without secret and without allowed models (the access was taken away)."""
+    openai = wire_api == "openai_responses"
+    api_key = kind == "api_key" and not openai
+    return {
+        **({"wire_api": wire_api} if wire_api is not None else {}),
         "upstream_base_url": upstream.rstrip("/"),
         "auth_header": "x-api-key" if api_key else "authorization",
         "auth_value": WITHDRAWN if api_key else f"Bearer {WITHDRAWN}",

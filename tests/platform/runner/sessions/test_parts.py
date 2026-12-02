@@ -123,6 +123,10 @@ def test_desired_sessions_are_parsed() -> None:
     # ADR-112: a session of a test workgroup (absent: an ordinary one)
     tested = replace(desired(5), vm_dedicated=True)
     assert desired_module.parse(wire(tested)) == tested
+    codex = desired(6, agent_kind="codex-app-server")
+    assert desired_module.parse(wire(codex)) == codex
+    legacy = {key: value for key, value in wire(desired(7)).items() if key != "agent_kind"}
+    assert desired_module.parse(legacy).agent_kind == "claude-code"
     assert parsed.vm_dedicated is False
     assert desired_module.vm_choice(tested) == {"dedicated": tested.task_id}
     assert desired_module.vm_choice(parsed) == {}
@@ -153,6 +157,7 @@ def test_desired_sessions_are_parsed() -> None:
         {"model_required": 1},
         {"model_required": "true"},
         {"model_required": None},
+        {"agent_kind": "other"},
     ],
 )
 def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:

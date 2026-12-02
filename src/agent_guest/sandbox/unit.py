@@ -3,8 +3,9 @@
 Builds the ``systemd-run`` argument list with every property of the table in 05 section 4.3: identity, the
 allow-listed environment of 05 section 10.3 (nothing inherited), filesystem, kernel/process and system-call
 hardening, network, the exec allow-list (``exec_paths`` recorded at golden build) and the resources of a main or
-subagent session. The command inside the unit is the Landlock launcher (``landlock.py``) followed by the Claude
-binary. The result is deterministic for equal input and contains no shell syntax (GST-02 quotes it for tmux).
+subagent session. The command inside the unit is the Landlock launcher (``landlock.py``) followed by the fixed
+selected binary (Claude by default, capability-gated Codex in pipe mode). The result is deterministic for equal
+input and contains no shell syntax (GST-02 quotes the Claude path for tmux).
 
 Interface:
 
@@ -41,11 +42,15 @@ SESSIONS_ROOT = "/srv/sessions"
 HARNESS_DIR = "/run/agent-guest/harness"
 RUN_DIR = "/run"
 CLAUDE_BINARY = "/opt/claude/claude"
+CODEX_BINARY = "/opt/codex/codex"
 LAUNCHER = "/opt/agent-guest/agent_guest/sandbox/landlock.py"
 EXEC_PATHS_FILE = "/opt/agent-guest/exec-paths.json"
 BUILD_FILE = "/opt/agent-guest/build.json"
 PLATFORM_PORT = 7700
 UNIT_PREFIX = "agent-session-"
+CODEX_STATE_DIR = "codex"
+CODEX_CONFIG_SOURCE = "config.toml"
+CODEX_CONFIG_TARGET = "config.toml"
 
 # 05 section 10.3: always set, independent of the model access.
 FIXED_MODEL_ENV = (
@@ -100,8 +105,9 @@ class SessionSpec:
     """Input of one session unit.
 
     ``session_id`` is the canonical (lower-case, hyphenated) UUID; ``token`` the session token (b64u);
-    ``model_env`` only keys of ``MODEL_ENV_KEYS``; ``python`` the resolved interpreter path and ``lib_dynload``
-    its extension directory (``interpreter_paths``); ``exec_paths`` the shared objects of ``load_exec_paths``.
+    ``model_env`` only keys of ``MODEL_ENV_KEYS`` and only for Claude; ``python`` the resolved interpreter path and
+    ``lib_dynload`` its extension directory (``interpreter_paths``); ``exec_paths`` the shared objects of
+    ``load_exec_paths``. ``agent`` is a closed local selection; executable paths are not request data.
     """
 
     session_id: str
@@ -111,7 +117,9 @@ class SessionSpec:
     exec_paths: Sequence[str]
     kind: Literal["main", "subagent"] = "main"
     model_env: Mapping[str, str] = field(default_factory=dict)
+    agent: Literal["claude", "codex"] = "claude"
     claude: str = CLAUDE_BINARY
+    codex: str = CODEX_BINARY
     launcher: str = LAUNCHER
 
 
@@ -147,6 +155,18 @@ def harness_file(session_id: str) -> str:
     return f"{HARNESS_DIR}/{_session_uuid(session_id)}.md"
 
 
+def codex_home(session_id: str) -> str:
+    return f"{session_dir(session_id)}/{CODEX_STATE_DIR}"
+
+
+def codex_config_source(session_id: str) -> str:
+    return f"{session_dir(session_id)}/{CODEX_CONFIG_SOURCE}"
+
+
+def codex_config_target(session_id: str) -> str:
+    return f"{codex_home(session_id)}/{CODEX_CONFIG_TARGET}"
+
+
 def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     """The complete unit environment (05 sections 4.3 and 10.3), sorted by name."""
     if not _TOKEN_RE.fullmatch(spec.token):
@@ -154,25 +174,29 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     unknown = sorted(set(spec.model_env) - MODEL_ENV_KEYS)
     if unknown:
         raise UnitError(f"environment not on the allow-list: {', '.join(unknown)}")
+    if spec.agent == "codex" and spec.model_env:
+        raise UnitError("Codex does not accept a model environment")
+    if spec.agent not in ("claude", "codex"):
+        raise UnitError(f"unknown agent {spec.agent!r}")
     for key, value in spec.model_env.items():
         if not value or not _ENV_VALUE_RE.fullmatch(value):
             raise UnitError(f"invalid value for {key}")
     base = session_dir(spec.session_id)
-    env = dict(FIXED_MODEL_ENV)
+    env = {} if spec.agent == "codex" else dict(FIXED_MODEL_ENV)
     env.update(spec.model_env)
     env.update(SESSION_ENV)
-    env.update(
-        HOME=f"{base}/home",
-        CLAUDE_CONFIG_DIR=f"{base}/home/.claude",
-        PLATFORM_SESSION_TOKEN=spec.token,
-        ANTHROPIC_AUTH_TOKEN=spec.token,
-    )
+    env.update(HOME=f"{base}/home", PLATFORM_SESSION_TOKEN=spec.token)
+    if spec.agent == "claude":
+        env.update(CLAUDE_CONFIG_DIR=f"{base}/home/.claude", ANTHROPIC_AUTH_TOKEN=spec.token)
+    else:
+        env["CODEX_HOME"] = codex_home(spec.session_id)
     return sorted(env.items())
 
 
 def exec_allow_list(spec: SessionSpec) -> list[str]:
-    """``ExecPaths=``: the Claude binary, the interpreter, ``lib-dynload`` and the golden's exec paths."""
-    head = [_path(spec.claude), _path(spec.python), _path(spec.lib_dynload)]
+    """``ExecPaths=``: the selected fixed binary, interpreter, dynload and golden paths."""
+    binary = spec.codex if spec.agent == "codex" else spec.claude
+    head = [_path(binary), _path(spec.python), _path(spec.lib_dynload)]
     tail = sorted({_path(path) for path in spec.exec_paths} - set(head))
     return head + tail
 
@@ -202,7 +226,17 @@ def properties(spec: SessionSpec) -> list[str]:
         # only; every unix socket below /run (the resolver's varlink API - DNS past the egress rules -, socket
         # activation of root services, journald) is gone, only the own harness file is bound in.
         f"TemporaryFileSystem={RUN_DIR}:ro,nosuid,nodev,noexec,mode=0755",
-        f"BindReadOnlyPaths={harness_file(spec.session_id)}",
+        "BindReadOnlyPaths="
+        + " ".join(
+            [
+                *(
+                    [f"{codex_config_source(spec.session_id)}:{codex_config_target(spec.session_id)}"]
+                    if spec.agent == "codex"
+                    else []
+                ),
+                harness_file(spec.session_id),
+            ]
+        ),
         "InaccessiblePaths=/etc/agent-guest -/var/lib/agent-guest -/run/agent-guest/control.sock "
         "-/run/agent-guest/api.sock",
         # Beyond the table of 05 section 4.3 (decision SBX-02 no. 24): the system bus, systemd's private socket and
@@ -254,10 +288,20 @@ def properties(spec: SessionSpec) -> list[str]:
 
 def launcher_args(spec: SessionSpec) -> list[str]:
     """The launcher options of a session (05 section 4.3), without program; also the probe's second layer."""
-    return [
+    binary = spec.codex if spec.agent == "codex" else spec.claude
+    args = [
         *["--session-dir", session_dir(spec.session_id), "--harness", harness_file(spec.session_id)],
-        *["--exec", _path(spec.claude), "--connect", str(PLATFORM_PORT)],
     ]
+    if spec.agent == "codex":
+        # Codex needs mutable runtime state, but not write access to its root-owned config source or session base.
+        args.append("--session-read-only")
+        for path in (
+            f"{session_dir(spec.session_id)}/work",
+            f"{session_dir(spec.session_id)}/home",
+            codex_home(spec.session_id),
+        ):
+            args += ["--rw", path]
+    return [*args, "--exec", _path(binary), "--connect", str(PLATFORM_PORT)]
 
 
 def launcher_command(

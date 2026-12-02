@@ -2,7 +2,8 @@
 // menu with "Close task" for writers, "Renamed by session" after a `task.set_title` (WEB-09), and the tab frame. Tabs are discovered at `ui/task-tabs/<area>/index.tsx`
 // (ADR-027 section 4): Details (the task itself, the default since the owner's decision of 2026-12-02, ADR-105
 // addendum), Claude Code (KONZEPT E-43), Chat and Sessions here; Operations, Whiteboard and Audit join from their
-// packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
+// packages. Codex tasks hide Claude Code, and their requested `?tab=terminal` opens Chat. While "Claude Code" is open
+// the page is the text protocol in Claude Code's look over
 // the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
 // every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
@@ -26,7 +27,7 @@ import { selectNewestTitle, selectRenamed } from '../../../core/operations/renam
 import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { type TaskAction, taskAction } from '../../../core/tasks/details';
-import { loadTask, sendErrorCode } from '../../../core/tasks/send';
+import { CODEX_AGENT_KIND, loadTask, sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -163,9 +164,19 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const may = (action: TaskAction) => writer && taskAction(row, action);
   // the task's attention record for its one state in the head (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
+  const mainAgentKind = useStore(
+    (store) =>
+      row.main_session_id === null ? null : (store.tasks.sessions[row.main_session_id]?.row.agent_kind ?? null),
+    app.store,
+  );
   const now = useNow(false);
-  const tabs = TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
-  const active = TABS.find((tab) => tab.id === activeTab(location.search, tabs))!;
+  // Codex already speaks through the shared Chat, so it has no Claude-specific terminal.
+  const availableTabs = mainAgentKind === CODEX_AGENT_KIND ? TABS.filter((tab) => tab.id !== 'terminal') : TABS;
+  const tabs = availableTabs.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
+  const requested = new URLSearchParams(location.search).get('tab');
+  const selected =
+    mainAgentKind === CODEX_AGENT_KIND && requested === 'terminal' ? 'chat' : activeTab(location.search, tabs);
+  const active = availableTabs.find((tab) => tab.id === selected)!;
   const heading = (
     <>
       {title.status === 'verified' && title.text}
@@ -195,7 +206,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
             {heading}
           </h1>
           <div className="ml-auto min-w-0">
-            <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" />
+            <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" activeId={selected} />
           </div>
         </header>
         <Unlocking org={row.org_id} wg={row.wg_id}>
@@ -240,7 +251,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       <DeviceFailureNotice row={row} />
       <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
-      <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" />
+      <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" activeId={selected} />
       {active.id === 'details' ? (
         // the tab holds the task's metadata (number, state, fields of the hub): the line stands above it, as above a
         // task list; the tab waits for the key itself where it reads sealed content (its pull requests)

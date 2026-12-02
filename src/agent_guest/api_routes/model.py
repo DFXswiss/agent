@@ -2,6 +2,7 @@
 
 * ``POST /model/v1/messages`` (Claude Code adds ``?beta=true``) - forwarded, ``usage`` journaled
 * ``POST /model/v1/messages/count_tokens`` - forwarded, no ``usage``
+* ``POST /model/v1/responses`` - the OpenAI Responses wire, streamed and ``usage`` journaled
 * ``HEAD|GET /model/api/hello`` - ``200 {}`` locally, no token (connectivity probe of Claude Code)
 * every other method and path under ``/model`` - ``404 not_found_error`` and ``guest.error gateway_route``
 * control process unreachable - ``503 api_error``
@@ -17,7 +18,8 @@ from collections.abc import Callable
 
 from agent_guest.apisock import ApiSockError
 from agent_guest.fault import guard_suppressed
-from agent_guest.gateway import Gateway, anthropic_error, gateway_for
+from agent_guest.gateway import MESSAGES_PATH, RESPONSES_PATH, Gateway, gateway_for, model_error
+from agent_guest.gateway_credentials import ANTHROPIC_MESSAGES, OPENAI_RESPONSES
 from agent_guest.routing import Request, Response, Route, json_response
 from agent_guest.server import ApiContext
 
@@ -27,12 +29,12 @@ METHODS = ("GET", "POST", "PUT", "DELETE", "HEAD")
 BODY_METHODS = frozenset({"POST", "PUT"})
 
 
-def _guarded(work: Callable[[], Response]) -> Response:
-    """The control process unreachable: ``503`` in the Anthropic shape (Claude Code retries it)."""
+def _guarded(work: Callable[[], Response], wire_api: str = ANTHROPIC_MESSAGES) -> Response:
+    """The control process unreachable: ``503`` in the selected model wire's error shape."""
     try:
         return work()
     except ApiSockError:
-        return anthropic_error(503, "api_error", "The gateway is not available right now.")
+        return model_error(wire_api, 503, "api_error", "The gateway is not available right now.")
 
 
 def _gateway(context: ApiContext) -> Gateway:
@@ -41,12 +43,20 @@ def _gateway(context: ApiContext) -> Gateway:
 
 def messages(context: ApiContext, request: Request) -> Response:
     gateway = _gateway(context)
-    return _guarded(lambda: gateway.forward(request, "/v1/messages", record_usage=True))
+    return _guarded(lambda: gateway.forward(request, MESSAGES_PATH, record_usage=True))
 
 
 def count_tokens(context: ApiContext, request: Request) -> Response:
     gateway = _gateway(context)
     return _guarded(lambda: gateway.forward(request, "/v1/messages/count_tokens", record_usage=False))
+
+
+def responses(context: ApiContext, request: Request) -> Response:
+    gateway = _gateway(context)
+    return _guarded(
+        lambda: gateway.forward(request, RESPONSES_PATH, record_usage=True, wire_api=OPENAI_RESPONSES),
+        OPENAI_RESPONSES,
+    )
 
 
 def hello(context: ApiContext, request: Request) -> Response:
@@ -55,12 +65,14 @@ def hello(context: ApiContext, request: Request) -> Response:
 
 def unknown(context: ApiContext, request: Request) -> Response:
     gateway = _gateway(context)
-    return _guarded(lambda: gateway.unknown(request))
+    wire_api = OPENAI_RESPONSES if request.path == f"/model{RESPONSES_PATH}" else ANTHROPIC_MESSAGES
+    return _guarded(lambda: gateway.unknown(request, wire_api), wire_api)
 
 
 ROUTES = [
     Route("POST", "/model/v1/messages", messages, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("POST", "/model/v1/messages/count_tokens", count_tokens, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
+    Route("POST", "/model/v1/responses", responses, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("GET", "/model/api/hello", hello, body="none"),
     Route("HEAD", "/model/api/hello", hello, body="none"),
     *(

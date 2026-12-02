@@ -6,11 +6,13 @@
 import { useEffect, useId, useState } from 'react';
 import { loadWorkgroupDevices, type Placement, type WorkgroupDevices } from '../../core/tasks/placement';
 import { useI18n } from '../i18n';
+import { eligibleDevices, type RequestsContext } from '../../core/requests/client';
 import { useDeviceNames } from '../screens/devices/labels';
 import { useAppEnv } from '../shell/context';
 
 export const AUTO = 'auto';
 export const ANY_VM = 'any';
+export const CODEX_FEATURE = 'agent.codex-app-server';
 
 /** The devices of `wg` (null while loading or after a failure: the choice stays automatic). */
 export function useWorkgroupDevices(wg: string, refresh = 0): WorkgroupDevices | null {
@@ -117,4 +119,38 @@ export function useDeviceChoice(wg: string): {
   const own = picked?.wg === wg;
   const choice = own ? picked.placement : preselected;
   return { devices, choice, picked: own, setChoice: (placement) => setPicked({ wg, placement }) };
+}
+
+/** Current Codex capability for the automatic route or the explicitly chosen device. */
+export async function hasCodexCapability(
+  context: RequestsContext,
+  wg: string,
+  device: string | null,
+): Promise<boolean> {
+  const items = await eligibleDevices(context);
+  return items.some(
+    (item) =>
+      item.online &&
+      item.wg_ids.includes(wg) &&
+      item.features?.includes(CODEX_FEATURE) === true &&
+      (device === null || item.device_id === device),
+  );
+}
+
+/** Positive, current Codex capability for the automatic route or the explicitly chosen device. */
+export function useCodexCapability(wg: string, placement: Placement | null): boolean {
+  const { app } = useAppEnv();
+  const device = placement?.device_id ?? null;
+  const [loaded, setLoaded] = useState<{ wg: string; device: string | null; capable: boolean } | null>(null);
+  useEffect(() => {
+    let current = true;
+    hasCodexCapability(app.tasks, wg, device).then(
+      (capable) => current && setLoaded({ wg, device, capable }),
+      () => current && setLoaded({ wg, device, capable: false }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [app, device, wg]);
+  return loaded?.wg === wg && loaded.device === device && loaded.capable;
 }

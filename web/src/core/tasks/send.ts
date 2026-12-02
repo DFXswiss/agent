@@ -65,6 +65,9 @@ import { deriveTitle } from './title';
 export const PROMPT_MAX = 65536;
 /** Attempts of a log batch that meets `seq_conflict` (the log is re-read and the batch rebuilt each time). */
 export const ASSIGN_ATTEMPTS = 3;
+export const DEFAULT_AGENT_KIND = 'claude-code';
+export const CODEX_AGENT_KIND = 'codex-app-server';
+export type AgentKind = typeof DEFAULT_AGENT_KIND | typeof CODEX_AGENT_KIND;
 
 /** A refused send with a catalog code (`forbidden`, `epoch_stale`, hub and crypto codes; `no_device_available` of
  *  `assignFirstCandidate`). */
@@ -187,6 +190,8 @@ export interface PreparedTask {
     readonly placement?: { readonly device_id: string; readonly vm_id?: string } | 'automatic';
     /** The GitHub identity chosen for the task (ADR-078 section 3); absent for "automatic". */
     readonly github_identity?: string;
+    /** Explicit non-default runtime, bound in the starter-signed task.meta too. */
+    readonly agent_kind?: typeof CODEX_AGENT_KIND;
     /** Scope and period of an analysis task (ADR-097 section 1); absent for every other task. */
     readonly analysis?: TaskAnalysis;
     /** The working modes the person chose (ADR-098 section 3); absent when none was chosen (never on by default). */
@@ -216,6 +221,7 @@ export async function prepareTask(
     readonly analysis?: TaskAnalysis;
     readonly modes?: readonly string[];
     readonly modelId?: string;
+    readonly agentKind?: AgentKind;
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -224,7 +230,11 @@ export async function prepareTask(
   const attachments = input.attachments ?? [];
   const title = input.title ?? deriveTitle(input.prompt);
   const taskId = uuid7(context.now());
-  const meta = await sealWg(context, input.org, input.wg, taskId, 'task.meta', { title });
+  const agentKind = input.agentKind ?? DEFAULT_AGENT_KIND;
+  const meta = await sealWg(context, input.org, input.wg, taskId, 'task.meta', {
+    title,
+    ...(agentKind === CODEX_AGENT_KIND && { agent_kind: CODEX_AGENT_KIND }),
+  });
   const prompt = await sealWg(context, input.org, input.wg, taskId, 'prompt', { text: input.prompt, attachments });
   return {
     org: input.org,
@@ -248,6 +258,7 @@ export async function prepareTask(
               },
       }),
       ...(input.githubIdentity !== undefined && { github_identity: input.githubIdentity }),
+      ...(agentKind === CODEX_AGENT_KIND && { agent_kind: CODEX_AGENT_KIND }),
       ...(input.analysis !== undefined && { analysis: input.analysis }),
       ...(input.modes !== undefined && input.modes.length > 0 && { modes: [...input.modes] }),
       ...(input.modelId !== undefined && { model_id: input.modelId }),

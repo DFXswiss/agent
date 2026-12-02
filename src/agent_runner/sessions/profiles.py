@@ -78,8 +78,10 @@ async def remember(
         raise ValueError(f"{kind} needs its scope_seq")
     cur = await conn.execute(
         "INSERT INTO runner.profile_event"
-        " (kind, org_id, scope_id, object_id, event_id, ts, author_sig, sealed, scope_seq)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (kind, org_id, scope_id, object_id) DO UPDATE SET"
+        " (kind, org_id, scope_id, object_id, event_id, ts, author_sig, sealed, scope_seq,"
+        " origin_author_sig, origin_sealed)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (kind, org_id, scope_id, object_id) DO UPDATE SET"
         " event_id = EXCLUDED.event_id, ts = EXCLUDED.ts, author_sig = EXCLUDED.author_sig, sealed = EXCLUDED.sealed,"
         " scope_seq = EXCLUDED.scope_seq"
         " WHERE CASE WHEN EXCLUDED.kind = 'task.agent_name'"
@@ -95,6 +97,8 @@ async def remember(
             author_sig,
             Jsonb(dict(sealed)),
             scope_seq,
+            author_sig if kind == "task.meta" else None,
+            Jsonb(dict(sealed)) if kind == "task.meta" else None,
         ),
     )
     return cur.rowcount == 1
@@ -140,6 +144,53 @@ async def kept(conn: AsyncConnection[Any], kind: str, org_id: str, object_id: st
         (kind, org_id, scope_id, object_id),
     )
     return await cur.fetchone() is not None
+
+
+ROUTE_MISSING = "missing"
+ROUTE_INVALID = "invalid"
+
+
+async def task_agent_kind(
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    *,
+    org_id: str,
+    wg_id: str,
+    task_id: str,
+    owner_id: str,
+) -> str:
+    """The starter-signed task route, the legacy default, or a typed internal refusal marker."""
+    cur = await conn.execute(
+        "SELECT origin_author_sig, origin_sealed FROM runner.profile_event"
+        " WHERE kind = 'task.meta' AND org_id = %s AND scope_id = %s AND object_id = %s",
+        (org_id, wg_id, task_id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return ROUTE_MISSING
+    author_sig, sealed = str(row[0]), row[1]
+    try:
+        header = sealed["header"]
+        if (
+            header["kind"] != "task.meta"
+            or header["org"] != org_id
+            or header["scope"] != "wg"
+            or header["scope_id"] != wg_id
+            or header["wg"] != wg_id
+            or header["task"] != task_id
+            or header["author"] != owner_id
+        ):
+            return ROUTE_INVALID
+        key = await load_scope_key(conn, storage_key, "wg", wg_id, header["epoch"])
+        if key is None:
+            return ROUTE_INVALID
+        body = parse_json(open_event(key, sealed, b64u_decode(author_sig)))
+    except (CryptoError, KeyError, TypeError, ValueError):
+        return ROUTE_INVALID
+    if not isinstance(body, dict) or not isinstance(body.get("title"), str):
+        return ROUTE_INVALID
+    selected = body.get("agent_kind", "claude-code")
+    return selected if selected in ("claude-code", "codex-app-server") else ROUTE_INVALID
 
 
 async def name(

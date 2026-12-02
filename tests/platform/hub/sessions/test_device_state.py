@@ -75,6 +75,25 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
     assert state(fleet, desk.scene.other_device)["sessions"] == []
 
 
+def test_codex_session_is_explicit_and_cannot_take_a_hub_model_choice(world: World, fleet: Fleet) -> None:
+    desk = org_desk(world)
+    task, session = desk.started()
+    desk.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+        " VALUES (%s, 'platform', 'deepseek/deepseek-v4.1-flash-1017', 'de', %s)",
+        desk.scene.writer.id,
+        desk.hub.clock(),
+    )
+    desk.execute("UPDATE hub.session SET agent_kind = 'codex-app-server' WHERE id = %s", session)
+    [item] = state(fleet, desk.scene.device)["sessions"]
+    assert (item["task_id"], item["agent_kind"], item["model_access_pref"], item["model_id_pref"]) == (
+        task,
+        "codex-app-server",
+        "api_key",
+        None,
+    )
+
+
 def test_delivery_follows_the_working_transitions(world: World, fleet: Fleet) -> None:
     desk = org_desk(world)
     desk.execute(

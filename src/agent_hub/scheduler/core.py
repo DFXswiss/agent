@@ -385,6 +385,9 @@ class Candidate:
     load: Load | None = None
     """The device's newest stored load measurement; None for a device that never reported one."""
 
+    features: frozenset[str] = frozenset()
+    """Capabilities from the device's last authenticated live-channel connection."""
+
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
         found = [vm for vm in self.vms if self.pinned_vm is None or vm.vm_id == self.pinned_vm]

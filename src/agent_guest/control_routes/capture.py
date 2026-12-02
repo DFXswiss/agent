@@ -439,6 +439,8 @@ class Capture:
             if self.sessions.get(session_id) is not capture:
                 return  # ended meanwhile (``agent_ended``)
             self._stop_run(capture)
+            if sessions.manager(self.context).agent_kind(session_id) == "codex":
+                return
             session = self._session(session_id)
             journal, state = self.context.journal, self.context.state
             capture.follower = TranscriptFollower(
