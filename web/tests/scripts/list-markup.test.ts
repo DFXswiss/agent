@@ -79,6 +79,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the rights profiles usable in the workgroup (administrative set)',
   },
   'src/ui/settings/sections/passkeys/PasskeyList.tsx': { count: 1, reason: 'passkeys of one account (a handful)' },
+  'src/ui/settings/sections/push/PushView.tsx': {
+    count: 1,
+    reason: 'push devices of one account (a handful: one per browser that switched push on)',
+  },
   'src/ui/settings/sections/credentials/CredentialList.tsx': {
     count: 1,
     reason: 'one credential per supported kind (closed list)',
