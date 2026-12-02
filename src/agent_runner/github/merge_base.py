@@ -526,7 +526,9 @@ async def import_merged(
 ) -> dict[str, int]:
     """The merged workspace files into the workspace (HOT-52 stage 4): only what differs from the pre-check's export
     when there was one - the files the base brought, not the whole tree again - else, or when the guest does not
-    take it (an older guest, a workspace changed since the pre-check), the whole tree. The counts are the tree's."""
+    take it (an older guest, a workspace changed since the pre-check at a path the merge names), the whole tree. The
+    counts are the tree's. Unlike the whole tree, an import of changes leaves what the merge does not name as the
+    session has it (ADR-414 section 4)."""
     target = checkout.directory(repo)
     before = await bulkio.run(load_workspace, scratch)
     if before is not None:

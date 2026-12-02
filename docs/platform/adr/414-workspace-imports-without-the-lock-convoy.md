@@ -63,7 +63,11 @@ on disk, a session user) on the 11 758 files of this repository (62 MB, a 72 MB 
 4. **`github.merge_base` sends only changes**: the pre-check's export of the workspace (which it makes anyway for the
    workspace protection) is kept as `workspace.json` (path, blob, execute bit); the executor imports only what the
    merge changes against it - for #320 the files the base brought, not 11 700. An older guest (`request_invalid`), a
-   workspace that is no longer as exported (`state_conflict`) or no export (`discard`) gets the whole tree as before.
+   workspace that is no longer as exported at a path the merge names (`state_conflict`) or no export (`discard`)
+   gets the whole tree as before. Unlike the whole tree, an import of changes leaves alone what the merge does not
+   name: a file the session changed or added elsewhere after the pre-check, and what the export leaves out (`.git`
+   directories, protected names, empty directories). That is no loss of protection - the session can make the same
+   state right after any import, and `github.commit` exports and compares again - but a change of `github.merge_base`.
 
 ## Measured before and after
 

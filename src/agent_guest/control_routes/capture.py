@@ -314,8 +314,8 @@ class Capture:
             except StateError:
                 transient = WorkspaceScanner(self.context.journal, session.id, self.base(session), session.uid)
                 survey = transient.survey_paths(tree, directory, written)
-                return self._transient(transient, lambda scanner: scanner.changing(directory, survey, deleted))
-            return running.changing(directory, running.survey_paths(tree, directory, written), deleted)
+                return self._transient(transient, lambda scanner: scanner.changing(directory, survey, deleted, written))
+            return running.changing(directory, running.survey_paths(tree, directory, written), deleted, written)
 
         return guard
 

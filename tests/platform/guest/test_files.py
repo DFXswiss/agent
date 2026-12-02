@@ -763,6 +763,8 @@ def test_an_import_of_changes_must_match_its_list(ws: Session, control_client: C
         changes_tar({"a.txt": a}, ["b.txt"], f("a.txt", b"x")),  # a deletion without its expectation
         changes_tar({"a.txt": "nope"}, [], f("a.txt", b"x")),
         changes_tar({"../a.txt": a}, [], f("a.txt", b"x")),
+        tar_bytes(f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": [["a.txt"]]}).encode())),
+        tar_bytes(f(files.CHANGES, b"[" * 100_000)),  # nested too deep for the parser
         # the list not first: a file of that name elsewhere in a repository is no list (review 1 of the merge)
         tar_bytes(f("a.txt", b"x"), f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": []}).encode())),
     ]
@@ -804,3 +806,28 @@ def test_an_unlink_that_meets_a_directory_is_a_state_conflict(tmp_path: Path) ->
     finally:
         os.close(fd)
     assert raised.value.code == "state_conflict"
+
+
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_a_parent_the_session_replaced_during_the_moves_is_a_state_conflict(tmp_path: Path, kind: str) -> None:
+    """Review 2 of the merge: a parent directory that became a link or a file after the check is `state_conflict`,
+    so the runner imports the whole tree, not `path_invalid` that ends the operation."""
+    tree, target = tmp_path / "tree", tmp_path / "target"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "sub" / "c").write_text("new\n")
+    target.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    if kind == "link":
+        (target / "sub").symlink_to(tmp_path / "elsewhere")
+    else:
+        (target / "sub").write_text("a file now\n")
+    owner = files.Owner(os.getuid(), os.getgid())
+    source, dest = os.open(tree, os.O_RDONLY | os.O_DIRECTORY), os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(files.FilesError) as raised:
+            files._move(source, dest, "sub/c", owner)
+    finally:
+        os.close(source)
+        os.close(dest)
+    assert raised.value.code == "state_conflict"
+    assert list((tmp_path / "elsewhere").iterdir()) == []

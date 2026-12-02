@@ -534,6 +534,10 @@ def import_changes(
                 workspace = open_workspace(session)
                 try:
                     target = walk(workspace, parts)
+                except FilesError as error:
+                    if error.code == "not_found":
+                        raise
+                    raise FilesError("state_conflict") from None  # `dir` is a link or a file since the export
                 finally:
                     os.close(workspace)
                 try:
@@ -576,7 +580,7 @@ def _read_changes(tree: int, done: _Extracted) -> tuple[dict[str, str | None], s
     os.unlink(CHANGES, dir_fd=tree)
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise FilesError("request_invalid") from None
     if not isinstance(data, dict) or set(data) != {"expect", "delete"}:
         raise FilesError("request_invalid")
@@ -586,8 +590,10 @@ def _read_changes(tree: int, done: _Extracted) -> tuple[dict[str, str | None], s
     for name, blob in expect.items():
         if not path_ok(name) or not (blob is None or (isinstance(blob, str) and _BLOB_RE.fullmatch(blob))):
             raise FilesError("request_invalid")
+    if not all(isinstance(name, str) and name in expect for name in delete):
+        raise FilesError("request_invalid")
     deleted = set(delete)
-    if len(deleted) != len(delete) or not all(isinstance(name, str) and name in expect for name in deleted):
+    if len(deleted) != len(delete):
         raise FilesError("request_invalid")
     if set(done.regular) != set(expect) - deleted:
         raise FilesError("request_invalid")
@@ -626,8 +632,8 @@ def _current_blob(target: int, name: str, owner: Owner) -> str | None:
             raise FilesError("state_conflict") from None
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner.uid:
-                raise FilesError("state_conflict")
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner.uid or info.st_size > MAX_EXPORT_BYTES:
+                raise FilesError("state_conflict")  # a file no import writes; a huge one is never read to its end
             return git_blob(fd)
         finally:
             os.close(fd)
@@ -639,7 +645,10 @@ def _move(tree: int, target: int, name: str, owner: Owner) -> None:
     parts = name.split("/")
     source = walk(tree, parts[:-1])
     try:
-        parent = walk(target, parts[:-1], create=owner)
+        try:
+            parent = walk(target, parts[:-1], create=owner)
+        except FilesError:
+            raise FilesError("state_conflict") from None  # a parent the session made a link or a file meanwhile
         try:
             os.rename(parts[-1], parts[-1], src_dir_fd=source, dst_dir_fd=parent)
         except OSError:

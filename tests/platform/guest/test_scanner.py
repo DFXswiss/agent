@@ -347,3 +347,62 @@ def test_helpers() -> None:
     assert not scanner.valid_rel("bad\udcffname")
     with pytest.raises(OSError, match="invalid path segment"):
         scanner.open_dir("/", [".."])
+
+
+def _staged(tmp_path: Path, **contents: str) -> int:
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    for name, text in contents.items():
+        (stage / name).write_text(text)
+    return os.open(stage, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def test_an_import_of_changes_that_fails_after_a_move_keeps_the_moved_file_known(
+    context: ControlContext, base: Path, work: Path, tmp_path: Path
+) -> None:
+    """Review 2 of HOT-52 stage 4: a body that fails after some moves (the session changed a file meanwhile) still
+    takes over the files already in place, so the whole-tree import that follows reports none of them."""
+    repo = work / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("a\n")
+    (repo / "b.txt").write_text("b\n")
+    found = make(context, base)
+    found.start()
+    tree = _staged(tmp_path, **{"a.txt": "A\n", "b.txt": "B\n"})
+    try:
+        survey = found.survey_paths(tree, "repo", ["a.txt", "b.txt"])
+
+        def one_move_then_a_failure() -> None:
+            with found.changing("repo", survey, [], ["a.txt", "b.txt"]):
+                os.rename("a.txt", repo / "a.txt", src_dir_fd=tree)
+                raise RuntimeError("b.txt changed meanwhile")
+
+        with pytest.raises(RuntimeError):
+            one_move_then_a_failure()
+    finally:
+        os.close(tree)
+    assert found.scan() == 0
+    assert files(context) == []
+
+
+def test_a_written_file_over_the_hash_limit_is_forgotten(
+    context: ControlContext, base: Path, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of HOT-52 stage 4: a written file the survey leaves out loses its former known state and text, as
+    `materializing` does, so a later edit is never a patch against the content from before the import."""
+    repo = work / "repo"
+    repo.mkdir()
+    (repo / "big.txt").write_text("old\n")
+    found = make(context, base)
+    found.start()
+    assert "repo/big.txt" in found.known
+    monkeypatch.setattr(scanner, "HASH_LIMIT", 8)
+    tree = _staged(tmp_path, **{"big.txt": "much more than eight bytes\n"})
+    try:
+        survey = found.survey_paths(tree, "repo", ["big.txt"])
+        assert survey.files == {}
+        with found.changing("repo", survey, [], ["big.txt"]):
+            os.rename("big.txt", repo / "big.txt", src_dir_fd=tree)
+    finally:
+        os.close(tree)
+    assert "repo/big.txt" not in found.known

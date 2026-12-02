@@ -532,6 +532,40 @@ class WorkspaceScanner:
             except OSError:
                 sys.stderr.write("agent-guest-control: capture index not written after an import\n")
 
+    def _take_over(
+        self, directory: str, survey: Survey, deleted: Sequence[str], written: Sequence[str], *, in_place_only: bool
+    ) -> None:
+        """The known state of the paths an import of changes wrote or deleted (``changing``); with ``in_place_only``
+        only those the import already put in place."""
+        prefix = f"{directory}/"
+        for rel in deleted:
+            if in_place_only and os.path.lexists(self._work_path(f"{prefix}{rel}")):
+                continue
+            if self.known.pop(f"{prefix}{rel}", None) is not None:
+                self._remember(f"{prefix}{rel}", None)
+        for rel in sorted({*written, *survey.files}):
+            entry = survey.files.get(rel)
+            if entry is None:
+                if not in_place_only and self.known.pop(f"{prefix}{rel}", None) is not None:
+                    self._remember(f"{prefix}{rel}", None)
+                continue
+            known, content = entry
+            if in_place_only and not self._in_place(f"{prefix}{rel}", known):
+                continue
+            self.known[f"{prefix}{rel}"] = known
+            self._remember(f"{prefix}{rel}", content)
+
+    def _work_path(self, rel: str) -> str:
+        return f"{self.base}/{WORK}/{rel}"
+
+    def _in_place(self, rel: str, known: Known) -> bool:
+        """The staged file of ``known`` is at ``rel`` (a rename keeps its inode: the same mtime and size)."""
+        try:
+            info = os.stat(self._work_path(rel), follow_symlinks=False)
+        except OSError:
+            return False
+        return stat.S_ISREG(info.st_mode) and (info.st_mtime_ns, info.st_size) == (known.mtime_ns, known.size)
+
     def survey_paths(self, tree: int, directory: str, paths: Sequence[str]) -> Survey:
         """``survey`` of the staged files ``paths`` only (an import of changes, ``files.import_changes``)."""
         found: dict[str, tuple[Known, bytes | None]] = {}
@@ -557,19 +591,23 @@ class WorkspaceScanner:
         return Survey(found)
 
     @contextmanager
-    def changing(self, directory: str, survey: Survey, deleted: Sequence[str]) -> Iterator[None]:
+    def changing(
+        self, directory: str, survey: Survey, deleted: Sequence[str], written: Sequence[str] = ()
+    ) -> Iterator[None]:
         """``materializing`` for an import of changes: only the written and the deleted paths change the known state
-        (the rename keeps the staged inode, so the surveyed mtime and size stay true)."""
+        (the rename keeps the staged inode, so the surveyed mtime and size stay true); a written path the survey left
+        out (over ``HASH_LIMIT``) is forgotten, as ``materializing`` forgets it. When the body fails after some moves
+        (the session changed a file meanwhile), the files already in place - the staged inode, recognised by the
+        surveyed mtime and size - and the deleted files already gone are taken over too, so the whole-tree import that
+        follows does not report them as changes of the session."""
         with self._lock:
             self._scan()
-            yield
-            prefix = f"{directory}/"
-            for rel in deleted:
-                if self.known.pop(f"{prefix}{rel}", None) is not None:
-                    self._remember(f"{prefix}{rel}", None)
-            for rel, (known, content) in sorted(survey.files.items()):
-                self.known[f"{prefix}{rel}"] = known
-                self._remember(f"{prefix}{rel}", content)
+            try:
+                yield
+            except BaseException:
+                self._take_over(directory, survey, deleted, written, in_place_only=True)
+                raise
+            self._take_over(directory, survey, deleted, written, in_place_only=False)
             try:
                 self._save_index()
             except OSError:
