@@ -5,6 +5,9 @@
 // and the table view of the dashboard reproducing the list "ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv"
 // (columns chosen and moved, sorted, filtered, a cell edited, grouped by status), saved as a shared view and applied
 // again after a reload, and the list grouped by topic in one click.
+// A second test: an integer and a date field, their range filters, a custom cell edited inline and a read-only cell,
+// the grouping by label and by person (the group without a value last), a private view saved, renamed and deleted, and
+// the history's status change from old to new and its link entry.
 // On a phone the table scrolls sideways inside its frame, never the page.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
@@ -279,5 +282,151 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.getByTestId('tasks.group.topic').click();
   await expect(page.getByTestId('tasks.group.header').first()).toHaveText('▾Security (2)');
   await expect(page.getByTestId('tasks.group.section').first().getByTestId('tasks.row')).toHaveCount(2);
+  await fits(page);
+});
+
+test('edits custom cells, filters a range and a date, groups by label and person, keeps a private view', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(300_000);
+  await freshUser(page, baseURL!);
+  await openTasks(page);
+
+  // the topic "Ops" with an integer and a date field, one task with a label
+  const patch = await capture(page, 'Patch the server', { topic: { create: 'Ops' } });
+  await page.getByTestId('tickets.capture.show').click();
+  await page.getByTestId('task.tabs.details').click();
+  await page.getByTestId('task.custom.define').click();
+  const dialog = page.getByTestId('fields.dialog');
+  for (const [name, type] of [
+    ['Points', 'integer'],
+    ['Due', 'date'],
+  ] as const) {
+    await dialog.getByTestId('fields.new.name').fill(name);
+    await dialog.getByTestId('fields.new.type').selectOption(type);
+    await dialog.getByTestId('fields.new.add').click();
+  }
+  await dialog.getByTestId('fields.save').click();
+  await expect(dialog).toHaveCount(0);
+  await setField(page, 'Points', (input) => input.fill('5'));
+  await setField(page, 'Due', (input) => input.fill('2026-12-24'));
+  await page.getByTestId('task.labels.manage').click();
+  const labels = page.getByTestId('labels.dialog');
+  await labels.getByTestId('labels.new.name').fill('Infra');
+  await labels.getByTestId('labels.new.save').click();
+  await expect(labels.getByTestId('labels.item.name')).toHaveValue('Infra');
+  await labels.getByTestId('labels.close').click();
+  await page.getByTestId('task.labels.edit').click();
+  await page.getByTestId('task.labels.picker.option').check();
+  await page.getByTestId('task.labels.save').click();
+  await expect(page.getByTestId('task.labels.chips.chip')).toHaveText(['Infra']);
+
+  // a second task of the topic, its values given in "Capture task"
+  await openTasks(page);
+  const runbook = await capture(page, 'Write the runbook', { topic: 'Ops' }, async (form) => {
+    const custom = form.getByTestId('tickets.capture.field');
+    await expect(custom).toHaveCount(2);
+    await custom.nth(0).getByTestId('tickets.capture.field.input').fill('2');
+    await custom.nth(1).getByTestId('tickets.capture.field.input').fill('2027-01-15');
+  });
+
+  // the table of the topic with both fields and the creation time
+  await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Ops' });
+  await page.getByTestId('tasks.mode.table').click();
+  await page.getByTestId('table.columns').click();
+  const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
+  for (const name of ['Points', 'Due', 'Created']) await item(name).getByTestId('table.columns.toggle').check();
+  await page.getByTestId('table.columns').click();
+  const table = page.getByTestId('table.row');
+  await expect(table).toHaveCount(2);
+  const rowOf = (task: string) => page.locator(`[data-testid="table.row"][data-task="${task}"]`);
+  const cellOf = (task: string, column: string) =>
+    rowOf(task).locator(`[data-testid="table.cell"][data-column${column.endsWith(':') ? '^' : ''}="${column}"]`);
+
+  // an integer range and a date range filter the opened values
+  const min = page.locator('[data-testid^="table.filter.field:"][data-testid$=".min"]');
+  await min.nth(0).fill('3');
+  await expect(table).toHaveCount(1);
+  await expect(table.first()).toHaveAttribute('data-task', patch);
+  await min.nth(0).fill('');
+  await expect(table).toHaveCount(2);
+  await min.nth(1).fill('2027-01-01');
+  await expect(table).toHaveCount(1);
+  await expect(table.first()).toHaveAttribute('data-task', runbook);
+  await min.nth(1).fill('');
+  await expect(table).toHaveCount(2);
+
+  // a custom cell edited inline; the creation time is read-only
+  const points = cellOf(runbook, 'field:').first();
+  await points.getByTestId('table.edit.open').click();
+  await points.getByTestId('table.edit.input').fill('4');
+  await points.getByTestId('table.edit.save').click();
+  await expect(points.getByTestId('table.value')).toHaveText('4');
+  await expect(cellOf(runbook, 'created').getByTestId('table.edit.open')).toHaveCount(0);
+  await expect(cellOf(runbook, 'created').getByTestId('table.value')).not.toHaveText('');
+  // the status of "Patch the server" and its person, for the history and the grouping
+  const status = cellOf(patch, 'status');
+  await status.getByTestId('table.edit.open').click();
+  await status.getByTestId('table.edit.input').selectOption('inProgress');
+  await status.getByTestId('table.edit.save').click();
+  await expect(status.getByTestId('table.value')).toHaveText('Begun');
+  const person = cellOf(patch, 'assignee');
+  await person.getByTestId('table.edit.open').click();
+  await person.getByTestId('table.edit.input').selectOption({ label: 'Ada Lovelace' });
+  await person.getByTestId('table.edit.save').click();
+  await expect(person.getByTestId('table.value')).toHaveText('Ada Lovelace');
+
+  // on a phone the table scrolls sideways inside its frame, the page never does
+  const frame = page.getByTestId('table.frame');
+  if (page.viewportSize()!.width < 640) {
+    const scrolled = await frame.evaluate((node) => {
+      node.scrollLeft = 120;
+      return { left: node.scrollLeft, wider: node.scrollWidth > node.clientWidth };
+    });
+    expect(scrolled.wider).toBe(true);
+    expect(scrolled.left).toBeGreaterThan(0);
+  }
+  await fits(page);
+
+  // grouped by label and by person: the group without a value comes last
+  const groups = page.getByTestId('tasks.group.header');
+  await page.getByTestId('tasks.group.by').selectOption('labels');
+  await expect(groups).toHaveText(['▾Infra (1)', '▾No label (1)']);
+  await page.getByTestId('tasks.group.by').selectOption('assignee');
+  await expect(groups).toHaveText(['▾Ada Lovelace (1)', '▾No person (1)']);
+  await page.getByTestId('tasks.group.by').selectOption('');
+
+  // a private view: saved, renamed and deleted
+  const chosen = page.getByTestId('views.select').locator('option:checked');
+  await page.getByTestId('views.save-as').click();
+  await page.getByTestId('views.name').fill('Mine');
+  await expect(page.getByTestId('views.shared')).not.toBeChecked();
+  await page.getByTestId('views.submit').click();
+  await expect(chosen).toHaveText('Mine');
+  await page.getByTestId('views.rename').click();
+  await page.getByTestId('views.name').fill('Ops board');
+  await page.getByTestId('views.submit').click();
+  await expect(chosen).toHaveText('Ops board');
+  await page.getByTestId('views.delete').click();
+  await page.getByTestId('views.delete.yes').click();
+  await expect(page.getByTestId('views.select').locator('option', { hasText: 'Ops board' })).toHaveCount(0);
+
+  // a link, then the history of "Patch the server": the status from old to new and the link
+  await cellOf(runbook, 'title').getByTestId('table.value').click();
+  await expect(page).toHaveURL(new RegExp(`/t/${runbook}`));
+  await page.getByTestId('task.tabs.details').click();
+  await page.getByTestId('task.links.open').click();
+  await page.getByTestId('task.links.kind').selectOption('blocks');
+  await page.getByTestId('task.links.search').fill('Patch');
+  await page.getByTestId('task.links.candidate').filter({ hasText: 'Patch the server' }).click();
+  await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-task', patch);
+  await page.getByTestId('task.links.other').click();
+  await expect(page).toHaveURL(new RegExp(`/t/${patch}`));
+  await page.getByTestId('task.tabs.history').click();
+  const what = page.getByTestId('task.history.what');
+  await expect(what.filter({ hasText: 'Ticket status: To do → Begun' })).toHaveCount(1);
+  await expect(what.filter({ hasText: 'Added the link: is blocked by' })).toHaveCount(1);
+  await expect(what.filter({ hasText: 'Labels: – → Infra' })).toHaveCount(1);
   await fits(page);
 });
