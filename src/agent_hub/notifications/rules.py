@@ -83,6 +83,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings
+from agent_hub.push import sender
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -529,6 +530,9 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
 
 def publish_rows(rows: Iterable[Notification]) -> None:
     """The stream frame `notification` of every row to its recipient's browsers (after the commit); an account
-    notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`)."""
-    for notification in rows:
+    notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The rows of
+    the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`)."""
+    listed = list(rows)
+    for notification in listed:
         publish(Audience("user", notification.recipient_id), "notification", notification.to_json())
+    sender.deliver(listed)
