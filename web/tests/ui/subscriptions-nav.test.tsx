@@ -1,7 +1,7 @@
 // U-WEB-ui-subscriptions-nav (KOR-68): the navigation entry "Subscriptions" ("Abos") of the page "My subscriptions" –
 // discovered right below Orchestrator, in the desktop navigation and on a phone under "More" (the bottom bar keeps its
-// fixed slots), marked as the current page only on `/subscriptions`, labelled in every locale and hidden while signed
-// out.
+// fixed slots), marked as the current page on `/subscriptions` and its sub-page `/subscriptions/usage` (not on a path
+// that only starts with the same letters, nor elsewhere), labelled in every locale and hidden while signed out.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -42,8 +42,11 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
   const router = createMemoryRouter(
     [
       { path: '/subscriptions', element },
+      { path: '/subscriptions/usage', element },
+      { path: '/subscriptionsx', element },
       { path: '/orchestrator', element },
       { path: '/o/:org', element },
+      { path: '/o/:org/tasks', element },
     ],
     { initialEntries: [path] },
   );
@@ -66,6 +69,7 @@ describe('subscriptions navigation entry', () => {
         to: '/subscriptions',
         labelKey: 'subscriptionsnav.nav',
         hidden: signedOut,
+        nested: true,
       },
     ]);
     // one signed-in check for both entries of signed-in users
@@ -80,7 +84,7 @@ describe('subscriptions navigation entry', () => {
     expect(labels).toEqual({ de: 'Abos', en: 'Subscriptions' });
   });
 
-  it('is current in the desktop navigation only on /subscriptions', async () => {
+  it('is current in the desktop navigation on /subscriptions and its sub-page, the others stay exact', async () => {
     const { router } = shell('/subscriptions');
     const desktop = screen.getByTestId('shell.nav');
     const link = within(desktop).getByTestId('shell.nav.subscriptions');
@@ -95,9 +99,26 @@ describe('subscriptions navigation entry', () => {
         .getAllByRole('link')
         .map((item) => item.dataset.testid),
     ).toEqual(['shell.nav.home', 'shell.nav.tasks', 'shell.nav.orchestrator', 'shell.nav.subscriptions']);
+    // the sub-page "Who used how much" keeps the entry current
+    await act(async () => router.navigate('/subscriptions/usage'));
+    expect(screen.getByTestId('shell.nav.subscriptions')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
+    // a path that only starts with the same letters is no sub-page
+    await act(async () => router.navigate('/subscriptionsx'));
+    expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
     await act(async () => router.navigate('/orchestrator'));
     expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
     expect(screen.getByTestId('shell.nav.orchestrator')).toHaveAttribute('aria-current', 'page');
+    // an entry without `nested` stays current only on its own path: Home is not current on an org page below it
+    await act(async () => router.navigate('/o/o1/tasks'));
+    expect(screen.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.nav.tasks')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('is current in "More" on a phone on the sub-page too', () => {
+    shell('/subscriptions/usage');
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.subscriptions')).toHaveAttribute('aria-current', 'page');
   });
 
   it('is under "More" on a phone, current on /subscriptions, and opens the page', async () => {

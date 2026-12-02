@@ -12,7 +12,10 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task. A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
-same reason.
+same reason. It also re-derives, once, the `done/idle` records of tasks that never had a session: a release before
+HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived). Last
+it books the tasks whose agent reported them done while something was still open, once nothing is
+(`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from typing import Any
 from agent_hub.attention import store
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
 
 INTERVAL_SECONDS = 60.0
 BATCH = 20
@@ -54,13 +58,27 @@ def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            found = connection.execute("SELECT id FROM hub.task WHERE state = 'scheduling' ORDER BY id").fetchall()
+            found = connection.execute(
+                "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling' OR EXISTS (SELECT 1 FROM hub.task_attention a"
+                " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
+                " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id) ORDER BY t.id"
+            ).fetchall()
         for (task_id,) in found:
             effects = Effects()
             with connection.transaction():
                 store.refresh(connection, task_id, context.clock(), effects)
             effects.flush()
-    return len(found)
+    reports = 0
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            waiting = completion.pending_reports(connection)
+        for task_id in waiting:
+            effects = Effects()
+            with connection.transaction():
+                completion.recheck_reports(connection, task_id, context.clock(), effects)
+            effects.flush()
+            reports += 1
+    return len(found) + reports
 
 
 JOBS = (

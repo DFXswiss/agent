@@ -241,6 +241,10 @@ def test_a_token_file_sample_names_its_entry_after_each_later_reset() -> None:
     # a sample written before the snapshot entry was kept (the computed entry): given as it is
     computed = sample["entry"]
     assert history.file_sample(at, computed, at + timedelta(hours=1)) == {"at": format_time(at), "entry": computed}
+    # ... stored before 2026-12-02 with the Fable value of the old rule (freer than the general one): lifted (#445)
+    stale = {**computed, "fable": {**computed["fable"], "used_percent": 30}}
+    lifted = history.file_sample(at, stale, at + timedelta(hours=1))["entry"]
+    assert lifted["fable"]["used_percent"] == computed["used_percent"] == 80
 
 
 def test_a_primary_record_limited_without_an_end_names_no_release(keys: Keys) -> None:
@@ -284,6 +288,20 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     assert [row[1] for row in _samples(meter, record)] == [parse_time(kept)]
     assert keys.rows("SELECT at FROM hub.operator_sample") == [(parse_time(kept),)]
     assert jobs.prune_history(keys.hub) == 0
+    # the newest sample of a subscription stays whatever its age (the page counts its newest reading): a record and a
+    # file measured only before the retention keep that one sample; a file no device lists any more loses it
+    lonely = _further(meter, writer)
+    older = format_time(meter.hub.clock() - history.RETENTION - timedelta(minutes=40))
+    _reading(meter, writer, lonely, older, window("seven_day", 7))
+    # the device lists seat-b with its read of back then (its only sample)
+    seat_a = _subscription("seat-a", "usable", fetched_at=kept)
+    _snapshot(keys, meter.time(-45), seat_a, _subscription("seat-b", "usable", fetched_at=older))
+    assert jobs.prune_history(keys.hub) == 0
+    assert [row[1] for row in _samples(meter, lonely)] == [parse_time(older)]
+    assert keys.rows("SELECT label FROM hub.operator_sample ORDER BY label") == [("seat-a",), ("seat-b",)]
+    _snapshot(keys, meter.time(-30), seat_a)
+    assert jobs.prune_history(keys.hub) == 1
+    assert keys.rows("SELECT label FROM hub.operator_sample ORDER BY label") == [("seat-a",)]
 
 
 @pytest.mark.parametrize(
@@ -314,6 +332,42 @@ def test_the_longest_range_of_the_web_is_allowed() -> None:
     found = history.checked("2026-08-23T12:00:00.000Z", "2026-11-21T12:00:00.000Z", "21600", now)
     assert (found.since, found.until, found.step) == (now - timedelta(days=90), now, 21600)
     assert history.checked("2026-11-21T11:00:00.000Z", None, "300", now).until == now
+
+
+def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() -> None:
+    """2026-12-02: a sample stored by the old rule (5 hours and week of Fable only) reads with the fuller of its Fable
+    value and its general value - what `operator_entry` gives now - so Fable is never freer than the general view."""
+    week, fable_reset = "2026-11-26T12:00:00.000Z", "2026-11-26T14:00:00.000Z"
+
+    def entry(used: float | None, fable: object) -> Json:
+        return {"label": "max-01", "used_percent": used, "resets_at": week, "fable": fable}
+
+    def stored(used: float | None) -> Json:
+        return {"used_percent": used, "resets_at": fable_reset, "release": None}
+
+    # the week fuller than the week of Fable: the week's value and reset
+    floored = history.fable_floor(entry(90, stored(10)))["fable"]
+    assert floored == {"used_percent": 90, "resets_at": week, "release": None}
+    # a file without a week of Fable stored no Fable value: the general one
+    assert history.fable_floor(entry(60, stored(None)))["fable"]["used_percent"] == 60
+    # the stored Fable value fuller or equal, with a reset no earlier (none: never): unchanged
+    for fable in (stored(95), stored(90), {**stored(90), "resets_at": week}, {**stored(90), "resets_at": None}):
+        assert history.fable_floor(entry(90, fable)) == entry(90, fable)
+    # fuller or equal with an earlier reset - the old rule's 5 hours as full as the week, or a week of Fable that resets
+    # first: its value with the week's reset, or Fable would read 100 % free after it while the general view is still
+    # bound by the week
+    early = "2026-11-26T09:00:00.000Z"
+    for used in (30, 60):
+        floored = history.fable_floor(entry(30, {**stored(used), "resets_at": early}))["fable"]
+        assert floored == {"used_percent": used, "resets_at": week, "release": None}
+    assert history.fable_floor({**entry(30, {**stored(60), "resets_at": early}), "resets_at": None})["fable"] == {
+        "used_percent": 60,
+        "resets_at": None,
+        "release": None,
+    }
+    # nothing measured, or an older hub without a Fable part: unchanged
+    assert history.fable_floor(entry(None, stored(10))) == entry(None, stored(10))
+    assert history.fable_floor(entry(90, None)) == entry(90, None)
 
 
 def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Keys) -> None:
@@ -424,6 +478,21 @@ def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) 
     assert labels() == ["seat-a", "seat-c"]
     _snapshot(keys, format_time(since + timedelta(minutes=20)), seat_a)
     assert labels() == ["seat-a"]
+    # two devices: B still lists seat-a (read at +5 min), A read it later (+12 min) and then dropped it - the page
+    # shows B's read, so A's sample counts no more
+    keys.bill.platform(keys.device)
+    _snapshot(keys, format_time(since + timedelta(minutes=21)), seat_a, device=keys.device)
+    late = _subscription("seat-a", "usable", fetched_at=format_time(since + timedelta(minutes=12)))
+    _snapshot(keys, format_time(since + timedelta(minutes=22)), late)
+
+    def reads() -> list[str]:
+        [org] = _history(writer, **query).json()["operator"]
+        seat = {item["label"]: item for item in org["subscriptions"]}["seat-a"]
+        return [sample["entry"]["fetched_at"] for sample in seat["samples"]]
+
+    assert reads() == [late["fetched_at"]]
+    _snapshot(keys, format_time(since + timedelta(minutes=23)), seat_c)
+    assert reads() == [seat_a["fetched_at"]]
 
 
 def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_future(keys: Keys) -> None:

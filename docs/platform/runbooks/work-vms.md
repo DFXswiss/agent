@@ -77,7 +77,27 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    **Update of an existing installation:** after updating the runner run the same command once more (without
    `--plan`); it keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`). `agent-runner doctor` warns
-   `workvm_volume fstab_missing` until then.
+   `workvm_volume fstab_missing` until then. Check its exit code: since HOT-57 it ends with `result=ok` only after
+   the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
+   `runner.error code=workvm_firewall_install name=<reason>` - new work VMs wait until the boundary holds again. With
+   fewer slots than before (`step=retired count=<n>`) the processes of the accounts beyond the new number were ended
+   and the anchor blocks them; restart the runner right afterwards. Until it restarts it still counts the old slot
+   number: its boundary check expects rules for slots the anchor no longer has (`anchor_mismatch`), so it tears
+   down its running work VMs at once and starts none (fail-closed; plan the shrink when no work VMs run).
+
+   What an update does to running work VMs (HOT-57):
+   - The pf boundary stays closed in every step: the new anchor is loaded fail-closed before the watcher is reloaded
+     and stays loaded without the watcher. From that moment until the new watcher's first round (normally seconds, at
+     most about 1.5 minutes with retries) the work VMs have no internet; their jobs and files stay.
+   - While only the watcher is missing, the runner starts no new work VM but keeps the running ones for 3 minutes
+     and checks again every 10 s; it offers work VMs again within seconds once the watcher reports `ok`.
+   - When `install` ends with an error, what happens next depends on the reason:
+
+   | Reason | Running work VMs | Back without a person? |
+   |---|---|---|
+   | `watcher_not_unloaded` | launchd still knows the old watcher; while it runs (old script, new anchor files) they keep running, once it ended they go after 3 minutes without a watcher | yes for the boundary: a running old watcher keeps it, an ended one is loaded again by the maintenance daemon; the new script comes only with the next `install` - run it again |
+   | `watcher_not_running`, `watcher_down` | torn down after 3 minutes without a watcher | yes: launchd (`KeepAlive`) or the maintenance daemon (within 15 minutes) loads the watcher, the runner offers work VMs again within a minute; a watcher script that never runs needs `install` again |
+   | `anchor_mismatch`, `watcher_unhooked`, `watcher_unordered` | torn down at once (the watcher stops the slot accounts itself for the last two) | no: see §5 |
 7. After a restart of the device (and once after the installation, as a baseline):
    `sudo images/workvm/after-reboot-check.sh --accounts <n> --prefix <prefix>`. It checks the volume mount, the
    homes and that each `lima/_config` belongs to its slot account (0700), the watcher, the anchor and the hook; exit 0
@@ -105,7 +125,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);
   - when the session ends or the task closes;
   - when it restarts (no resume);
-  - and always on a boundary failure.
+  - and always on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57).
 
   Every run is a `workvm.run` event of the session (command, exit code, duration, output tail).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
@@ -121,6 +141,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 | `not_first` / state `unordered` | another child of `com.apple` sorts before ours | rename or remove that child; report it |
 | state `ok -` while the client shows connected | the route of the work VMs' resolver does not go through `utunN` | check the client's split tunnel; work VMs have no internet meanwhile (fail-closed) |
 | `pf_disabled` | someone disabled pf | The watcher enables it within 2 s; find out who disabled it. |
+| Alert `agent-runner-workvm-boundary`, `runner.alert workvm_boundary`, `doctor` `workvm_boundary fail`, `workvm status` `watcher_down`; sessions answer "network boundary … does not hold right now" | the watcher's LaunchDaemon `swiss.dfx.agent-runner.pf` has not run for more than 3 minutes (no fresh `/var/run/agent.workvm.state`), or the anchor does not match (`anchor_mismatch`) | `sudo env <runner settings> agent-runner workvm install …` again; it ends `result=ok` only with a running watcher and a matching anchor. The maintenance daemon loads an installed watcher again within 15 minutes by itself (not while `install` holds `/var/run/agent.workvm.lock`: `workvm_watcher=busy`). A watcher that runs but writes no fresh state, and `anchor_mismatch`, need `install` again. By hand: `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist`. |
+| `runner.workvm slot_unavailable` | a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted | restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted. A warm pool entry of such a slot (`pool_slot_unavailable`) leaves the pool without Lima: its VM is no longer counted and is deleted as an orphan by the next daemon that has the slot |
 | `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no` | after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry) | `workvm install` again as root (§3): it mounts the volume back and writes the entry; the daemon offers work VMs again at once. Work VMs left from before the restart count as deleted (no slot home, no instance) and never stop the work VM task. |
 
 ## 6. Removal

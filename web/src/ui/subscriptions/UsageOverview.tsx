@@ -1,4 +1,5 @@
-// The overview "Who used how much" of the page "My subscriptions" (ADR-103, `core/subscriptions/usage.ts`): per
+// The overview "Who used how much", the sub-page `/subscriptions/usage` of "My subscriptions" (ADR-103,
+// `core/subscriptions/usage.ts`, `SubscriptionUsageScreen`; its heading `UsageHeader` is the page's own): per
 // subscription a table of the people who used it – tokens (input, output, cache read, cache write, total), sessions,
 // the share of the tokens and the estimated share of the quota – for the running 5-hour window, the running week or a
 // span the user chooses. The share of the quota is always marked as estimated (the provider measures per
@@ -191,7 +192,7 @@ function SubscriptionBlock({
       data-key={usage.subscriptionId}
       data-own={usage.own ? 'yes' : 'no'}
     >
-      <h3 className="font-semibold">{title}</h3>
+      <h2 className="font-semibold">{title}</h2>
       <p className="text-sm text-gray-700">
         {t('subusage.span', { since: when(usage.since), until: when(usage.until) })}
       </p>
@@ -234,7 +235,7 @@ function DfxAccess({ org }: { readonly org: string | null }) {
   const people = billing !== null && billing.org === org ? billing.value.people : null;
   return (
     <section className="flex flex-col gap-1" data-testid="subusage.dfx">
-      <h3 className="font-semibold">{t('subusage.dfx.title')}</h3>
+      <h2 className="font-semibold">{t('subusage.dfx.title')}</h2>
       <p className="text-sm text-gray-700">{t('subusage.dfx.intro')}</p>
       {org === null && <p className="text-sm text-gray-700">{t('subusage.dfx.none')}</p>}
       {org !== null && people !== null && <PeopleUsage org={org} rows={people} testId="subusage.dfx.people" />}
@@ -246,6 +247,22 @@ function DfxAccess({ org }: { readonly org: string | null }) {
         {t('subusage.dfx.link')}
       </Link>
     </section>
+  );
+}
+
+/** The ID of the heading of the sub-page that names this overview (`UsageHeader`). */
+export const USAGE_TITLE_ID = 'subusage-title';
+
+/** The heading and the explanation of "Who used how much": the sub-page's own, shown also while it loads. */
+export function UsageHeader() {
+  const { t } = useTexts();
+  return (
+    <header className="flex flex-col gap-1">
+      <h1 id={USAGE_TITLE_ID} className="text-2xl font-semibold">
+        {t('subusage.title')}
+      </h1>
+      <p className="text-sm text-gray-700">{t('subusage.intro')}</p>
+    </header>
   );
 }
 
@@ -269,13 +286,7 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
       : t('subusage.foreign', { name: personName(t, directory, usage.ownerId) });
   };
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="subusage.section" aria-labelledby="subusage-title">
-      <header className="flex flex-col gap-1">
-        <h2 id="subusage-title" className="text-xl font-semibold">
-          {t('subusage.title')}
-        </h2>
-        <p className="text-sm text-gray-700">{t('subusage.intro')}</p>
-      </header>
+    <section className="flex min-w-0 flex-col gap-3" data-testid="subusage.section" aria-labelledby={USAGE_TITLE_ID}>
       <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <legend className="sr-only">{t('subusage.period')}</legend>
         {PERIODS.map((value) => (

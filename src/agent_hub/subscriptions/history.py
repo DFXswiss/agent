@@ -20,7 +20,8 @@ browser computes the figure for every point of the chart with the code of the pa
   the newest measurement of the bucket wins. The devices measure every 15 minutes, so every measurement round is a
   sample; the bucket bounds the rows when a device reports more often (288 a day at most).
 - `prune(connection, now)`: samples older than `RETENTION` (90 days, the retention of the monitoring's rollups) go
-  (job `subscriptions.prune_history`).
+  (job `subscriptions.prune_history`), but the newest of each record and of each file a device lists now: the page
+  counts every subscription with its newest reading, whatever its age.
 - `answer(connection, user, query, platform)`: `GET /v1/me/subscriptions/history?since&until&step`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
   at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer. The span is cut
@@ -102,12 +103,27 @@ OPERATOR_SAMPLES = (
     "SELECT o.label, o.at, o.entry FROM hub.operator_sample o JOIN ("
     f"SELECT DISTINCT ON (p.label, {STEP_OF.format(table='p')}) p.device_id, p.label, p.bucket"
     f" FROM hub.operator_sample p WHERE p.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
-    f" AND{IN_SPAN.format(table='p')} AND p.label IN (SELECT c.label FROM ({CURRENT_FILES}) c)"
+    f" AND{IN_SPAN.format(table='p')}"
+    f" AND (p.device_id, p.label) IN (SELECT c.device_id, c.label FROM ({CURRENT_FILES}) c)"
     f" ORDER BY p.label, {STEP_OF.format(table='p')}, {UNREAD.format(table='p')}, p.at DESC) n"
     " ON o.device_id = n.device_id AND o.label = n.label AND o.bucket = n.bucket ORDER BY o.label, o.at"
 )
-"""Per token file the page lists (`CURRENT_FILES`, by label) the newest read sample of each step, of any of the
-devices, chosen on the keys and the read flag, the payload joined through the primary key."""
+"""Per token file the page lists (`CURRENT_FILES`: a device and a file of its current snapshot - a device that dropped
+the file no longer counts for it, as on the page) the newest read sample of each step, of any of those devices, chosen
+on the keys and the read flag, the payload joined through the primary key."""
+PRUNE_OWN = (
+    "DELETE FROM hub.subscription_sample s WHERE s.bucket < %(before)s AND EXISTS (SELECT 1 FROM"
+    " hub.subscription_sample n WHERE n.credential_id = s.credential_id AND n.bucket > s.bucket)"
+)
+"""The samples older than the retention, but the newest of each record: the page counts every subscription with its
+newest reading, whatever its age (the samples go with their record)."""
+PRUNE_OPERATOR = (
+    "DELETE FROM hub.operator_sample o WHERE o.bucket < %(before)s AND (EXISTS (SELECT 1 FROM hub.operator_sample n"
+    " WHERE n.device_id = o.device_id AND n.label = o.label AND n.bucket > o.bucket) OR NOT EXISTS (SELECT 1 FROM"
+    " hub.operator_quota q CROSS JOIN LATERAL jsonb_array_elements(q.snapshot) e WHERE q.device_id = o.device_id"
+    " AND e.value->>'name' = o.label))"
+)
+"""The same per device and token file: the newest stays while the device's current snapshot lists the file."""
 OWN_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
@@ -179,8 +195,9 @@ def file_sample(at: datetime, entry: dict[str, Any], until: datetime) -> dict[st
     """The sample of a token file: its entry at its time and, from each later reset of its windows before `until` on,
     the entry then (`later`, only where it changes; module docstring)."""
     if "windows" not in entry:
-        # a sample written before the snapshot entry was kept (the computed entry of `GET /v1/orgs/{org}/quotas`)
-        return {"at": format_time(at), "entry": entry}
+        # a sample written before the snapshot entry was kept (the computed entry of `GET /v1/orgs/{org}/quotas`),
+        # stored before 2026-12-02 with the Fable value of the old rule: lifted to today's (`fable_floor`)
+        return {"at": format_time(at), "entry": fable_floor(entry)}
     found: dict[str, Any] = {"at": format_time(at), "entry": operator_entry(entry, at)}
     resets = sorted({parse_time(window["resets_at"]) for window in entry["windows"] if window["resets_at"] is not None})
     later: list[dict[str, Any]] = []
@@ -193,10 +210,10 @@ def file_sample(at: datetime, entry: dict[str, Any], until: datetime) -> dict[st
 
 
 def prune(connection: Connection, now: datetime) -> int:
-    """Remove the samples older than the retention; how many."""
-    before = now - RETENTION
-    own = connection.execute("DELETE FROM hub.subscription_sample WHERE bucket < %s", (before,)).rowcount
-    files = connection.execute("DELETE FROM hub.operator_sample WHERE bucket < %s", (before,)).rowcount
+    """Remove the samples older than the retention, but the newest of each subscription the page lists; how many."""
+    before = {"before": now - RETENTION}
+    own = connection.execute(PRUNE_OWN, before).rowcount
+    files = connection.execute(PRUNE_OPERATOR, before).rowcount
     return int(own + files)
 
 
@@ -234,11 +251,37 @@ def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
 
 
+def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
+    """A stored token-file entry with its Fable value by today's rule (2026-12-02): the fullest of the 5 hours, the week
+    and the week of Fable. A sample stored before counted the 5 hours and the week of Fable only, and the general value
+    is the fuller of the 5 hours and the week, so today's Fable value is the fuller of the stored Fable value and the
+    general one, as `operator_entry` gives it now. A fuller general value comes with its reset; a stored Fable value
+    that is fuller or equal keeps the later of the two resets (no reset: never): a sample keeps one window, and a
+    window counts as free once its reset has passed, so with the earlier reset Fable would read free while the general
+    value still binds. So Fable stays at least as full as the general value at every time, never freer. An entry
+    without a measurement or without a Fable part (an older hub) stays."""
+    fable, used = entry.get("fable"), entry.get("used_percent")
+    if not isinstance(fable, dict) or used is None:
+        return entry
+    stored, general = fable.get("used_percent"), entry.get("resets_at")
+    if stored is None or stored < used:
+        return {**entry, "fable": {**fable, "used_percent": used, "resets_at": general}}
+    if _not_earlier(fable.get("resets_at"), general):
+        return entry
+    return {**entry, "fable": {**fable, "resets_at": general}}
+
+
+def _not_earlier(reset: str | None, other: str | None) -> bool:
+    """Whether `reset` comes no earlier than `other`; None (no reset) comes after every time."""
+    return reset is None or (other is not None and parse_time(reset) >= parse_time(other))
+
+
 def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
     found: dict[str, list[dict[str, Any]]] = {}
     params = _params(query, org=org)
     for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
         for label, at, entry in connection.execute(statement, params):
+            # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
             found.setdefault(str(label), []).append(file_sample(at, entry, query.until))
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
 

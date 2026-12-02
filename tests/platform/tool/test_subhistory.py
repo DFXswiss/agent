@@ -100,7 +100,7 @@ def seed(hub: HubFake, account: User) -> tuple[str, str, str]:
 def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake, account: User) -> None:
     primary, team, look = seed(hub, account)
     later = at(300)
-    # 5 hours 40 % and week 10 % used: 54 % left; for Fable 5 hours and week of Fable 50 %: 30 %
+    # 5 hours 40 % and week 10 % used: 54 % left; for Fable 5 hours and the fuller week (of Fable, 50 %): 30 %
     own = sample(at(1), win("five_hour", 40, later), win("seven_day", 10, later), win("weekly:Fable", 50, later))
     # not usable: 0 %; the one only to look at: in the total of "View only" alone
     used_up = sample(at(2), win("five_hour", 100, later), usable=False, fable=False)
