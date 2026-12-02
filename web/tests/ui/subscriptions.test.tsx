@@ -1,10 +1,10 @@
 // U-WEB-ui-subscriptions (KOR-68, rule E-30): the card "My subscriptions" of the home page (hidden while loading, the
 // way to add one, the three levels: total, subscriptions, windows), the page `/subscriptions` (loading, failure and
-// reload, empty with "Add subscription", "Fable" and "least free first", the three levels with the one figure of every
-// subscription – usable or not, when, net free – and its counted windows, every subscription once in its category
-// (2026-12-02) with the facts the former table showed and "Log in now", the (i) of every figure, the redirect when
-// locked), its refresh, the settings link and the guard. The data come from the
-// fake hub routes of KOR-69 and are opened like in the browser (`loadSubscriptions`).
+// reload, empty with "Add subscription" and "Add several", "Fable" and "least free first", the three levels with the
+// one figure of every subscription – usable or not, when, net free – and its counted windows, every subscription once
+// in its category (2026-12-02) with the facts the former table showed and "Log in now", the (i) of every figure, the
+// redirect when locked), its refresh, the settings link and the guard. The data come from the fake hub routes of
+// KOR-69 and are opened like in the browser (`loadSubscriptions`).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
@@ -894,6 +894,20 @@ describe('the page', () => {
     expect(screen.queryByTestId('subscriptions.add')).toBeNull();
     fireEvent.click(screen.getByTestId('subadd.close'));
     expect(screen.getByTestId('subscriptions.add')).toBeVisible();
+  });
+
+  it('opens "Add several" on the page and closes it again', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    features(t, PARALLEL);
+    device(t);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    fireEvent.click(await screen.findByTestId('subscriptions.add-several'));
+    expect(await screen.findByTestId('subbatch.start')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.add')).toBeNull();
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    expect(screen.getByTestId('subscriptions.add-several')).toBeVisible();
+    expect(screen.queryByTestId('subbatch.start')).toBeNull();
   });
 
   it('reports a failed load and loads again on "Reload"', async () => {
