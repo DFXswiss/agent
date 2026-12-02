@@ -273,8 +273,12 @@ def test_the_request_of_a_child_is_kept_until_its_agent_started(rig: Rig) -> Non
         controller.observed(dataclasses.replace(child, state="working"))
         assert child.id not in controller.specs
         controller.specs[child.id] = spec
-        controller._forget_ended([child.id], {child.id: "agent_starting"})  # still starting: kept
-        assert controller.specs[child.id] == spec
+        for state in ("vm_ready", "agent_starting"):  # still starting (read before an await): kept
+            controller._forget_ended([child.id], {child.id: state})
+            assert controller.specs[child.id] == spec
+        controller._forget_ended([child.id], {child.id: "working"})  # past its start: dropped
+        assert child.id not in controller.specs
+        controller.specs[child.id] = spec
         controller._forget_ended([child.id], {})  # ended meanwhile (not listed any more): dropped
         assert child.id not in controller.specs
         controller.specs[child.id] = spec

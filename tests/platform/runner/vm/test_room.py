@@ -285,19 +285,39 @@ def test_the_memory_state_of_a_vm(used_gib: float, pressure: tuple[float, float]
 
 
 @pytest.mark.parametrize(
-    ("swap_used_mib", "fits", "state"),
+    ("swap_used_mib", "fits"),
     [
-        (None, True, "ok"),  # an older guest without swap values: the memory alone decides
-        (0, True, "ok"),
-        (256, True, "ok"),  # at the bound: a little stays from an earlier peak
-        (257, False, "low"),  # part of the work sits in swap: no new session, whatever `MemAvailable` says
+        (None, True),  # an older guest without swap values: the memory alone decides
+        (0, True),
+        (256, True),  # at the bound: a little stays from an earlier peak
+        (257, False),  # part of the work sits in swap: no new task, whatever `MemAvailable` says
     ],
 )
-def test_a_vm_using_its_swap_takes_no_new_session(swap_used_mib: int | None, fits: bool, state: str) -> None:
+def test_a_vm_using_its_swap_takes_no_new_task(swap_used_mib: int | None, fits: bool) -> None:
     """Review of ADR-364 addendum 1: background reclaim moves cold pages to zram without stalls, so PSI stays low and
-    `MemAvailable` rises while part of the work sits in swap - swap is a net, not room (`SWAP_USED_MIB`)."""
+    `MemAvailable` rises while part of the work sits in swap - swap is a net, not room (`SWAP_USED_MIB`). Those pages
+    stay until their process ends, so swap bars new tasks only: a resume of a task there and the state ignore it."""
     base = measured(2, 1.0, pressure=(0.0, 0.0))
     health = {} if swap_used_mib is None else {"swap_total_bytes": 2 * GIB, "swap_used_bytes": swap_used_mib * MIB}
     found = GuestMetrics(base.vm, base.load1, base.sessions, base.pressure, health)
-    assert room.judge(found, cpus=4, load_max=0.85).fits is fits
-    assert room.memory_state(found) == state
+    judged = room.judge(found, cpus=4, load_max=0.85)
+    assert judged.fits is fits
+    assert judged.takes_resume() is True
+    assert room.memory_state(found) == "ok"
+
+
+def test_a_resume_tied_to_its_vm_needs_room_for_itself_only() -> None:
+    """Review of ADR-364 addendum 1 point 7: a task's three subagents use 3.5 GiB of an 8 GiB VM with 3.5 GiB left. A
+    new task does not fit (3.5 - 3.5 leaves less than the 2 GiB reserve), but the resume of that task's main session
+    needs room for itself only (`PENDING_MIB` above the reserve) - judging it like a new task would count its own task
+    twice and keep it from its own subagents until the watchdog ends it. Pressure keeps it out; so does no
+    measurement."""
+    ids = [f"0193000a-0000-7000-8000-0000000000{index:02d}" for index in range(3)]
+    busy = measured(4.5, 1.0, [int(3.5 * GIB / 3)] * 3)
+    judged = room.judge(busy, cpus=4, load_max=0.85, tasks=dict.fromkeys(ids, "task-a"))
+    assert (judged.fits, judged.takes_resume()) == (False, True)
+    tight = room.judge(measured(5.6, 1.0, [GIB]), cpus=4, load_max=0.85)  # 2.4 GiB: 2.4 - 0.5 < 2
+    assert tight.takes_resume() is False
+    stalled = room.judge(measured(2, 1.0, [GIB], pressure=(0.5, 0.0)), cpus=4, load_max=0.85)
+    assert (stalled.stalled, stalled.takes_resume()) == (True, False)
+    assert room.UNMEASURED.takes_resume() is False

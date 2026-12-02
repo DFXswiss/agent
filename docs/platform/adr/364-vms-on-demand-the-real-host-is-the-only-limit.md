@@ -203,8 +203,10 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    4 GiB, zstd; `images/files/etc/systemd/zram-generator.conf`). Under a sudden peak the kernel then pages out
 >    instead of ending a session's process; zstd packs such memory about 3:1, so 2 GiB of swap in an 8 GiB VM cost about
 >    0.7 GiB of RAM when full. No swap file on the VM disk: that is the host's disk, and paging there slows every VM of
->    the device. Swap is a net, not capacity: a VM that uses more than 256 MiB of it takes no new session and shows
->    `low` (point 1; background reclaim moves cold pages to zram without stalls, so PSI alone would not show it). Each
+>    the device. Swap is a net, not capacity: a VM that uses more than 256 MiB of it takes no new task (point 1;
+>    background reclaim moves cold pages to zram without stalls, so PSI alone would not show it). Those pages stay until
+>    their process ends, hours after a peak, so swap bars new tasks only: not a resume of a task on the VM and not the
+>    state `low` (`agent_runner_vm_swap_bytes` shows it). Each
 >    session keeps a hard bound: `MemoryMax=4G` plus `MemorySwapMax=512M` (`agent_guest.sandbox.unit.SWAP_MAX`), so a
 >    runaway session cannot take the whole zram from the others. Whether the image really brings zram up shows in
 >    `agent_runner_vm_swap_bytes{state="total"}` per VM (0: no swap device); a check in the image build or the guest
@@ -245,11 +247,14 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >      is now refused with that code (the hub places the next attempt of a main session); a resume waits.
 >    - Another session of the task working on the VM kept even a new main session there (`stay=task_active`). Only a
 >      resume on its own VM is tied now; a new session always leaves.
->    - A resume tied to its VM (`subagent_resume`, `task_active`, a checkpoint not complete) was started there. It is
->      refused with `vm_full` now and waits for room: the prompt stays queued (`resume_deferred reason=vm_full`, not
->      counted as an attempt; a child's instruction fails retryable), alert line `runner.alert vm_full_wait`. The hub's
->      watchdog ends a resume that waits longer than 20 minutes (`stalled`), and HOT-51 starts the task again on a VM
->      with room.
+>    - A resume tied to its VM (`subagent_resume`, `task_active`, a checkpoint not complete) was started there whatever
+>      the VM had left. Its task is on the VM already and counted in what is used, so it needs room for itself only:
+>      512 MiB above the reserve and no memory pressure (`vm.room.Room.takes_resume`; judging it like a new task would
+>      count its own task twice and keep a main session from its own subagents). Without that it is refused with
+>      `vm_full` and waits for room `suspended` again - left `resuming` it would count as working on the VM and be
+>      ended `stalled` by the hub's watchdog: the prompt stays queued (`resume_deferred reason=vm_full`, not counted as
+>      an attempt; a child's instruction fails retryable), alert line `runner.alert vm_full_wait`. Only a lack of room
+>      (`capacity_exhausted`) is such a wait; a real failure of a resume that left its VM fails it.
 >    A guest that does not answer its metrics within 2 s (`fits=unknown`) counts as no room for all of these. A subagent
 >    on another VM than its parent works: placement, workspace, guest, credential, tools, instructions, pings and
 >    resume all go by the child's own VM. What failed was a stalled start: the start guard set up again only main

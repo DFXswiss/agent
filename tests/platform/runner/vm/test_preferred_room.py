@@ -242,6 +242,61 @@ def test_new_sessions_leave_a_full_vm_and_resumes_tied_to_it_wait(harness: Harne
     ]
 
 
+def test_a_resume_tied_to_its_vm_takes_it_with_room_for_itself(harness: Harness) -> None:
+    """Review of ADR-364 addendum 1 point 7: the VM has no room for one more task as large as the working task there,
+    but room for the resume itself (`Room.takes_resume`) - a resumed subagent and a resumed main session of that task
+    take it (`fits=no` with the reason why they are tied), no alert."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+    itself = Room(False, 3584, 3584, 0.25, 0.5, 0, 2048)  # 3.5 GiB left, the largest task 3.5 GiB, reserve 2 GiB
+
+    async def body(manager: VmManager) -> Any:
+        full, _other = await two_vms(harness, rooms)(manager)
+        rooms[full] = itself
+        parent = paused(harness, full)
+        task = task_of(harness, parent)
+        harness.sql("UPDATE runner.session SET state = 'working' WHERE id = %s", (parent,))
+        child = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1, full))
+        main = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 0, full))
+        return full, child.id, main.id
+
+    full, child, main = harness.run(body)
+    assert child == main == full
+    lines = placements(harness)[-2:]
+    assert [(line["reason"], line["stay"], line["fits"]) for line in lines] == [
+        ("preferred", "subagent_resume", "no"),
+        ("preferred", "task_active", "no"),
+    ]
+    assert alerts(harness) == []
+
+
+def test_only_a_lack_of_room_makes_a_resume_that_left_its_vm_wait(harness: Harness) -> None:
+    """Review of ADR-364 addendum 1 point 7: a resume that left its own VM waits (`vm_full`) only when no VM has room
+    (`capacity_exhausted`); a real failure on the way (a clone that failed) fails it as before, never an endless
+    wait."""
+
+    async def body(manager: VmManager) -> Any:
+        found = []
+        for code in ("capacity_exhausted", "vm_start_failed"):
+
+            async def choose_once(*args: Any, error: str = code, **kwargs: Any) -> Any:
+                placement = args[3]
+                placement.moved_from, placement.rooms["vm-00000001"] = "vm-00000001", FULL
+                raise RunnerError(error, "clone")
+
+            manager._choose_once = choose_once  # type: ignore[method-assign]
+            with pytest.raises(RunnerError) as caught:
+                await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000001"], bond=Bond("s", "t", 0, "vm-00000001"))
+            found.append((caught.value.code, caught.value.name))
+        return found
+
+    assert harness.run(rows_only(body), reconcile=False) == [
+        ("vm_full", "capacity_exhausted"),
+        ("vm_start_failed", "clone"),
+    ]
+
+
 def test_a_new_session_whose_move_finds_no_vm_is_refused(harness: Harness) -> None:
     """No other VM with room and no ready golden for a new one: a new session is refused with the code
     (`capacity_exhausted`, the hub places the next attempt) - it never goes back to the full VM."""

@@ -14,10 +14,12 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    a resume of a main session with a complete checkpoint (`Retire.checkpoints`, the rule of the golden switch; it
    continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). A resume tied to its own VM (`Bond`,
    `_stays`: `subagent_resume` for a resumed subagent, whose conversation exists only there, `task_active`, the
-   checkpoint's hold such as `checkpoint_due`) is not started there: it is refused with `vm_full` and the reason as
-   `stay=`, and `prompts.resume` waits for room (the prompt stays queued; the hub's watchdog ends a resume that waits
-   too long, HOT-51). A resume that left its own VM and found no other one waits the same way (`vm_full`); a new
-   session that found none is refused with the code (e.g. `capacity_exhausted`, the hub places the next attempt);
+   checkpoint's hold such as `checkpoint_due`) needs room for itself only, its task being there already
+   (`Room.takes_resume`: `PENDING_MIB` above the reserve, no memory pressure): then it resumes there (`stay=`);
+   without that it is refused with `vm_full` and the reason as `stay=`, and `prompts.resume` waits for room (the
+   session `suspended` again, the prompt queued). A resume that left its own VM
+   and found no room anywhere (`capacity_exhausted`) waits the same way (`vm_full`); a new session that found none is
+   refused with the code (e.g. `capacity_exhausted`, the hub places the next attempt), and so is every real failure;
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
@@ -72,7 +74,8 @@ Every placement is logged with the chosen VM, its size, the room measured there,
 reason (`full`, `unmeasured`, `size`) and the reason of the choice: `runner.vm.placement wg_id= vm_id= reason=
 preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib= load_pct=
 passed_over= [from= via=] [stay=] [code=]` - `moved` names the full preferred VM left (`from=`) and how the new one was
-found (`via=`), `stay=` why a resume refused with `vm_full` is tied to its VM without room; such a refusal also writes
+found (`via=`), `stay=` why a resume is tied to its VM (taken with room for itself, `fits=no`, or refused with
+`vm_full`); such a refusal also writes
 the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= fits= ...` (the VM it waits for). Placements are counted
 for
 the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result; `agent_runner_vm_placements_total{reason}`,
@@ -422,9 +425,10 @@ class VmManager:
             except InstanceLost:
                 continue
             except RunnerError as exc:
-                if placement.moved_from is None or bond is None or bond.vm_id != placement.moved_from:
-                    raise
-                tied = placement.moved_from
+                left = placement.moved_from is not None and bond is not None and bond.vm_id == placement.moved_from
+                if not left or exc.code != "capacity_exhausted":
+                    raise  # a new session, or a real failure (a clone, a VM set aside): not a wait for room
+                tied = str(placement.moved_from)
                 placement.room, placement.stay, placement.tied, placement.moved_from = (
                     placement.rooms[tied],
                     exc.code,
@@ -528,8 +532,13 @@ class VmManager:
                     placement.room = room
                     await self.touch(found.id)
                     return found, lost
-                placement.check(self.env, found.id, "full" if room.measured else "unmeasured")
                 why = await self._stays(found, bond)
+                if why is not None and room.takes_resume():
+                    # a resume tied to its VM needs room for itself only, its task is there already (`Room`)
+                    placement.room, placement.stay = room, why
+                    await self.touch(found.id)
+                    return found, lost
+                placement.check(self.env, found.id, "full" if room.measured else "unmeasured")
                 if why is not None:
                     # ADR-364 addendum 1: never a start on a VM below its reserve - the resume waits for room
                     placement.room, placement.stay, placement.tied = room, why, found.id
@@ -557,8 +566,8 @@ class VmManager:
         task that works there). A resume of a session on its own VM is tied to it while its conversation exists only
         there: a resumed subagent (no checkpoint, `subagent_resume`), a main session of which another session of its
         task works there (`task_active`), or one without a complete checkpoint (the checkpoint's hold such as
-        `checkpoint_due`, the golden switch's rule, ADR-093). Such a resume is not started there: it waits for room
-        (`vm_full`, `_preferred`)."""
+        `checkpoint_due`, the golden switch's rule, ADR-093). Such a resume starts there only with room for itself
+        (`Room.takes_resume`), else it waits for room (`vm_full`, `_preferred`)."""
         if bond is None or bond.vm_id != row.id:
             return None
         if bond.depth > 0:

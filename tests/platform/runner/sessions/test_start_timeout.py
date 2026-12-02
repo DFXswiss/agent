@@ -174,6 +174,7 @@ def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -
         child = session_id(2)
         report = await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))
         assert report.started
+        setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={child: object()}))  # its request is kept
         old = (await found.stored(child)).vm_id
         reconcile._restarted(env.context).add(session_id())  # the main session is not the subject here
         await step(env)
@@ -192,13 +193,25 @@ def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -
 
 
 def test_a_child_whose_restart_cannot_be_set_up_fails_agent_start_failed(rig: Rig) -> None:
+    """No VM can be had: `agent_start_failed`. A child whose request the subagent area no longer keeps (after a daemon
+    restart) is not set up again at all - no VM is booked or cloned for a start that cannot be completed."""
+
     async def body(env: Any) -> None:
         found, service, _now = await started(env)
-        child = session_id(2)
-        assert (await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))).started
+        first, second = session_id(2), session_id(3)
+        for number in (2, 3):
+            assert (
+                await Starter(found.session_env).start(desired(number, depth=1, parent_session_id=session_id()))
+            ).started
+        calls = len(found.vms.calls)
+        await reconcile._start_again(env.context, service, await found.stored(first))  # no subagent area: no request
+        assert len(found.vms.calls) == calls
+        assert f"runner.session start_restart_failed session_id={first} code=subagent_not_requested" in found.lines
+        assert (await found.transitions(first))[-1] == ("failed", "agent_start_failed")
+        setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={second: object()}))
         found.vms.error = RunnerError("capacity_exhausted", "golden")
-        await reconcile._start_again(env.context, service, await found.stored(child))
-        assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
+        await reconcile._start_again(env.context, service, await found.stored(second))
+        assert (await found.transitions(second))[-1] == ("failed", "agent_start_failed")
 
     run(rig, body)
 
@@ -250,7 +263,15 @@ def test_what_the_runner_cannot_set_up_again(rig: Rig) -> None:
         starter = Starter(found.session_env)
         assert not await starter.restart(session, desired(vm_dedicated=True))
         assert not await starter.restart(replace(session, vm_id=None), desired())
-        assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 2
+        # a VM made for a test workgroup's task, also for a child the hub does not list yet (no `vm_dedicated`)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.vm SET dedicated_task_id = %s WHERE id = %s", (session.task_id, session.vm_id)
+            )
+        assert not await starter.restart(session, desired())
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET dedicated_task_id = NULL WHERE id = %s", (session.vm_id,))
+        assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 3
         found.guest.fail["health"] = guest_unreachable()
         assert not await starter.restart(session, desired())
         assert f"runner.session start_restart_failed session_id={sid} code=guest_unreachable" in found.lines

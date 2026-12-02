@@ -92,7 +92,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total` | counter | `vm`, `wg` |
 | `agent_runner_vm_sessions` | gauge | `vm`, `wg`, `state` |
 | `agent_runner_vm_memory_available_bytes` (`MemAvailable` inside the VM, from the guest), `agent_runner_vm_memory_reserve_bytes` (what a placement leaves available at least: the larger of 25 % and 2 GiB; ADR-364 addendum 1) | gauge | `vm`, `wg` |
-| `agent_runner_vm_memory_state` (1 for the state of the memory inside the VM: `ok`, `low` - below the reserve, PSI `some avg60` above 0.1 % or any `full`, or more than 256 MiB of swap in use, the VM takes no new session -, `critical` - below 10 % available or `full avg60` above 0; `vm.room.memory_state`) | gauge | `vm`, `wg`, `state` |
+| `agent_runner_vm_memory_state` (1 for the state of the memory inside the VM: `ok`, `low` - below the reserve or PSI `some avg60` above 0.1 % or any `full`, the VM takes no new session (nor while it uses more than 256 MiB of swap, which `agent_runner_vm_swap_bytes` shows; swap stays after a peak, so it is not part of the state) -, `critical` - below 10 % available or `full avg60` above 0; `vm.room.memory_state`) | gauge | `vm`, `wg`, `state` |
 | `agent_runner_vm_memory_pressure_ratio` (PSI of `/proc/pressure/memory` in the VM; left out from a guest without PSI) | gauge | `vm`, `wg`, `kind` (`some`, `full`), `window` (`10s`, `60s`) |
 | `agent_runner_vm_oom_kills_total` (`oom_kill` of `/proc/vmstat` in the VM, since its boot) | counter | `vm`, `wg` |
 | `agent_runner_vm_swap_bytes` (swap of the VM) | gauge | `vm`, `wg`, `state` (`total`, `used`) |

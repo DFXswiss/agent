@@ -56,6 +56,8 @@ AGENT_START_TIMEOUT_S = 120.0
 AGENT_START_MAX_S = 1800.0
 """The longest start, progress or not."""
 REASON = "agent_start_failed"
+CONTROLLER = "subagent_controller"
+"""The context attribute of the subagent area (`subagents.controller.ATTRIBUTE`), read without importing it."""
 RETRY_REASON = "capacity_exhausted"
 """The end of a main session's start: the hub places the next attempt of the task (`agent_hub.sessions.retry`)."""
 SEEN = "_agent_starting_seen"
@@ -146,8 +148,20 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         current = await records.get(conn, session.id)
     if current is None or current.state != "agent_starting":
         return  # the journal moved it on since the step read it: nothing to set up again
+    if current.depth > 0 and not _requested(context, current.id):
+        # a child whose request the subagent area no longer keeps (a daemon restart): its start cannot be completed
+        # again, so no VM is booked or cloned for it (review of ADR-364 addendum 1)
+        env.line(f"start_restart_failed session_id={current.id} code=subagent_not_requested")
+        await _end(context, env, session.id, REASON, None)
+        return
     if not await service.starter.restart(current, desired_of(env, current)):
         await _end(context, env, session.id, _reason(current), None)
+
+
+def _requested(context: Any, child_id: str) -> bool:
+    """Whether the subagent area still keeps the request of the child (`subagents.controller.forget_started`)."""
+    controller = getattr(context, CONTROLLER, None)
+    return child_id in getattr(controller, "specs", {})
 
 
 async def _end(context: Any, env: Any, sid: str, reason: str, waited: int | None) -> None:

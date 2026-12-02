@@ -8,9 +8,10 @@
    chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; its own VM without room is left when
    its checkpoint is complete, `Bond`, HOT-48; else a new VM). A session that may not leave its own VM without room
    (no complete checkpoint, another session of its task working there, a child) is never resumed there (ADR-364
-   addendum 1): the placement answers `vm_full`, the resume answers `retry` (`resume_deferred ... reason=vm_full`, not
-   counted as an attempt) and the prompt waits until the VM has room again or the hub's watchdog ends the wait
-   (HOT-51). On a VM other than
+   addendum 1) unless the VM has room for the session itself: the placement answers `vm_full`, the session goes back
+   to `suspended` (a session left `resuming` would count as working on the VM and be ended `stalled` by the hub's
+   watchdog), the resume answers `retry` (`resume_deferred ... reason=vm_full`, not counted as an attempt) and the
+   prompt waits until the VM has room again. On a VM other than
    the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
    transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
@@ -183,7 +184,10 @@ class Resumer:
             await self._resume(session, desired, amend, made)
         except StartFailed as exc:
             if exc.reason == VM_FULL:
-                # ADR-364 addendum 1: no resume on a VM below its reserve; it waits for room, not counted as an attempt
+                # ADR-364 addendum 1: no resume on a VM below its reserve; it waits for room `suspended` again (not
+                # `resuming`: that would count as working on the VM and end `stalled`), not counted as an attempt
+                async with env.transaction() as conn:
+                    await records.advance(conn, env.outbox, sid, "suspended", at=env.at())
                 env.line(f"resume_deferred session_id={sid} reason=vm_full")
                 return RETRY
             attempts = self.attempts.get(sid, 0) + 1

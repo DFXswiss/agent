@@ -300,7 +300,7 @@ class Starter:
         task's own), no other VM, or a failed step."""
         env = self.env
         sid, old = session.id, session.vm_id
-        if old is None or vm_choice(desired):
+        if old is None or vm_choice(desired) or await self._dedicated(old):
             env.line(f"start_restart_failed session_id={sid} code=not_movable")
             return False
         try:
@@ -345,6 +345,12 @@ class Starter:
         except RunnerError:
             # token file or instance directory gone: the VM cannot be reached
             raise StartFailed("guest_unreachable") from None
+
+    async def _dedicated(self, vm_id: str) -> bool:
+        """The VM was made for one task of a test workgroup (ADR-112): its sessions never move to a shared VM - also a
+        child the hub does not list yet, whose `Desired` names no `vm_dedicated` (review of ADR-364 addendum 1)."""
+        row = await vm_records.get(self.env.db, vm_id)
+        return row is not None and row.dedicated_task_id is not None
 
     async def _origin_vm(self, desired: Desired) -> str | None:
         """The VM of the session this one continues: the parent of a subagent, else the `resume_from` session."""

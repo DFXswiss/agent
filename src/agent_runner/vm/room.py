@@ -14,10 +14,11 @@ prefers the VM of its task and leaves it like any new session when it has no roo
   anschlag laufen sondern müssen immer reserve frei haben".
 - Pressure: a VM whose kernel reports memory pressure (`/proc/pressure/memory`, `some avg60` above
   `PRESSURE_SOME_THRESHOLD` or any `full avg60`) has no room, whatever its numbers say: its tasks already wait for
-  memory. So has a VM that uses more than `SWAP_USED_MIB` of its swap (zram, ADR-364 addendum 1 point 4): reclaim
-  in the background moves cold pages there without stalls, so `MemAvailable` rises while part of the work sits in
-  swap - swap is a net, not room. A guest that sends no pressure or swap values (an older one) is judged by the memory
-  alone.
+  memory. A new task also finds no room on a VM that uses more than `SWAP_USED_MIB` of its swap (zram, ADR-364
+  addendum 1 point 4): reclaim in the background moves cold pages there without stalls, so `MemAvailable` rises while
+  part of the work sits in swap - swap is a net, not room. Those pages stay until their process ends, so swap bars new
+  tasks only, not a resume and not the monitoring state. A guest that sends no pressure or swap values (an older one)
+  is judged by the memory alone.
 - CPU: the VM's 1-minute load plus the share of the largest task (the load per open session times its sessions - the
   guest reports no CPU rate per session, so the load is shared evenly), per vCPU of the VM's **own** vCPUs
   (`runner.vm.cpus`), at most `VM_LOAD_MAX_PERCENT` (default 85 %). The finding of 2026-11-27 - 11 sessions, load 4.3
@@ -33,12 +34,12 @@ memory is fixed when it boots, the balloon is not exposed: ADR-075 addendum 3); 
 of `lifecycle` goes on - a stopped VM of the workgroup, then a new VM within the device's admission (05-runner.md
 section 3.8, ADR-364), else `capacity_exhausted` and the hub places the next attempt (ADR-013, ADR-049). The same rule
 holds for a new subagent: it gets its parent's VM only while that VM keeps its reserve, else another VM of the
-workgroup (`lifecycle`); a resume tied to a VM without room waits for room (`vm_full`).
+workgroup (`lifecycle`). A resume tied to its VM (its task is there) needs room for itself only - `PENDING_MIB`
+above the reserve and no pressure (`Room.takes_resume`) -, else it waits for room (`vm_full`).
 
 `memory_state` names the state of a VM's memory for monitoring and alerts with the same thresholds (`ok`: the
-reserve is free, no pressure and no swap in use; `low`: below the reserve, under pressure or using swap - the VM takes
-no new session; `critical`:
-below `CRITICAL_FRACTION` or stalled completely (`full`) - sessions there may be ended by the kernel).
+reserve is free and no pressure; `low`: below the reserve or under pressure - the VM takes no new session;
+`critical`: below `CRITICAL_FRACTION` or stalled completely (`full`) - sessions there may be ended by the kernel).
 
 A VM whose guest does not answer within `GUEST_TIMEOUT_S` is **not measured** (`Room.measured` False): for a new task
 that is no room (HOT-32: "first look whether there is room") - a guest that cannot answer its own metrics in 2 s is
@@ -103,10 +104,21 @@ class Room:
     pending: int = 0
     reserve_mib: int | None = None
     pressure: float | None = None
+    stalled: bool = False
+    """The VM's kernel reports memory pressure (`stalls`): no session starts or resumes there."""
 
     @property
     def measured(self) -> bool:
         return self.available_mib is not None
+
+    def takes_resume(self) -> bool:
+        """Whether a resume tied to this VM may start there (ADR-364 addendum 1 point 7): its task is on the VM already
+        and counted in what is used, so it needs only room for itself (`PENDING_MIB`) above the reserve and no memory
+        pressure - not room for a second task as large as the largest one there, which would count its own task twice
+        (review of the addendum). Swap in use and the CPU do not hold it back: they bar new tasks."""
+        if self.available_mib is None or self.reserve_mib is None or self.stalled:
+            return False
+        return self.available_mib - PENDING_MIB >= self.reserve_mib
 
     def fields(self) -> dict[str, str | int]:
         """Log fields of the judgement (`fits=unknown` without a measurement)."""
@@ -137,26 +149,35 @@ def reserve_bytes(total: int) -> int:
     return max(int(total * RESERVE_FRACTION), RESERVE_MIB * MIB)
 
 
-def pressured(metrics: GuestMetrics) -> bool:
-    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`) or the VM uses more
-    than `SWAP_USED_MIB` of its swap; False without such values."""
-    if (metrics.health.get("swap_used_bytes") or 0) > SWAP_USED_MIB * MIB:
-        return True
+def stalls(metrics: GuestMetrics) -> bool:
+    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`); False without values."""
     pressure = metrics.pressure
     if not pressure:
         return False
     return pressure["mem_pressure_some_avg60"] > PRESSURE_SOME_THRESHOLD or pressure["mem_pressure_full_avg60"] > 0
 
 
+def swapping(metrics: GuestMetrics) -> bool:
+    """Whether the VM uses more than `SWAP_USED_MIB` of its swap; False without the value. Cold pages stay in zram
+    until their process ends, so this can last hours after a peak: it bars new tasks only, not resumes and not the
+    state of the monitoring (review of ADR-364 addendum 1)."""
+    return (metrics.health.get("swap_used_bytes") or 0) > SWAP_USED_MIB * MIB
+
+
+def pressured(metrics: GuestMetrics) -> bool:
+    """Whether a new task is barred whatever the numbers say: memory pressure (`stalls`) or swap in use (`swapping`)."""
+    return stalls(metrics) or swapping(metrics)
+
+
 def memory_state(metrics: GuestMetrics) -> str:
-    """`ok`, `low` or `critical` (module docstring): the one state of a VM's memory for placement, monitoring and
-    alerts."""
+    """`ok`, `low` or `critical` (module docstring): the one state of a VM's memory for monitoring and alerts, with the
+    placement's thresholds of available memory and pressure."""
     total, used = metrics.vm["mem_total_bytes"], metrics.vm["mem_used_bytes"]
     available = max(total - used, 0)
     full = metrics.pressure.get("mem_pressure_full_avg60", 0.0)
     if available < total * CRITICAL_FRACTION or full > 0:
         return "critical"
-    if available < reserve_bytes(total) or pressured(metrics):
+    if available < reserve_bytes(total) or stalls(metrics):
         return "low"
     return "ok"
 
@@ -189,7 +210,7 @@ def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str,
     reserve = reserve_bytes(total)
     fits = available - need >= reserve and after <= load_max and not pressured(metrics)
     pressure = metrics.pressure.get("mem_pressure_some_avg60")
-    return Room(fits, available // MIB, need // MIB, load, after, pending, reserve // MIB, pressure)
+    return Room(fits, available // MIB, need // MIB, load, after, pending, reserve // MIB, pressure, stalls(metrics))
 
 
 async def measure(client_for: Callable[[VmRow], Awaitable[Any]], row: VmRow) -> GuestMetrics | None:

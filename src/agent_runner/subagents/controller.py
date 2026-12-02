@@ -93,7 +93,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.readwatch import watch_for
-from agent_runner.sessions.records import FINAL, LocalSession, time_text
+from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
@@ -760,9 +760,11 @@ class Subagents:
                 await self._interrupted(session)
 
     def _forget_ended(self, recorded: Iterable[str], states: Mapping[str, str]) -> None:
-        """Drop the kept requests (`forget_started`) of recorded children whose start task ended and whose agent is no
-        longer starting - also of a child that ended meanwhile (`states` holds the children that have not ended)."""
-        for sid in [sid for sid in recorded if sid not in self.service.tasks and states.get(sid) != STARTING]:
+        """Drop the kept requests (`forget_started`) of recorded children past their start - working, idle, suspended or
+        ended (`states` holds the children that have not ended). A child still in a start state keeps it: `states` was
+        read before an await, and its start may have reached `agent_starting` meanwhile (review of ADR-364 addendum 1);
+        one interrupted there is failed by this reconcile and dropped the next time."""
+        for sid in [sid for sid in recorded if sid not in self.service.tasks and states.get(sid) not in START_CHAIN]:
             self.specs.pop(sid, None)
 
     async def _orphan(self, item: Desired) -> None:

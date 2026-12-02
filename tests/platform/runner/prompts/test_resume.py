@@ -271,8 +271,9 @@ def test_resume_failure_reasons(rig: Rig) -> None:
 
 def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
     """ADR-364 addendum 1, point 7: its own VM has no room and the session may not leave it (`vm_full`): it waits, as
-    often as it takes - never counted as an attempt, never failed, the session stays `resuming` with its prompt
-    queued - until the VM has room again or the hub's watchdog ends the wait (HOT-51)."""
+    often as it takes - never counted as an attempt, never failed, the session goes back to `suspended` (left
+    `resuming` it would count as working on the VM and be ended `stalled` by the hub's watchdog) with its prompt
+    queued - until the VM has room again."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
@@ -281,7 +282,7 @@ def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
         resumer = Resumer(pk.kit.session_env)
         for _ in range(resume.MAX_ATTEMPTS + 1):
             assert await resumer.resume(await pk.session(sid)) == "retry"
-        assert (await pk.session(sid)).state == "resuming"
+        assert (await pk.session(sid)).state == "suspended"
         assert sid not in resumer.attempts
         assert any(f"resume_deferred session_id={sid} reason=vm_full" in line for line in pk.lines)
         assert not [name for name, _ in pk.guest.calls if name == "create_session"]
