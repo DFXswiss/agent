@@ -54,11 +54,14 @@ that it produces no conflicts."
    fails with one line per finding when the guest's contracts changed and no change file was added, when the added
    files do not list exactly the changed parts, when a change file of the base was changed or removed, when the version
    is not above the base's although something changed, or when contracts or versions cannot be compared. A branch that
-   does not contain `origin/develop` is also checked merged into it (`git merge-tree`), against it: a part of
-   `common.json` that develop has made a guest contract since the branch began is none at the branch's merge base, and
-   only the merge shows that the branch changes it; a branch that conflicts with develop is a finding. On `develop`
-   itself a merge commit is checked against the develop it was merged into (`HEAD^1`). Without the base it exits 2 and
-   names what is missing, like `test_legacy_untouched.py`: no state passes without the comparison.
+   does not contain `origin/develop` and passes is also checked merged into it (`git merge-tree`, git 2.38 or later),
+   against it: a part of `common.json` that develop has made a guest contract since the branch began is none at the
+   branch's merge base, and only the merge shows that the branch changes it; a branch that conflicts with develop is a
+   finding. The branch enters that merge as its working tree is (a commit built with an index of its own, which no ref
+   names), so a change file `--record` just wrote counts before it is committed. On `develop` itself a merge commit is checked against the develop it was merged into
+   (`HEAD^1`); a squash merge would leave that check nothing to compare, so pull requests are merged with a merge
+   commit. Without the base it exits 2 and names what is missing, like `test_legacy_untouched.py`: no state passes
+   without the comparison.
 4. **Gates name the change.** The version gates of the former rule, all up to 0.31.0, stay and are closed
    (`guest_features.VERSION_GATES`). A gate of a later change is `guest_features.Change("<NAME>")`: a pull request does
    not pick a version for its gate, so the rule cannot collide between parallel pull requests, and the gate stays right

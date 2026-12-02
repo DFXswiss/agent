@@ -244,6 +244,30 @@ def test_a_branch_behind_develop_is_checked_as_develop_gets_it(
     )
 
 
+def test_record_on_a_branch_behind_develop(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Develop has moved; the contract edit and the change file `--record` writes are not committed yet. The check
+    merged into develop takes the working tree as it is, like the check against the merge base, and leaves the
+    repository's index, HEAD and refs alone."""
+    repo, base = repository(tmp_path / "repo")
+    write(repo / "images" / "note.txt", "Unrelated.\n")
+    commit(repo, "An unrelated change on develop.")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+    assert git(repo, "checkout", "-q", "-b", "late", base).returncode == 0
+    edit(repo, "guest/objects.json", add_property("first", "y"))
+    refs_before = git(repo, "for-each-ref").stdout
+    capsys.readouterr()
+    assert SCRIPT.main(["--record", "HOT-1", "--summary", "first takes y."], root=repo) == 0
+    assert capsys.readouterr().out == "wrote src/agent_guest/contract_changes/HOT-1.json\nagent_guest 0.32.0\n"
+    assert git(repo, "status", "--porcelain").stdout == (
+        " M contracts/guest/objects.json\n?? src/agent_guest/contract_changes/HOT-1.json\n"
+    )
+    assert git(repo, "rev-parse", "HEAD").stdout.strip() == base
+    assert git(repo, "for-each-ref").stdout == refs_before
+    (repo / SCRIPT.LEDGER / "HOT-1.json").unlink()  # the uncommitted contract edit alone, merged into develop
+    assert SCRIPT.main([], root=repo) == 1
+    assert "but no change file was added" in capsys.readouterr().out
+
+
 def test_git_answers_yes_no_or_fails(tmp_path: Path) -> None:
     repo, base = repository(tmp_path / "repo")
     assert SCRIPT.holds(repo, "merge-base", "--is-ancestor", base, "HEAD") is True

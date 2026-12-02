@@ -13,9 +13,11 @@ add one never write the same line, so they merge in either order without a confl
 
 The base is the merge base of `HEAD` with `origin/develop` (on `develop` itself after a merge: the develop it was merged
 into, `HEAD^1`); `--base REV` names another revision and checks only against it. A branch that does not contain
-`origin/develop` is also checked merged into it, against it (`git merge-tree`): a part develop has made a guest
-contract since the branch began is none at the branch's merge base, and only the merge shows its change; a branch that
-conflicts with develop is a finding. The check (exit 1 with one line per finding) fails when
+`origin/develop` and passes that check is also checked merged into it, against it (`git merge-tree`, git 2.38 or
+later): a part develop has made a guest contract since the branch began is none at the branch's merge base, and only
+the merge shows its change; a branch that conflicts with develop is a finding. The branch enters that merge as its
+working tree is, like in the check against the merge base: a commit of it built with an index of its own, which no ref
+names (`snapshot`). The check (exit 1 with one line per finding) fails when
 
 - the guest's contracts changed and no change file was added: the protection of HOT-23;
 - the added change files do not list exactly the parts that changed (`--record` again);
@@ -38,11 +40,12 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -110,15 +113,25 @@ def guest_contracts(root: Path = REPO_ROOT) -> dict[str, bytes]:
 # -- the base ------------------------------------------------------------------------------------------------------
 
 
-def run_git(root: Path, args: Sequence[str], answers: Sequence[int] = (0,)) -> subprocess.CompletedProcess[bytes]:
-    """`git -C root ARGS`; `Missing` with git's message when it cannot start or exits with none of `answers`."""
+FETCH = f"the check compares with the base: fetch {BASE_REF}"
+
+
+def run_git(
+    root: Path,
+    args: Sequence[str],
+    answers: Sequence[int] = (0,),
+    hint: str = FETCH,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """`git -C root ARGS` (with `env` when given); `Missing` with git's message and `hint` when it cannot start or
+    exits with none of `answers`."""
     try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False, env=env)
     except OSError as exc:
         raise Missing(f"git {args[0]}: {exc}") from None
     if done.returncode not in answers:
         detail = done.stderr.decode(errors="replace").strip()
-        raise Missing(f"git {' '.join(args)} failed: {detail} (the check compares with the base: fetch {BASE_REF})")
+        raise Missing(f"git {' '.join(args)} failed: {detail} ({hint})")
     return done
 
 
@@ -145,14 +158,37 @@ def default_base(root: Path) -> str:
     return base
 
 
+SNAPSHOT_ENV = {
+    "GIT_AUTHOR_NAME": "guest_version",
+    "GIT_AUTHOR_EMAIL": "guest_version@localhost",
+    "GIT_COMMITTER_NAME": "guest_version",
+    "GIT_COMMITTER_EMAIL": "guest_version@localhost",
+}
+"""The identity of a `snapshot` commit, which no ref names and nothing pushes."""
+
+
+def snapshot(root: Path, index: Path) -> str:
+    """A commit of `HEAD` with the working tree below `TREE` as it is (changed, new and removed files; `.gitignore`
+    holds), built in the index file `index`: the repository's index, `HEAD` and refs stay as they are."""
+    env = {**os.environ, **SNAPSHOT_ENV, "GIT_INDEX_FILE": str(index)}
+    run_git(root, ("read-tree", "HEAD"), env=env)
+    run_git(root, ("add", "--all", "--", *TREE), env=env)
+    tree = run_git(root, ("write-tree",), env=env).stdout.decode().strip()
+    message = "guest_version: the working tree"
+    return run_git(root, ("commit-tree", tree, "-p", "HEAD", "-m", message), env=env).stdout.decode().strip()
+
+
 def merged(root: Path, scratch: Path) -> list[str]:
     """The findings of `HEAD` merged into `BASE_REF` now, against `BASE_REF`: what develop gets from the merge. A branch
     behind develop is checked against its merge base only, where a part develop has made a guest contract since is
-    none yet; the merge shows it. A branch that conflicts with develop is a finding of its own."""
+    none yet; the merge shows it. A branch that conflicts with develop is a finding of its own. The branch is taken as
+    the working tree is (`snapshot`), like the check against the merge base."""
     # merge-tree also exits 1 for a revision it cannot read: both sides are resolved first, so 1 means a conflict
     tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
-    head = git(root, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
-    done = run_git(root, ("merge-tree", "--write-tree", tip, head), (0, 1))
+    head = snapshot(root, scratch / "index")
+    done = run_git(
+        root, ("merge-tree", "--write-tree", tip, head), (0, 1), "git merge-tree --write-tree needs git 2.38"
+    )
     if done.returncode == 1:
         return [f"HEAD conflicts with {BASE_REF}: merge {BASE_REF} into the branch, then check again"]
     tree = done.stdout.decode().split()[0]
@@ -310,8 +346,8 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
             if args.record is not None:
                 print(f"wrote {record(base_root, root, args.record, args.summary).relative_to(root).as_posix()}")
             findings = check(base_root, root)
-            if args.base is None and not holds(root, "merge-base", "--is-ancestor", BASE_REF, "HEAD"):
-                findings += merged(root, Path(scratch))
+            if not findings and args.base is None and not holds(root, "merge-base", "--is-ancestor", BASE_REF, "HEAD"):
+                findings = merged(root, Path(scratch))
     except (Missing, OSError, ValueError) as exc:
         print(f"guest_version: {exc}")
         return 2
