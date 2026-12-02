@@ -1146,7 +1146,9 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
   warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
+  Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
+  its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one
   the hub did not send with "status unknown"). The presence poll (every 15 s while visible) and a log change read
@@ -1165,7 +1167,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   the admin holds, own `CK`); the dialog states plainly: "The device will run tasks of every workgroup, also of
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
-  it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch).
+  it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
 - **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
   optionally a VM; shown in the workgroup list.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
