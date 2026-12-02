@@ -130,7 +130,8 @@ def test_a_build_waits_for_the_daemons_grant_and_deletes_its_hold(store_dsn: str
 
         with holds.held(store_dsn, holds.GOLDEN_HOLDER, cpus=4, memory_mib=8192, alone=lambda conn: True, sleep=sleep):
             states.append(rows(store_dsn))
-    assert states == [[(mine, "waiting"), other], [(mine, "granted"), other]]
+    # the rows in holder order: the order of the two process IDs as text, whichever this process has
+    assert states == [sorted([(mine, "waiting"), other]), sorted([(mine, "granted"), other])]
     assert rows(store_dsn) == [other]
 
 
