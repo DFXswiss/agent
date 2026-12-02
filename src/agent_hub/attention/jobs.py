@@ -9,7 +9,10 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
-(`device_missing`, `device_unreachable`, `queued`), which change without a write to the task. A changed record is
+(`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
+record is `working/github_wait` with a `wait_until` that has passed (HOT-52: a runner restarted during the wait never
+reports its end, and nothing else is written when the time passes; `store.read_inputs` takes such a time as none).
+A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
 same reason.
@@ -20,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.attention import store
+from agent_hub.attention.derive import GITHUB_WAIT
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
 
@@ -50,11 +54,20 @@ def backfill(context: Any) -> int:
             return total
 
 
+_RECHECK = (
+    "SELECT id FROM hub.task WHERE state = 'scheduling'"
+    " UNION SELECT task_id FROM hub.task_attention WHERE reason = %(github_wait)s AND wait_until <= %(now)s"
+    " ORDER BY 1"
+)
+
+
 def recheck(context: Any) -> int:
-    """Re-derive the records of the tasks waiting for a device (module docstring); how many were looked at."""
+    """Re-derive the records of the tasks waiting for a device and of the GitHub waits whose time has passed (module
+    docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            found = connection.execute("SELECT id FROM hub.task WHERE state = 'scheduling' ORDER BY id").fetchall()
+            params = {"github_wait": GITHUB_WAIT[1], "now": context.clock()}
+            found = connection.execute(_RECHECK, params).fetchall()
         for (task_id,) in found:
             effects = Effects()
             with connection.transaction():
