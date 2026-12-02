@@ -176,8 +176,9 @@ def merge_base(root: Path, ref: str = BASE_REF) -> str:
 def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     """The findings of develop's own newest `HISTORY` first-parent commits since its change files began that touch the
     guest's contracts or the change files, each against the one before (module docstring); a commit `covered` names is
-    repaired. Consecutive commits of that list have the same guest contracts and change files between them, so each
-    tree is read once."""
+    repaired. The watched files are those the guest contracts of develop's tip reference: between two consecutive
+    commits of that list they do not change, so each tree is read once (a file only an older commit's contracts
+    referenced is not watched). Develop's tip that cannot be read is a finding of its own."""
     tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
     began = git(
         root, "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", f"{LEDGER.as_posix()}/base.json"
@@ -185,9 +186,12 @@ def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     if not began.split():
         return []  # develop keeps the former rule: nothing of its history to check
     newest = base_tree(root, tip, scratch / "tip")
-    watched = sorted(
-        {*(f"contracts/{name}" for name in WHOLE), *(key.split("#")[0] for key in guest_contracts(newest))}
-    )
+    try:
+        referenced = {key.split("#")[0] for key in guest_contracts(newest)}
+    except (LookupError, TypeError, ValueError, RunnerError) as exc:
+        reason = exc.code if isinstance(exc, RunnerError) else f"{type(exc).__name__}: {exc}"
+        return [f"develop {tip[:12]}: its guest contracts cannot be read ({reason}); repair them on develop first"]
+    watched = sorted({*(f"contracts/{name}" for name in WHOLE), *referenced})
     span = f"{began.decode().split()[-1]}..{tip}"
     listed = git(root, "rev-list", "--first-parent", f"--max-count={HISTORY}", span, "--", *watched, LEDGER.as_posix())
     commits = listed.decode().split()[::-1]

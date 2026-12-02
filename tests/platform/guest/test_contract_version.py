@@ -311,6 +311,26 @@ def test_develop_history_catches_a_change_that_slipped_through(
     assert capsys.readouterr().out == "agent_guest 0.32.0\n"
 
 
+def test_a_develop_whose_guest_contracts_cannot_be_read(tmp_path: Path) -> None:
+    """Develop's tip with a `$ref` to a part that does not exist (two pull requests crossed: one removed a definition
+    the other began to use) is a finding, not a traceback; so is a tip whose guest version cannot be read."""
+    repo, _ = repository(tmp_path / "repo")
+    gone = {"$ref": "../common.json#/$defs/gone"}
+    edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].update(g=gone))
+    tip = commit(repo, "A reference to a definition that is gone.")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", tip).returncode == 0
+    assert SCRIPT.history(repo, tmp_path / "scratch", set()) == [
+        f"develop {tip[:12]}: its guest contracts cannot be read (KeyError: 'gone'); repair them on develop first"
+    ]
+    dump(repo / SCRIPT.LEDGER / "base.json", {"version": "x"})
+    edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].pop("g"))
+    tip = commit(repo, "A version that cannot be read.")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", tip).returncode == 0
+    assert SCRIPT.history(repo, tmp_path / "again", set()) == [
+        f"develop {tip[:12]}: its guest contracts cannot be read (golden_source_missing); repair them on develop first"
+    ]
+
+
 def test_the_history_of_a_develop_of_the_former_rule(tmp_path: Path) -> None:
     repo = tree(tmp_path / "repo", legacy="0.31.0")
     assert git(repo, "init", "-q", "-b", "develop").returncode == 0

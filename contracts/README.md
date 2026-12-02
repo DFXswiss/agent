@@ -46,7 +46,8 @@ reference) also adds `src/agent_guest/contract_changes/<NAME>.json` with `python
 <NAME> --summary "<one sentence>"`: the guest version is derived from these files, and the runner gives the new fields
 only to guests with the change (`guest_features.Change("<NAME>")`, ADR-491). NAME is the ticket or ADR of the change,
 with a suffix when one ticket has several pull requests (`HOT-52-waiting`), so two pull requests never add the same
-file.
+file. A change that reached develop without its file is repaired by a new one that names the commit
+(`--covers <commit>`).
 
 ## Rules
 
