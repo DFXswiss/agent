@@ -278,6 +278,17 @@ def test_a_github_quota_wait_shows_in_the_overview_with_its_time(keys: Keys) -> 
     assert _attention(keys, task)[1] != "github_wait"
 
 
+def test_a_github_quota_wait_whose_time_passed_holds_nothing(keys: Keys) -> None:
+    """A runner restarted during a reported wait never reports its end (review of HOT-52 stage 3b): a time that has
+    passed is no wait at the next refresh of the task, the overview shows the session's own state again."""
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    until = keys.bill.meter.time(-60)
+    assert _github_wait(keys, session, until, keys.bill.meter.time(-61)) == ("ok", None)
+    assert keys.rows("SELECT github_wait_until FROM hub.session WHERE id = %s", session) == [(parse_time(until),)]
+    assert _attention(keys, task)[:2] == ("working", "working")
+
+
 def test_a_session_wait_comes_from_the_session_s_device(keys: Keys) -> None:
     _task, session = keys.bill.meter.session("subscription")
     at = keys.bill.meter.time(-1)

@@ -207,7 +207,9 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         model_consent=bool(consent),
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
         assigned_to=assigned_to,
-        github_wait_until=github_wait,
+        # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
+        # HOT-52 stage 3b), and the operation goes on by itself at that time anyway
+        github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
     )
     return Read(inputs, int(total), int(active), state_at)
 

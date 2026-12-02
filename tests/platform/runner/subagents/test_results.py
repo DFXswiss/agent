@@ -229,9 +229,11 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
             await asyncio.sleep(0)
         assert not any("query_refused" in line for line in found.lines[lines:])
         assert controller.reading == {parent: 4}
+        assert controller.waiting == {parent: 8}
         gate.set()
         await found.settle_queries()
         assert controller.reading == {}
+        assert controller.waiting == {}
         # the memory of answered calls is bounded
         controller_module.PENDING_MEMORY, saved = 2, controller_module.PENDING_MEMORY
         try:
@@ -242,6 +244,37 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
         finally:
             controller_module.PENDING_MEMORY = saved
         await found.settle_queries()
+
+    run(rig, body)
+
+
+def test_waiting_reads_have_a_limit_of_their_own(rig: Rig) -> None:
+    """HOT-52, review of stage 3b: at most `MAX_WAITING_READS_PER_SESSION` (16) waiting reads of one session at a time;
+    the 17th is refused, the other reads keep their four."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, _child = await working_child(found)
+        controller = found.controller
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        gate = asyncio.Event()
+
+        async def slow(call: QueryCall) -> QueryOutcome:
+            await gate.wait()
+            return QueryOutcome(result={}, result_count=0)
+
+        controller.tools["get_operation"] = slow
+        for n in range(17):
+            controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert controller.waiting == {parent: 16}
+        assert f"runner.subagents query_refused tool=get_operation session_id={parent}" in found.lines
+        assert controller.reading == {}
+        gate.set()
+        await found.settle_queries()
+        assert controller.waiting == {}
 
     run(rig, body)
 

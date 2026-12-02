@@ -19,7 +19,8 @@
    (ref: the operation);
 3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
    item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
-   platform goes on with it by itself, so the task is "In progress" and its text names the time;
+   platform goes on with it by itself, so the task is "In progress" and its text names the time; a time that has
+   passed counts as no wait (`store.read_inputs`: a runner restarted during a wait never reports its end);
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;

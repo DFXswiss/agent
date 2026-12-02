@@ -119,8 +119,12 @@ SETTLE_S = 2.0
 SETTLE_MAX_S = 30.0
 FRESH_S = 60.0
 MAX_READS_PER_SESSION = 4
+MAX_WAITING_READS_PER_SESSION = 16
+"""Waiting reads (`waits`) of one session at a time: a limit of their own, so a session following its pending
+operations is never refused by its own waits and still cannot hold the read lane with any number of them."""
 WAITING_TOOLS = frozenset({"get_operation", "get_subagent_result"})
-"""Reads that mostly wait (`wait_seconds`, up to 30 s each): they never count against `MAX_READS_PER_SESSION`
+"""Reads that mostly wait (`wait_seconds`, up to 30 s each): they count against `MAX_WAITING_READS_PER_SESSION`,
+not against `MAX_READS_PER_SESSION`
 (HOT-52: an agent that followed its pending operations with `get_operation` was refused "Too many reads of this
 session run at once" while its own waits held every slot; a waiting read polls the read lane once a second)."""
 
@@ -238,6 +242,8 @@ class Subagents:
         self.heads: dict[str, int] = {}
         self.answered: dict[str, None] = {}
         self.reading: Counter[str] = Counter()
+        self.waiting: Counter[str] = Counter()
+        """Waiting reads per session (`MAX_WAITING_READS_PER_SESSION`)."""
         self.queries: set[asyncio.Task[None]] = set()
         self.records: set[asyncio.Task[None]] = set()
         """Audits of answered reads still waiting for the outbox lock (`_recorded`)."""
@@ -602,9 +608,10 @@ class Subagents:
         requested_at: str | None = None,
     ) -> None:
         waiting = waits(tool_name, arguments)
-        self.reading[session.id] += 0 if waiting else 1
+        counter = self.waiting if waiting else self.reading
+        counter[session.id] += 1
         try:
-            if not waiting and self.reading[session.id] > MAX_READS_PER_SESSION:
+            if counter[session.id] > (MAX_WAITING_READS_PER_SESSION if waiting else MAX_READS_PER_SESSION):
                 self.line(f"query_refused tool={tool_name} session_id={session.id}")
                 outcome = failure("unavailable", "Too many reads of this session run at once. Try again later.")
             else:
@@ -633,9 +640,9 @@ class Subagents:
         except Exception as exc:
             self.line(f"query_unanswered tool={tool_name} error={type(exc).__name__}")
         finally:
-            self.reading[session.id] -= 0 if waiting else 1
-            if self.reading[session.id] <= 0:
-                del self.reading[session.id]
+            counter[session.id] -= 1
+            if counter[session.id] <= 0:
+                del counter[session.id]
 
     async def _recorded(
         self,

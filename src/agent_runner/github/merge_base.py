@@ -612,7 +612,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     # the pre-check's export, when there was one
     await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
     store = await bulkio.run(Store, scratch / "blobs")
-    wanted = await asyncio.to_thread(_needed, plan, o, a, b)  # a walk of the whole merged tree
+    wanted = await bulkio.run(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)
     source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
     progress.phase("contents", wanted=len(wanted), local=local, source=source)
