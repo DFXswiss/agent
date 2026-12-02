@@ -4,19 +4,20 @@ subscriptions").
 
 The answer of `subscriptions history` gets `preview`: from now (`from`) to 7 days later (`until`), per category that
 holds a subscription and provider (`lines`, as `subscriptions history` names them) its `points` and `milestones`. It is
-computed from the same answer of `GET /v1/me/subscriptions/history` and the same list as the course (`parsed`,
-`rows_of` and `members` of `subscriptions history`: the subscriptions of `subscriptions list`, the token files of the
-granted organizations for the holder of the platform role `operator`, a file named like an own subscription that
-subscription), from the newest measurement of each subscription - its reading and the hub's states as the list shows
-them now, with the releases (`release` of a record's state; a token file's `until`, for Fable the later of it and
-`fable.release`). The value of a category at a later time `t` is the page's figure at `t` (`figure` of `subscriptions
-history`: the mean of the product of the counted windows of each subscription): a window whose reset has passed is free
-again, the fuller of the week and the week of Fable binds at that time (with `--fable`), a subscription the hub counts
-as exhausted is 0 % until its known release and counts with its windows from then on, one without a known release - or
-with one that has passed - or without a counted window stays 0 %; one without a figure now is left out. The value
-changes only at the resets of the counted windows and the releases in `(now, now + 7 days]`: `points` are now, every
-such moment at which the total changes, and the end; `milestones` name for 50, 75 and 100 % free the first point that
-reaches it (`from` when it holds already now, null when not within the 7 days; none for a category without a figure).
+computed from the rows of the course (`rows_of` and `members` of `subscriptions history`: the subscriptions of
+`subscriptions list`, the token files of the granted organizations for the holder of the platform role `operator`, a
+file named like an own subscription that subscription; one read, one check of the role), from the newest measurement of
+each subscription - its reading and the hub's states as the list shows them now, read with the releases
+(`record_sample` and `file_sample` here: `release` of a record's state; a token file's `until`, for Fable the later of
+it and `fable.release`). The value of a category at a later time `t` is the page's figure at `t` (`figure` of
+`subscriptions history`: the mean of the product of the counted windows of each subscription): a window whose reset has
+passed is free again, the fuller of the week and the week of Fable binds at that time (with `--fable`), a subscription
+the hub counts as exhausted is 0 % until its known release and counts with its windows from then on, one without a known
+release - or with one that has passed - or without a counted window stays 0 %; one without a figure now is left out.
+The value changes only at the resets of the counted windows and the releases in `(now, now + 7 days]`: `points` are
+now, every such moment at which the total changes, and the end; `milestones` name for 50, 75 and 100 % free the first
+point that reaches it (`from` when it holds already now, null when not within the 7 days; none for a category without a
+figure).
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ from typing import Any
 
 # a module, not its names: `subhistory` imports this module, which reads its helpers only when it runs
 from agent_platform import subhistory
-from agent_platform.account import Account
 
 PREVIEW_MS = 7 * 86_400_000
 """The length of the preview: 7 days (`PREVIEW_MS` of the web)."""
@@ -35,17 +35,18 @@ REACHED = 1e-9
 """A value that reaches a mark: the figure is a product and a mean of shares, so a mark may be missed by rounding."""
 
 
-def _record(value: Any) -> dict[str, Any]:
-    """A record's sample with the releases of its states (`record_sample` checks the sample and both states, so they
-    are objects here)."""
+def record_sample(value: Any) -> dict[str, Any]:
+    """A record's sample (`subhistory.record_sample`, which checks the sample and both states, so they are objects
+    here) with the releases of its states."""
     found = subhistory.record_sample(value)
     release, fable_release = (subhistory._ms(value[key].get("release")) for key in ("state", "fable_state"))
     return {**found, "release": release, "fable_release": fable_release}
 
 
-def _file(value: Any) -> dict[str, Any] | None:
-    """A token file's sample with its release (`until` while exhausted, `operatorRow` of the web) and its release for
-    Fable (`fileFable`: the later of that and the release of its used-up window); None for a file never read."""
+def file_sample(value: Any) -> dict[str, Any] | None:
+    """A token file's sample (`subhistory.file_sample`) with its release (`until` while exhausted, `operatorRow` of the
+    web) and its release for Fable (`fileFable`: the later of that and the release of its used-up window); None for a
+    file never read."""
     found = subhistory.file_sample(value)
     if found is None:
         return None
@@ -119,20 +120,9 @@ def line(samples: list[dict[str, Any]], fable: bool, now: int) -> dict[str, Any]
     }
 
 
-def preview(
-    account: Account,
-    answer: dict[str, Any],
-    entries: list[dict[str, Any]],
-    *,
-    window: tuple[int, int],
-    fable: bool,
-    now: int,
-) -> dict[str, Any]:
-    """The `preview` of `subscriptions history --preview` from the answer and the list the course was computed from
-    (`window`: the step and start of the read; module docstring)."""
-    step, since = window
-    records, files = subhistory.parsed(account, answer, step, since, record=_record, file=_file)
-    rows = subhistory.rows_of(entries, records, files)
+def preview(rows: list[tuple[Any, ...]], *, fable: bool, now: int) -> dict[str, Any]:
+    """The `preview` of `subscriptions history --preview` from the rows the course was computed from (`rows_of`;
+    module docstring)."""
     lines = []
     provider, name = subhistory.PROVIDER
     for category in subhistory.CATEGORIES:

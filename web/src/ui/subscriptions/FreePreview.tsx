@@ -5,15 +5,17 @@
 //
 // The milestones (`PreviewMilestones`): per line of the chart (category and provider) when it reaches 50 %, 75 % and
 // 100 % free if nothing more is used from now on – the time as the page writes a release (the time of day, with the date
-// when it is not today, and the time to it: `release` of `texts.ts`), "already now" for a mark it holds now, "not within
-// 7 days" for one it does not reach in the preview (`milestones` of `core/subscriptions/preview.ts`). A line without a figure has none. Each line
-// is a small table named by the line, with the colour and the dashes of its line in the chart.
+// when it is not today, and the time to it from the page's clock: `release` of `texts.ts`), "already now" for a mark it
+// holds at the start of the preview, "not within 7 days" for one it does not reach in the preview (`milestones` of
+// `core/subscriptions/preview.ts`). A line without a figure has none. Each line is a small table named by the line, with
+// the colour and the dashes of its line in the chart.
 import type { ChartData } from '../../core/monitoring/series';
 import { milestones, type Preview } from '../../core/subscriptions/preview';
 import { Chart } from '../charts/Chart';
 import { colorOf } from '../charts/types';
+import { useNow } from '../countdown/useNow';
 import { useUnits } from '../screens/monitoring/units';
-import { percent, useTexts } from './texts';
+import { percent, TICK_MS, useTexts } from './texts';
 
 /** The top of the axis: a share in percent. */
 const TOP = 100;
@@ -71,6 +73,8 @@ export function PreviewMilestones({
   readonly labels: readonly string[];
 }) {
   const { t, release, freeText } = useTexts();
+  // the time to a mark as the page writes a release: from the page's clock, which moves on between two reads
+  const now = useNow(true, TICK_MS);
   const shown = [...preview.lines.keys()].flatMap((line, index) => {
     const found = milestones(preview, line);
     return found === null ? [] : [{ line, index, found }];
@@ -101,7 +105,7 @@ export function PreviewMilestones({
                       ? t('subscriptions.preview.never')
                       : at === preview.from
                         ? t('subscriptions.preview.already')
-                        : release('subscriptions.preview.at', at, preview.from)}
+                        : release('subscriptions.preview.at', at, now)}
                   </td>
                 </tr>
               ))}

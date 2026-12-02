@@ -140,14 +140,14 @@ def test_the_binding_week_changes_over_time_and_a_passed_release_stays_unknown()
     """With `--fable` the fuller of the week and the week of Fable binds at each time; a release that has passed is
     unknown on the page, so the subscription stays 0 %."""
     now = ms(NOW)
-    fable = subpreview._record(
+    fable = subpreview.record_sample(
         sample(at(1), win("five_hour", 0, at(60)), win("seven_day", 30, at(2 * DAY)), win("weekly:Fable", 80, at(DAY)))
     )
     found = subpreview.line([fable], True, now)
     assert [point["free_percent"] for point in found["points"]] == pytest.approx([20.0, 70.0, 100.0, 100.0])
     assert [point["at"] for point in found["points"]] == [text(NOW), text(at(DAY)), text(at(2 * DAY)), text(END)]
     assert subpreview.changes([fable], False, now) == [ms(at(60)), ms(at(2 * DAY))]
-    passed = subpreview._record(exhausted(at(1), win("five_hour", 10, at(2 * DAY)), release=at(-60)))
+    passed = subpreview.record_sample(exhausted(at(1), win("five_hour", 10, at(2 * DAY)), release=at(-60)))
     assert subpreview.released(passed, False, now, ms(END)) is passed
     assert [point["free_percent"] for point in subpreview.line([passed], False, now)["points"]] == [0.0, 0.0]
 
@@ -156,13 +156,13 @@ def test_an_exhausted_subscription_without_a_counted_window_stays_at_zero() -> N
     """A token file exhausted until 13:00 that names no window: no product to count with after its release, so it stays
     in the mean with its 0 % instead of dropping out of it."""
     now = ms(NOW)
-    bare = subpreview._file(
+    bare = subpreview.file_sample(
         {"at": text(at(1)), "entry": entry("bare", state="exhausted", used=None, until=text(at(60)), fable=None)}
     )
     assert bare is not None
     assert (bare["windows"], bare["release"]) == ([], ms(at(60)))
     assert subpreview.released(bare, False, now, ms(END)) is bare
-    own = subpreview._record(sample(at(1), win("five_hour", 50, at(120)), win("seven_day", 0, None)))
+    own = subpreview.record_sample(sample(at(1), win("five_hour", 50, at(120)), win("seven_day", 0, None)))
     found = subpreview.line([own, bare], False, now)
     assert [(point["at"], point["free_percent"]) for point in found["points"]] == [
         (text(NOW), pytest.approx(25.0)),
@@ -227,7 +227,7 @@ def test_the_releases_of_a_token_file() -> None:
     fable = {"used_percent": 50, "resets_at": None, "release": text(at(120))}
 
     def read(label: str, **fields: Any) -> Json:
-        found = subpreview._file({"at": text(at(1)), "entry": entry(label, **fields)})
+        found = subpreview.file_sample({"at": text(at(1)), "entry": entry(label, **fields)})
         assert found is not None
         return found
 

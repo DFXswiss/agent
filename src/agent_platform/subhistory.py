@@ -197,11 +197,9 @@ def _view_only(entry: dict[str, Any]) -> bool:
     return isinstance(use, dict) and use.get("pool") is False and not use.get("orgs")
 
 
-def _files(
-    account: Account, answer: dict[str, Any], step: int, since: int, parse: Any = file_sample
-) -> dict[str, list[dict[str, Any]]]:
+def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> dict[str, list[dict[str, Any]]]:
     """The token files of the granted organizations for the holder of the role, per label the newest per step (each
-    sample read by `parse`: `file_sample`, or the preview's reader that keeps the releases)."""
+    sample with its releases, `subpreview.file_sample`)."""
     operator = answer.get("operator")
     if not isinstance(operator, list) or not all(isinstance(org, dict) for org in operator):
         raise unverified("response_invalid")
@@ -220,7 +218,7 @@ def _files(
         for item in items:
             steps = newest.setdefault(str(item.get("label")), {})
             for value in item.get("samples") or []:
-                sample = parse(value)
+                sample = subpreview.file_sample(value)
                 if sample is None:
                     continue
                 index = (sample["at"] - since) // (step * 1000)
@@ -230,22 +228,19 @@ def _files(
 
 
 def parsed(
-    account: Account,
-    answer: dict[str, Any],
-    step: int,
-    since: int,
-    *,
-    record: Any = record_sample,
-    file: Any = file_sample,
+    account: Account, answer: dict[str, Any], step: int, since: int
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
-    """The samples of the answer, oldest first: per record (read by `record`) and per token file (`_files`, read by
-    `file`)."""
+    """The samples of the answer, oldest first, each with its releases for the preview (`subpreview.record_sample`,
+    `subpreview.file_sample`: the samples of `record_sample` and `file_sample` with them): per record and per token file
+    (`_files`)."""
     records = {
-        str(item.get("id")): sorted(map(record, item.get("samples") or []), key=lambda found: found["at"])
+        str(item.get("id")): sorted(
+            map(subpreview.record_sample, item.get("samples") or []), key=lambda found: found["at"]
+        )
         for item in answer["subscriptions"]
         if isinstance(item, dict)
     }
-    return records, _files(account, answer, step, since, file)
+    return records, _files(account, answer, step, since)
 
 
 def rows_of(
@@ -293,8 +288,8 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     span = {"since": _text(since), "until": _text(until), "step": step}
     result: dict[str, Any] = {"range": range_id, **span, "fable": fable, "lines": lines}
     if ahead:
-        # the preview of the next 7 days from the same answer and list (ADR-091 section 3d, `subpreview`)
-        result["preview"] = subpreview.preview(account, answer, entries, window=(step, since), fable=fable, now=now)
+        # the preview of the next 7 days from the same rows (ADR-091 section 3d, `subpreview`)
+        result["preview"] = subpreview.preview(rows, fable=fable, now=now)
     return result
 
 

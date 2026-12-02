@@ -182,13 +182,14 @@ describe('the course of "net free"', () => {
     const marks = within(line).getAllByTestId('subscriptions.preview.mark');
     expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
     expect(marks[0]).toHaveTextContent('50% freealready now');
-    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 10 min\)$/);
-    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 10 min\)$/);
+    // the time to it from the page's clock (10 minutes after the read), as the page writes a release
+    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 0 min\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
     // "Fable" of the page: the preview of what is left for Fable (15 % now)
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     await waitFor(() =>
       expect(within(section).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
-        /^50% freefrom .+ \(in 3 h 10 min\)$/,
+        /^50% freefrom .+ \(in 3 h 0 min\)$/,
       ),
     );
     expect(within(section).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
@@ -225,7 +226,8 @@ describe('the course of "net free"', () => {
       </I18nProvider>,
     );
     const marks = screen.getAllByTestId('subscriptions.preview.mark');
-    expect(marks[0]).toHaveTextContent(/^50% freiab .+ \(in 7 T 0 h\)$/);
+    // from the page's clock, 10 minutes after the start of the preview
+    expect(marks[0]).toHaveTextContent(/^50% freiab .+ \(in 6 T 23 h\)$/);
     expect(marks[1]).toHaveTextContent('75% freinicht innerhalb von 7 Tagen');
     expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
       'Wann wieder frei – ohne weiteren Verbrauch',
