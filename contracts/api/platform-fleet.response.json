@@ -45,7 +45,12 @@
               "$ref": "../common.json#/$defs/uuid"
             },
             "maxItems": 10000,
-            "description": "the orgs the device is an active member of, ascending"
+            "description": "the orgs the device is an active member of, ascending; at most 10000 (org_ids_truncated)"
+          },
+          "org_ids_truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "present only when the device serves more orgs than org_ids lists"
           },
           "online": {
             "type": "boolean"

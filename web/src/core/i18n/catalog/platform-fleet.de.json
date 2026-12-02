@@ -22,6 +22,7 @@
   "owner": "Gehört zu",
   "orgs": "Organisationen",
   "orgs.none": "Keine",
+  "orgs.truncated": "… und weitere (der Hub listet nur die ersten)",
   "cpu.value": "{used} von {total} Kernen",
   "memory.value": "{used} von {total}",
   "share": "{value} ({percent})",

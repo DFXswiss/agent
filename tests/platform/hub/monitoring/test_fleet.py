@@ -221,6 +221,18 @@ def test_the_lists_are_cut_at_their_caps(watch: Watch, monkeypatch: pytest.Monke
     assert (len(found["orgs"]), found["orgs_truncated"]) == (1, True)
 
 
+def test_the_orgs_of_a_device_are_cut_with_a_flag(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-086 section 2: a platform device that serves more orgs than `ORG_IDS_MAX` lists the first ones, ascending,
+    and says it was cut; a device within the cap has no flag."""
+    reader = admin(watch)
+    monkeypatch.setattr(fleet, "ORG_IDS_MAX", 1)
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    shared, own = devices[watch.shared.id], devices[watch.own.id]
+    assert (shared["org_ids"], shared["org_ids_truncated"]) == ([min(watch.mine.id, watch.other.id)], True)
+    assert own["org_ids"] == [watch.mine.id]
+    assert "org_ids_truncated" not in own
+
+
 def test_each_vm_read_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-086 section 2: both VM reads stop after `VMS_MAX + 1` rows; a cut of either one, or of both lists
     together, says so."""

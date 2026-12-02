@@ -34,6 +34,8 @@ export interface FleetDevice {
   readonly state: string;
   readonly owner_org: string | null;
   readonly org_ids: readonly string[];
+  /** The hub listed only the first orgs the device serves. */
+  readonly org_ids_truncated?: boolean;
   readonly online: boolean;
   readonly last_seen_at: string | null;
   readonly agent_version: string;
@@ -107,6 +109,7 @@ function device(item: unknown): FleetDevice | null {
     state: item.state,
     owner_org: item.owner_org,
     org_ids: item.org_ids,
+    ...(item.org_ids_truncated === true && { org_ids_truncated: true }),
     online: item.online,
     last_seen_at: item.last_seen_at,
     agent_version: item.agent_version,

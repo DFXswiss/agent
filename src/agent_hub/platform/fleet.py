@@ -53,7 +53,8 @@ ADMIN_ROLES = ("operator", "inviter")
 DEVICES_MAX = paging.CAP_LARGE
 VMS_MAX = paging.CAP_LARGE
 ORG_IDS_MAX = paging.CAP_LARGE
-"""The orgs listed per device (a platform device serves every org assigned to it)."""
+"""The orgs listed per device (a platform device serves every org assigned to it); `org_ids_truncated: true` when
+cut."""
 ORGS_MAX = 3 * paging.CAP_LARGE
 """The orgs of the answer: at most as many as the devices, their memberships and the VMs can name, cut there."""
 MIB = 1024 * 1024
@@ -85,7 +86,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s)"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-            (ORG_IDS_MAX, DEVICES_MAX + 1),
+            (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
         ).fetchall(),
         DEVICES_MAX,
     )
@@ -102,7 +103,8 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "kind": row[1],
                 "state": row[2],
                 "owner_org": None if row[3] is None else str(row[3]),
-                "org_ids": [str(org) for org in row[8]],
+                "org_ids": [str(org) for org in row[8][:ORG_IDS_MAX]],
+                **({"org_ids_truncated": True} if len(row[8]) > ORG_IDS_MAX else {}),
                 "online": seen is not None and seen > online,
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],

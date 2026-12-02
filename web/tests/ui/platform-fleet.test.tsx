@@ -62,7 +62,7 @@ function orgProfile(w: OrgWorld, name: string) {
 function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
   return {
     devices: [
-      deviceJson({ org_ids: [w.org, PRIVATE, TEAM] }),
+      deviceJson({ org_ids: [w.org, PRIVATE, TEAM], org_ids_truncated: true }),
       deviceJson({
         device_id: OTHER_DEVICE,
         kind: 'org',
@@ -165,6 +165,8 @@ describe('platform overview of devices and VMs', () => {
     expect(orgs[0]).toHaveTextContent('DFX');
     expect(orgs[1]).toHaveTextContent('Private – Grace Hopper');
     expect(orgs[2]).toHaveTextContent(`${TEAM} Team`);
+    // the hub cut the orgs this device serves: the list says so
+    expect(within(studio).getByTestId('platform-fleet.device.orgs-truncated')).toHaveTextContent('and more');
     const groups = within(studio).getAllByTestId('platform-fleet.group');
     expect(groups.map((node) => [node.dataset.group, node.dataset.count])).toEqual([
       ['agent', '2'],

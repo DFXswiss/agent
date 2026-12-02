@@ -336,6 +336,11 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
               {device.org_ids.map((org) => (
                 <OrgLabel key={org} fleet={fleet} names={names} org={org} />
               ))}
+              {device.org_ids_truncated === true && (
+                <span className="text-gray-700" data-testid="platform-fleet.device.orgs-truncated">
+                  {t('platform-fleet.orgs.truncated')}
+                </span>
+              )}
             </span>
           )}
         </Metric>

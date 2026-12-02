@@ -6,6 +6,7 @@
       "state": "active",
       "owner_org": null,
       "org_ids": ["01930001-0000-7000-8000-000000000001"],
+      "org_ids_truncated": true,
       "online": true,
       "last_seen_at": "2026-12-01T21:22:00.000Z",
       "agent_version": "0.1.0",

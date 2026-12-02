@@ -8,7 +8,8 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   capacity and the newest device sample, every workgroup, pool and work VM of these devices with kind, state,
   `broken`, size, org, workgroup, occupying sessions or the session of a work VM and the newest sample, and the orgs
   they name with `private` and the founder of a private org. Operational data only: no name, no task, no text. Every
-  list is bounded: `devices_truncated`, `vms_truncated` and `orgs_truncated` (each `true` only when the hub cut it).
+  list is bounded: `devices_truncated`, `vms_truncated`, `orgs_truncated` and per device `org_ids_truncated` (each
+  `true` only when the hub cut it).
 - `audit/read.platform.fleet.json`, `enums/audit-actions.json`: the read action `read.platform.fleet`.
 - `outbox/objects.json#/$defs/metric_sample`: optional `cpus` (1–1024) on `vm` and `workvm` samples, the configured
   vCPUs; a `vm` sample of a VM set aside after a failed restart (`runner.vm_broken`) carries the state `broken`.
