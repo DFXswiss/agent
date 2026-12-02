@@ -13,13 +13,14 @@ Every write and every rotation is checked by the hub's own code on PostgreSQL; t
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from agent_platform import credkey, mailboxes, subscriptions
+from agent_platform import credentials, credkey, mailboxes, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
@@ -28,6 +29,7 @@ from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
+from tests.platform.tool.conftest import make_tool
 
 from .support import Person, RealHub, pair, person, run_ok
 
@@ -116,6 +118,14 @@ def test_a_new_pairing_on_the_same_computer_orphans_nothing(real: RealHub) -> No
     assert {(item["status"], item["code"], item["next"]) for item in before} == {
         ("unverifiable", "author_not_writer", REPAIR)
     }
+    # nothing is written over a primary record the replaced agent wrote (its kept fields would be lost)
+    account = account_of(carol)
+    try:
+        with pytest.raises(PlatformError) as caught:
+            credentials.put_record(account, "mailbox", {"unused": True})
+        assert (caught.value.code, caught.value.fields) == ("hub_refused", {"reason": "author_not_writer"})
+    finally:
+        account.close()
     # the next writing command rotates `CK` and re-signs what the replaced agent wrote, the further records included
     rotated = run_ok(carol.tool, "status")["upkeep"]["credentials"]
     assert rotated["status"] == "rotated"
@@ -159,14 +169,13 @@ def test_records_left_behind_are_never_usable_and_the_rotation_repairs_them(
     assert (github["status"], github["code"], github["next"]) == ("unverifiable", "author_not_writer", REPAIR)
     # the primary records were re-signed by the rotation itself
     assert {item["status"] for item in run_ok(dora.tool, "credentials", "list")["credentials"]} == {"verified"}
-    # the one-time repair: the rotation of `CK`, now with the further records
+    # the one-time repair, even while a record the rotation cannot open blocks the rotation itself
     monkeypatch.undo()
-    repaired = run_ok(dora.tool, "credentials", "rotate", "--force")
-    assert (repaired["subscriptions_resealed"], repaired["mailboxes_resealed"], repaired["github_resealed"]) == (
-        1,
-        1,
-        1,
-    )
+    monkeypatch.setattr(credkey, "_attempt", lambda *_args: {"status": "blocked", "kinds": ["anthropic_api_key"]})
+    code, blocked = dora.tool.run("credentials", "rotate", "--force")
+    assert (code, blocked["error"], blocked["kinds"]) == (1, "credentials_blocked", ["anthropic_api_key"])
+    assert (blocked["subscriptions_resealed"], blocked["mailboxes_resealed"], blocked["github_resealed"]) == (1, 1, 1)
+    monkeypatch.undo()
     listed = entries(run_ok(dora.tool, "subscriptions", "list"), "subscriptions")[ids["subscription"]]
     assert (listed["status"], listed["name"]) == ("not_logged_in", "Team")
     assert run_ok(dora.tool, "subscriptions", "note", "--id", ids["subscription"], "--note", "x")["version"] == 3
@@ -202,7 +211,7 @@ def test_the_records_follow_once_also_when_another_client_rotated_first(
     assert run_ok(finn.tool, "credentials", "rotate")["status"] == "rotated"
     state_without(finn, "resigned_for")
     # a step that fails is reported and tried again by the next command
-    failing = (("subscriptions", lambda account: (_ for _ in ()).throw(PlatformError("hub_unreachable"))),)
+    failing = (("subscriptions", lambda account, resigner: (_ for _ in ()).throw(PlatformError("hub_unreachable"))),)
     monkeypatch.setattr(credkey, "FURTHER", failing)
     failed = run_ok(finn.tool, "status")["upkeep"]["resigned"]
     assert failed == {"agents": [replaced], "subscriptions_rewrap_error": "hub_unreachable"}
@@ -219,6 +228,38 @@ def test_the_records_follow_once_also_when_another_client_rotated_first(
     assert (listed["status"], listed["name"]) == ("not_logged_in", "Team")
     assert entries(run_ok(finn.tool, "mailbox", "list"), "mailboxes")[ids["mailbox"]]["status"] == "verified"
     assert identities(finn)[ids["github"]]["status"] == "verified"
+
+
+def test_a_replacement_from_another_computer_is_repaired_only_by_the_person(real: RealHub) -> None:
+    """The new pairing on a second computer: the replaced agent's key stays on the first one, so the automatic steps
+    leave its further records alone (only a pairing on this computer deleted the key it replaced); the person's own
+    `credentials rotate` re-signs them, also when no rotation is owed any more."""
+    gus = person(real, "Gus")
+    pair(real, gus)
+    replaced = gus.agent_id
+    ids = write_records(gus)
+    moved = dataclasses.replace(gus, tool=make_tool(real.root / "gus-second"))
+    pair(real, moved)  # nothing is paired on the second computer: no --replace needed
+    real.fleet.platform.ensure_root()
+    upkeep = run_ok(moved.tool, "status")["upkeep"]
+    assert upkeep["credentials"]["status"] == "rotated"
+    assert not {"subscriptions_resealed", "mailboxes_resealed", "github_resealed"} & set(upkeep["credentials"])
+    assert "resigned" not in upkeep
+    listed = entries(run_ok(moved.tool, "subscriptions", "list"), "subscriptions")[ids["subscription"]]
+    assert (listed["status"], listed["code"], listed["next"]) == ("unverifiable", "author_not_writer", REPAIR)
+    repaired = run_ok(moved.tool, "credentials", "rotate")
+    assert {key: value for key, value in repaired.items() if key != "lost_devices"} == {
+        "ok": True,
+        "status": "not_owed",
+        "agents": [replaced],
+        "github_resealed": 1,
+        "subscriptions_resealed": 1,
+        "mailboxes_resealed": 1,
+    }
+    listed = entries(run_ok(moved.tool, "subscriptions", "list"), "subscriptions")[ids["subscription"]]
+    assert (listed["status"], listed["name"]) == ("not_logged_in", "Team")
+    assert entries(run_ok(moved.tool, "mailbox", "list"), "mailboxes")[ids["mailbox"]]["status"] == "verified"
+    assert identities(moved)[ids["github"]]["status"] == "verified"
 
 
 def test_further_records_of_a_revoked_agent_are_never_re_signed(real: RealHub) -> None:

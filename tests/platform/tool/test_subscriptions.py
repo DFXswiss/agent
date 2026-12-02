@@ -240,19 +240,19 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
     assert [item.get("next") for item in listed if item.get("code") == "author_not_writer"] == [None]
     opened = Account.open(Home.from_env(tool.env))
     try:
-        assert subscriptions.resign_replaced(opened) == 0
+        assert subscriptions.resign_replaced(opened, Resigner(opened)) == 0
         assert state_of(hub).puts == []
         meta = {"primary": False, "owner_id": account.id, "version": 1, "epoch": 1, "reading": None}
         stamp = {"created_at": now_ms_text(), "updated_at": now_ms_text()}
         state_of(hub).raw_list = {"subscriptions": [{"id": uuid7(), **meta, **stamp}]}
-        assert subscriptions.resign_replaced(opened) == 0  # gone between the list and its read
+        assert subscriptions.resign_replaced(opened, Resigner(opened)) == 0  # gone between the list and its read
         state_of(hub).raw_list = None
         # a record the rule re-signs (the stub stands for a replaced agent's key) that the hub refuses to store: the
         # step fails and runs again, never "left"
         monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
         state_of(hub).refuse_put = True
         with pytest.raises(PlatformError) as refused:
-            subscriptions.resign_replaced(opened)
+            subscriptions.resign_replaced(opened, Resigner(opened))
         assert refused.value.fields["hub_error"] == "forbidden"
 
         def unreachable(*_args: object) -> object:
@@ -260,7 +260,7 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
 
         monkeypatch.setattr(subscriptions, "fetch", unreachable)
         with pytest.raises(PlatformError, match="hub_unreachable"):
-            subscriptions.resign_replaced(opened)
+            subscriptions.resign_replaced(opened, Resigner(opened))
     finally:
         opened.close()
 

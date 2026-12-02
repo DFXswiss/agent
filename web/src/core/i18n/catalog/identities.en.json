@@ -7,7 +7,7 @@
   "outdated": "Some devices of this organization must be updated first.",
   "outdated.devices": "Some devices of this organization must be updated first: {devices}.",
   "named": "{login} ({name})",
-  "unverifiable": "An account that could not be verified ({code})",
+  "unverifiable": "An account – not verifiable ({code})",
   "org.unknown": "the organization",
   "company": "Company account of {org} · connected {date}",
   "company.login": "{label} ({login})",

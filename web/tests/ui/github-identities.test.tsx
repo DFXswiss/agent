@@ -158,6 +158,14 @@ describe('own accounts in the settings', () => {
     settings(t);
     const items = await screen.findAllByTestId('github.accounts.item');
     expect(items[1]).toHaveAttribute('data-status', 'unverifiable');
+    // not verifiable, with the error catalog's text of its code (ADR-082 section 9.14)
+    expect(within(items[1]!).getByTestId('github.accounts.login')).toHaveTextContent('An account – not verifiable (');
+    const why = within(items[1]!).getByTestId('github.accounts.unverifiable');
+    const code = why.getAttribute('data-code')!;
+    expect(code).not.toBe('');
+    expect(within(items[1]!).getByTestId('github.accounts.login')).toHaveTextContent(`(${code})`);
+    expect(why.textContent!.length).toBeGreaterThan(0);
+    expect(within(items[0]!).queryByTestId('github.accounts.unverifiable')).toBeNull();
     expect(within(items[1]!).queryByTestId('github.accounts.make-primary')).toBeNull();
     fireEvent.click(within(items[0]!).getByTestId('github.accounts.make-primary'));
     expect(await screen.findByTestId('github.accounts.failed')).toBeVisible();

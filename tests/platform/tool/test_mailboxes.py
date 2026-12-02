@@ -151,17 +151,17 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
     assert [item.get("next") for item in listed if item.get("code") == "decrypt_failed"] == [None]
     opened = Account.open(Home.from_env(tool.env))
     try:
-        assert mailboxes.resign_replaced(opened) == 0
+        assert mailboxes.resign_replaced(opened, Resigner(opened)) == 0
         assert state_of(hub).puts == []
         state_of(hub).raw_list = {"mailboxes": [{"id": uuid7(), "primary": False, "use": None}]}
-        assert mailboxes.resign_replaced(opened) == 0  # gone between the list and its read
+        assert mailboxes.resign_replaced(opened, Resigner(opened)) == 0  # gone between the list and its read
         state_of(hub).raw_list = None
         # a record the rule re-signs (the stub stands for a replaced agent's key) that the hub refuses to store: the
         # step fails and runs again, never "left"
         monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
         state_of(hub).refuse_put = True
         with pytest.raises(PlatformError) as refused:
-            mailboxes.resign_replaced(opened)
+            mailboxes.resign_replaced(opened, Resigner(opened))
         assert refused.value.fields["hub_error"] == "forbidden"
 
         def unreachable(*_args: object) -> object:
@@ -169,7 +169,7 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
 
         monkeypatch.setattr(mailboxes, "fetch", unreachable)
         with pytest.raises(PlatformError, match="hub_unreachable"):
-            mailboxes.resign_replaced(opened)
+            mailboxes.resign_replaced(opened, Resigner(opened))
     finally:
         opened.close()
 

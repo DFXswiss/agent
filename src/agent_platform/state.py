@@ -276,6 +276,23 @@ class Home:
         with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
             handle.write(json.dumps({**entry, "reason": reason}, sort_keys=True) + "\n")
 
+    def replaced_here(self) -> frozenset[str]:
+        """The agents a pairing on this computer replaced (the `replaced` of every line of `replacements.jsonl`, whose
+        keys the replacement deleted); a line that does not parse names nobody."""
+        try:
+            lines = self.replacements_file.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return frozenset()
+        found: set[str] = set()
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get("replaced"), str):
+                found.add(entry["replaced"])
+        return frozenset(found)
+
     def delete(self, agent_id: str | None, where: object) -> None:
         """Remove the state and the private keys (after `key_revoked`, or before a new pairing)."""
         if where == KEYCHAIN and agent_id is not None:

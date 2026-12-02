@@ -35,7 +35,6 @@
   "status.unverifiable": "not verifiable ({code})",
   "unverifiable.name": "Subscription (not verifiable)",
   "unverifiable.hint": "Not verifiable: never counts as usable and is offered to no session.",
-  "unverifiable.author_not_writer": "Whoever wrote this version is not (or no longer) entitled. If it was an earlier agent that was replaced since, agent-platform credentials rotate --force re-signs it; otherwise remove the subscription and add it again.",
   "unverifiable.count": "{n} not verifiable",
   "status.measured": "measured",
   "action.login": "log in now",

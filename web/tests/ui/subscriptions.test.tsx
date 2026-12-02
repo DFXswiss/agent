@@ -792,9 +792,9 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
       'nicht prüfbar (author_not_writer)',
     );
     expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Wer diese Version geschrieben hat, ist nicht (mehr) ' +
-        'berechtigt. War es ein früherer, inzwischen ersetzter Agent, signiert agent-platform credentials rotate ' +
-        '--force sie neu; sonst das Abo entfernen und neu hinzufügen.',
+      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Der Eintrag stammt von jemandem ohne (oder nicht ' +
+        'mehr mit) Schreibrecht und wird weder angezeigt noch verwendet. Hat ihn ein früherer, inzwischen ersetzter ' +
+        'Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu.',
     );
     expect(account(id(2))).toHaveAttribute('data-usable', 'yes');
     // the table says the same
@@ -936,7 +936,9 @@ describe('the page', () => {
     expect(account(id(7))).toHaveAttribute('data-usable', 'unverifiable');
     expect(within(account(id(7))).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'forbidden');
     expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'Not verifiable: never counts as usable and is offered to no session.',
+      // the reason is the error catalog's text of the code
+      'Not verifiable: never counts as usable and is offered to no session. You do not have the rights for this. ' +
+        'Ask an administrator for access.',
     );
     expect(within(account('operator:team-a')).getByTestId('subscriptions.account.free')).toHaveTextContent(
       'net 60% free',
@@ -1142,7 +1144,8 @@ describe('the page', () => {
       'Claude',
       '—',
       'Subscription (not verifiable)',
-      'not verifiable (forbidden)Not verifiable: never counts as usable and is offered to no session.',
+      'not verifiable (forbidden)Not verifiable: never counts as usable and is offered to no session. You do not ' +
+        'have the rights for this. Ask an administrator for access.',
       '—',
       '—',
       'listed',

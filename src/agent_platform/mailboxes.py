@@ -352,11 +352,11 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
     return True
 
 
-def resign_replaced(account: Account) -> int:
-    """After a rotation of `CK` (`credkey`): every further mailbox whose newest version a replaced agent of the user
-    wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or is
-    gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again."""
-    resigner, done = Resigner(account), 0
+def resign_replaced(account: Account, resigner: Resigner) -> int:
+    """After a rotation of `CK` (`credkey`): every further mailbox whose newest version an agent of `resigner` wrote
+    is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or is gone is
+    left as it is (`resign.left`); a refusal of the hub fails the step, which runs again."""
+    done = 0
     for meta in listed(account):
         if meta["primary"]:
             continue  # re-signed by the rotation itself

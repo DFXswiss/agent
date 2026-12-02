@@ -6,6 +6,7 @@ approval (concept idea 34)."""
 
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import timedelta
 from typing import Any
@@ -13,7 +14,7 @@ from urllib.parse import parse_qsl
 
 import pytest
 
-from agent_platform import remote
+from agent_platform import alone, remote
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.encoding import b64u_decode
 from tests.platform.tool.conftest import make_tool
@@ -56,6 +57,12 @@ def remote_pairing(real: RealHub, name: str) -> tuple[Any, dict[str, Any]]:
     tool = make_tool(real.root / name.lower())
     started = run_ok(tool, "pair", "--hub", real.origin, "--remote", "--name", "Bot", "--host", "new-box")
     return tool, started
+
+
+def journal(tool: Any) -> list[tuple[str, str, str]]:
+    """`(replaced, agent_id, reason)` of every line of the computer's `replacements.jsonl`."""
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    return [(line["replaced"], line["agent_id"], line["reason"]) for line in lines]
 
 
 def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,6 +118,8 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
     confirmed = run_ok(moved_tool, "agents", "confirm", "--link", started["connect_link"], "--code", started["code"])
     pairing_id = dict(parse_qsl(started["connect_link"].split("#")[1]))["p"]
     assert (confirmed["agent_id"], confirmed["replaced"]) == (pairing_id, moved["agent_id"])
+    # the confirmation is the replacement on purpose and is journaled with its reason (ADR-082 section 9.14)
+    assert journal(moved_tool) == [(moved["agent_id"], pairing_id, alone.CONFIRM_REASON)]
     connected = run_ok(third, "pair", "--wait", "--timeout", "5", "--return-code", confirmed["return_code"])
     assert (connected["state"], connected["user_id"]) == ("connected", made["user_id"])
     assert moved_tool.run("status")[1]["error"] == "not_paired"

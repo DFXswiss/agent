@@ -12,15 +12,26 @@ once by the same step on demand, `REPAIR` (`credentials rotate --force`, which o
 
 - `replaced_agents`: an agent of the user that an `agent_add` (or the `agent` member of `genesis`/`accept`) of a higher
   generation of the same user removed at the same `seq` in a verified log of the user's orgs (`verify._add_agent`), and
-  that no removal by its owner (`removed_by_owner`: "Disconnect", `agents revoke`, leaving, the end of an orchestrator
-  session) ended before that replacement in any log - a `remove` has no successor at its `seq`, and a clean-up removal
-  after the replacement (a stale entry of another log) does not count against it. The chain of successors must end at
-  an agent `revoked_agents` does not name. The agent's history ends at the signed `ts` of the earliest entry that
-  removed it in any of these logs.
+  that no removal by its owner (`removed_by_owner`: "Disconnect" or `agents revoke` once their clean-up landed, the
+  agent leaving by itself) ended before that replacement in any log - a `remove` has no successor at its `seq`, and a
+  clean-up removal after the replacement (a stale entry of another log) does not count against it. A removal with its
+  user (the user left one org) or by an admin is no revocation and does not end its history. The chain of successors
+  must end at an agent `revoked_agents` does not name. The agent's history ends at the signed `ts` of the earliest
+  entry that replaced it.
+- `Resigner.replaced`: those agents that the hub also lists as revoked for being replaced (`GET /v1/me/agents`,
+  `revoked_reason` `replaced`, as `revoke.cleanup` reads the hub's revocations): a "Disconnect" or the end of an
+  orchestrator session revokes at the hub first and in the logs afterwards, and a clean-up that has not landed yet must
+  not make the disconnected agent look replaced. The hub can only narrow this (no answer: nobody). With `only`, just
+  the agents named there: the automatic steps (`credkey`) pass the agents a pairing on this computer replaced
+  (`Home.replaced_here`, whose keys it deleted itself); only the person's own `credentials rotate` re-signs for an
+  agent replaced from another computer, whose key may still exist there.
 - `Resigner.key`: the signing key of such an agent for a record whose signed header `ts` is not later than that end,
-  with the clock margin `SKEW` between the two signers (the confirming client's and the agent's); None for anybody
-  else (the caller answers `author_not_writer`, as the reader does). `Resigner.hint`: `{"next": REPAIR}` for a record
-  this rule would re-sign, nothing for any other (a foreign or revoked author is not repaired by the rotation).
+  with the clock margin `SKEW` between the two signers; None for anybody else (the caller answers `author_not_writer`,
+  as the reader does). The replaced agent signs `ts` itself, so the bound only leaves out what an honest agent cannot
+  have written (the hub refuses a revoked agent's key); it is no barrier against whoever holds that key together with
+  a hub that stores what it writes - that case is bounded by `only` and by the person's decision. `Resigner.hint`:
+  `{"next": REPAIR}` for a record this rule would re-sign, nothing for any other (a foreign or revoked author is not
+  repaired by the rotation).
 """
 
 from __future__ import annotations
@@ -32,6 +43,7 @@ from typing import Any, cast
 
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.verify import VerifiedLog
@@ -52,7 +64,7 @@ def left(error: PlatformError) -> bool:
 
 @dataclass(frozen=True)
 class Replaced:
-    """An agent its own replacement chain superseded: its signing key and the end of its history."""
+    """An agent its own replacement chain superseded: its signing key and the end of its history (its replacement)."""
 
     key: bytes
     ended: datetime
@@ -63,7 +75,6 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
     docstring)."""
     revoked = revoked_agents([log.state for log in logs])
     successor: dict[str, str] = {}
-    ended: dict[str, datetime] = {}
     replaced_at: dict[str, datetime] = {}
     revoked_at: dict[str, datetime] = {}
     keys: dict[str, str] = {}
@@ -78,7 +89,6 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
             if agent.removed_seq is None:
                 continue
             at = parse_time(cast(dict[str, Any], log.entries[agent.removed_seq]["body"])["ts"])
-            earliest(ended, agent.id, at)
             if agent.removed_by_owner:
                 earliest(revoked_at, agent.id, at)
             # one entry per `seq`: an agent that joined at the removal's `seq` replaced it there (a `remove` adds none)
@@ -94,21 +104,39 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
         # its owner revoked it before any replacement: a revocation, whatever a stale entry of another log says
         first_revoked = revoked_at.get(replaced)
         if last not in revoked and (first_revoked is None or first_revoked > replaced_at[replaced]):
-            found[replaced] = Replaced(b64u_decode(keys[replaced], 32), ended[replaced])
+            found[replaced] = Replaced(b64u_decode(keys[replaced], 32), replaced_at[replaced])
     return found
+
+
+def hub_replaced(account: Account) -> frozenset[str]:
+    """The user's agents the hub revoked for being replaced (`GET /v1/me/agents`); none when it does not answer."""
+    try:
+        rows = rows_of(account.call("GET", "/v1/me/agents"), "agents")
+    except PlatformError:
+        return frozenset()
+    return frozenset(
+        str(row["agent_id"])
+        for row in rows
+        if row.get("state") == "revoked" and row.get("revoked_reason") == "replaced" and isinstance(row.get("agent_id"), str)
+    )
 
 
 @dataclass
 class Resigner:
-    """The keys of replaced agents of the account's user whose records the actor re-signs (module docstring); the logs
-    are read once, on first use."""
+    """The keys of replaced agents of the account's user whose records the actor re-signs (module docstring), with
+    `only` just those named there; the logs and the hub are read once, on first use."""
 
     account: Account
+    only: frozenset[str] | None = None
     _found: dict[str, Replaced] | None = field(default=None, repr=False)
 
     def replaced(self) -> dict[str, Replaced]:
         if self._found is None:
-            self._found = replaced_agents(self.account.user_logs(), self.account.user_id)
+            found = replaced_agents(self.account.user_logs(), self.account.user_id)
+            if self.only is not None:
+                found = {agent: item for agent, item in found.items() if agent in self.only}
+            confirmed = hub_replaced(self.account) if found else frozenset()
+            self._found = {agent: item for agent, item in found.items() if agent in confirmed}
         return self._found
 
     def key(self, author: object, ts: object) -> bytes | None:

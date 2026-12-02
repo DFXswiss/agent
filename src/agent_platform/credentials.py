@@ -8,6 +8,8 @@ only), signed by the identity as author, `PUT /v1/me/credentials/{kind}` with `e
 0 for a new record, which keeps the record ID of the stored one). A stored record is read back only when its author is
 the user or the actor and its signature verifies under that key; its body is opened with the `CK` epoch of its header. A
 `guard` may decide from the stored record not to write; a `409 version_conflict` is retried once on a re-read record.
+A stored version that a replaced agent of the user wrote (`resign.Resigner.hint`) is not written over: the write is
+refused (`author_not_writer`, whose next step is the rotation that re-signs it), so no field the guard keeps is lost.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from typing import Any
 
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
+from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -246,6 +249,9 @@ def _put(
     account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
+    if record is not None and current is None and Resigner(account).hint(record):
+        # a replaced agent wrote the current version: re-signed by the rotation, never written over (its fields kept)
+        raise unverified("author_not_writer")
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
         return skipped

@@ -24,7 +24,8 @@ browser at any step.
   holder and can confirm pairings and make recovery codes without a person), seals label and handover and
   `POST /v1/me/agents` makes the new agent the main orchestrator. An account that has a passkey by now would get the
   new form as a browser builds it (`delegate.delegation`), which the hub refuses from an agent (`not_own_account`). This
-  agent is replaced by it (the hub revokes it at once; the tool deletes its state). The result names the return code the
+  agent is replaced by it (the hub revokes it at once; the tool deletes its state and journals the replacement with
+  `CONFIRM_REASON` in `replacements.jsonl`, ADR-082 section 9.14). The result names the return code the
   new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`): there
   the person's passkey approval decides (concept idea 34).
 
@@ -84,6 +85,8 @@ NEXT_CONFIRMED = (
     "Give the new agent the return code; it runs `agent-platform pair --wait --return-code <code>`. "
     "This agent is disconnected now."
 )
+CONFIRM_REASON = "agents confirm: handed over to the agent of a pairing from another computer"
+"""The reason `agents confirm` journals: the confirmation with link and agent code is the replacement on purpose."""
 
 
 def new_identity() -> Identity:
@@ -441,7 +444,8 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
         raise
     if answer.get("agent_id") != pairing_id:
         raise PlatformError("hub_refused", reason="response_invalid")
-    account.home.delete(account.agent_id, account.state.get("key_store"))
+    # the confirmation is the replacement on purpose; journaled like `pair --replace` (ADR-082 section 9.14)
+    account.home.note_replacement(account.home.replaced_state(), pairing_id, CONFIRM_REASON)
     back = agent_crypto.return_code(secret, pairing_id, user)
     return {
         "agent_id": pairing_id,

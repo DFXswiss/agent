@@ -44,8 +44,10 @@ way (`subscriptions.resign_replaced`, `mailboxes.resign_replaced`; `subscription
 (ADR-082 sections 9.5 and 9.14). Another client may have rotated first (the browser rotates when it confirms the
 pairing): `follow_replacements`, in the checks around every writing command, runs the same steps once for every
 replaced agent of the user (`resign.replaced_agents`) this pairing has not handled yet and keeps them in `state.json`
-(`resigned_for`; a rotation that re-sealed everything keeps them too). `credentials rotate --force` repeats it all on
-demand: the one-time repair of a record already affected.
+(`resigned_for`; a rotation that re-sealed everything keeps them too). These automatic steps re-sign only for agents a
+pairing on this computer replaced (`resigner_for`, `Home.replaced_here`: their keys are gone); the person's own
+`credentials rotate [--force]` re-signs for every replaced agent, and when no rotation happens (not owed, or blocked)
+it still runs the further steps: the one-time repair of a record already affected.
 """
 
 from __future__ import annotations
@@ -73,7 +75,7 @@ from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
 
 HANDLED_MAX = 256
-FURTHER: tuple[tuple[str, Callable[[Account], int]], ...] = (
+FURTHER: tuple[tuple[str, Callable[[Account, Resigner], int]], ...] = (
     ("github", identities.rewrap_own),
     ("subscriptions", subscriptions.resign_replaced),
     ("mailboxes", mailboxes.resign_replaced),
@@ -436,9 +438,17 @@ def _delete(account: Account, kind: str) -> None:
             raise
 
 
-def rotate_credentials(account: Account, *, force: bool = False, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:
+def resigner_for(account: Account, explicit: bool) -> Resigner:
+    """The re-signer of the further records (`resign`): every replaced agent of the user for the person's own
+    `credentials rotate`, only those a pairing on this computer replaced for the automatic steps (module docstring)."""
+    return Resigner(account) if explicit else Resigner(account, only=account.home.replaced_here())
+
+
+def rotate_credentials(
+    account: Account, *, force: bool = False, former: Sequence[VerifiedLog] = (), explicit: bool = False
+) -> dict[str, Any]:
     """The check and, when owed (or forced), the rotation; one retry after `version_conflict`; after a rotation the
-    further GitHub identities follow (module docstring)."""
+    further records follow (module docstring; `explicit`: the person's own `credentials rotate`)."""
     try:
         result = _attempt(account, force, former)
     except PlatformError as error:
@@ -447,20 +457,25 @@ def rotate_credentials(account: Account, *, force: bool = False, former: Sequenc
         result = _attempt(account, force, former)
     if result["status"] != "rotated":
         return result
-    replaced = sorted(Resigner(account).replaced())
-    further = _further(account)
+    return {**result, **_resign(account, resigner_for(account, explicit))}
+
+
+def _resign(account: Account, resigner: Resigner) -> dict[str, Any]:
+    """`_further`; the replaced agents of `resigner` count as handled once no step failed."""
+    replaced = sorted(resigner.replaced())
+    further = _further(account, resigner)
     if not any(key.endswith("_rewrap_error") for key in further):
         remember_resigned(account, replaced)
-    return {**result, **further}
+    return further
 
 
-def _further(account: Account) -> dict[str, Any]:
+def _further(account: Account, resigner: Resigner) -> dict[str, Any]:
     """The further records of the user after a rotation (`FURTHER`): `<name>_resealed` with the count when some were
     re-sealed, `<name>_rewrap_error` with the hub's code when one step failed (the next run repeats it)."""
     result: dict[str, Any] = {}
     for name, follow in FURTHER:
         try:
-            resealed = follow(account)
+            resealed = follow(account, resigner)
         except PlatformError as error:
             result[f"{name}_rewrap_error"] = error.fields.get("hub_error", error.code)
             continue
@@ -483,18 +498,18 @@ def remember_resigned(account: Account, agents: Iterable[str]) -> None:
     account.home.save(account.state)
 
 
-def follow_replacements(account: Account) -> dict[str, Any]:
+def follow_replacements(account: Account, *, explicit: bool = False) -> dict[str, Any]:
     """Once per replaced agent of the user (ADR-082 section 9.14): the further records it wrote are re-signed even when
     another client's rotation of `CK` came first and none is owed here any more (`_further`); empty when the verified
-    logs name no replaced agent this pairing has not handled. Handled once every step succeeded."""
-    replaced = sorted(Resigner(account).replaced())
-    known = resigned_for(account)
+    logs name no replaced agent this pairing has not handled. Handled once every step succeeded. The automatic call
+    (`upkeep`) covers the agents a pairing on this computer replaced; `explicit` (`credentials rotate` without a
+    rotation) every replaced agent, also one handled before."""
+    resigner = resigner_for(account, explicit)
+    replaced = sorted(resigner.replaced())
+    known = [] if explicit else resigned_for(account)
     if all(agent in known for agent in replaced):
         return {}
-    further = _further(account)
-    if not any(key.endswith("_rewrap_error") for key in further):
-        remember_resigned(account, replaced)
-    return {"agents": [agent for agent in replaced if agent not in known], **further}
+    return {"agents": [agent for agent in replaced if agent not in known], **_resign(account, resigner)}
 
 
 def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:
@@ -503,9 +518,13 @@ def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict
 
 
 def _rotate(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    result = rotate_credentials(account, force=args.force)
+    """`credentials rotate`: the rotation; when none happens (not owed, or blocked by a record it cannot open) the
+    further records of replaced agents are re-signed all the same - the one-time repair (module docstring)."""
+    result = rotate_credentials(account, force=args.force, explicit=True)
+    if result["status"] != "rotated":
+        result = {**result, **follow_replacements(account, explicit=True)}
     if result["status"] == "blocked":
-        raise PlatformError("credentials_blocked", kinds=result["kinds"])
+        raise PlatformError("credentials_blocked", **{key: value for key, value in result.items() if key != "status"})
     return result
 
 

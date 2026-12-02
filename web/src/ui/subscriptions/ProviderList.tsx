@@ -165,20 +165,22 @@ export function NeedLine({
 
 /**
  * Why a subscription is "not verifiable" (ADR-082 section 9.14): its code, that it is never usable and offered to no
- * session, and – for a record a replaced agent of the user wrote last – the one step that re-signs it. Nothing for any
- * other subscription. Used by the provider list and the table.
+ * session, and what the error catalog (06-web.md section 2.5) says about that code – for `author_not_writer` the one
+ * step that re-signs a record a replaced agent of the user wrote last. Nothing for any other subscription. Used by the
+ * provider list and the table.
  */
 export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
-  const { t } = useTexts();
+  const { t, error } = useI18n();
   if (!unverifiable(row)) return null;
+  const code = row.code ?? '';
+  const reason = error(code);
   return (
-    <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={row.code ?? ''}>
+    <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
       <span className="font-semibold text-red-800" data-testid="subscriptions.unverifiable.status">
-        {t('subscriptions.status.unverifiable', { code: row.code ?? '' })}
+        {t('subscriptions.status.unverifiable', { code })}
       </span>
       <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
-        {t('subscriptions.unverifiable.hint')}
-        {row.code === 'author_not_writer' && <> {t('subscriptions.unverifiable.author_not_writer')}</>}
+        {t('subscriptions.unverifiable.hint')} {reason.body} {reason.action}
       </span>
     </span>
   );

@@ -320,7 +320,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now". This line is the ONE count of
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
+     does not verify or open (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and
+     no need in the browser – and the line names them apart ("1 not verifiable"). This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
      right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
@@ -329,7 +331,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
      subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
-     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red;
+     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red. One that does not verify is named
+     "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
+     offered to no session, and the error catalog's text of the code (§2.5);
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
      binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
      and age of its reading.
@@ -351,8 +355,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
   with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
-  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
+  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, not
+  verifiable with its code and why, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
   figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
   reset (its time),
   measuring device, checked (time of the
