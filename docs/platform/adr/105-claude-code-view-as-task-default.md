@@ -120,3 +120,9 @@ What the event stream does not yet carry in full (2026-12-01):
 
 The full text stays in the session's transcript in the guest (`<session base>/home/.claude/projects/...`), and the
 context checkpoints carry it (`agent_guest.contexts`, ADR-072).
+
+## Addendum 2026-12-02: drawn the way Claude Code draws a conversation (owner's finding)
+
+The owner, looking at the tab of a running task: "diese ansicht entspricht nicht dem claude code design". Prompts
+were grey bubbles, tool calls bordered boxes with raw JSON, waiting instructions a bordered panel with badges. The
+decision follows in this section.
