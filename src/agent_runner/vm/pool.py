@@ -532,6 +532,8 @@ class Pool:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""
         if golden is None or self.env.stopping():
             return 0
+        # often the daemon's first admission decision: a build granting itself is in the store first (`vm.holds`)
+        await self.env.admission.after_builds(self.env.db)
         ready = len(await records.live(self.env.db, "pool"))
         wanted = self.env.settings.pool_size - ready - self.filling
         capacity = await self.env.capacity(self.filling + self._reserved(), **self._in_flight())

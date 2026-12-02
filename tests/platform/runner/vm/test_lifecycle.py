@@ -14,6 +14,7 @@ import subprocess
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.errors import RunnerError
@@ -496,6 +497,23 @@ def test_a_hold_whose_build_ended_meanwhile_is_not_granted(harness: Harness, mon
 
     assert harness.run(body) == (0, [])
     assert not any(name == "vm.hold_granted" for name, _ in harness.logs)
+
+
+def test_the_first_refill_waits_for_a_build_that_grants_itself(harness: Harness) -> None:
+    """ADR-364 addendum 1: a build without a daemon grants itself under `SELF_GRANT_LOCK`; the refill - often a starting
+    daemon's first admission decision - passes that lock first, so it counts the build's grant."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        with psycopg.connect(harness.dsn, autocommit=True) as build:
+            build.execute("SELECT pg_advisory_lock(%s)", (holds.SELF_GRANT_LOCK,))  # granting itself now
+            refill = asyncio.ensure_future(manager.refill())
+            await asyncio.sleep(0.5)
+            waited = not refill.done()
+            build.execute("SELECT pg_advisory_unlock(%s)", (holds.SELF_GRANT_LOCK,))
+        return waited, await refill
+
+    assert harness.run(body) == (True, 1)
 
 
 def test_the_pool_refill_counts_a_restart_of_an_older_size_with_its_own_vcpus(harness: Harness) -> None:
