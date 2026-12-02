@@ -7,11 +7,14 @@
 2. `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <name>`: 32 random bytes (b64u) handed to
    the guest before boot; `agent-guest-harden.service` installs it as `/etc/agent-guest/control-token`. Lima writes
    the parameter into the instance's `lima.yaml`; the runner blanks it there right after the start, so the token is
-   kept only in memory, in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600) and as hash in `runner.vm`.
+   kept only in memory, in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600) and as hash in `runner.vm`. A golden whose
+   template declares `AGENT_GUEST_OPERATOR_ROOT` also gets `--set '.param.AGENT_GUEST_OPERATOR_ROOT="on|off"'`
+   (`VmSettings.operator_root`, `operator_root_params`; ADR-465 addendum), here and at every restart
+   (`lifecycle`); it is no secret and stays in `lima.yaml`, so every boot of the instance applies the last value.
 3. `GET /v1/health` through the forwarded socket every 100 ms until `state:"unassigned"` (30 s).
 4. Pool VMs only: the sandbox self-test (section 4.5). It comes in as a one-time Lima system provisioning step of
-   the pool clone (designed when the Lima default user had no root in a hardened clone; since ADR-465 section 6 it
-   has, and the step stays: it runs before anything is assigned and needs no shell call)
+   the pool clone (the Lima default user of a hardened clone has no root unless the device switches the operator's
+   root on, ADR-465 addendum; the step needs none and runs before anything is assigned)
    (`SELFTEST_SET`): at first boot it starts a transient unit after `agent-guest-api.service` that runs
    `agent_guest.sandbox.selftest` and leaves the JSON result in `/run/agent-pool-selftest/result.json`. The runner
    reads it with `limactl shell`; a failed or missing result deletes the VM, so a broken VM is never assigned. A
@@ -84,6 +87,10 @@ SELFTEST_RESULT = "/run/agent-pool-selftest/result.json"
 MAX_PARALLEL_FILLS = 2
 CLONE_ATTEMPTS = 2
 _PARAM_LINE_RE = re.compile(r"^(\s+" + TOKEN_PARAM + r":)[^\n]*$", re.MULTILINE)
+OPERATOR_ROOT_PARAM = "AGENT_GUEST_OPERATOR_ROOT"
+"""The operator's root in the guest (`VmSettings.operator_root`, ADR-465 addendum): `on` or `off` at every start;
+`agent-guest-harden.service` writes the root rule only for `on`."""
+_OPERATOR_ROOT_DECLARED_RE = re.compile(r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":", re.MULTILINE)
 
 # Runs as root at the first boot of a pool clone (Lima system provisioning; see the module docstring). The inner
 # program waits for the guest API (the self-test checks that port 7700 is reachable), runs the self-test and moves
@@ -171,6 +178,9 @@ class VmSettings:
     pool_size: int = POOL_SIZE
     """`Config.pool_size`: the fixed `POOL_SIZE` (1, ADR-009 addendum), 0 only while an E2E test holds the pool empty
     (`TEST_POOL_EMPTY`, test mode). Unit tests also build settings with other values to isolate a scenario."""
+    operator_root: bool = False
+    """`Config.guest_operator_root`: the value of `OPERATOR_ROOT_PARAM` at every start (`guest_params`); off unless
+    the device says on (ADR-465 addendum)."""
 
     @classmethod
     def from_config(cls, config: Config) -> VmSettings:
@@ -181,6 +191,7 @@ class VmSettings:
             pool_size=config.pool_size,
             memory_reserve_mib=config.memory_reserve_mib,
             vm_idle_seconds=config.vm_idle_seconds,
+            operator_root=config.guest_operator_root,
         )
 
     def current_size(self, row: VmRow) -> bool:
@@ -285,6 +296,16 @@ class VmEnv:
             raise RunnerError("vm_instance_missing")
         self.dirs[name] = instance.dir
         return instance.dir
+
+    async def guest_params(self, name: str) -> dict[str, str]:
+        """The Lima parameters of every start of instance `name` besides the control token: `operator_root_params` of
+        its `lima.yaml`; none when the instance cannot be looked up (the start itself then reports why)."""
+        try:
+            directory = await self.instance_dir(name)
+        except RunnerError:
+            return {}
+        params: dict[str, str] = await self.blocking(operator_root_params, directory, self.settings.operator_root)
+        return params
 
     async def socket_path(self, name: str) -> str:
         return os.path.join(await self.instance_dir(name), "sock", "agent-guest.sock")
@@ -400,6 +421,20 @@ def scrub_param(instance_dir: str) -> bool:
     return True
 
 
+def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
+    """`{OPERATOR_ROOT_PARAM: "on"|"off"}` when the instance's `lima.yaml` declares that parameter (a golden of the
+    ADR-465 addendum), otherwise nothing: Lima refuses to start an instance with a parameter its template does not use,
+    and the guest of an older golden would not read it (it keeps the root rule it was built with). Unreadable: nothing
+    (the start fails on it anyway)."""
+    try:
+        text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    if _OPERATOR_ROOT_DECLARED_RE.search(text) is None:
+        return {}
+    return {OPERATOR_ROOT_PARAM: "on" if on else "off"}
+
+
 def _unassigned(health: Health) -> bool:
     return health.state == "unassigned"
 
@@ -468,7 +503,8 @@ class Provisioner:
         if pool:
             sets.append(SELFTEST_SET)
         await env.blocking(locked(env.lima.clone), golden.lima_name, name, sets=sets)
-        await env.blocking(locked(env.lima.start), name, params={TOKEN_PARAM: token})
+        params = {TOKEN_PARAM: token, **await env.guest_params(name)}
+        await env.blocking(locked(env.lima.start), name, params=params)
         directory = await env.instance_dir(name)
         if not await env.blocking(scrub_param, directory):
             raise RunnerError("vm_param_scrub")

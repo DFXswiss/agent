@@ -88,14 +88,48 @@ def test_session_mount_fragment() -> None:
     assert lines == ["/srv/sessions /srv/sessions none bind,noexec,nosuid,nodev 0 0"]
 
 
-def test_sudoers_fragment_gives_root_to_the_lima_user_only() -> None:
-    """ADR-465 section 6: the operator's root in every guest VM, production goldens included - one rule for the Lima
-    default user alone (the only member of agent-ctl); no group, no session user, nothing from TEST_MODE. The service
-    restarts and Lima's reads (HOT-34) are part of it."""
+def test_sudoers_fragment_allows_only_restarting_the_guest_services_and_limas_reads() -> None:
+    """The restricted rule, the default of every device (ADR-465 addendum: as before section 6 of ADR-465)."""
     text = (FILES / "usr/local/lib/agent-guest/sudoers.in").read_text(encoding="utf-8")
+    rules = [line for line in text.splitlines() if line and not line.startswith("#")]
+    assert rules == [
+        "Cmnd_Alias AGENT_GUEST_RESTART = /usr/bin/systemctl restart agent-guest-control, "
+        "/usr/bin/systemctl restart agent-guest-control.service, /usr/bin/systemctl restart agent-guest-api, "
+        "/usr/bin/systemctl restart agent-guest-api.service",
+        # HOT-34: the reads Lima's host agent runs with sudo at every start (readiness scripts, cloud-init log)
+        "Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env, "
+        "/usr/bin/tail -n 20 /var/log/cloud-init-output.log",
+        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ",
+    ]
+    assert "*" not in text  # sudoers wildcards also match blanks, i.e. further arguments
+    assert "%" not in text  # no group rule: a session user can never come into it through a group
+    # no py-spy and no other way to read a process: the operator's profile runs in the root control process
+    assert "py-spy" not in text and "ALL\n" not in text
+
+
+def test_operator_root_fragment_gives_root_to_the_lima_user_only() -> None:
+    """ADR-465 section 6 and its addendum: the operator's root, written only where the runner hands over `on` - one rule
+    for the Lima default user alone (the only member of agent-ctl); no group, no session user, nothing from TEST_MODE.
+    The service restarts and Lima's reads (HOT-34) are part of it."""
+    text = (FILES / "usr/local/lib/agent-guest/sudoers-operator-root.in").read_text(encoding="utf-8")
     rules = [line for line in text.splitlines() if line and not line.startswith("#")]
     assert rules == ["@LIMA_USER@ ALL=(root) NOPASSWD: ALL"]
     assert "%" not in text  # no group rule: a session user can never come into it through a group
+
+
+def test_only_the_two_rule_templates_name_the_lima_user() -> None:
+    """Session users never get a sudo rule, in either profile: the only sudoers material of the image is the two
+    templates of the Lima default user (the TEST_MODE grant is written by harden.sh for that user alone)."""
+    named = sorted(
+        str(path.relative_to(FILES))
+        for path in FILES.rglob("*")
+        if path.is_file() and "@LIMA_USER@" in path.read_text(encoding="utf-8", errors="replace")
+    )
+    assert named == [
+        "usr/local/lib/agent-guest/sudoers-operator-root.in",
+        "usr/local/lib/agent-guest/sudoers.in",
+    ]
+    assert not (FILES / "etc" / "sudoers.d").exists()
 
 
 def test_runtime_and_state_directories() -> None:

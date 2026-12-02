@@ -42,6 +42,7 @@ from .conftest import SELFTEST_OK, FakeLimactl
 
 T = TypeVar("T")
 TOKEN_SET_RE = re.compile(r'^\.param\.AGENT_GUEST_CONTROL_TOKEN="([^"]*)"$')
+PARAM_SET_RE = re.compile(r'^\.param\.([A-Z0-9_]+)="([^"]*)"$')
 LIMA_YAML = """vmType: vz
 cpus: 4
 memory: 8GiB
@@ -50,6 +51,17 @@ param:
 provision:
 - mode: system
 """
+"""`lima.yaml` of a golden before the ADR-465 addendum (no operator-root parameter)."""
+LIMA_YAML_OPERATOR_ROOT = """vmType: vz
+cpus: 4
+memory: 8GiB
+param:
+  AGENT_GUEST_CONTROL_TOKEN: ""
+  AGENT_GUEST_OPERATOR_ROOT: ""
+provision:
+- mode: system
+"""
+"""`lima.yaml` of a golden of the ADR-465 addendum (images/golden.yaml declares `AGENT_GUEST_OPERATOR_ROOT`)."""
 
 
 @dataclass
@@ -122,6 +134,11 @@ class LimaWithGuests(FakeLimactl):
     # Instances whose guest does not come up at start (unhealthy VM).
     dead: set[str] = field(default_factory=set)
     starts: list[str] = field(default_factory=list)
+    lima_yaml: str = LIMA_YAML
+    """What `clone` writes: the template of the golden (`LIMA_YAML_OPERATOR_ROOT` for a golden of the addendum)."""
+    operator_root: dict[str, str] = field(default_factory=dict)
+    """Per instance: the `AGENT_GUEST_OPERATOR_ROOT` its guest booted with at the last start (as harden.sh reads it
+    from the staged parameter: `""` when the start did not set it and `lima.yaml` holds none)."""
 
     def directory(self, name: str) -> Path:
         return Path(self.instance_dir(name))
@@ -136,7 +153,7 @@ class LimaWithGuests(FakeLimactl):
         if result[0] == 0:
             directory = self.directory(args[-1])
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / "lima.yaml").write_text(LIMA_YAML, encoding="utf-8")
+            (directory / "lima.yaml").write_text(self.lima_yaml, encoding="utf-8")
         return result
 
     def _start_stop(self, args: list[str]) -> tuple[int, str, str]:
@@ -156,18 +173,23 @@ class LimaWithGuests(FakeLimactl):
             item["status"] = "Stopped"
             return 0, "", ""
         token = None
+        path = directory / "lima.yaml"
         for value in args:
             match = TOKEN_SET_RE.fullmatch(value)
             if match:
                 token = match.group(1)
-        if token is not None:
-            path = directory / "lima.yaml"
-            path.write_text(
-                path.read_text(encoding="utf-8").replace(
-                    'AGENT_GUEST_CONTROL_TOKEN: ""', f'AGENT_GUEST_CONTROL_TOKEN: "{token}"'
-                ),
-                encoding="utf-8",
-            )
+            param = PARAM_SET_RE.fullmatch(value)
+            if param is None:
+                continue
+            key, setting = param.groups()
+            text = path.read_text(encoding="utf-8")
+            declared = re.search(rf'^(  {key}: )"[^"\n]*"$', text, re.MULTILINE)
+            if declared is None:
+                # Lima 2.x: a parameter no provisioning script uses is fatal before anything boots
+                return 1, "", f'level=fatal msg="field `param` key "{key}" is not used in any provision"\n'
+            path.write_text(text.replace(declared.group(0), f'{declared.group(1)}"{setting}"'), encoding="utf-8")
+        root = re.search(r'^  AGENT_GUEST_OPERATOR_ROOT: "([^"\n]*)"$', path.read_text(encoding="utf-8"), re.MULTILINE)
+        self.operator_root[name] = root.group(1) if root else ""
         self.starts.append(name)
         item["status"] = "Running"
         if name not in self.dead:

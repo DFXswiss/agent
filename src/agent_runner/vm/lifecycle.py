@@ -878,16 +878,19 @@ class VmManager:
         return await records.broken(self.env.db)
 
     async def _start_assigned(self, row: VmRow) -> None:
-        """`limactl start` (one retry), then health: assigned to the row's workgroup (assigned again if needed)."""
+        """`limactl start` (one retry) with the device's guest parameters (`VmEnv.guest_params`: the operator's root of
+        a golden that knows it, ADR-465 addendum), then health: assigned to the row's workgroup (assigned again if
+        needed)."""
         env = self.env
+        params = await env.guest_params(row.lima_name)
         try:
-            await env.blocking(env.lima.start, row.lima_name)
+            await env.blocking(env.lima.start, row.lima_name, params=params)
         except LimaError as first:
             self._start_failed(row, 1, first)
             with contextlib.suppress(LimaError):
                 await env.blocking(env.lima.stop, row.lima_name)
             try:
-                await env.blocking(env.lima.start, row.lima_name)
+                await env.blocking(env.lima.start, row.lima_name, params=params)
             except LimaError as second:
                 self._start_failed(row, 2, second)
                 raise
