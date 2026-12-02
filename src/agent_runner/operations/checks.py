@@ -15,7 +15,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    names at least one of `state`, `title`, `body`, `labels`, and `state_reason` only together with a fitting
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
-   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves);
+   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `loki.query`: the rules
+   between the fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-440 section 4);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every type with `repo`, so
    not `github.list_repositories` and `github.request_connection`; without a list every repository passes, KOR-30);
@@ -43,9 +44,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.dfxdebug import dto
+from agent_runner.loki import window
 from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
 from agent_runner.operations import rules
@@ -485,7 +488,7 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("table", "select", "limit"),
     ),
-    # ADR-440 section 4 (the rules of the time range: `loki.window.check`)
+    # ADR-440 section 4 (the rules between the fields of the time range: `loki.window.check`, step 1)
     "loki.query": TypeRules(
         {
             "query": _matches(_LOGQL_RE),
@@ -640,6 +643,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         _update_check(params)
     if op_type == "github.update_pull_request":
         _pull_update_check(params)
+    if op_type == "loki.query":
+        window.check(params, datetime.now(UTC))
     out = effective(op_type, params, settings)
     github = op_type.startswith("github.")
     if "repo" in out and not settings.allows(out["repo"]):
