@@ -58,14 +58,20 @@ def save(context: ControlContext, base: Path, state: str) -> Session:
 
 
 class Clock:
-    """A monotonic clock that a scan advances by ``step`` seconds."""
+    """A monotonic clock that a scan advances by ``step`` seconds, and the scanner thread's CPU clock that it advances
+    by ``cpu_step`` seconds (a walk that waits for a lock moves the first, not the second)."""
 
     def __init__(self) -> None:
         self.value = 1000.0
         self.step = 0.0
+        self.cpu = 5.0
+        self.cpu_step = 0.0
 
     def __call__(self) -> float:
         return self.value
+
+    def cpu_time(self) -> float:
+        return self.cpu
 
 
 @pytest.fixture
@@ -76,12 +82,13 @@ def capture(context: ControlContext) -> Iterator[tuple[Capture, Clock, list[str]
         return subprocess.CompletedProcess([], 0, "", "")
 
     tmux_double = tmux.Tmux(run=run, scope=False)
-    created = Capture(context, tmux_double, monotonic=clock, scan_seconds=0.01, cpu_time=clock)
+    created = Capture(context, tmux_double, monotonic=clock, scan_seconds=0.01, cpu_time=clock.cpu_time)
     scans: list[str] = []
 
     def scan(session: Session, scanner: WorkspaceScanner) -> None:
         scans.append(context.state.session(session.id).state)  # type: ignore[union-attr]
         clock.value += clock.step
+        clock.cpu += clock.cpu_step
 
     created.scan = scan  # type: ignore[method-assign]
     capture_routes.install(context, created)
@@ -162,13 +169,27 @@ def test_a_long_walk_stretches_the_wait(
     context: ControlContext, capture: tuple[Capture, Clock, list[str]], base: Path
 ) -> None:
     created, clock, scans = capture
-    clock.step = 1.0  # every walk takes a second: the next waits SCAN_SHARE seconds
+    clock.cpu_step = 1.0  # every walk costs a second of CPU: the next waits SCAN_SHARE seconds
     save(context, base, "working")
     created.ensure_scanner(SID)
     until(lambda: len(scans) >= 1)
     time.sleep(0.3)  # thirty intervals of scan_seconds
     assert len(scans) == 1
     assert capture_routes.SCAN_SHARE == 10
+
+
+def test_waiting_during_a_walk_does_not_stretch_the_wait(
+    context: ControlContext, capture: tuple[Capture, Clock, list[str]], base: Path
+) -> None:
+    created, clock, scans = capture
+    clock.step = 100.0  # each walk spends 100 s waiting for the scanner lock or the CPU, but no CPU of its own
+    save(context, base, "working")
+    created.ensure_scanner(SID)
+    until(lambda: len(scans) >= 5)  # passes every scan_seconds as before
+
+
+def test_the_default_walk_clock_is_the_thread_cpu_time(context: ControlContext) -> None:
+    assert Capture(context, tmux.Tmux(scope=False)).cpu_time is time.thread_time
 
 
 def test_running_capture_never_creates_one(context: ControlContext, base: Path) -> None:

@@ -25,8 +25,8 @@ Claude Code writes its transcript to ``<session base>/home/.claude/projects/<cwd
 
 ``TranscriptFollower`` (one per session, a thread of the control process) polls every ``POLL_SECONDS`` while the
 transcript is written to, and backs off to ``QUIET_POLL_SECONDS`` once the session waits for a prompt and
-``ACTIVE_SECONDS`` passed without new lines (``next_wait``): it opens the newest ``<uuid>.jsonl`` of the project directory (or the one of the known Claude session ID) through
-``scanner.open_dir``/``open_file`` (no symlinks, owner the session user), reads the complete lines after its offset
+``ACTIVE_SECONDS`` passed without new lines (``next_wait``): it opens the newest ``<uuid>.jsonl`` of the project
+directory (or the one of the known Claude session ID) through ``scanner.open_dir``/``open_file`` (no symlinks, owner the session user), reads the complete lines after its offset
 and keeps an unfinished last line for the next poll (``LineReader``); a file whose inode changed (replaced) or that
 became shorter (truncated) is read again from its start, a newer transcript file (``/clear``, a resume under a new
 ID) is switched to after the old one was read to its end. Records already in the journal (same ``message_id`` /
