@@ -54,12 +54,14 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 - Each result is `set_checked`, or `failed` with its reason: `kas_<code>` with `password_replaced` false (the
   provider answered with a fault: it refused the password, nothing changed) or `"unknown"` (`kas_unreachable`,
   `kas_response_invalid`: the call was sent but its answer did not arrive or did not read, so the provider may have
-  replaced the password; running the command again for the subscription sets a known one), `store_failed` (the password was replaced but not stored: `password_replaced`; running the command again
-  for the subscription sets a new one), `check_failed` or `check_unfinished`. A failure never stops the next
-  subscription. Any `failed` ends the command with `kas_incomplete` (exit code 1) and the full list; a refused KAS login
-  is `kas_refused` with the provider's code before anything changed.
-- The flood delay: every call waits the `KasFloodDelay` of the call before (at most 60 s); `flood_protection` waits 2 s
-  and asks again, at most twice; an expired session (`kas_session_invalid`) is opened again once.
+  replaced the password; running the command again for the subscription sets a known one), `store_failed` (the
+  password was replaced but not stored: `password_replaced` true; running the command again for the subscription sets
+  a new one), `check_failed` or `check_unfinished`. A failure never stops the next subscription. Any `failed` ends the
+  command with `kas_incomplete` (exit code 1) and the full list; a refused KAS login is `kas_refused` with the
+  provider's code before anything changed.
+- The flood delay: every call waits the `KasFloodDelay` of the call before (at most 60 s); `flood_protection` (of
+  `KasApi`, or of `KasAuth` while a call opens its session) waits 2 s and asks again, at most twice; an expired session
+  (`kas_session_invalid`) is opened again once.
 - Order of the writes: the provider first, then the record. A failure between them leaves a mail account whose new
   password nobody knows, but the subscription still has no own mailbox, so the next run sets a new one; the other
   order could leave a record with a password the provider never accepted.

@@ -8,7 +8,8 @@
   password and the token stay in memory: never in a result, a log or an error.
 - `Kas.call(action, params)`: one `KasApi` call. The provider answers every call with `KasFloodDelay`, the seconds to
   wait before the next call of the same login; the next call waits that long (at most `MAX_DELAY_S`). The refusal
-  `flood_protection` carries no delay: the call waits `FLOOD_WAIT_S` and is sent again, at most `FLOOD_RETRIES` times.
+  `flood_protection` carries no delay: the call waits `FLOOD_WAIT_S` and is sent again, at most `FLOOD_RETRIES` times;
+  the same holds when `KasAuth` refuses that way while the call opens its session.
 - `Kas.mail_accounts()`: `get_mailaccounts`, every mail account with its login, its addresses and its
   `webmail_autologin`; nothing else of the answer is kept (it names further settings, and a password field).
 - `Kas.set_password(mail, password)`: `update_mailaccount` with `mail_login` and `mail_new_password`, and the mail
@@ -233,19 +234,19 @@ class Kas:
         """One `KasApi` call after the flood delay of the one before (module docstring); its `ReturnInfo`."""
         floods, renewed = 0, False
         while True:
-            if self.token is None:
-                self.open()
             pause = self.next_at - monotonic()
             if pause > 0:
                 sleep(pause)
-            params = {
-                "kas_login": self.login,
-                "kas_auth_type": "session",
-                "kas_auth_data": self.token,
-                "kas_action": action,
-                "KasRequestParams": dict(request),
-            }
             try:
+                if self.token is None:
+                    self.open()
+                params = {
+                    "kas_login": self.login,
+                    "kas_auth_type": "session",
+                    "kas_auth_data": self.token,
+                    "kas_action": action,
+                    "KasRequestParams": dict(request),
+                }
                 answer = self._post(API_URL, API_NS, "KasApi", params)
             except KasError as error:
                 self.next_at = monotonic() + FLOOD_WAIT_S

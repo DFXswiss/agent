@@ -61,6 +61,19 @@ def test_flood_protection_waits_and_asks_again_at_most_twice(fake: KasFake) -> N
     assert fake.actions().count("get_mailaccounts") == 3 + 3
 
 
+def test_flood_protection_of_the_session_waits_and_asks_again(fake: KasFake) -> None:
+    fake.faults["KasAuth"] = ["flood_protection"]
+    client = Kas(LOGIN, PASSWORD)
+    assert len(client.mail_accounts()) == 1
+    assert fake.actions() == ["KasAuth", "KasAuth", "get_mailaccounts"]
+    assert fake.pauses == [kas.FLOOD_WAIT_S]
+    fake.faults["KasAuth"] = ["flood_protection"] * 3
+    with pytest.raises(KasError) as refused:
+        Kas(LOGIN, PASSWORD).mail_accounts()
+    assert refused.value.code == "flood_protection"
+    assert fake.actions()[3:] == ["KasAuth"] * 3
+
+
 def test_an_expired_session_is_opened_again_once(fake: KasFake) -> None:
     client = Kas(LOGIN, PASSWORD)
     client.mail_accounts()

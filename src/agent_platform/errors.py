@@ -153,7 +153,7 @@ NEXT: dict[str, str] = {
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
-        "unchanged; with `password_replaced` \"unknown\" (`kas_unreachable`, `kas_response_invalid`) the provider may "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`) the provider may '
         "have replaced it already, run the command again with `--id` to set a known one. `store_failed`: the "
         "password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` or "
         "`check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "

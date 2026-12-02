@@ -433,6 +433,7 @@ def test_a_refused_or_unreachable_kas_login_changes_nothing(
         ("--all-missing", "--check"),
         ("--all-missing", "--clear"),
         ("--all-missing", "--mailbox-host", "imap.example.org"),
+        ("--all-missing", "--mailbox-port", "993"),
         ("--all-missing", "--mailbox-password-stdin"),
     ],
 )

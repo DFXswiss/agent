@@ -24,9 +24,8 @@ one the command is `invalid_argument` with `reason: kas_missing`.
    (`unreachable`, `response_invalid`: the provider may have replaced the password already; run the command again for
    this subscription, which sets a new one) -, `store_failed` (the password was replaced at the provider but not
    stored: `password_replaced` true; run the command again for this subscription), `check_failed` (the device could
-   not sign in: `valid` false, or the
-   request's `failure`) or `check_unfinished` (no answer within `--wait`; `request_id` names the check). A failure
-   never stops the next subscription.
+   not sign in: `valid` false, or the request's `failure`) or `check_unfinished` (no answer within `--wait`;
+   `request_id` names the check). A failure never stops the next subscription.
 5. One result per subscription in the order of the list. When any of them `failed`, the command fails with
    `kas_incomplete` (exit code 1) and the same list; a refusal of the KAS login itself is `kas_refused` with the
    provider's code before anything changed.
@@ -49,7 +48,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.kas import Kas, KasError, MailAccount
 
-IMAP_PORT = 993
+IMAP_PORT = subscriptions.IMAP_PORT
 IMAP_DOMAIN = "kasserver.com"
 PASSWORD_LENGTH = 32
 ALPHABET = string.ascii_letters + string.digits
