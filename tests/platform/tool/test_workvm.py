@@ -103,13 +103,14 @@ def test_the_panel_of_a_session(tool: Tool, hub: HubFake, account: User) -> None
     assert (running["phase"], running["vm"]["size"], running["elapsed_ms"]) == ("running", "standard", 0)
     assert running["runtime"] == {"session_ms": 60_000, "task_ms": 60_000, "vms": 1, "running": True}
     # deleted after it ran 90 s; another session's VM counts for the task only
-    deleted = state_body(state="deleted", reason="idle", ended_at=at(0), runtime_ms=90_000)
+    # (a newer runner names when the request came, ADR-477 section 6: the state stays valid)
+    deleted = state_body(state="deleted", reason="idle", ended_at=at(0), runtime_ms=90_000, requested_at=at(70))
     device_event(hub, account, device, "workvm.state", deleted, **place)
     other = add_session(hub, task, device=device)
     later = state_body("wvm-0000000b", started_at=at(10))
     device_event(hub, account, device, "workvm.state", later, wg=wg, task=task, session=other)
     gone = tool.run("session", "workvm", "--session", session)[1]
-    assert (gone["phase"], gone["vm"]["reason"]) == ("deleted", "idle")
+    assert (gone["phase"], gone["vm"]["reason"], gone["invalid"]) == ("deleted", "idle", 0)
     assert gone["runtime"] == {"session_ms": 90_000, "task_ms": 100_000, "vms": 2, "running": True}
     # the session ran a job in the other session's (task) VM: that VM is the session's too, the newest by start
     run = run_body(vm="wvm-0000000b", started_at=at(5))

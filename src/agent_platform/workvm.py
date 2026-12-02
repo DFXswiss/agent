@@ -172,9 +172,14 @@ def parse_run(body: object) -> dict[str, Any] | None:
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
+STATE_OPTIONAL: Mapping[str, Check] = {"requested_at": _time}
+"""The optional fields of a `workvm.state` body: when the request that obtained the VM came (ADR-477 section 6)."""
+
+
 def parse_state(body: object) -> dict[str, Any] | None:
-    """A `workvm.state` body, or None when it does not follow the contract."""
-    return cast(dict[str, Any], body) if _matches(body, STATE_SHAPE) else None
+    """A `workvm.state` body, or None when it does not follow the contract (`requested_at` is optional)."""
+    shape = optional(body, STATE_SHAPE, STATE_OPTIONAL)
+    return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
 def output_truncated(run: Mapping[str, Any]) -> bool:

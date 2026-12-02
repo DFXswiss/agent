@@ -201,5 +201,5 @@ runtime of `agent_platform.workvm` reads only `created` and `deleted`)."""
 
 def parse_state(body: object) -> dict[str, Any] | None:
     """A `workvm.state` body of any state, with the optional `requested_at`, or None when it breaks the contract."""
-    shape = workvm.optional(body, STATE_SHAPE, {"requested_at": workvm.STATE_SHAPE["started_at"]})
+    shape = workvm.optional(body, STATE_SHAPE, workvm.STATE_OPTIONAL)
     return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
