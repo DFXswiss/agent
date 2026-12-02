@@ -166,7 +166,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/platform.py",
-      "sha256": "e43911b9c614a7e0f62cc79a97f19c37f4a842cd19d210f06925957f8a43e812",
+      "sha256": "c9a5c45ad984837d48418a33ec6073ee0ada027beec31842de32965ad63ac616",
       "source": "src/agent_hub/log/platform.py"
     },
     {
@@ -178,7 +178,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/state.py",
-      "sha256": "6b27c9abc917075282ce1e61173a9a5f2824f2a74a8224f732ba94d24266ba45",
+      "sha256": "aecf724bc17f4a041cb85d5fbc60b5166361373387099a3ce731848f412a0d5b",
       "source": "src/agent_hub/log/state.py"
     },
     {
@@ -189,13 +189,13 @@
         }
       ],
       "copy": "src/agent_runner/crypto/log/vectors.py",
-      "sha256": "79b5deef0de80891b152b1dbadb56103938f6dfbc0b636f34105fa76ebd0a24f",
+      "sha256": "090cdc8eef5e97eb3e600750fa03e8282d0d6da759937359b6dc63c5b259b2fa",
       "source": "src/agent_hub/log/vectors.py"
     },
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/verify.py",
-      "sha256": "1592aa35e126caa510ab7d9208757aa088b161be9a064525c61fba404a9b1281",
+      "sha256": "64752c8c4765206509070b9a723824313d57516565a94b0175c5a9693fde8cde",
       "source": "src/agent_hub/log/verify.py"
     },
     {

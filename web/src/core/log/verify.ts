@@ -519,6 +519,7 @@ async function join(state: OrgState, body: Body, entry: Body, seq: number, ctx: 
     platformSeq: cert.seq,
     consented: true,
     ...PLAIN,
+    selfJoined: true,
   };
   return state.with({
     principals: withEntry(state.principals, device, principal),

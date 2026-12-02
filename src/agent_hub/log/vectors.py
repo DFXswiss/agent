@@ -1200,6 +1200,14 @@ def build_log() -> Json:
                     platform.verify_platform_log(recert.entries, sig_pk("root")).state.excluded(verified.state)
                 ),
             },
+            # ADR-471: a device that joined by itself counts while the org has platform access (granted at platform
+            # seq 5) and is excluded once the platform state gives it none (`granted: false` at seq 10)
+            {"platform": _platform_ref(10), "log": _ref("platform_join", PLATFORM_JOIN_COUNT), "excluded": []},
+            {
+                "platform": _platform_ref(PLATFORM_COUNT),
+                "log": _ref("platform_join", PLATFORM_JOIN_COUNT),
+                "excluded": [pid("pdev")],
+            },
         ],
         "valid": {
             "log": _ref("main", 27),

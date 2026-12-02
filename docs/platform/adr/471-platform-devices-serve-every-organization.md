@@ -33,8 +33,18 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
   another key). At the hub the organization must have platform access (ADR-026, ADR-079: private, an explicit
   `org_platform_access`, else the switch `open_platform_access`) and the certification must still be valid
   (`log_rights`). The device then is a principal assigned to the whole organization, exactly as after an admin's
-  `device_assign_org`. Every other `device_assign_org` stays an admin entry. No new entry type, no new field of the
-  state, no migration (`agent_hub.log.verify.platform_join`, the runner copy, `web/src/core/log/verify.ts`).
+  `device_assign_org`, marked as having joined by itself (`Principal.self_joined`). Every other `device_assign_org`
+  stays an admin entry. No new entry type, no migration (`agent_hub.log.verify.platform_join`, the runner copy,
+  `web/src/core/log/verify.ts`).
+- **Every verifier checks the platform access again.** A reader replaying the log cannot know the access at the time
+  of the join, so the access is checked where it matters - when keys are wrapped and events are read: a device that
+  joined by itself counts as excluded (`PlatformState.excluded`, like a decertified device: no recipient, reader or
+  author) while the verifier's own verified platform log gives the organization no platform access (private, an
+  explicit `org_platform_access`, else the switch `open_platform_access`). So a taken-over hub that slips a join into
+  an organization without access gets the device no key, and an organization that loses its access later stops
+  serving its self-joined devices at once: the hub marks the rotation of what they could read as owed
+  (`agent_hub.platform.projection.mark_lost_access`) and the next admin client ends their assignment with R, as for a
+  decertified device.
 - **The hub offers, the device signs.** `GET /v1/device/state` names, for an active platform device with a valid
   certification that announced `log.platform_join`, up to 50 organizations with platform access in which it was never
   a principal and whose active devices all announced `log.platform_join` and `log.org_assign` (`platform_join`:
@@ -49,7 +59,9 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
   R as before): it stays a principal (removed or without workgroups) and never comes back by itself. An admin's
   explicit assignment of a device to some workgroups stays as it is (the device does not join that organization a
   second time). An organization without platform access (`org_platform_access` `granted: false`, or the switch off
-  for a team organization without an entry) gets no platform device at all, as before.
+  for a team organization without an entry) gets no platform device that joined by itself: the hub offers none and
+  refuses the join, and every verifier excludes such a device (above). An admin's own assignment of a platform device
+  stays as ADR-026 and ADR-079 §3 a describe it.
 - **Existing assignments stay valid.** Nothing is rewritten; a device an admin assigned keeps that assignment.
 
 ### 2. Keys: the existing catch-up, nothing new
@@ -142,8 +154,15 @@ assignment by an admin").
   signature was needed as well. A false certification (the root key) was already a total compromise of the platform
   devices; the residual risk is unchanged in kind and stated here.
 - A taken-over hub can withhold `platform_join` (the device then serves fewer organizations) or name a wrong head
-  (the entry is refused); it cannot make a device join an organization without platform access, because every
-  verifier checks the signatures and the hub's own append checks the access.
+  (the entry is refused). It can make an honest certified device sign a join for an organization without platform
+  access and store it (the device cannot tell a private organization from a team organization before it read the
+  log), but that gains nothing: every verifier excludes the device there by its own verified platform log, so nobody
+  wraps a key for it and none of its events is accepted; the admin's client removes it with the next rotation batch.
+  It cannot forge a join of a device (no device key) or move one to another organization or position (the entry binds
+  `org`, `seq` and `prev`).
+- The route answers `forbidden` alike for an unknown organization, one without platform access and one the device
+  already was a principal of, so a device learns nothing about organizations it may not join. `serves` of the device
+  list carries counts only; the sessions and VMs it names are the device's totals that `capacity` already reports.
 
 ## Consequences
 

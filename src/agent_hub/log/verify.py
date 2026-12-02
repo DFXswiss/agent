@@ -482,7 +482,7 @@ def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> 
     ):
         fail("log_signature")
     _rights(ctx.now is None or (ctx.platform_access and cast(PlatformState, ctx.platform).valid(cert.seq)))
-    principal = Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq)
+    principal = Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True)
     return replace(
         state,
         principals={**state.principals, device: principal},

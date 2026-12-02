@@ -150,7 +150,31 @@ def test_an_org_without_platform_access_is_never_offered(world: World, fleet: Fl
     head = world.rows("SELECT log_head_seq, log_head_hash FROM hub.org WHERE id = %s", draft.id)[0]
     item = {"org_id": draft.id, "platform_seq": seq, "log_head": {"seq": int(head[0]), "hash": str(head[1])}}
     response = post(fleet, device, draft.id, join_entry(world, device, item))
-    assert (response.status_code, response.json()["error"]) == (403, "platform_access_denied")
+    # the same answer as for an unknown organization (no oracle of which organizations exist)
+    assert (response.status_code, response.json()["error"]) == (403, "forbidden")
+    other = {**item, "org_id": "01900000-0000-7000-8000-0000000000ff"}
+    unknown = post(fleet, device, other["org_id"], join_entry(world, device, other))
+    assert (unknown.status_code, unknown.json()["error"]) == (403, "forbidden")
+
+
+def test_an_org_that_loses_platform_access_owes_the_rotation_of_the_joined_device(world: World, fleet: Fleet) -> None:
+    """ADR-471: a team organization with platform access by the switch; a device joins by itself; the switch goes off:
+    every verifier now excludes the device, and the hub marks the rotation of what it could read as owed."""
+    draft = world.public_org()
+    device, _seq = ready(world, fleet)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = features || %s::text[]", (["log.policy"],))
+    fleet.platform.post({"type": "platform_policy", "name": "open_platform_access", "on": True})
+    entry = join_entry(world, device, offered(fleet, device)[0])
+    assert post(fleet, device, draft.id, entry).status_code == 200
+    assert world.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", draft.id)[0][0] == []
+    fleet.platform.post({"type": "platform_policy", "name": "open_platform_access", "on": False})
+    owed = world.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", draft.id)[0][0]
+    assert sorted((item["scope"], item["scope_id"]) for item in owed) == [
+        ("org", draft.id),
+        ("wg", draft.default_wg),
+    ]
+    assert offered(fleet, device) == []
 
 
 @pytest.mark.parametrize(

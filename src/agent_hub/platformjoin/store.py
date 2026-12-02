@@ -15,7 +15,9 @@ for an organization device, a device that has not announced the feature itself, 
 
 `join(connection, device, org, entry, now, root_key)` appends exactly one entry: `device_assign_org` with
 `by == device == body.device` and the device's current `platform_seq`, signed by the device (`request_invalid` with the
-pointer otherwise; then the format check of every log entry, `header_invalid`, `non_ascii`). The append is the
+pointer otherwise; then the format check of every log entry, `header_invalid`, `non_ascii`; then `forbidden` alike for an
+unknown organization, one without platform access and one the device already was a principal of, so the route tells a
+device nothing about organizations it may not join). The append is the
 normal one (`append_batch` with the device as appender, no wraps, no events): L1-L8 with `platform_join` at the hub (platform access, valid certification), the projections, the audit row
 `log.device_assign_org` and `peer_outdated`. A repeat of an entry already stored (same hash) answers the stored head
 (`replayed`), so a runner that lost the answer does not see `seq_conflict`.
@@ -137,6 +139,14 @@ def join(
     if replay is not None:
         unchanged()  # a repeat answers the stored head; the join itself was audited (`log.device_assign_org`)
         return Joined(replay, None)
+    found = connection.execute(
+        "SELECT o.platform_access AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id"
+        " AND m.principal_id = %s) FROM hub.org o WHERE o.id = %s",
+        (device, org),
+    ).fetchone()
+    if found is None or not found[0]:
+        # one answer for an unknown org, one without platform access and one the device was a principal of
+        raise HubError("forbidden")
     result = append_batch(
         connection,
         org_id=org,
