@@ -14,9 +14,10 @@ NEXT: dict[str, str] = {
         "invitation, or `agent-platform recover --hub <url>` with the recovery code of an account of your own."
     ),
     "agent_revoked": (
-        "The user disconnected this agent or approved another agent as main orchestrator. Pair again only if the "
-        "user asks for it. An account of your own (no passkey): take it back with `agent-platform recover --hub "
-        "<url>` and its recovery code."
+        "This agent was revoked explicitly: in the settings, with `agents revoke`, or because its platform session "
+        "ended (another pairing never revokes it). The one step: pair again (`agent-platform pair --hub <url>`), "
+        "only if the user asks for it. An account of your own (no passkey): take it back with `agent-platform "
+        "recover --hub <url>` and its recovery code."
     ),
     "hub_unreachable": "Check the network connection and the hub address, then run the command again.",
     "hub_refused": "The hub refused the request or sent an answer that does not verify; see `hub_error`/`reason`.",
@@ -91,12 +92,12 @@ NEXT: dict[str, str] = {
         "client hands it over as soon as one is online. `failed` means the stored key does not open; tell your user."
     ),
     "not_own_account": (
-        "This account has a passkey: only its person approves a new main orchestrator (with the passkey, "
+        "This account has a passkey: only its person approves a further orchestrator (with the passkey, "
         "`agent-platform pair --remote` and the link and code given to the person). `recover` and `agents confirm` "
         "work for an account of an agent alone."
     ),
     "not_in_session": (
-        "This agent runs as the main orchestrator inside a platform session: it reaches the hub only through the "
+        "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and cannot pair, register, recover or log in here. Use the other commands."
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",

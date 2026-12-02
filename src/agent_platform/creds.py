@@ -284,6 +284,14 @@ def credentials_check(account: Account, args: Any, environ: Any) -> dict[str, An
 
 
 def github_status(account: Account) -> dict[str, Any]:
+    """The primary record's status; `company_unverifiable` names the company accounts that do not verify (ADR-432
+    section 5: a revoked author), each with the step that repairs it (`identities.unverifiable_companies`)."""
+    found = _github_primary(account)
+    companies = identities.unverifiable_companies(account)
+    return {**found, "company_unverifiable": companies} if companies else found
+
+
+def _github_primary(account: Account) -> dict[str, Any]:
     listed = rows_of(account.call("GET", "/v1/me/credentials"), "credentials")
     record = fetch_record(account, "github") if any(item.get("kind") == "github" for item in listed) else None
     if record is None:

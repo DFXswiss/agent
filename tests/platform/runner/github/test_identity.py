@@ -219,6 +219,62 @@ def test_defaults_the_actor_may_not_use_are_skipped_unreadable_ones_hold(store_d
     run(store_dsn, body)
 
 
+def test_a_company_record_of_a_revoked_agent_fails_at_once_and_never_falls_back(store_dsn: str) -> None:
+    """ADR-432: a company record written by any active agent of an admin acts; one whose author was revoked fails
+    at once (`identity_unavailable`, never held) with the account, the reason and the one step - as an explicit
+    choice, a task choice or a default, fetched or cached - and is never replaced by the person's own account."""
+    world = two_orgs()
+    log = world.orgs[ORG_A].log
+    log.agent_add("alice", "bot", "alice", 1, alongside=True)
+    log.agent_add("alice", "bot2", "alice", 2, alongside=True)
+    log.agent_add("alice", "bot3", "alice", 3, alongside=True)
+    log.add("remove", "alice", subject=pid("bot3"))
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await legacy(env)  # the person's own account, which must never stand in
+        await env.add_ck(owner=ORG_A)
+        actives = []
+        for author in ("bot", "bot2"):  # two agents of the same admin at once
+            actives.append(hub.add(identity_body(login=f"octo-{author}"), owner=ORG_A, kind="org", author=author))
+            assert (await resolve(env, {"github_identity": actives[-1]})).identity_id == actives[-1]
+        fetched = hub.add(identity_body(login="octo-gone"), owner=ORG_A, kind="org", author="bot3")
+        cached = hub.add(identity_body(login="octo-kept"), owner=ORG_A, kind="org", author="bot3")
+        found = identities.Identity(cached, ORG_A, "org", False, 1, hub.served[cached].record)
+        async with env.pool.connection() as conn:
+            await identities._store(conn, found)  # cached while its author was still active
+
+        async def fails(record: str, params: dict[str, Any] | None = None) -> None:
+            with pytest.raises(CheckFailed) as failed:
+                await resolve(env, params)
+            message = identity.AUTHOR_REVOKED.format(identity=record, org=ORG_A)
+            assert (failed.value.code, failed.value.message) == ("identity_unavailable", message)
+            assert "agent-platform github connect --org" in message
+            assert "author_revoked" in message
+
+        for record in (fetched, cached):
+            await fails(record, {"github_identity": record})
+            await choose(env.pool, task_choice=record)
+            await fails(record)
+            await choose(env.pool, defaults=[("wg", WG_A, record)])
+            await fails(record)
+            await choose(env.pool)
+        with pytest.raises(CheckFailed) as failed:
+            await identity.refuse_revoked(env.context, found)
+        assert failed.value.code == "identity_unavailable"
+        active = await identities.meta(env.context, actives[-1])
+        assert active is not None
+        await identity.refuse_revoked(env.context, active)  # bot2's record verifies: nothing raised
+        stray = hub.add(identity_body(), owner=ORG_A, kind="org", author="bob")  # a member who is no admin
+        refused_other = identities.Identity(stray, ORG_A, "org", False, 1, hub.served[stray].record)
+        await identity.refuse_revoked(env.context, refused_other)  # another refusal: the caller's own answer
+
+    async def main() -> None:
+        async with kit_env(store_dsn, world) as env:
+            await body(env, IdentityHub(env.hub).install())
+
+    asyncio.run(main())
+
+
 def test_a_foreign_humans_instruction_never_acts_with_the_owners_personal_account(store_dsn: str) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
         await legacy(env)  # the owner alice is connected

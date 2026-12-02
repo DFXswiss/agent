@@ -18,7 +18,8 @@ The agent cannot reach a listener on the user's computer, so the pairing runs in
    (`GET /v1/agent/handover`), opens it with its key and checks the return code **before** it claims or stores
    anything: a hub that forged the handover does not know the code the page derived from the browser's secret. One
    mismatch or a handover that does not open ends the pairing (`pairing_failed`). Then it claims, opens and checks the
-   identity like the loopback pairing, stores the state (replacing a previous one) and returns like `pair`.
+   identity like the loopback pairing, stores the state (in place of an earlier local state; the earlier agent stays
+   connected, ADR-432) and returns like `pair`.
 
 A malformed `--return-code` is `invalid_argument` and keeps the pairing (no attempt is used); a return code given
 while the pairing is still open waits for the confirmation like a plain `--wait` and returns `"state":"waiting"` at

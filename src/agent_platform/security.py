@@ -12,8 +12,10 @@
   web client gets from a passkey assertion). The code is printed once (`secret_fields`). It needs the user's identity:
   an agent with its own identity opens the settings page in the user's browser instead, as for a passkey (ADR-082).
 - `agents list`: `GET /v1/me/agents`, each label opened with the identity (an unknown agent when it does not open;
-  always for an agent with its own identity, which holds no key the label is sealed to); `agents revoke`:
-  `revoke.py`. `agents list --org` lists one person's main agents instead (`mainagents`, KOR-52).
+  always for an agent with its own identity, which holds no key the label is sealed to): every orchestrator of the
+  user (any number, ADR-432) with name, kind (`local` or `platform`), place (computer or session), last use and state;
+  `agents revoke --id` ends exactly one (`revoke.py`). `agents list --org` lists one person's main agents instead
+  (`mainagents`, KOR-52).
 - `platform invite|list|revoke`: platform user invitations of users with the platform role `inviter`, or of every
   user while the switch `open_platform_invites` is on (both read from the verified platform log, never from the hub's
   word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the expiry go to the hub; the link is printed
@@ -69,12 +71,13 @@ AGENT_FIELDS = (
     "claimed_at",
     "last_used_at",
     "revoked_at",
-    "replaces",
     "own_identity",
     "held_identity",
     "gen",
     "revoked_reason",
+    "session_id",
 )
+LOCAL, PLATFORM = "local", "platform"
 INVITE_FIELDS = ("invite_id", "kind", "state", "created_by", "created_at", "expires_at", "registered", "used_at")
 
 
@@ -152,6 +155,9 @@ def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
 
 
 def agents_list(account: Account) -> dict[str, Any]:
+    """Every agent (orchestrator) of the user, local and on the platform (ADR-432: any number at once), newest first:
+    its name, `kind` (`platform` for the orchestrator of a platform session, else `local`), `place` (the session ID,
+    or the computer of its label), `last_used_at` and `state`; `agents revoke --id` ends exactly one."""
     agents = []
     for row in rows_of(account.call("GET", "/v1/me/agents"), "agents"):
         agent, sealed = row.get("agent_id"), row.get("label_ct")
@@ -163,8 +169,17 @@ def agents_list(account: Account) -> dict[str, Any]:
                 label = agent_crypto.open_label(account.identity.kem, agent, account.user_id, sealed)
             except (CryptoError, ValueError):
                 label = None
+        session = row.get("session_id")
+        hosted = isinstance(session, str)
         agents.append(
-            {**{key: row.get(key) for key in AGENT_FIELDS}, "label": label, "this": agent == account.agent_id}
+            {
+                **{key: row.get(key) for key in AGENT_FIELDS},
+                "label": label,
+                "name": None if label is None else label.get("name"),
+                "kind": PLATFORM if hosted else LOCAL,
+                "place": session if hosted else (None if label is None else label.get("host")),
+                "this": agent == account.agent_id,
+            }
         )
     return {"agents": agents}
 
@@ -356,8 +371,8 @@ def register(tree: Tree) -> None:
         group,
         "list",
         _agents_list,
-        "without --org: your connected AI agents with their names; with --org: the main agents of tasks of one person"
-        " (KOR-52)",
+        "without --org: all your orchestrators (local and on the platform) with name, kind, place, last use and"
+        " state; with --org: the main agents of tasks of one person (KOR-52)",
         example="agent-platform agents list --org <org_id> [--owner <user_id>]",
         words=(
             "agenten verbundene ki assistenten hauptagenten einer person connected ai assistants main agents of a"
@@ -372,7 +387,7 @@ def register(tree: Tree) -> None:
         group,
         "revoke",
         _agents_revoke,
-        "disconnect an agent, or all",
+        "disconnect exactly one agent (--id from `agents list`), or all; the others stay connected",
         example="agent-platform agents revoke --id <agent_id>",
         words="abkoppeln agenten trennen abmelden ki disconnect logout ai",
     )

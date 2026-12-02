@@ -2,15 +2,15 @@
 sections 2, 5, 7 and 9; twin of the web client's confirmation).
 
 Only an account that holds the user's identity (mode "user") delegates: the registering agent of an account of an
-agent alone when it confirms a successor (`agents confirm`, `alone.py`) and an agent paired before ADR-082 when it
+agent alone when it confirms a further agent (`agents confirm`, `alone.py`) and an agent paired before ADR-082 when it
 converts itself (`convert.py`). `delegation` builds what `POST /v1/me/agents` (new form) and `POST /v1/agent/identity`
 carry:
 
 - `cert`: the user's signature over the certificate text of the agent's ID, keys and generation;
 - `user_ct`: the user's public keys and the certificate sealed to the agent under the handover secret `r`;
 - `batches`: per organization of `GET /v1/me` one append batch `agent_add{by: user}` with the wraps the batch builder
-  makes (`batch.build_batch`): every epoch the user holds of every scope it reads, to the agent; a previous agent of
-  the user with a lower generation is replaced by the entry and its R is rotated in the same batch;
+  makes (`batch.build_batch`): every epoch the user holds of every scope it reads, to the agent; the entry is added
+  `alongside` (ADR-432): the user's other agents stay, none is replaced or revoked;
 - `cred_wraps`: every epoch of the user's `CK` the account holds, wrapped to the agent.
 
 `submit` sends the body; after `seq_conflict` (a log moved on meanwhile) the logs are read again and everything is
@@ -81,7 +81,15 @@ def delegation(
     if user_ct is None:
         user_ct = agent_crypto.seal_user(kem, secret, agent_id, user, user_pub=identity.public(), cert=cert)
     # ADR-432: the new agent joins the user's other agents, none is replaced
-    add = {"type": "agent_add", "subject": agent_id, "user": user, "pub": pub, "gen": gen, "cert": cert, "alongside": True}
+    add = {
+        "type": "agent_add",
+        "subject": agent_id,
+        "user": user,
+        "pub": pub,
+        "gen": gen,
+        "cert": cert,
+        "alongside": True,
+    }
     batches = [_batch(account, org, add) for org in _orgs(account)]
     cred = [
         make_wrap(identity, WrapSlot(CRED, user, epoch, agent_id), kem, key)

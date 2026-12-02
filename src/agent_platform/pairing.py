@@ -25,6 +25,10 @@ state and answers `303` to
 `pairing_failed`). The origin comes from the tool's own state, never from the request. The wait ends after
 `PAIRING_TIMEOUT_S` (`pairing_timeout`).
 
+A pairing adds one agent next to the user's other agents, on this or any other computer and on the platform (ADR-432):
+it never revokes or replaces another agent. A state directory holds one agent, so pairing again in the same one deletes
+only the earlier agent's local state; that agent stays connected until the user revokes it.
+
 `register` (section 5.2) is the same pairing behind an invitation: the tool reads the invitation link (stdin or
 environment, never the command line), checks it at the hub, and opens `<origin>/invite#<code>&<pairing>&u=<display
 name>` in the user's browser. The user creates the passkey; the registration's sign-in is the pairing-tagged
@@ -334,6 +338,9 @@ class Pairing:
         return user_id, first
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
+        # A state directory holds one agent: an earlier agent's local state here is deleted, but the agent itself is
+        # not revoked (ADR-432): it stays connected until the user revokes it (`agents list`, `agents revoke --id`).
+        # Several agents on one computer use one state directory each (`AGENT_PLATFORM_HOME`).
         try:
             previous = self.home.load()
             self.home.delete(str(previous.get("agent_id")), previous.get("key_store"))

@@ -36,6 +36,13 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
 Nothing usable is `github_not_connected` (held). A hub that cannot be reached while a record is needed is
 `upstream_error` (a pre-check is not retried; the session may ask again).
 
+**Revoked author** (ADR-432 section 5): a company record whose author a verified log revokes (`author_revoked`,
+`identities._author_key`: an agent that was revoked explicitly) can never verify again by waiting. Whenever the
+resolution reaches such a record - an explicit choice, a default or the operator's newest record - the operation fails
+at once with `identity_unavailable` and a message that names the record, its organization, the reason and the one
+step (an admin connects the account again, `unverifiable`): it is never held and never falls through to another
+identity.
+
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
 `user_id`, is `identity_unavailable` (not held: the record must be connected again), `401` is `github_not_connected`
@@ -75,6 +82,11 @@ FORBIDDEN = "The GitHub identity may not be used for the person who gave this in
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
+AUTHOR_REVOKED = (
+    "The company GitHub account {identity} of organization {org} cannot be used (author_revoked): the agent that"
+    " connected it was revoked, so its record no longer verifies. An admin of the organization connects the account"
+    " again: agent-platform github connect --org {org} --identity {identity} --signing-key"
+)
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
 
@@ -119,6 +131,28 @@ def not_connected() -> CheckFailed:
 
 def forbidden() -> CheckFailed:
     return CheckFailed("identity_forbidden", message=FORBIDDEN)
+
+
+def unverifiable(identity_id: str, org: str) -> CheckFailed:
+    """A company record whose author was revoked (module docstring): fails at once, never held."""
+    return CheckFailed("identity_unavailable", message=AUTHOR_REVOKED.format(identity=identity_id, org=org))
+
+
+def revoked(identity_id: str, refused: RecordRefused) -> CheckFailed | None:
+    """`unverifiable` for a record refused because its author was revoked, else None (the caller's own answer)."""
+    if isinstance(refused, identities.AuthorRevoked):
+        return unverifiable(identity_id, refused.owner)
+    return None
+
+
+async def refuse_revoked(context: Any, found: Identity) -> None:
+    """`unverifiable` when the cached record `found` no longer verifies because its author was revoked."""
+    try:
+        await identities.verify(context, found.id, found.owner, found.owner_kind, found.record)
+    except RecordRefused as refused:
+        failed = revoked(found.id, refused)
+        if failed is not None:
+            raise failed from None
 
 
 def operator_org(context: Any) -> str | None:
@@ -177,11 +211,14 @@ def valid_token(body: Mapping[str, Any]) -> bool:
 
 
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
-    """The record opens for the operation with a token (and, with `operator`, is the operator's token)."""
+    """The record opens for the operation with a token (and, with `operator`, is the operator's token); a company
+    record whose author was revoked is `unverifiable` (module docstring)."""
     try:
         async with acting.opened_identity(context, operation, found) as body:
             return valid_token(body) and (not operator or body.get("source") == "operator")
-    except CredentialUnavailable:
+    except CredentialUnavailable as error:
+        if error.code == identities.AUTHOR_REVOKED:
+            raise unverifiable(found.id, found.owner) from None
         return False
 
 
@@ -190,8 +227,8 @@ async def _explicit(context: Any, book: OrgBook, request: PrecheckRequest, user:
         found = await identities.meta(context, identity_id)
     except HubRefusal as refusal:
         raise (forbidden() if refusal.status == 403 else not_connected()) from None
-    except RecordRefused:
-        raise not_connected() from None
+    except RecordRefused as refused:
+        raise (revoked(identity_id, refused) or not_connected()) from None
     if found is None:
         raise not_connected()
     source = await usable_in(context, book, found, user=user, session=request.session)
@@ -208,7 +245,9 @@ async def _default(
     """The default's identity; None when H may not use it (skipped); `Held` when it cannot be read."""
     try:
         found = await identities.meta(context, identity_id)
-    except (HubRefusal, RecordRefused):
+    except RecordRefused as refused:
+        raise (revoked(identity_id, refused) or Held()) from None
+    except HubRefusal:
         raise Held from None
     if found is None:
         raise Held

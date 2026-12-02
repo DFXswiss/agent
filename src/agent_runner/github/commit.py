@@ -37,12 +37,13 @@ Commit identity (KOR-47, ADR-078 sections 4 and 5; checked first, before the rep
 pre-check runs after the resolution of the acting identity (`identity.resolved`). `committer` (an identity ID, default
 the acting identity) and `author` (default the committer) must each be usable by the acting user (`identity.usable`;
 `identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does not open
-with a valid `login` and `user_id` is `identity_unavailable`, and so is a token GitHub names another account for
-(`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
-each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
-instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when a
-signing key of the committer's GitHub account is usable: the committer identity's own, or else (FIX-02,
+with a valid `login` and `user_id` is `identity_unavailable` (a company record whose author was revoked with the
+message of `identity.unverifiable`, naming the account and the step that repairs it), and so is a token GitHub names
+another account for (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the
+formal checks) must each be a human who instructed the task (the author of a delivered prompt stored here,
+`credentials.acting.instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the
+operator's account (`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by
+default when a signing key of the committer's GitHub account is usable: the committer identity's own, or else (FIX-02,
 `account_signer`) the key of another record of the **same account** the acting user may use - the acting user's
 primary record or a cached own or company record - whose key is registered at that account, so GitHub verifies the
 commit; only without any such key it is `none`. `key` without one is `identity_unavailable`; `none` turns signing off.
@@ -332,14 +333,15 @@ async def _person(
             found = await identities.meta(request.context, str(identity_id))
         except HubRefusal as refusal:
             raise (identity.forbidden() if refusal.status == 403 else _unavailable()) from None
-        except RecordRefused:
-            raise _unavailable() from None
+        except RecordRefused as refused:
+            raise (identity.revoked(str(identity_id), refused) or _unavailable()) from None
         if found is None:
             raise _unavailable()
         user = resolved.acting_user
         usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
         if usable is None:
             raise identity.forbidden()
+        await identity.refuse_revoked(request.context, found)
         source = usable
         data = {
             **data,

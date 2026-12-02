@@ -14,7 +14,11 @@ open).
   `contracts/credentials/github.json` allows. Only login, display name, source, scopes, whether it holds a signing key,
   the connection time and whether the platform minted the token are printed, never the token or the key seed. A record
   that does not open is `unverifiable` with its code; a company record is `company` with its organization and times
-  (KM-35).
+  (KM-35) once its header and author signature verify as the devices check them (ADR-432 section 5: the author is an
+  active admin of the organization in its verified log, or any active agent of one that the log does not revoke);
+  otherwise it is `unverifiable` with its code (`author_revoked` for a revoked agent) and `next`, the one
+  step that repairs it (an admin connects the account again). A company record whose read or log the hub refuses
+  stays `company` (not checked).
 - `github primary --identity`: `PUT /v1/github-identities/{id}/primary`; `github remove --identity`:
   `DELETE /v1/github-identities/{id}` (`404` counts as done); for an own record the result says, as `github
   disconnect` does, whether the devices revoke the token at GitHub (a token the platform minted) or where to revoke it.
@@ -56,11 +60,17 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
-from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
+from agent_runner.crypto.credential import (
+    check_header,
+    new_header,
+    open_credential,
+    seal_credential,
+    verify_credential,
+)
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
+from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 
 KIND = "github"
 USER, ORG = "user", "org"
@@ -68,6 +78,11 @@ SCOPES = ("org", "wg")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 MAX_EPOCH = 2**31 - 1
+AUTHOR_REVOKED = "author_revoked"
+COMPANY_NEXT = (
+    "An admin of the organization connects the account again: "
+    "agent-platform github connect --org {org} --identity {identity} --signing-key"
+)
 
 
 class Unverifiable(Exception):
@@ -216,12 +231,62 @@ def account_of(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def company_next(meta: Meta) -> str:
+    """The one step that repairs an unverifiable company record."""
+    return COMPANY_NEXT.format(org=meta.owner_id, identity=meta.id)
+
+
+def company_code(account: Account, meta: Meta) -> str | None:
+    """Why the company record `meta` does not verify as the devices check it (module docstring), None when it does or
+    when the hub refuses its read or log (not checked)."""
+    try:
+        answer = fetch_identity(account, meta.id)
+        log = account.org_log(meta.owner_id)
+    except PlatformError:
+        return None
+    if answer is None:  # gone meanwhile
+        return None
+    record = answer.get("record")
+    try:
+        header = check_header(record.get("header") if isinstance(record, dict) else None)
+        if (header["id"], header["owner"], header["kind"]) != (meta.id, meta.owner_id, KIND):
+            raise CryptoError("header_invalid")
+        author = str(header["author"])
+        if author in revoked_agents([log.state]):
+            return AUTHOR_REVOKED
+        if not log.state.is_admin(author):
+            raise CryptoError("wrap_unauthorized")
+        verify_credential(record, b64u_decode(log.state.principals[author].sig))
+    except CryptoError as error:
+        return error.code
+    return None
+
+
+def unverifiable_companies(account: Account) -> list[dict[str, Any]]:
+    """The company records the user sees that do not verify (`company_code`), each with its code and the one step
+    that repairs it (`github status`); empty when the list cannot be read."""
+    try:
+        listed, _defaults = list_identities(account)
+    except PlatformError:
+        return []
+    found = []
+    for meta in listed:
+        code = company_code(account, meta) if meta.owner_kind == ORG else None
+        if code is not None:
+            found.append({"id": meta.id, "org_id": meta.owner_id, "code": code, "next": company_next(meta)})
+    return found
+
+
 def _entry(account: Account, meta: Meta, keys: dict[int, bytes]) -> dict[str, Any] | None:
     """One identity as `github accounts` prints it; None when an own record is gone meanwhile."""
     listed = {"id": meta.id, "owner_kind": meta.owner_kind, "primary": meta.primary}
     times = {"version": meta.version, "epoch": meta.epoch, "updated_at": meta.updated_at}
     if meta.owner_kind == ORG:
-        return {**listed, "status": "company", "org_id": meta.owner_id, "created_at": meta.created_at, **times}
+        company = {"org_id": meta.owner_id, "created_at": meta.created_at, **times}
+        code = company_code(account, meta)
+        if code is not None:
+            return {**listed, "status": "unverifiable", "code": code, **company, "next": company_next(meta)}
+        return {**listed, "status": "company", **company}
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return None

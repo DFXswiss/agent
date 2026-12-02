@@ -17,9 +17,10 @@ hub uses for `GET /v1/orgs/{org}/catch-up`):
   epoch, so different company records of one organization may have different epochs: the device plans **every**
   epoch of the organization it holds, so a newly assigned device can open each record.
 
-Agents (ADR-082 sections 1, 9.1 and 9.4): the active agent of a user is a recipient of every slot of its user (the
-copied `crypto.log.catchup` adds it, also for older epochs of slots this daemon uploaded for the user); an agent that is
-revoked in any acting org (`revoked_agents`: superseded or removed other than with its user) is excluded like a
+Agents (ADR-082 sections 1, 9.1 and 9.4, ADR-432): each active agent of a user (any number) is a recipient of every
+slot of its user (the copied `crypto.log.catchup` adds them, also for older epochs of slots this daemon uploaded for the
+user); an agent that is revoked in any acting org (`revoked_agents`: removed other than with its user, or superseded by
+an agent added without `alongside`) is excluded like a
 decertified device, also in a log where it is still active (the user's clients remove it there).
 
 Support (ADR-096): the persons of the support roster of the verified platform log are recipients of every epoch of a

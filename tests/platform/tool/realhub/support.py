@@ -258,7 +258,9 @@ def confirmation(real: RealHub, who: Person, pairing_id: str, secret: bytes) -> 
     kem = b64u_decode(pub["kem"], 32)
     user = who.id
     cert = agent_format.sign_cert(who.actor.identity.sig, pairing_id, pub, user, gen)
+    # added next to the person's other agents, as every client writes it since ADR-432
     add = {"type": "agent_add", "subject": pairing_id, "user": user, "pub": pub, "gen": gen, "cert": cert}
+    add["alongside"] = True
     _held, cred = browser_ring(real, who)
     cred_wraps = []
     for epoch, key in sorted(cred.items()):
