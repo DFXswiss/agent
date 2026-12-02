@@ -168,7 +168,8 @@ def test_a_company_account_commits_signs_names_the_person_and_opens_the_pull_req
         push = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": bot}
         pushed = await r.run(sid, "github.push", push)
         assert pushed.state == "succeeded", pushed.answer
-        pull = {"repo": REPO, "head": "work", "base": "main", "title": "Change", "body": "Changes it.", "github_identity": bot}
+        pull = {"repo": REPO, "head": "work", "base": "main", "title": "Change", "body": "Changes it."}
+        pull["github_identity"] = bot
         opened = await r.run(sid, "github.create_pull_request", pull)
         assert opened.state == "succeeded", opened.answer
         assert opened.result is not None
