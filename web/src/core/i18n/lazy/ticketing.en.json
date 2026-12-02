@@ -143,6 +143,7 @@
   "link.duplicates": "duplicates",
   "link.duplicated-by": "is duplicated by",
   "capture.fields-failed": "The task was captured, but its custom fields and labels could not be saved: {reason}",
+  "capture.captured": "The task is captured with this workgroup, title and topic; change them on its page. \"Save\" now saves only its custom fields and labels.",
   "mode.label": "View",
   "mode.list": "List",
   "mode.table": "Table",

@@ -64,7 +64,10 @@ export function CaptureForm({
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
   if (wgs.length === 0) return null;
-  const wg = wgs.includes(chosen) ? chosen : wgs[0]!;
+  // the captured task keeps the workgroup, title, topic and the other ticket fields it was captured with: once captured
+  // (its values failed), only the custom values and labels can change before "Save" writes them again
+  const wg = captured !== null ? captured.wg_id : wgs.includes(chosen) ? chosen : wgs[0]!;
+  const fixed = busy || captured !== null;
   const fields = defs.filter((def) => def.archived !== true);
   /** The custom values of the form as a set (`request_invalid` for a value that does not fit). */
   const customSet = (): TaskFieldSet => {
@@ -184,7 +187,7 @@ export function CaptureForm({
             id={wgId}
             className={INPUT}
             value={wg}
-            disabled={busy}
+            disabled={fixed}
             onChange={(event) => setChosen(event.target.value)}
             data-testid="tickets.capture.wg"
           >
@@ -196,7 +199,12 @@ export function CaptureForm({
           </select>
         </div>
       )}
-      <TicketForm org={org} wgs={[wg]} values={values} onChange={setValues} disabled={busy} prefix="tickets.capture" />
+      <TicketForm org={org} wgs={[wg]} values={values} onChange={setValues} disabled={fixed} prefix="tickets.capture" />
+      {captured !== null && (
+        <p className="text-sm text-gray-700" role="status" data-testid="tickets.capture.captured">
+          {t('ticketing.capture.captured')}
+        </p>
+      )}
       {fields.length > 0 && (
         <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="tickets.capture.custom">
           <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>

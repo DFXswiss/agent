@@ -143,6 +143,7 @@
   "link.duplicates": "dupliziert",
   "link.duplicated-by": "wird dupliziert von",
   "capture.fields-failed": "Die Aufgabe wurde erfasst, aber ihre eigenen Felder und Labels konnten nicht gespeichert werden: {reason}",
+  "capture.captured": "Die Aufgabe ist mit dieser Arbeitsgruppe, diesem Titel und diesem Thema erfasst; ändere sie auf ihrer Seite. „Speichern“ speichert jetzt nur ihre eigenen Felder und Labels.",
   "mode.label": "Ansicht",
   "mode.list": "Liste",
   "mode.table": "Tabelle",

@@ -85,6 +85,12 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.getAllByTestId('tickets.capture.labels.option')[0]).toBeChecked();
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // the captured task keeps its title and topic: they can no longer be changed here, the form says so; the custom
+    // values and labels stay editable
+    expect(screen.getByTestId('tickets.capture.captured')).toHaveTextContent('change them on its page');
+    expect(screen.getByTestId('tickets.capture.title')).toBeDisabled();
+    expect(screen.getByTestId('tickets.capture.topic')).toBeDisabled();
+    expect(field('f-code')).toBeEnabled();
     // saved again: the task is not captured a second time, only its values are written
     refuse = false;
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
