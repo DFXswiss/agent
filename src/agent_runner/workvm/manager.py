@@ -425,6 +425,9 @@ class Starting:
     ended: str | None = None
     """The teardown reason of a cancellation for another cause (`_cancel_starts`): `released` when its session gave its
     own scope up (`workvm.release`, or `workvm.request` of the task VM); else what it left goes with reason `failed`."""
+    given_up: bool = False
+    """Cancelled because its scope was given up (release, request of the task VM, session end, task close), not for a
+    larger start: a call resizing it answers the cancellation and starts the scope no more (`_implicit`)."""
 
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
@@ -1713,7 +1716,8 @@ class WorkVms:
         """Every VM of a closed task goes at once (`task_closed`, ADR-080 section 5): first every implicit start of the
         task still in flight is cancelled (`_cancel_starts`), then every kept start failure of the task
         (`start_failed`, task and subagent scopes) is forgotten; returns the IDs of the VMs."""
-        await self._cancel_starts([key for key, start in self.starting.items() if start.vm.task_id == task_id])
+        while keys := [key for key, start in self.starting.items() if start.vm.task_id == task_id]:
+            await self._cancel_starts(keys)  # until none is left: no call resizing one starts it again
         for key in [key for key, failed in self.start_failed.items() if failed.vm.task_id == task_id]:
             del self.start_failed[key]
         removed: list[str] = []
@@ -1941,13 +1945,16 @@ class WorkVms:
         if own is not None:
             await self.delete(own, reason=reason)
         if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
-            await self._cancel_starts([("task", session.task_id)])
+            while ("task", session.task_id) in self.starting:
+                await self._cancel_starts([("task", session.task_id)])
             self.start_failed.pop(("task", session.task_id), None)
             task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
 
-    async def _cancel_starts(self, keys: Sequence[tuple[str, str]], *, reason: str | None = None) -> list[Starting]:
+    async def _cancel_starts(
+        self, keys: Sequence[tuple[str, str]], *, reason: str | None = None, given_up: bool = True
+    ) -> list[Starting]:
         """Cancel the implicit starts in flight of these scopes and wait until each has ended: a cancelled start tears
         down what it left (`_end_start`, one `deleted` event, with `reason` when given, else `failed`) and keeps no
         failure (`_start_done`). Returns the starts this call cancelled - not one already being cancelled, which it only
@@ -1956,6 +1963,7 @@ class WorkVms:
         cancelled = [start for start in starts if not start.task.cancelling()]
         for start in cancelled:
             start.ended = reason
+            start.given_up = given_up  # False only for a start resized by `_implicit`
             start.task.cancel()
         if starts:
             await asyncio.wait([start.task for start in starts])
@@ -2366,8 +2374,8 @@ class WorkVms:
             # a start that replaced a smaller VM hands its mark on: the larger start replaces that VM as well
             previous = previous or self.enlarged.get(start.vm.id)
             start.resized = start.resized or not start.task.cancelling()  # a start given up keeps its reason
-            await self._cancel_starts([key])
-            if start.ended is not None:  # its session gave the scope up meanwhile (`_leave_own_scope`): no new start
+            await self._cancel_starts([key], given_up=False)
+            if start.given_up:  # its scope was given up meanwhile (release, session end, task close): no new start
                 raise CallFailed("unavailable", START_CANCELLED)
         if start is None:
             failed = self.start_failed.pop(key, None)

@@ -500,6 +500,36 @@ def test_a_larger_call_after_the_release_answers_the_cancellation(
     assert states(world)[-1] == ("deleted", "standard", "released")
 
 
+@pytest.mark.parametrize("ending", ["session_ended", "close_task"])
+def test_a_larger_call_after_the_session_or_task_ended_starts_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Review 1 of #461 at 87e91dc6: a session end or task close is cancelling the own start when a call needing a
+    larger VM arrives; that call answers the cancellation and starts no VM for the ended session or closed task."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> CallFailed:
+        hold, _ = await own_standard_start(vms, monkeypatch)
+        if ending == "session_ended":
+            closing = asyncio.create_task(vms.session_ended(session()))
+        else:
+            closing = asyncio.create_task(vms.close_task(session().task_id))
+        await until_cancelling(vms)
+        larger = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        await asyncio.sleep(0.05)
+        hold.set()
+        await closing
+        with pytest.raises(CallFailed) as caught:
+            await larger
+        assert vms.starting == {}
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.START_CANCELLED)
+    assert [vm for vm in live(world) if vm.scope == "session"] == []
+    assert ("created", "large", None) not in states(world)
+
+
 def test_a_release_during_a_resize_also_ends_the_larger_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #461: a call needing a larger VM is resizing the own start when the session releases its own VM;
     the larger start the call begins goes as well (before its countdown began), the resized one keeps `resized`, and

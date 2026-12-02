@@ -518,7 +518,8 @@ machine-id at first boot (cloud-init new instance-id).
   A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
   VM leaves the task scope's failure), when its session ends (the task scope's with the last active session of the
   task) and when its task closes. A session end or task close first cancels a start of those scopes still in flight
-  and waits for it: it is torn down like any cancelled start (one `deleted` event, no live row) and keeps no failure,
+  and waits for it - until none is left: a call that was resizing it answers the cancellation instead of starting the
+  scope again -: it is torn down like any cancelled start (one `deleted` event, no live row) and keeps no failure,
   so no start runs on for an ended session or a closed task. A main session that gives its own scope up (ADR-390:
   `workvm.release` with scope `session`, or `workvm.request` of the task VM) cancels the start of its own scope in
   flight the same way, also a larger one a resizing call begins meanwhile, before it forgets that scope and its kept
