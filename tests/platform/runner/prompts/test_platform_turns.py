@@ -1,0 +1,118 @@
+"""U-RUN-prompts: an instruction of a person sent to a paused session always arrives, exactly once and before the
+branch keeper's notice - also when the keeper reports a conflict at the same moment.
+
+Red on the state before (measured 2026-12-02, release 45): the keeper resumed the paused session for its conflict
+notice, the notice's turn was reported as a plain `working`, the hub counted it as the delivery of the waiting
+instruction and listed that in `delivered_prompt_event_ids`, the device adopted it as `accepted` and dropped it without
+a log line; the session then answered only the notice ("same four conflict files, I am waiting").
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from agent_runner.github import keeper
+from agent_runner.prompts import queue
+from agent_runner.sessions import journal
+
+from ..reconcile.rig import Rig
+from ..sessions.kit import TASK, session_id
+from .kit import add_prompt, pull, run, setup
+
+AT = "2026-11-21T12:00:02.000Z"
+NOTICE = session_id(70)
+CONFLICT = "develop moved and no longer merges into the branch feature of pull request #1. Conflicting files (4): a, b."
+
+
+def test_an_instruction_wakes_a_paused_session_while_the_keeper_reports_a_conflict(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        event_id = add_prompt(env, 1, "follow", text="Bitte weiter mit dem Review.")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        # the hub of the state before counted an earlier notice's turn and lists the instruction as delivered: a row
+        # this device never handed over stays pending
+        await pk.deliverer.apply_desired({"pending_prompts": [], "delivered_prompt_event_ids": {sid: [event_id]}})
+        assert await pk.rows(sid) == {event_id: "pending"}
+        # the delivery wakes the session for the instruction while the keeper wants to hand over its conflict notice
+        delivered, noticed = await asyncio.gather(
+            pk.deliverer.advance(sid), keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        )
+        assert (delivered, noticed) == (None, False)  # the keeper gives way, also for the resume
+        assert [name for name in pk.guest.names() if name == "create_session"] == ["create_session"]  # resumed once
+        assert pk.guest.sent() == [event_id]  # the instruction arrives, the notice does not overtake it
+        for state in ("sandbox_ready", "agent_starting", "prompt_delivering"):
+            await pk.journal(sid, state=state, at=AT)
+        await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
+        assert (await pk.row(event_id)).state == "accepted"
+        # while the instruction's turn runs the keeper waits; afterwards its notice follows
+        assert not await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        await pk.journal(sid, state="idle", at=AT)
+        assert await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        assert pk.guest.sent() == [event_id, NOTICE]
+        assert pk.guest.speakers()[1] == keeper.LINE
+        # the notice's turn is reported as the platform's: the hub never counts it as a delivered instruction
+        await pk.journal(sid, state="prompt_accepted", prompt_id=NOTICE, at=AT)
+        transitions = await pk.kit.transitions(sid)
+        assert [item for item in transitions if item[0] == "working"] == [
+            ("working", None),
+            ("working", journal.PLATFORM_TURN),
+        ]
+        # exactly once: a later routing of the instruction changes nothing
+        await pk.route(sid, 1, event_id)
+        await pk.journal(sid, state="idle", at=AT)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id, NOTICE]
+
+    run(rig, body)
+
+
+def test_the_keeper_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig: Rig) -> None:
+    """A prompt of the task is stored on the device, its routing (the hint) has not come yet: the notice waits."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        event_id = add_prompt(env, 1, "follow")
+        await pull(env)
+        assert not await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        assert "create_session" not in pk.guest.names()  # never resumed for the notice
+        async with env.pool.connection() as conn:
+            assert await queue.unrouted_recent(conn, TASK, 60)
+            assert not await queue.unrouted_recent(conn, session_id(71), 60)  # another task
+        # once it is routed the delivery resumes the session for it
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+        # a stored prompt older than the period, or a withdrawn one, no longer holds the keeper back
+        older, withdrawn = add_prompt(env, 2, "old"), add_prompt(env, 3, "taken back")
+        await pull(env)
+        async with env.pool.connection() as conn:
+            assert await queue.unrouted_recent(conn, TASK, 60)
+            await conn.execute(
+                "UPDATE runner.prompt_event SET received_at = now() - interval '2 minutes' WHERE event_id = %s",
+                (older,),
+            )
+            assert await queue.withdraw(conn, withdrawn) is True
+            assert not await queue.unrouted_recent(conn, TASK, 60)
+
+    run(rig, body)
+
+
+def test_only_the_platforms_own_prompts_mark_a_turn(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        async with env.pool.connection() as conn:
+            for value in (None, 5, "not-an-id", NOTICE):
+                assert not await journal.platform_prompt(conn, sid, value)
+            await conn.execute(
+                "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause) VALUES (%s, %s, 'branch')",
+                (NOTICE, sid),
+            )
+            assert await journal.platform_prompt(conn, sid, NOTICE)
+            assert not await journal.platform_prompt(conn, session_id(2), NOTICE)  # another session's
+
+    run(rig, body)

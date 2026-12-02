@@ -162,7 +162,7 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) |
 | `POST /v1/tasks/{task}/prompts` | task:write | `{event}` (kind `prompt`) → `{scope_seq,session_id}` (resumes or restarts the main session, §4.6.3) |
 | `PUT /v1/tasks/{task}/github-identity` | wg:write | `{identity_id\|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation; clearing is always allowed; audit `task.github_identity`; KOR-47) |
-| `GET /v1/tasks/{task}/queue` | task:read | → `{task_id,prompts:[{event_id,author_id,via_agent,scope_seq,received_at,session_id,device_id,state:"waiting"|"waiting_for_device"|"withdrawing"}],withdrawals:[{event_id,state:"withdrawn"|"withdrawing"|"too_late",requested_at}]}`: the prompts not yet delivered to a live main session in event order, and the task's withdrawals (newest first, ≤ 100) - §4.6.4; at most 10 000 prompts, the oldest (`truncated` when cut, ADR-086 §2) |
+| `GET /v1/tasks/{task}/queue` | task:read | → `{task_id,prompts:[{event_id,author_id,via_agent,scope_seq,received_at,session_id,device_id,state:"waiting"|"waiting_for_device"|"withdrawing",undelivered?:{since,reason}}],withdrawals:[{event_id,state:"withdrawn"|"withdrawing"|"too_late",requested_at}]}`: the prompts not yet delivered to a live main session in event order, and the task's withdrawals (newest first, ≤ 100) - §4.6.4; at most 10 000 prompts, the oldest (`truncated` when cut, ADR-086 §2) |
 | `POST /v1/tasks/{task}/prompts/{event}/withdraw` | task:write | `{}` → `{state:"withdrawn"|"withdrawing"}`; only the prompt's author (`403 forbidden`), only a prompt in the queue (`409 version_conflict`), `409 peer_outdated` when the device holding it has not announced `prompt.withdraw` - §4.6.4 |
 | `POST /v1/tasks/{task}/close` | task:write | `{}` → task (`closed`; all sessions `stopping`) |
 | `POST /v1/tasks/{task}/model-consent` | task:write | `{}` → `{task_id,model_consent:true}`: the task may use DFX access while its owner's own access is used up (card `quota_choice`); delivered as `model_consent` with the task's sessions in the device state; audit `task.model_consent` (KOR-50, ADR-081 §5) |
@@ -366,6 +366,15 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 - **Queue.** `GET /v1/tasks/{task}/queue`: `waiting_for_device` when the session holding the prompt has no device
   or its device is offline (the author of a follow-up gets the notification `prompt.waiting_for_device` once, also when
   the device goes offline later; a new task's first prompt shows its reason in the countdown instead); `withdrawing` while a requested withdrawal is open.
+  A prompt that is not being withdrawn and still waits 10 minutes after the hub received it carries
+  `undelivered {since, reason}` (`device_offline`, `session_working`, `session_paused`, `session_starting`,
+  `not_taken`), shown on the task in the web and by `agent task queue`.
+- **Delivered.** A main session has delivered its first n prompts when it has n transitions into `working` plus
+  refusals; a transition into `working` with the reason `platform_prompt` (the device reports it for a turn a prompt
+  of the platform started: a branch keeper notice, a continuation) is not counted, so a notice never takes the place
+  of an instruction of a person. The device never adopts a delivery it still holds `pending` from
+  `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
+  of a person waits for it (05-runner.md §6.3).
 - **Withdraw.** The session holding the prompt has no device → `withdrawn` at once (a main session that never
   delivered a prompt and has nothing left is stopped); else `withdrawing`: the hub sends `reconcile` and lists the
   event in `prompt_queue.withdrawn` of the device state of the session's device; the runner withdraws a delivery that

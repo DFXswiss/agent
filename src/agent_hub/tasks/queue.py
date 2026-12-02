@@ -11,6 +11,13 @@ confirmed, else `waiting_for_device` when the session has no device or its devic
 `WITHDRAWALS_MAX`): `withdrawn` (confirmed), `withdrawing` (still pending in the routing) or `too_late` (no longer
 pending and not withdrawn: it was delivered meanwhile).
 
+**Undelivered.** An entry that is not being withdrawn and is still in the queue `UNDELIVERED_AFTER` (10 minutes) after
+the hub received it carries `undelivered {since, reason}`: the person sees on the task - in the web and with the tool
+(`agent task queue`) - that the instruction has not reached the AI and why. `since` is the end of the period, `reason`
+one of `device_offline` (the session's device is offline or there is none), `session_working` (another turn of the
+session still runs), `session_paused` (the session is paused or being resumed), `session_starting` (the session is
+still starting) and `not_taken` (the session waits for input and its device has not delivered the prompt).
+
 **Withdraw** (`POST /v1/tasks/{task}/prompts/{event}/withdraw`, `task:write`): only the prompt's author (a user's
 agent acts as its user) may take back a prompt of the queue. One transaction, serialised with the follow-ups of the
 task (the per-task prompt lock of `agent_hub.tasks.service`, then the task row):
@@ -35,7 +42,7 @@ The queue lists at most `QUEUE_MAX` prompts, the oldest; a longer one adds `trun
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -49,7 +56,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
 from agent_hub.sessions import prompts, rows
-from agent_hub.sessions.derive import STOPPED
+from agent_hub.sessions.derive import RESUMING, STARTUP, STOPPED, SUSPENDED, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -59,6 +66,8 @@ from agent_hub.tasks.service import PROMPT_LOCK, Outcome
 Connection = psycopg.Connection[Any]
 WITHDRAWALS_MAX = 100
 QUEUE_MAX = 10_000
+UNDELIVERED_AFTER = timedelta(minutes=10)
+"""A prompt still in the queue this long after the hub received it is shown as not delivered, with its reason."""
 RECONCILE_HINT = "reconcile"
 CONFLICT = "version_conflict"
 
@@ -85,6 +94,27 @@ def queued(
     return held, sorted(queue, key=lambda entry: entry[0].scope_seq)
 
 
+def session_states(connection: Connection, session_ids: list[str]) -> dict[str, str]:
+    """The state of each of the sessions, by ID."""
+    found = connection.execute(
+        "SELECT id, state FROM hub.session WHERE id = ANY(%s::uuid[])", (sorted(set(session_ids)),)
+    ).fetchall()
+    return {str(row[0]): str(row[1]) for row in found}
+
+
+def undelivered_reason(state: str, session_state: str | None) -> str:
+    """Why a prompt past `UNDELIVERED_AFTER` has still not reached its session (module docstring, "Undelivered")."""
+    if state == "waiting_for_device":
+        return "device_offline"
+    if session_state == WORKING:
+        return "session_working"
+    if session_state in (SUSPENDED, RESUMING):
+        return "session_paused"
+    if session_state in STARTUP:
+        return "session_starting"
+    return "not_taken"
+
+
 def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int) -> dict[str, Any]:
     """The answer of `GET /v1/tasks/{task}/queue` (module docstring)."""
     held, queue = queued(connection, task_id)
@@ -94,6 +124,8 @@ def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int
     online = presence.online_devices(
         connection, [device for _p, _s, device in shown if device is not None], now, window
     )
+    late = [session for prompt, session, _device in shown if now - prompt.received_at >= UNDELIVERED_AFTER]
+    states = session_states(connection, late) if late else {}
     entries = []
     for prompt, session, device in shown:
         if prompt.event_id in withdrawing:
@@ -102,18 +134,22 @@ def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int
             state = "waiting_for_device"
         else:
             state = "waiting"
-        entries.append(
-            {
-                "event_id": prompt.event_id,
-                "author_id": prompt.author_id,
-                "via_agent": prompt.event_id in agent,
-                "scope_seq": prompt.scope_seq,
-                "received_at": format_time(prompt.received_at),
-                "session_id": session,
-                "device_id": None if device is None else str(device),
-                "state": state,
+        entry: dict[str, Any] = {
+            "event_id": prompt.event_id,
+            "author_id": prompt.author_id,
+            "via_agent": prompt.event_id in agent,
+            "scope_seq": prompt.scope_seq,
+            "received_at": format_time(prompt.received_at),
+            "session_id": session,
+            "device_id": None if device is None else str(device),
+            "state": state,
+        }
+        if state != "withdrawing" and now - prompt.received_at >= UNDELIVERED_AFTER:
+            entry["undelivered"] = {
+                "since": format_time(prompt.received_at + UNDELIVERED_AFTER),
+                "reason": undelivered_reason(state, states.get(session)),
             }
-        )
+        entries.append(entry)
     withdrawals = connection.execute(
         "SELECT event_id, requested_at, withdrawn_at FROM hub.prompt_withdrawal WHERE task_id = %s"
         " ORDER BY requested_at DESC, event_id DESC LIMIT %s",

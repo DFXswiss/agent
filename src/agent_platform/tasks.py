@@ -43,8 +43,9 @@ both. Older hubs send neither field, and a malformed value counts as missing.
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
 whether the hub received it from the author's agent (`via_agent`), holding session and device, state (`waiting`,
-`waiting_for_device`, `withdrawing`) - and the task's withdrawals with their outcome (`withdrawn`, `withdrawing`,
-`too_late`). `task prompt --cancel EVENT` withdraws one's own waiting prompt
+`waiting_for_device`, `withdrawing`) and `undelivered` (null, or `{since, reason, text}` for a prompt the hub marks as
+still not delivered after its fixed period, with the reason as a sentence) - and the task's withdrawals with their
+outcome (`withdrawn`, `withdrawing`, `too_late`). `task prompt --cancel EVENT` withdraws one's own waiting prompt
 (`POST /v1/tasks/{task}/prompts/{event}/withdraw`): `withdrawn` at once, or `withdrawing` until the session's device
 decides; a device that cannot decide yet is `peer_outdated`.
 
@@ -388,8 +389,27 @@ WITHDRAWAL_FIELDS = ("event_id", "state", "requested_at")
 WITHDRAW_STATES = ("withdrawn", "withdrawing")
 
 
+UNDELIVERED_TEXT = {
+    "device_offline": "the session's device is offline",
+    "session_working": "another turn of the session is still running",
+    "session_paused": "the session is paused and has not been resumed",
+    "session_starting": "the session is still starting",
+    "not_taken": "the session waits for input, but its device has not delivered the instruction",
+}
+
+
 def _objects(value: object) -> list[dict[str, Any]]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def undelivered(value: object) -> dict[str, str] | None:
+    """The `undelivered` mark of a queued prompt with its reason as a sentence; None when absent or malformed."""
+    if not isinstance(value, dict):
+        return None
+    since, reason = value.get("since"), value.get("reason")
+    if not isinstance(since, str) or reason not in UNDELIVERED_TEXT:
+        return None
+    return {"since": since, "reason": reason, "text": f"Not delivered since {since}: {UNDELIVERED_TEXT[reason]}."}
 
 
 def task_queue(account: Account, task: str) -> dict[str, Any]:
@@ -398,7 +418,11 @@ def task_queue(account: Account, task: str) -> dict[str, Any]:
     if not isinstance(answer.get("prompts"), list):
         raise PlatformError("hub_refused", reason="response_invalid")
     prompts = [
-        {"position": position, **{key: row.get(key) for key in QUEUE_FIELDS}}
+        {
+            "position": position,
+            **{key: row.get(key) for key in QUEUE_FIELDS},
+            "undelivered": undelivered(row.get("undelivered")),
+        }
         for position, row in enumerate(_objects(answer["prompts"]), start=1)
     ]
     withdrawals = [{key: row.get(key) for key in WITHDRAWAL_FIELDS} for row in _objects(answer.get("withdrawals"))]

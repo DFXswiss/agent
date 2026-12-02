@@ -505,7 +505,9 @@ linked to no task needs `--task`, one linked to several tasks as well.
 
 Several members may instruct one task. `task queue` lists the prompts that wait for the session in the order they
 will be delivered: `position`, `event_id`, `author_id`, `via_agent` (it came through that person's agent), `state`
-(`waiting`, `waiting_for_device`: the session's device is offline, `withdrawing`) and the task's `withdrawals` with
+(`waiting`, `waiting_for_device`: the session's device is offline, `withdrawing`), `undelivered` (null, or
+`{since, reason, text}` once a prompt has waited 10 minutes without reaching the AI, with the reason: `device_offline`,
+`session_working`, `session_paused`, `session_starting`, `not_taken`) and the task's `withdrawals` with
 their outcome (`withdrawn`, `withdrawing`, `too_late`: it had already reached the AI). `task prompt --cancel` takes
 back one of your user's own waiting prompts; `peer_outdated` means the session's device must be updated first. An
 operation (`task operations`) and a session (`session show`) name the person whose instruction they followed from in

@@ -64,8 +64,12 @@ from the merge commit message of a merge the keeper made (it carries the note wh
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
-that person. A suspended session is resumed for it, as for the continuations of `model.retry`; while a credit or model
-pause holds the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
+that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
+prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
+its way): the delivery resumes the session for that prompt and hands it over first, the notice follows in a later
+round. The turn the notice starts is reported as the platform's (`working` with the reason `platform_prompt`,
+`sessions.journal`), so the hub never takes it for the delivery of an instruction. While a credit or model pause holds
+the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
 its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
@@ -125,6 +129,7 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.deliver import HOLD_S
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
@@ -483,15 +488,17 @@ async def _marker(env: SessionEnv, session_id: str) -> int:
 
 
 async def _interrupted(deliverer: Any, session_id: str, marker: int | None) -> bool:
-    """A prompt waits for the session or arrived since `marker` (None: not compared), or the session left `idle`/
-    `suspended`: the keeper gives way (module docstring)."""
+    """A prompt waits for the session - routed to it, or stored for its task and not routed yet (its routing follows
+    within `HOLD_S`) - or arrived since `marker` (None: not compared), or the session left `idle`/`suspended`: the
+    keeper gives way (module docstring)."""
     env: SessionEnv = deliverer.env
     if session_id in deliverer.wanted:
         return True
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         rows = await queue.open_rows(conn, session_id)
-    if session is None or session.state not in ACTIVE or rows:
+        coming = session is not None and await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+    if session is None or session.state not in ACTIVE or rows or coming:
         return True
     return marker is not None and await _marker(env, session_id) != marker
 
@@ -650,6 +657,10 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     if session is None or session.state not in ACTIVE or credit.deferred(env, session):
+        return False
+    if await _interrupted(deliverer, session_id, None):
+        # a prompt of a person waits: the delivery resumes the session for it and hands it over first; the notice
+        # follows in a later round (before, the keeper resumed for its notice and the instruction was lost)
         return False
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
     if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:

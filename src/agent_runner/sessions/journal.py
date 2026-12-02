@@ -7,7 +7,9 @@ that commit. A record is only acted upon for a session this device runs **on thi
 the host, 00-overview.md section 3 B4: a guest never speaks for another VM's sessions).
 
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
-  `working`; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
+  `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
+  keeper notice or a continuation, `runner.platform_prompt` -: the hub counts only the other `working` transitions as
+  delivered prompts of a person, so a notice never takes the place of an instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
@@ -181,6 +183,23 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
         await observer.handle(journal, conn, updated, record.body)
 
 
+PLATFORM_TURN = "platform_prompt"
+"""The reason of a `working` transition that a prompt of the platform started (a branch keeper notice, a continuation):
+the hub counts only the other `working` transitions as delivered prompts of a person (`agent_hub.sessions.prompts`)."""
+
+
+async def platform_prompt(conn: AsyncConnection[Any], session_id: str, prompt_id: object) -> bool:
+    """Whether the accepted prompt is one the runner wrote itself for this session (`runner.platform_prompt`, every
+    such prompt is stored there before it is handed to the guest: `credentials.acting.continuation`)."""
+    if not isinstance(prompt_id, str) or not _UUID_RE.fullmatch(prompt_id):
+        return False
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s::uuid AND session_id = %s::uuid",
+        (prompt_id, session_id),
+    )
+    return await cur.fetchone() is not None
+
+
 UNREADABLE = "guest_unreachable"
 """The failure reason of a session whose guest report could not be read or applied: the guest did not answer in a
 form the runner understands (`15-prerequisites.md`)."""
@@ -200,6 +219,8 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             await records.update(conn, session.id, **fields)
     else:
         target = "working" if state == "prompt_accepted" else state
+        if state == "prompt_accepted" and await platform_prompt(conn, session.id, record.body.get("prompt_id")):
+            reason = PLATFORM_TURN  # the hub never counts this turn as a delivered prompt of a person
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None

@@ -213,8 +213,10 @@ def test_after_a_store_wipe_delivered_prompts_are_never_delivered_again(rig: Rig
         sid = await pk.add_session()
         ids = [add_prompt(env, seq, f"p{seq}") for seq in (1, 2, 3)]
         await pull(env)
-        # the local rows are gone (wipe); the hub still routes the first two as pending (it saw no result yet), but
-        # lists them as delivered
+        # the local rows are gone (wipe); the hub routes all three as pending (it saw no result yet), but lists the
+        # first two as delivered. The second was routed again before and is still `pending` here: this device never
+        # handed it to a guest, so it cannot have been delivered and stays (the hub took a platform notice's turn for
+        # it before, PROMPT-UNDELIVERED); a row of a prompt this device knows nothing of is adopted.
         await pk.route(sid, 2, ids[1])
         state = {
             "pending_prompts": [
@@ -224,11 +226,15 @@ def test_after_a_store_wipe_delivered_prompts_are_never_delivered_again(rig: Rig
             "delivered_prompt_event_ids": {sid: [ids[0], ids[1]]},
         }
         await pk.deliverer.apply_desired(state)
-        assert await pk.rows(sid) == {ids[0]: "accepted", ids[1]: "accepted", ids[2]: "pending"}
+        assert await pk.rows(sid) == {ids[0]: "accepted", ids[1]: "pending", ids[2]: "pending"}
         await pk.deliverer.run_once()
-        assert pk.guest.sent() == [ids[2]]
-        await pk.deliverer.apply_desired(state)  # nothing changes on a repeat
-        assert any("delivered_adopted count=2" in line for line in pk.lines)
+        assert pk.guest.sent() == [ids[1]]
+        await pk.deliverer.apply_desired(state)  # the hand-over made it `registered`/`typed`: now it is adopted
+        assert await pk.rows(sid) == {ids[0]: "accepted", ids[1]: "accepted", ids[2]: "pending"}
+        await pk.journal(sid, state="idle", at=AT)
+        await pk.deliverer.run_once()
+        assert pk.guest.sent() == [ids[1], ids[2]]
+        assert any("delivered_adopted count=1" in line for line in pk.lines)
 
     run(rig, body)
 
@@ -409,6 +415,7 @@ def test_a_row_the_journal_ended_meanwhile_is_never_reopened(rig: Rig) -> None:
         await pk.deliverer._send(session, head)
         assert pk.guest.sent() == []
         assert (await pk.row(event_id)).state == "accepted"
+        assert any(f"not_handed session_id={sid} event_id={event_id}" in line for line in pk.lines)  # never silent
         # a refused guest answer does not end a row the journal finished either
         async with env.pool.connection() as conn:
             await queue.set_state(conn, event_id, "failed")

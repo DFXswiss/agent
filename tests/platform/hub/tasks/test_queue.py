@@ -145,6 +145,66 @@ def test_the_queue_lists_the_waiting_prompts_in_event_order(desk: Desk, publishe
         assert (response.status_code, response.json()["error"]) == (404, "not_found")
 
 
+def test_a_turn_of_a_platform_prompt_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
+    """A paused session is resumed and does a turn for a notice of the branch keeper (`working` with the reason
+    `platform_prompt`) while an instruction of a person waits: the instruction stays pending - in the queue and for the
+    device - until a turn of its own (before, the notice's turn counted as its delivery and the device dropped it)."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    desk.walk(session, "prompt_delivering", "working", "idle", "suspended")
+    second = follow(desk, task)
+    desk.walk(session, "resuming")
+    desk.transition(session, "working", prompts.PLATFORM_TURN)
+    desk.walk(session, "idle")
+    assert states(desk, task) == [(second, "waiting")]
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])[session]
+        assert prompts.device_pending(connection, desk.scene.device.id) == [second]
+    assert [prompt.event_id for prompt in routed.delivered] == [first]
+    desk.walk(session, "working")  # the instruction's own turn
+    assert states(desk, task) == []
+
+
+def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
+    """`undelivered {since, reason}` once a prompt has waited `UNDELIVERED_AFTER`, with the reason from the holding
+    session and its device; never for a prompt being withdrawn."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+
+    def marks() -> list[tuple[str, Any]]:
+        return [(entry["event_id"], entry.get("undelivered")) for entry in queue(desk, task)["prompts"]]
+
+    assert marks() == [(first, None)]  # within the period
+    desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+    received = desk.rows("SELECT received_at FROM hub.event WHERE id = %s", first)[0][0]
+    since = format_time(received + task_queue.UNDELIVERED_AFTER)
+    assert marks() == [(first, {"since": since, "reason": "session_starting"})]
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    second = follow(desk, task)
+    desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+    assert [mark["reason"] for _event, mark in marks()] == ["not_taken"]  # idle
+    reasons = {"suspended": "session_paused", "resuming": "session_paused", "working": "session_working"}
+    for state, reason in reasons.items():
+        desk.transition(session, state, prompts.PLATFORM_TURN if state == "working" else None)
+        assert [mark["reason"] for _event, mark in marks()] == [reason], state
+    desk.offline(desk.scene.device)
+    assert [mark["reason"] for _event, mark in marks()] == ["device_offline"]
+    desk.online(desk.scene.device)
+    announce(desk, desk.scene.device)
+    assert withdraw(desk.scene.writer.browser, task, second).json() == {"state": "withdrawing"}
+    assert marks() == [(second, None)]
+
+
+def test_an_undelivered_reason_for_every_state() -> None:
+    assert task_queue.undelivered_reason("waiting_for_device", "idle") == "device_offline"
+    assert task_queue.undelivered_reason("waiting", "working") == "session_working"
+    assert task_queue.undelivered_reason("waiting", "suspended") == "session_paused"
+    assert task_queue.undelivered_reason("waiting", "resuming") == "session_paused"
+    assert task_queue.undelivered_reason("waiting", "vm_assigning") == "session_starting"
+    assert task_queue.undelivered_reason("waiting", "idle") == "not_taken"
+    assert task_queue.undelivered_reason("waiting", None) == "not_taken"
+
+
 def test_a_carried_prompt_is_held_by_the_next_session(desk: Desk) -> None:
     task, first = desk.started()
     desk.walk(first, "prompt_delivering", "working", "idle")

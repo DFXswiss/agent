@@ -2,9 +2,10 @@
 //
 // - `loadQueue`: `GET /v1/tasks/{task}/queue` - the prompts not yet delivered to a live main session, in event order,
 //   each with its author, whether it came through the author's agent, and a state (`waiting`, `waiting_for_device`:
-//   the session's device is offline or there is none, `withdrawing`), plus the task's withdrawals with their outcome
+//   the session's device is offline or there is none, `withdrawing`) and, once a prompt has waited past the hub's
+//   fixed period without reaching the AI, `undelivered {since, reason}`, plus the task's withdrawals with their outcome
 //   (`withdrawn`, `withdrawing`, `too_late`); into the `queue` slice. Rows of a shape this client does not know are
-//   left out; a malformed answer is `unavailable`;
+//   left out (an `undelivered` mark it does not know counts as absent); a malformed answer is `unavailable`;
 // - `withdrawPrompt`: `POST /v1/tasks/{task}/prompts/{event}/withdraw` (`task:write`, only the prompt's author) →
 //   `withdrawn` (the session had no device) or `withdrawing` (the device decides); the queue shows the outcome at
 //   once and is read again;
@@ -21,6 +22,8 @@ import {
   type QueuedPrompt,
   type QueueState,
   type TaskQueue,
+  type Undelivered,
+  type UndeliveredReason,
   type Withdrawal,
   type WithdrawalState,
 } from '../store/slices/queue';
@@ -42,7 +45,22 @@ export const WITHDRAWAL_STATES: ReadonlySet<string> = new Set<WithdrawalState>([
   'too_late',
 ]);
 
+export const UNDELIVERED_REASONS: ReadonlySet<string> = new Set<UndeliveredReason>([
+  'device_offline',
+  'session_working',
+  'session_paused',
+  'session_starting',
+  'not_taken',
+]);
+
 const text = (value: unknown): value is string => typeof value === 'string';
+
+/** The `undelivered` mark of a queued prompt; null when absent or of a shape this client does not know. */
+export function undelivered(value: unknown): Undelivered | null {
+  if (!isRecord(value) || !text(value.since) || !text(value.reason)) return null;
+  if (!UNDELIVERED_REASONS.has(value.reason)) return null;
+  return { since: value.since, reason: value.reason as UndeliveredReason };
+}
 
 function queuedPrompt(row: unknown): QueuedPrompt | null {
   if (!isRecord(row)) return null;
@@ -59,6 +77,7 @@ function queuedPrompt(row: unknown): QueuedPrompt | null {
     sessionId: session_id,
     deviceId: device_id,
     state: state as QueueState,
+    undelivered: undelivered(row.undelivered),
   };
 }
 

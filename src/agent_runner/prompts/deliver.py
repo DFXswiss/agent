@@ -500,6 +500,8 @@ class Deliverer:
             )
             line = await speaker.for_prompt(conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent)
         if not handed:
+            # the row ended meanwhile (accepted, refused, withdrawn): never silent, the log names it
+            self.line(f"not_handed session_id={session.id} event_id={head.event_id}")
             return
         row = await vm_running(env, session)
         if row is None:
