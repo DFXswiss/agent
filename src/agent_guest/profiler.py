@@ -11,12 +11,17 @@ place that builds a py-spy command line:
   ``ProfileError("request_invalid")``.
 * ``argv(binary, pid, options, output)``: ``py-spy record --nonblocking --format speedscope`` or ``py-spy dump
   --nonblocking``. ``--nonblocking`` reads the target's memory without stopping it, so the target runs on and only
-  the sampler's own CPU is added. **Local variables and arguments are never captured**: no option of a request can
-  add ``--locals`` (``-l``), and ``checked`` refuses any command line that names it (``ProfileError("locals")``)
-  before anything runs.
+  the sampler's own CPU is added. The one exception is ``native``: py-spy unwinds native stacks only by pausing the
+  sampled thread for the moment of each sample (it refuses ``--native`` with ``--nonblocking``), so a native capture
+  runs without it - the pause is the sampling itself; where py-spy has no native unwinding (macOS, some
+  architectures) the capture is ``failed``. **Local variables and arguments are never captured**: no option of a
+  request can add ``--locals`` (``-l``), and ``checked`` refuses any command line that names it
+  (``ProfileError("locals")``) before anything runs.
 * ``Captures``: at most one capture per process (key) at a time; a second one is ``busy``.
 * ``capture(...)``: runs py-spy (wall clock bounded: the duration plus ``GRACE_SECONDS``) and returns its output,
-  bounded by ``MAX_OUTPUT_BYTES`` (``too_large`` beyond); ``pack`` compresses it for the wire.
+  bounded by ``MAX_OUTPUT_BYTES`` (``too_large`` beyond); ``pack`` compresses it for the wire, at most
+  ``MAX_PACKED_BYTES`` of gzip - what the answer of one device request can carry back (``MAX_CHUNKS`` chunks of
+  ``CHUNK_BYTES``, `agent_runner.profiling.requests`) - so a larger profile is ``too_large`` before it is sent.
 
 No value of the target's memory beyond function names, file names and line numbers leaves py-spy.
 """
@@ -52,6 +57,16 @@ GRACE_SECONDS = 30
 """What py-spy may need beyond the duration (attach, write the file); then it is killed."""
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 """Bound of a profile (speedscope JSON or dump text) before compression."""
+CHUNK_BYTES = 160 * 1024
+"""gzip bytes of one `chunk` response of the device request `process.profile` (before base64)."""
+MAX_CHUNKS = 24
+"""The command line reads every response of a device request in one hub answer of at most 8 MiB
+(`agent_runner.sync.http.MAX_RESPONSE_BYTES`); a sealed full chunk is about 291 000 characters, so 24 chunks and the
+`done` stay below it (and far below the hub's 100 responses)."""
+MAX_PACKED_BYTES = MAX_CHUNKS * CHUNK_BYTES
+"""The most gzip one profile may have: what one device request can carry back (3.75 MiB)."""
+GZIP_LEVEL = 6
+"""zlib's default: the higher levels cost several times the CPU for a few percent."""
 FORMATS = {"record": "speedscope", "dump": "text"}
 _SHORT_RE = re.compile(r"-[A-Za-z]+")
 
@@ -123,15 +138,17 @@ def checked(command: Sequence[str]) -> list[str]:
 
 
 def argv(binary: str, pid: int, options: Options, output: str | None = None) -> list[str]:
-    """The py-spy command line for ``pid``; ``output`` is the file of a ``record``."""
+    """The py-spy command line for ``pid``; ``output`` is the file of a ``record``. ``--nonblocking`` unless the capture
+    is ``native`` (module docstring)."""
     if type(pid) is not int or pid < 1:
         raise ProfileError("request_invalid")
     flags = [f"--{name}" for name in options.flags]
+    blocking = [] if "native" in options.flags else ["--nonblocking"]
     if options.mode == "dump":
-        return checked([binary, "dump", "--pid", str(pid), "--nonblocking", *flags])
+        return checked([binary, "dump", "--pid", str(pid), *blocking, *flags])
     if output is None:
         raise ProfileError("request_invalid")
-    command = [binary, "record", "--pid", str(pid), "--nonblocking", "--format", "speedscope", "--output", output]
+    command = [binary, "record", "--pid", str(pid), *blocking, "--format", "speedscope", "--output", output]
     command += ["--duration", str(options.seconds), "--rate", str(options.rate), *flags]
     return checked(command)
 
@@ -215,13 +232,22 @@ def capture(
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def compress(data: bytes) -> bytes:
+    """gzip of ``data`` (no time stamp); ``ProfileError("too_large")`` beyond ``MAX_PACKED_BYTES``, which no device
+    request could carry back."""
+    packed = gzip.compress(data, compresslevel=GZIP_LEVEL, mtime=0)
+    if len(packed) > MAX_PACKED_BYTES:
+        raise ProfileError("too_large")
+    return packed
+
+
 def pack(data: bytes, options: Options) -> dict[str, Any]:
-    """``{format, bytes, sha256, data}``: the output gzip-compressed (no time stamp) in base64."""
+    """``{format, bytes, sha256, data}``: the output compressed (``compress``) in base64."""
     return {
         "format": options.format,
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
-        "data": base64.b64encode(gzip.compress(data, mtime=0)).decode("ascii"),
+        "data": base64.b64encode(compress(data)).decode("ascii"),
     }
 
 

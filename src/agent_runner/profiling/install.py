@@ -105,22 +105,25 @@ case "$mode" in
   *) refuse mode ;;
 esac
 flags=
+# --nonblocking reads without stopping the runner; py-spy unwinds native stacks only by pausing a thread per sample
+blocking=--nonblocking
 for flag in "$@"; do
   case "$flag" in --[a-z]*) ;; *) refuse flag ;; esac
   case "$allowed" in *" $flag "*) flags="$flags $flag" ;; *) refuse flag ;; esac
+  [ "$flag" != --native ] || blocking=
 done
 pid=$('{launchctl}' print 'system/{label}' 2>/dev/null \\
   | sed -n 's/^[[:space:]]*pid = \\([0-9][0-9]*\\)$/\\1/p' | head -n 1)
 [ -n "$pid" ] || fail not_running
 if [ "$mode" = dump ]; then
-  exec '{py_spy}' dump --pid "$pid" --nonblocking $flags
+  exec '{py_spy}' dump --pid "$pid" $blocking $flags
 fi
 dir=$(mktemp -d /tmp/agent-runner-profile.XXXXXX)
 spy=
 trap 'rm -rf "$dir"' EXIT
 # sudo forwards the runner's SIGTERM here: py-spy ends with the wrapper, nothing keeps running as root
 trap '[ -z "$spy" ] || kill "$spy" 2>/dev/null; exit 143' TERM INT
-'{py_spy}' record --pid "$pid" --nonblocking --format speedscope --output "$dir/profile.json" \\
+'{py_spy}' record --pid "$pid" $blocking --format speedscope --output "$dir/profile.json" \\
   --duration "$seconds" --rate "$rate" $flags >/dev/null 2>&1 &
 spy=$!
 wait "$spy" || fail py_spy

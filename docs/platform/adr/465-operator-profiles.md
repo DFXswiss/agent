@@ -24,9 +24,12 @@ no shell on the device.
    `api.sock` op; nftables and peer checks are unchanged.
 3. **Never local variables.** One module (`agent_guest/profiler.py`) builds every py-spy command line and refuses one
    with `--locals`; the runner's wrapper takes only a closed list of flags.
-4. **No effect beyond sampling.** `--nonblocking`, one capture per process, bounded duration (300 s), rate (1000/s)
-   and output (64 MiB; at most 24 chunks of 160 KiB gzip in the answer, so that every response of the request
-   together stays below the 8 MiB one hub answer may have for the command line).
+4. **No effect beyond sampling.** `--nonblocking` - except for `native`, which py-spy can only sample by pausing each
+   sampled thread for that moment (it refuses the pair) -, one capture per process (the request's slot is its `vm`
+   and `target`), bounded duration (300 s), rate (1000/s) and output (64 MiB; at most 3.75 MiB of gzip, 24 chunks of
+   160 KiB, in the answer, so that every response of the request together stays below the 8 MiB one hub answer may
+   have for the command line; a larger profile is `too_large` before it is sent); the runner checks and compresses
+   in a worker thread, never on its event loop.
 5. **Pinned.** py-spy 0.4.4 by wheel URL and sha256: in the golden (`images/versions.json`) and on the platform
    device's install path (`agent-runner service install --profile platform`); nothing is fetched at capture time.
 

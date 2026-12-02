@@ -1075,10 +1075,17 @@ A platform operator takes a profile of a platform process without a shell in the
 - **Never local variables.** No option reaches py-spy's `--locals`: `agent_guest.profiler` builds every command
   line and refuses one that names it before anything runs; the wrapper on the device has no way to pass it either.
   A profile holds function names, file names and line numbers only.
-- **The target runs on.** py-spy runs `--nonblocking` (it reads the target's memory without stopping it); at most
-  one capture per process at a time (`busy`, guest `409 state_conflict`); py-spy is killed after the duration plus
-  30 s; the output is bounded (64 MiB before compression, at most 24 chunks of 160 KiB gzip in the answer: the command line reads every response in one hub answer
-  of at most 8 MiB, and a sealed full chunk is about 291 000 characters).
+- **The target runs on.** py-spy runs `--nonblocking` (it reads the target's memory without stopping it). The one
+  exception is `native`: py-spy unwinds native stacks only by pausing each sampled thread for the moment of its
+  sample and refuses `--native` with `--nonblocking`, so a native capture pauses the target that briefly per sample;
+  where py-spy has no native unwinding (macOS, some architectures) it is `failed`. At most one capture per process
+  at a time: the slot of a request is its `vm` and `target` (§11.1), so captures of different processes run side by
+  side, a newer request for the same process replaces the older request, and a capture already running in the
+  guest refuses the newer one (`busy`, guest `409 state_conflict`) until it ends. py-spy is killed after the
+  duration plus 30 s. The output is bounded: 64 MiB before compression, and at most 3.75 MiB of gzip (24 chunks of
+  160 KiB) in the answer, because the command line reads every response in one hub answer of at most 8 MiB and a
+  sealed full chunk is about 291 000 characters; a larger profile is `too_large` before it is sent. Checking and
+  compressing run in a worker thread of the runner, never on its event loop.
 - **Pinned binaries.** The guest image installs the binary of the pinned py-spy wheel (`images/versions.json`
   `py_spy*`, sha256) to `/opt/agent-guest/bin/py-spy` (root, 0700). On a platform device `agent-runner service install
   --profile platform` (root) installs the pinned macOS wheel's binary, the root-owned wrapper
@@ -1702,7 +1709,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
 (`seq` 1..n). Expiry 15 min; at most one active request of each kind and slot per user per device (KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
-side by side; at most 40 slots per user and kind, a further root is `busy`).
+side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 40 slots per user and kind, a
+further root is `busy`).
 
 ### 11.2 `claude.login` – setup-token relay (default)
 

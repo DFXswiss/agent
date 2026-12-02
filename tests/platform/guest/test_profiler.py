@@ -74,7 +74,7 @@ def test_extra_keys_are_left_to_the_caller_and_the_body_round_trips() -> None:
 
 
 def test_the_record_command_line_is_nonblocking_speedscope() -> None:
-    options = Options("record", 10, 50, ("threads", "gil", "idle", "native", "subprocesses"))
+    options = Options("record", 10, 50, ("threads", "gil", "idle", "subprocesses"))
     assert profiler.argv("/bin/py-spy", 42, options, "/tmp/x.json") == [
         "/bin/py-spy",
         "record",
@@ -92,17 +92,19 @@ def test_the_record_command_line_is_nonblocking_speedscope() -> None:
         "--threads",
         "--gil",
         "--idle",
-        "--native",
         "--subprocesses",
     ]
-    assert profiler.argv("/bin/py-spy", 42, Options("dump", flags=("native",))) == [
-        "/bin/py-spy",
-        "dump",
-        "--pid",
-        "42",
-        "--nonblocking",
-        "--native",
-    ]
+    assert profiler.argv("/bin/py-spy", 42, Options("dump")) == ["/bin/py-spy", "dump", "--pid", "42", "--nonblocking"]
+
+
+def test_a_native_capture_pauses_each_sampled_thread() -> None:
+    """py-spy unwinds native stacks only by pausing the thread for its sample and refuses `--native` with
+    `--nonblocking`: a native capture runs without it."""
+    record = profiler.argv("/bin/py-spy", 42, Options("record", 10, 50, ("gil", "native")), "/tmp/x.json")
+    assert "--nonblocking" not in record
+    assert record[-2:] == ["--gil", "--native"]
+    dump = profiler.argv("/bin/py-spy", 42, Options("dump", flags=("native", "subprocesses")))
+    assert dump == ["/bin/py-spy", "dump", "--pid", "42", "--native", "--subprocesses"]
 
 
 def test_no_option_of_any_request_reaches_local_variables() -> None:
@@ -242,6 +244,15 @@ def test_pack_and_unpack_round_trip_without_a_time_stamp() -> None:
     assert packed == profiler.pack(b"profile", Options("record"))  # gzip without mtime: the same bytes every time
     assert profiler.unpack(packed) == b"profile"
     assert profiler.pack(b"", Options("dump"))["format"] == "text"
+
+
+def test_a_profile_one_device_request_cannot_carry_back_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert profiler.MAX_PACKED_BYTES == profiler.MAX_CHUNKS * profiler.CHUNK_BYTES
+    monkeypatch.setattr(profiler, "MAX_PACKED_BYTES", 64)
+    assert len(profiler.compress(b"a" * 10_000)) <= 64  # repetitive text packs small
+    noise = bytes((i * 7919) % 251 for i in range(4096))
+    assert code_of(lambda: profiler.compress(noise)) == "too_large"
+    assert code_of(lambda: profiler.pack(noise, Options("dump"))) == "too_large"
 
 
 def test_unpack_refuses_what_does_not_match() -> None:

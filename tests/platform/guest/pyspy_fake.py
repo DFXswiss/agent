@@ -1,7 +1,8 @@
-"""A stand-in for py-spy (no target process is read): it appends its argv as one JSON line to ``$FAKE_PYSPY_LOG``
-and, by ``$FAKE_PYSPY_MODE``, writes a small speedscope document to ``--output`` (``record``) or a thread dump to
-standard output (``dump``) - ``ok`` -, exits 3 (``fail``), sleeps (``sleep``), writes nothing (``nooutput``) or writes
-``$FAKE_PYSPY_BYTES`` bytes (``big``)."""
+"""A stand-in for py-spy (no target process is read): it appends its argv as one JSON line to ``$FAKE_PYSPY_LOG``,
+refuses ``--native`` with ``--nonblocking`` as py-spy 0.4.4 does (exit 1) and, by ``$FAKE_PYSPY_MODE``, writes a
+small speedscope document to ``--output`` (``record``) or a thread dump to standard output (``dump``) - ``ok`` -,
+exits 3 (``fail``), sleeps (``sleep``), writes nothing (``nooutput``) or writes ``$FAKE_PYSPY_BYTES`` bytes
+(``big``)."""
 
 from __future__ import annotations
 
@@ -41,6 +42,9 @@ if log:
 mode = os.environ.get("FAKE_PYSPY_MODE", "ok")
 if mode == "fail":
     sys.exit(3)
+if "--native" in sys.argv and "--nonblocking" in sys.argv:
+    print("Can't get native stack traces with the --nonblocking option.", file=sys.stderr)  # py-spy 0.4.4
+    sys.exit(1)
 if mode == "sleep":
     time.sleep(30)
 args = sys.argv[1:]

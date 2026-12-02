@@ -40,11 +40,18 @@ agent-platform device profile --device <device_id> --target runner --subprocesse
 `--seconds` 1-300, `--rate` 1-1000, flags `--threads`, `--gil`, `--idle`, `--native`, `--subprocesses` (a dump takes
 only `--native` and `--subprocesses`). There is no option for local variables: a profile never holds a value of the
 process, only function names, files and lines. py-spy reads the target `--nonblocking`: the process is not stopped.
-One capture per process at a time; a second one is `busy`.
+`--native` is the exception: py-spy can unwind native stacks only by pausing each sampled thread for the moment of
+its sample, so the target is paused that briefly per sample; on the runner (macOS) and where py-spy has no native
+unwinding it ends as `failed`.
+
+Captures of different processes run side by side. A second request for the same process replaces the first request;
+if the first capture is already running in the guest, the second one is refused `busy` until it ends - wait for it.
 
 The command waits the duration plus two minutes and prints where it wrote the files (`agent-platform: flamegraph
-written to …`). When it returns a `hint` instead, the capture is still running: run the same command again with
-`--request <request_id>`.
+written to …`). When it returns `step` `waiting` (or `chunk`) with a `request_id` instead, the capture is still
+running: run the same command again with `--request <request_id>` (the command's help names it under "next").
+A profile whose gzip exceeds 3.75 MiB (what one answer can carry) is `too_large`: record fewer seconds or a lower
+`--rate`.
 
 ## 3. Read the result
 
@@ -53,8 +60,8 @@ written to …`). When it returns a `hint` instead, the capture is still running
   function, file, line and samples.
 - `profile-<target>-<vm>-<time>.speedscope.json`: the same samples for https://www.speedscope.app (drag the file in;
   it stays in the browser). "Left Heavy" merges the stacks; "Sandwich" sorts by self time.
-- `top` in the command's answer: the 15 frames with the most self time (samples in which the frame was the innermost
-  one) over all threads, with their share in percent. A wait (`threading.wait`, `select`, `sleep`) at the top means
+- `top` in the command's answer: the 15 functions with the most self time (samples in which the function was the
+  innermost frame; seconds of samples) over all threads, with their share in percent. A wait (`threading.wait`, `select`, `sleep`) at the top means
   idle threads; with `--gil` only the thread holding the GIL is sampled, so CPU work stands out.
 - A dump (`.txt`): every thread with its current stack.
 
@@ -64,5 +71,5 @@ written to …`). When it returns a `hint` instead, the capture is still running
 |---|---|---|
 | `failed` `forbidden` | not an operator, or the request came from an agent | grant the role; run it yourself |
 | `failed` `busy` | a capture of that process runs | wait for it |
-| `failed` `upstream_error` | see the device's log line `runner.profile capture … result=<reason>`: `vm_unknown` (not running on this device), `guest_not_found` (golden without the route), `guest_unavailable` (py-spy missing or failed in the VM: the line `agent-guest-control: profile … result=` in the VM's journal of `agent-guest-control.service` names why), `request_invalid`, `failed`/`timeout` (the runner's wrapper: `sudo -n` refused or py-spy failed), `too_large` | fix the cause and repeat |
+| `failed` `upstream_error` | see the device's log line `runner.profile capture … result=<reason>`: `vm_unknown` (not running on this device), `guest_not_found` (golden without the route), `guest_unavailable` (py-spy missing or failed in the VM: the line `agent-guest-control: profile … result=` in the VM's journal of `agent-guest-control.service` names why), `request_invalid`, `failed`/`timeout` (the runner's wrapper: `sudo -n` refused or py-spy failed, also `--native` on macOS), `too_large`; `result=cancelled` is a request replaced by a newer one for the same process or past its 15 minutes | fix the cause and repeat |
 | `failed` `timeout` | the device answered nothing within the request's 15 minutes | check the device |

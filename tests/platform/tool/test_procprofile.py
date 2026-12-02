@@ -122,8 +122,8 @@ def test_a_capture_that_takes_longer_is_continued_with_its_request(
     relay(hub).script["process.profile"] = [[]]
     code, shown = tool.run("device", "profile", "--target", "runner", "--mode", "dump", "--wait", "0")
     assert (code, shown["step"]) == (0, "waiting")
-    assert shown["hint"] == f"not done yet: run the command again with --request {shown['request_id']}"
-    request = shown["request_id"]
+    request = shown["request_id"]  # the command's `then` names the call with --request
+    assert relay(hub).requests[request]["slot"] == procprofile.slot_of({"target": "runner"})
     for body, final in answers(b"Thread 1\n", target="runner", vm=None, mode="dump"):
         respond(hub, request, body, final=final)
     code, shown = tool.run(
@@ -131,6 +131,18 @@ def test_a_capture_that_takes_longer_is_continued_with_its_request(
     )
     assert code == 0, shown
     assert Path(shown["files"]["dump"]).read_text() == "Thread 1\n"
+
+
+def test_captures_of_different_processes_have_their_own_slot(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub keeps one active request per slot: a capture of another process does not end the running one."""
+    assign_device(tool, hub, account)
+    relay(hub).script["process.profile"] = [[], []]
+    first = tool.run("device", "profile", "--target", "control", "--vm", "arp-1", "--mode", "dump", "--wait", "0")[1]
+    second = tool.run("device", "profile", "--target", "server", "--vm", "arp-1", "--mode", "dump", "--wait", "0")[1]
+    stored = relay(hub).requests
+    assert stored[first["request_id"]]["state"] in ("pending", "delivered")
+    assert stored[first["request_id"]]["slot"] != stored[second["request_id"]]["slot"]
+    assert procprofile.slot_of({"target": "control", "vm": "arp-1"}) == stored[first["request_id"]]["slot"]
 
 
 def done_of(data: bytes, chunks: int = 1) -> dict[str, Any]:

@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parents[4]
 FAKE_PYSPY = """#!/bin/sh
 printf '%s\\n' "$*" >> "{log}"
 [ -z "${{FAKE_FAIL:-}}" ] || exit 4
+case " $* " in *" --native "*" --nonblocking "*|*" --nonblocking "*" --native "*) exit 1 ;; esac  # as py-spy 0.4.4
 if [ -n "${{FAKE_SLEEP:-}}" ]; then echo $$ > "{log}.pid"; exec sleep 30; fi
 if [ "$1" = record ]; then
   while [ "$#" -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done
@@ -116,11 +117,14 @@ def call(script: Path, *args: str, **env: str) -> subprocess.CompletedProcess[st
 
 def test_a_record_of_the_runner_goes_to_standard_output(wrapper: tuple[Path, Path]) -> None:
     script, log = wrapper
-    done = call(script, "record", "300", "1000", "--threads", "--gil", "--idle", "--native", "--subprocesses")
+    done = call(script, "record", "300", "1000", "--threads", "--gil", "--idle", "--subprocesses")
     assert (done.returncode, done.stdout) == (0, '{"profiles": []}')
-    (line,) = log.read_text().splitlines()
+    native = call(script, "record", "1", "1", "--native")  # pauses each sampled thread: no --nonblocking
+    assert (native.returncode, native.stdout) == (0, '{"profiles": []}')
+    line, native_line = log.read_text().splitlines()
     assert line.startswith("record --pid 4242 --nonblocking --format speedscope --output /tmp/agent-runner-profile.")
-    assert line.endswith("--duration 300 --rate 1000 --threads --gil --idle --native --subprocesses")
+    assert line.endswith("--duration 300 --rate 1000 --threads --gil --idle --subprocesses")
+    assert native_line.startswith("record --pid 4242 --format speedscope --output /tmp/agent-runner-profile.")
     assert not Path(line.split()[7]).parent.exists()  # the private folder of the record is gone
 
 
@@ -128,7 +132,9 @@ def test_a_dump_of_the_runner(wrapper: tuple[Path, Path]) -> None:
     script, log = wrapper
     done = call(script, "dump", "--native")
     assert (done.returncode, done.stdout) == (0, "Thread 1 (idle): MainThread\n")
-    assert log.read_text().splitlines() == ["dump --pid 4242 --nonblocking --native"]
+    assert log.read_text().splitlines() == ["dump --pid 4242 --native"]
+    assert call(script, "dump").returncode == 0
+    assert log.read_text().splitlines()[-1] == "dump --pid 4242 --nonblocking"
 
 
 @pytest.mark.parametrize(

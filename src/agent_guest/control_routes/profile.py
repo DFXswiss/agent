@@ -75,11 +75,12 @@ def capture(context: ControlContext, request: Request) -> Response:
             data = profiler.capture(pid, options)
         finally:
             profiler.CAPTURES.release(process)
+        packed = profiler.pack(data, options)  # too_large here, before anything is sent
     except profiler.ProfileError as error:
         _journal({**fields, "result": error.code})
         raise HttpError(ERRORS.get(error.code, "unavailable")) from None
     _journal({**fields, "result": "ok", "bytes": len(data)})
-    return json_response({"process": process, "mode": options.mode, "pid": pid, **profiler.pack(data, options)})
+    return json_response({"process": process, "mode": options.mode, "pid": pid, **packed})
 
 
 ROUTES = [Route("POST", "/v1/profile", capture, request_schema="guest/profile.request.json")]

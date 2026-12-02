@@ -195,14 +195,41 @@ def test_a_large_profile_comes_in_several_chunks(rig: Rig, monkeypatch: pytest.M
 
 
 def test_a_profile_beyond_the_chunks_of_one_request_fails(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(requests, "CHUNK_BYTES", 16)
-    monkeypatch.setattr(requests, "MAX_CHUNKS", 2)
+    monkeypatch.setattr(profiler, "MAX_PACKED_BYTES", 32)
 
     async def body(env: Env, _kit: Kit) -> None:
         flow = Flow(env, {"target": "runner", "mode": "dump"})
         await requests.capture(flow, runner=runner_returning(bytes(range(256))))
         assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
         assert "result=too_large" in log_of(env)
+
+    run(rig, body)
+
+
+def test_a_cancelled_capture_is_journaled(rig: Rig) -> None:
+    """The request service cancels a flow that a newer request for the same process replaced, that ran past the
+    request's 15 minutes, or at shutdown: the journal still names who, what and that it ended."""
+
+    async def body(env: Env, _kit: Kit) -> None:
+        started = asyncio.Event()
+
+        async def hangs(_options: profiler.Options) -> bytes:
+            started.set()
+            await asyncio.Event().wait()
+            return b""
+
+        flow = Flow(env, {"target": "runner", "mode": "record", "seconds": 9})
+        running = asyncio.create_task(requests.capture(flow, runner=hangs))
+        await started.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        assert flow.answers == []
+        assert (
+            f"runner.profile capture user={OPERATOR} target=runner vm=- mode=record seconds=9 rate=100 flags=- "
+            f"result=cancelled request_id={flow.id}"
+        ) in log_of(env)
+        assert not requests.CAPTURES.busy("runner")
 
     run(rig, body)
 

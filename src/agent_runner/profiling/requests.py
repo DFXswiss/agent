@@ -12,17 +12,24 @@ capture per target at a time (`busy`); a body outside the contract, an unknown V
 `upstream_error`.
 
 Answer: the gzip of the profile in `chunk` responses of at most `CHUNK_BYTES` (`index` 0..n-1), then the final
-`done` `{target, vm, mode, format, bytes, sha256, chunks}`; a profile above `MAX_CHUNKS` chunks is `upstream_error`.
+`done` `{target, vm, mode, format, bytes, sha256, chunks}`; a profile whose gzip exceeds `MAX_CHUNKS` chunks is
+`upstream_error` (`too_large`). Checking, decompressing and compressing run in a worker thread, never on the
+daemon's event loop.
+
+The request service keeps one active request per user and slot; the slot of this kind is its `vm` and `target`
+(`requests.service.SLOTS`), so captures of different processes run side by side, and a newer request for the same
+process replaces the older one (the capture already running in the guest goes on; the newer request then meets it
+as `busy`).
 
 Every request is journaled in the runner log - `runner.profile capture request_id=… user=… target=… vm=… mode=…
 seconds=… rate=… flags=… result=ok|<code> bytes=…` - next to the hub's audit of the device request (who, kind,
-state).
+state); a request the service cancels (replaced, 15 minutes over, shutdown) is journaled `result=cancelled`.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
-import gzip
 import hashlib
 import re
 from collections.abc import Callable
@@ -39,11 +46,9 @@ from agent_runner.vm.tasks import manager_for
 
 KIND = "process.profile"
 TARGETS = ("control", "server", "runner")
-CHUNK_BYTES = 160 * 1024
-MAX_CHUNKS = 24
-"""The command line reads every response of a request in one hub answer of at most `sync.http.MAX_RESPONSE_BYTES`
-(8 MiB); a sealed full chunk is about 291 000 characters, so 24 chunks (3.75 MiB of gzip) and `done` stay below it
-(and far below the hub's 100 responses)."""
+CHUNK_BYTES = profiler.CHUNK_BYTES
+MAX_CHUNKS = profiler.MAX_CHUNKS
+"""Shared with the guest (`agent_guest.profiler`): what one hub answer to the command line can carry."""
 _VM_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 """A VM ID (`vm-<8 hex>`) or a Lima instance name (`arp-<8 hex>`): `process.profile.request.json` `vm`."""
 CAPTURES = profiler.Captures()
@@ -100,7 +105,7 @@ async def guest_profile(context: Any, vm: str, target: str, options: profiler.Op
     except RunnerError as error:  # unreachable, a token that does not match, an answer outside the contract
         raise Refusal("upstream_error", error.code) from None
     try:
-        return profiler.unpack(answer)
+        return await asyncio.to_thread(profiler.unpack, answer)
     except profiler.ProfileError:
         raise Refusal("upstream_error", "guest_answer_invalid") from None
 
@@ -109,8 +114,9 @@ Capture = Callable[[profiler.Options], Any]
 
 
 def chunks(data: bytes) -> list[str]:
-    """The gzip of `data` (no time stamp) in base64 slices of at most `CHUNK_BYTES` before encoding."""
-    packed = gzip.compress(data, mtime=0)
+    """The gzip of `data` (`profiler.compress`: `too_large` beyond `MAX_CHUNKS` chunks) in base64 slices of at most
+    `CHUNK_BYTES` before encoding."""
+    packed = profiler.compress(data)
     return [
         base64.b64encode(packed[start : start + CHUNK_BYTES]).decode("ascii")
         for start in range(0, len(packed), CHUNK_BYTES)
@@ -119,6 +125,15 @@ def chunks(data: bytes) -> list[str]:
 
 async def capture(flow: Any, *, runner: Capture = host.capture) -> None:
     fields: dict[str, object] = {"user": flow.requester}
+    try:
+        await _capture(flow, runner, fields)
+    except asyncio.CancelledError:
+        # replaced by a newer request for the same process, past the request's 15 minutes, or the daemon stops
+        _line(flow, f"capture {profiler.fields_text({**fields, 'result': 'cancelled'})}")
+        raise
+
+
+async def _capture(flow: Any, runner: Capture, fields: dict[str, object]) -> None:
     try:
         if not is_operator(flow):
             raise Refusal("forbidden", "refused")
@@ -145,9 +160,10 @@ async def capture(flow: Any, *, runner: Capture = host.capture) -> None:
                 data = await guest_profile(flow.context, vm, target, options)
         finally:
             CAPTURES.release(key)
-        parts = chunks(data)
-        if len(parts) > MAX_CHUNKS:
-            raise Refusal("upstream_error", "too_large")
+        try:
+            parts = await asyncio.to_thread(chunks, data)
+        except profiler.ProfileError as error:
+            raise Refusal("upstream_error", error.code) from None
     except Refusal as refusal:
         _line(flow, f"capture {profiler.fields_text({**fields, 'result': refusal.reason})}")
         await flow.respond({"step": "failed", "code": refusal.code}, final=True)
@@ -156,7 +172,8 @@ async def capture(flow: Any, *, runner: Capture = host.capture) -> None:
     for index, part in enumerate(parts):
         await flow.respond({"step": "chunk", "index": index, "data": part})
     done: dict[str, Any] = {"step": "done", "target": target, "vm": vm, "mode": options.mode, "format": options.format}
-    done.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), chunks=len(parts))
+    digest = await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+    done.update(bytes=len(data), sha256=digest, chunks=len(parts))
     await flow.respond(done, final=True)
 
 

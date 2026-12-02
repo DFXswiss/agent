@@ -53,7 +53,8 @@ def test_the_api_process_is_found_by_its_unit(
     reply = control_client.request("POST", "/v1/profile", {"process": "server", "mode": "dump", "native": True})
     assert reply.status == 200, reply.body
     assert (reply.json()["pid"], profiler.unpack(reply.json()).decode()) == (4242, pyspy_fake.DUMP)
-    assert pyspy_fake.calls(fake) == [["dump", "--pid", "4242", "--nonblocking", "--native"]]
+    # native stacks only by pausing the thread for its sample: no --nonblocking (py-spy refuses the pair)
+    assert pyspy_fake.calls(fake) == [["dump", "--pid", "4242", "--native"]]
     assert "profile process=server mode=dump flags=native result=ok" in capsys.readouterr().err
 
 
@@ -75,6 +76,16 @@ def test_a_second_capture_of_a_process_is_refused_while_one_runs(control_client:
         profiler.CAPTURES.release("control")
     assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
     assert pyspy_fake.calls(fake) == []
+    assert not profiler.CAPTURES.busy("control")
+
+
+def test_a_profile_too_large_for_the_answer_is_refused_before_it_is_sent(
+    control_client: ControlClient, fake: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(profiler, "MAX_PACKED_BYTES", 8)
+    reply = control_client.request("POST", "/v1/profile", {"process": "control", "mode": "dump"})
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable"})
+    assert "result=too_large" in capsys.readouterr().err
     assert not profiler.CAPTURES.busy("control")
 
 

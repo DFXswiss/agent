@@ -1281,7 +1281,9 @@
    "MAX_PATH": "size"
   },
   "src/agent_guest/profiler.py": {
+   "MAX_CHUNKS": "answer",
    "MAX_OUTPUT_BYTES": "size",
+   "MAX_PACKED_BYTES": "size",
    "MAX_RATE": "rate",
    "MAX_SECONDS": "time"
   },
