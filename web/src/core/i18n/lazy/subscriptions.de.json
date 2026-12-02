@@ -1,6 +1,8 @@
 {
   "title": "Meine Abos",
   "intro": "Alle deine Modell-Abos, zentral von der Plattform gemessen: wie viel jedes Fensters noch frei ist (5 Stunden, Woche, Woche je Modell), wann es zurückgesetzt wird und wie alt jede Messung ist.",
+  "usage.link": "Wer hat wie viel verbraucht",
+  "usage.back": "Zurück zu Meine Abos",
   "all": "Alle Abos",
   "loading": "Abos werden geladen…",
   "load-failed": "Die Abos konnten nicht geladen werden: {reason}",

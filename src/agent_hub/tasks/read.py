@@ -9,8 +9,11 @@
   (`status`, `urgency`, `assignee`, `topic`; `none` for tasks without a person or topic) combine with the state.
   `order="urgency"` (ADR-108) puts the most urgent first, then the latest activity; its cursor adds the rank.
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
-  attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it.
-- `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency and per overview (ADR-108 section 1).
+  attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
+  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
+  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles).
+- `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
+  (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
   backfill has not derived one; the state of its agent on the web client's tab "Details").
@@ -30,7 +33,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, overview_of
+from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS, overview_of, situation_of
+from agent_hub.attention.read import situation_clause
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
@@ -64,14 +68,15 @@ its attention record has a category of the overview and is not `done/closed`."""
 @dataclass(frozen=True)
 class TicketFilter:
     """The ticket filters of a list (ADR-107 section 5): a status, an urgency, a person and a topic (an ID, or `none`
-    for tasks without one), and the overview of the open tasks (`working`, `waiting`, `no_agent`; ADR-108); None
-    filters nothing."""
+    for tasks without one), the overview of the open tasks (`working`, `waiting`, `no_agent`; ADR-108) and their
+    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53); None filters nothing."""
 
     status: str | None = None
     urgency: str | None = None
     assignee: UUID | str | None = None
     topic: UUID | str | None = None
     overview: str | None = None
+    situation: str | None = None
 
     def clauses(self) -> tuple[list[str], list[Any]]:
         """The SQL conditions over `hub.task t` and their parameters."""
@@ -80,6 +85,10 @@ class TicketFilter:
         if self.overview is not None:
             clauses.append(OVERVIEW_SQL)
             params.extend([list(OVERVIEW[self.overview]), DONE, CLOSED])
+        if self.situation is not None:
+            condition, values = situation_clause(self.situation)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
+            params.extend(values)
         given: tuple[tuple[str, UUID | str | None], ...] = (
             ("status", self.status),
             ("urgency", self.urgency),
@@ -183,9 +192,9 @@ URGENCY_KEYS = tuple(URGENCY_RANKS)
 def count_tasks(connection: Connection, wgs: list[UUID], *, state: str | None, ticket: TicketFilter) -> dict[str, Any]:
     """The counters of the task dashboard (ADR-108 section 1) over the workgroups `wgs` (the caller checked that
     it reads each): per status the tasks that match every filter but the status, per urgency those that match every
-    filter but the urgency, per overview of the open tasks (`overview_of` of the attention record) those that match
-    every filter but the overview, and `total` the tasks that match all of them - so a click on a counter gives that
-    many."""
+    filter but the urgency, per overview and per situation of the open tasks (`overview_of` and `situation_of` of the
+    attention record) those that match every filter but the overview and the situation, and `total` the tasks that
+    match all of them - so a click on a counter gives that many."""
     clauses = ["t.wg_id = ANY(%s)"]
     params: list[Any] = [wgs]
     if state is not None:
@@ -201,19 +210,32 @@ def count_tasks(connection: Connection, wgs: list[UUID], *, state: str | None, t
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
     by_overview = dict.fromkeys(OVERVIEW, 0)
+    by_situation = dict.fromkeys(SITUATIONS, 0)
     total = 0
     for status, urgency, category, reason, count in found:
-        # a task without a record yet (the backfill derives it) is in no overview
+        # a task without a record yet (the backfill derives it) is in no overview and no situation
         overview = None if category is None else overview_of(category, reason)
+        situation = None if category is None else situation_of(category, reason)
         status_ok = ticket.status is None or status == ticket.status
         urgency_ok = ticket.urgency is None or urgency == ticket.urgency
-        overview_ok = ticket.overview is None or overview == ticket.overview
-        by_status[status] += count if urgency_ok and overview_ok else 0
-        by_urgency[urgency] += count if status_ok and overview_ok else 0
+        # the overview and the situation are one choice of the open tasks: their counters ignore both
+        open_ok = (ticket.overview is None or overview == ticket.overview) and (
+            ticket.situation is None or situation == ticket.situation
+        )
+        by_status[status] += count if urgency_ok and open_ok else 0
+        by_urgency[urgency] += count if status_ok and open_ok else 0
         if overview is not None and status_ok and urgency_ok:
             by_overview[overview] += count
-        total += count if status_ok and urgency_ok and overview_ok else 0
-    return {"by_status": by_status, "by_urgency": by_urgency, "by_overview": by_overview, "total": total}
+        if situation is not None and status_ok and urgency_ok:
+            by_situation[situation] += count
+        total += count if status_ok and urgency_ok and open_ok else 0
+    return {
+        "by_status": by_status,
+        "by_urgency": by_urgency,
+        "by_overview": by_overview,
+        "by_situation": by_situation,
+        "total": total,
+    }
 
 
 def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
