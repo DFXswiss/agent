@@ -151,8 +151,7 @@ def alert_line(task: str, code: str) -> str:
     reason = EXHAUSTED[getattr(errno, code)]
     opened = "unknown" if found is None else found
     return (
-        f"runner.alert open_files_exhausted task={task} errno={code} reason={reason}"
-        f" open={opened} limit={soft_limit()}"
+        f"runner.alert open_files_exhausted task={task} errno={code} reason={reason} open={opened} limit={soft_limit()}"
     )
 
 
