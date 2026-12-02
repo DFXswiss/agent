@@ -11,7 +11,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `co_authors` are identity and user IDs (canonical UUIDs, never free text); `github.commit`: a message without a
    trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed) and
    every co-author once (`params_invalid`, KOR-47); `merge` (only `true`) without `paths`, `decisions` only with
-   `merge`, each decided path once (`params_invalid`) and valid (`path_invalid`, KOR-48); `github.update_issue`
+   `merge`, each decided path once (`params_invalid`) and valid (`path_invalid`, KOR-48), `allow_empty` only `true`
+   (EMPTY-COMMIT); `github.update_issue`
    names at least one of `state`, `title`, `body`, `labels`, and `state_reason` only together with a fitting
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,

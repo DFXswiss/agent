@@ -618,7 +618,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         answer = await github.request("POST", f"/repos/{repo}/git/trees", body=body)
         if ops.obj(answer.data).get("sha") != tree_sha:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
-    elif tree_sha != data["parent_tree"]:  # a merge commit without change keeps the head's tree
+    elif tree_sha != data["parent_tree"]:  # a merge commit or an `allow_empty` commit without change keeps that tree
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
     merge = data.get("merge_parent")
     parents = [parent] if merge is None else [parent, ops.text(merge, ops.SHA_RE)]
