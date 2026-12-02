@@ -1,4 +1,4 @@
--- 0067_context_start_failures: checkpoints whose restored start failed (`agent_hub.contexts.start_failures`).
+-- 0070_context_start_failures: checkpoints whose restored start failed (`agent_hub.contexts.start_failures`).
 --
 -- One row per main session whose start failed (`sandbox_failed` or `agent_start_failed`) before the agent it restored
 -- from checkpoint `object_id` ran - the runner names that checkpoint in the failed transition (`restored_object`). The

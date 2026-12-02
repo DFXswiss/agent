@@ -1416,7 +1416,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
   such failures it is never used again (a start refused before it got a VM does not count as the previous start). The
   hub keeps the same rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
-  `0067_context_start_failures`): the `failed` transition of such a start names the checkpoint it had restored
+  `0070_context_start_failures`): the `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
   waiting for a final checkpoint and without an older one. Every `restore_failed` adds the line to take the workspace
