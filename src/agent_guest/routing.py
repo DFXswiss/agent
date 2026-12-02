@@ -13,7 +13,8 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
 * ``Route.body == "raw"`` hands the handler a bounded reader instead (tar streams, model requests)
 * handlers return a ``Response``; raising ``HttpError`` produces the error body ``{"error": code, "detail"?}``; any
   other exception is logged to stderr and answered ``503 unavailable`` without exception text
-* ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable``
+* ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable`` (or the
+  route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
 """
 
 from __future__ import annotations
@@ -116,6 +117,9 @@ class Route:
     max_body: int = MAX_JSON_BODY
     path_params: Mapping[str, str] = field(default_factory=dict)
     timeout: float | None = None
+    on_timeout: Callable[[], Response] | None = None
+    """The answer after the handler's time instead of ``503 unavailable`` (HOT-51 stage 2: a decision hook answers
+    closed, since Claude Code takes a ``503`` as no decision and goes on)."""
 
 
 class BodyReader:
@@ -345,6 +349,8 @@ class Handler(BaseHTTPRequestHandler):
         if not outcome:
             # The handler keeps running in the background; its result is discarded.
             self.close_connection = True
+            if route.on_timeout is not None:
+                return route.on_timeout()
             raise HttpError("unavailable")
         return outcome[0]
 

@@ -24,14 +24,17 @@ submission of the same prompt and a prompt of another session are blocked.
     otherwise (also ``prompt`` ``None`` for an unreadable hook body) journal ``session.hook`` (block) and
     ``session.state prompt_refused {prompt_id, reason: "unregistered"}`` with a fresh UUIDv7 as ``prompt_id`` (the
     refused text has no platform ID). The runner turns ``prompt_refused`` into the audit row
-    ``session.prompt_refused``. ``check`` is the decision alone.
+    ``session.prompt_refused``. ``check`` is the decision alone. With ``answer_by`` a decision taken after that
+    time (``time.monotonic``) is the refusal (HOT-51 stage 2: the API process already answered ``block``).
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import replace
 
 from agent_guest.clock import iso_ms, uuid7
@@ -39,6 +42,8 @@ from agent_guest.journal import Journal
 from agent_guest.policy import BLOCK_REASON
 from agent_guest.state import INACTIVE_STATES, Session, State, StateError
 
+MONOTONIC: Callable[[], float] = time.monotonic
+"""The clock of ``answer_by`` (system-wide, the API process uses the same)."""
 _PASTED_RE = re.compile(r'<pasted_content id="[^"]*">\n(.*)\n</pasted_content id="[^"]*">', re.DOTALL)
 
 
@@ -93,13 +98,15 @@ class PromptRegistry:
     def check(self, session_id: str, prompt: str | None) -> bool:
         return self.decide(session_id, prompt)[0]
 
-    def decide(self, session_id: str, prompt: str | None) -> tuple[bool, str | None]:
+    def decide(self, session_id: str, prompt: str | None, *, answer_by: float | None = None) -> tuple[bool, str | None]:
         now = self.journal.clock.now()
         at = iso_ms(now)
         with self.journal.transaction() as db:
             session = self._active(session_id)
             row = None
-            if prompt is not None:
+            # past `answer_by` (taken under the journal's lock, so the waiting for it counts) Claude Code already saw
+            # the closed `block`: the decision is the refusal, never an acceptance it did not see (HOT-51 stage 2)
+            if prompt is not None and (answer_by is None or MONOTONIC() <= answer_by):
                 row = db.execute(
                     "SELECT prompt_id, speaker FROM prompt_registry WHERE session_id = ? AND sha256 = ?"
                     " AND used_at IS NULL"

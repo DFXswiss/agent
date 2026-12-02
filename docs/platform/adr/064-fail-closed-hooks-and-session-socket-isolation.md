@@ -58,12 +58,20 @@ Status: Accepted (2026-11-24)
   answered `503` (`HANDLER_TIMEOUT`), which Claude Code takes as no decision and goes on - a tool call could run
   unchecked - and the late answer ended the session. Now a decision hook is decided in a worker and answered within
   `DECISION_SECONDS` (8 s): the decision, else the closed answer (`PreToolUse` `deny`, `UserPromptSubmit` `block`,
-  `{}` for a turn's end). Ending the session is kept for what Claude Code may have acted on, or a state that
-  contradicts what it got: the fault switch; a failing decision of `UserPromptSubmit`, `Stop` or `StopFailure`; a
-  prompt accepted after Claude Code saw it blocked; a failing addon of `Stop`/`StopFailure`; an answer that still left
-  after `HOOK_TIMEOUT_SECONDS`. A `PreToolUse` that failed or came late got its `deny` - the tool never ran - and the
-  session goes on; a late turn's end still runs its addon and ends the turn. Each case is counted (`guest.error
-  hook_handler_failed`). An end is visible and booked, and the hub starts the session again (ADR-371 §1).
+  `{}` for a turn's end); when the API process itself stalls past the server's 10 s, the router sends that closed
+  answer too (`Route.on_timeout`), never `503`. The decision ops carry `answer_by`: a decision the control process
+  takes after it is the closed one (the prompt stays unused and is delivered again, no `human.question` is asked, the
+  deny Claude Code got is journaled), and once the closed answer left no decision is asked for at all. The control
+  calls of a turn's end are tried again (1, 2, 4 s; its answer is `{}` anyway). The decision workers are bounded like
+  the server's handlers; when all are busy, a tool call or prompt is answered closed at once. Ending the session is
+  kept for what Claude Code may have acted on, or a state that contradicts what it got: the fault switch; a failing
+  decision of `UserPromptSubmit`; a failing decision or addon of `Stop`/`StopFailure` after its attempts; a prompt
+  accepted after Claude Code saw it blocked (rare now: only when the acceptance raced the deadline); an answer that
+  still left after `HOOK_TIMEOUT_SECONDS` (reported as soon as the session is known). A `PreToolUse` that failed or
+  came late got its `deny` - the tool never ran - and the session goes on; a late turn's end still runs its addon and
+  ends the turn. Each case is counted (`guest.error hook_handler_failed`). An end is visible and booked, and the hub
+  starts the session again (ADR-371 §1). Known limit: a session notice that an addon took from the control process
+  just before the deadline is lost with the late answer (counted).
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.
 - Without the API process there is no gateway either, so no model request at all; prompts are refused

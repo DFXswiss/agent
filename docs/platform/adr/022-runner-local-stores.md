@@ -18,15 +18,29 @@ KONZEPT §6: all relevant events are stored immediately and locally on the execu
   kernel, addendum below) and durable in the runner outbox before the hub sees it.
 - PostgreSQL is a host prerequisite of the runner (as for `agent`).
 
-## Addendum (HOT-51 stage 2, 2026-12-02): the guest journal commits without a flush
+## Addendum (2026-12-02, HOT-51 stage 2): the guest journal commits without a flush
+Decision of the implementation (not of the owner), taken on 2026-12-02.
 - The guest journal runs in WAL mode with `synchronous = NORMAL` instead of `FULL`. Every hook decision of every
   session on a VM commits under the journal's one lock; with `FULL` each commit waited for the disk, and under IO
   pressure of the host (incidents of 2026-12-01, HOT-61) for seconds, so decisions missed Claude Code's hook time and
-  the guest ended the sessions. The owner's rule: a hook decision must not hang on a log line.
+  the guest ended the sessions. The rule given for HOT-51: a hook decision must not hang on a log line.
+- Reason: only what was not yet on the disk when the VM's kernel crashed can be lost. In exactly that case the VM is
+  gone anyway: it is replaced and its sessions start again (by themselves since release 44, ADR-371). In return no hook
+  decision hangs on the disk any more.
 - What changes in the consequence above: a record is durable against a crash of the control process or of the guest
-  (the operating system holds the written pages), no longer against a crash of the VM's kernel - then the last commits
-  may be lost. Such a VM is replaced (its sessions fail and are started again, ADR-371); a journal whose head fell
-  below the runner's cursor is read again from its start (`runner.journal rewound`, 05-runner.md section 6.4).
+  (the operating system holds the written pages), no longer against a crash of the VM's kernel - then the commits since
+  the last checkpoint (at most about 5 s) may be lost.
+- So that a VM started again on its own disk after such a crash never makes the runner skip records: on every new boot
+  (`/proc/sys/kernel/random/boot_id` differs from the one stored in `guest_meta`) the journal's record numbers continue
+  `BOOT_GAP` (1,000,000) higher, beyond any cursor the runner can hold; the runner tolerates gaps. A journal whose head
+  fell below the runner's cursor is read again from its start (`runner.journal rewound`, 05-runner.md section 6.4).
+- No checkpoint runs inside a commit (`wal_autocheckpoint = 0`): the control process copies the WAL every 5 s on a
+  connection of its own (`control_routes/journal_checkpoint.py`, a passive checkpoint that waits for no writer), so
+  the flush a checkpoint needs never holds up a decision. `NORMAL` concerns only the journal database (with its
+  tables of sessions, prompt registry, pending calls and pings, which stay consistent with one another); the
+  workspace, checkpoints and exports are files the guest writes outside it.
+- Independent of this: a decision hook answers within 8 s, with the closed answer (`deny` or `block`) when no decision
+  is there (ADR-064 §2 as amended).
 
 ## Alternatives considered
 SQLite on the host (diverges from repository practice, weaker concurrency for the async daemon), PostgreSQL in the guest (boot time, image size).

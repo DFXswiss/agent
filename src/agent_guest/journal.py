@@ -91,11 +91,51 @@ def canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+BOOT_GAP = 1_000_000
+"""How far the record numbers jump after a new boot of the VM (`_new_boot`): far more than the records of the few
+seconds since the last checkpoint that a crash of the kernel can take with it."""
+BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
+
+
+def _boot_id() -> str | None:
+    try:
+        with open(BOOT_ID_FILE, encoding="ascii") as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
+
+
+BOOT_ID: Callable[[], str | None] = _boot_id
+
+
+def _new_boot(connection: sqlite3.Connection, boot: str | None) -> None:
+    """After a new boot of the VM the record numbers continue `BOOT_GAP` higher (HOT-51 stage 2, ADR-022 addendum).
+    With `synchronous = NORMAL` a crash of the VM's kernel may take the last commits with it; a VM started again on its
+    own disk would then hand out those numbers once more, and the runner, whose cursor already passed them, would skip
+    the new records. Above the gap every new record lies beyond its cursor (the runner tolerates gaps)."""
+    if boot is None:
+        return
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = connection.execute("SELECT value FROM guest_meta WHERE key = 'boot_id'").fetchone()
+        if row is not None and row[0] != boot:
+            connection.execute("UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'journal'", (BOOT_GAP,))
+        connection.execute("INSERT OR REPLACE INTO guest_meta (key, value) VALUES ('boot_id', ?)", (boot,))
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    connection.execute("COMMIT")
+
+
 class Journal:
-    def __init__(self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None) -> None:
+    def __init__(
+        self, connection: sqlite3.Connection, clock: Clock, schemas: SchemaSet | None, *, path: str | None = None
+    ) -> None:
         self._db = connection
         self._clock = clock
         self._schemas = schemas
+        self._path = path
+        self._checkpointer: sqlite3.Connection | None = None
         self._cond = threading.Condition(threading.RLock())
         self._closed = False
         self._appended = False
@@ -114,15 +154,19 @@ class Journal:
         connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         try:
             connection.execute("PRAGMA busy_timeout = 5000")
-            connection.execute("PRAGMA journal_mode = WAL")
+            # NORMAL is safe against corruption only in WAL mode: a journal that cannot run in it is not opened
+            if str(connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower() != "wal":
+                raise JournalError("journal_mode_invalid")
             # NORMAL, not FULL (HOT-51 stage 2, ADR-022 addendum): in WAL mode a commit no longer waits for the disk.
             # Every hook decision and every record of every session on the VM commits under the one lock of this
             # connection; with FULL each commit waited for a flush, and under IO pressure of the host (2026-12-01,
             # HOT-61) for seconds, so decisions missed their deadline. A crash of the control process or of the guest
             # loses nothing (the operating system still holds the pages); only a crash of the VM's kernel may lose the
-            # last commits - such a VM is replaced, and a journal whose head fell below the runner's cursor is read
-            # again from its start (`runner.journal rewound`).
+            # last commits (`_new_boot`).
             connection.execute("PRAGMA synchronous = NORMAL")
+            # no checkpoint inside a commit (it would flush to the disk under the lock): `checkpoint` runs them on a
+            # connection of its own (`control_routes/journal_checkpoint.py`)
+            connection.execute("PRAGMA wal_autocheckpoint = 0")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_FILE.read_text(encoding="utf-8") + "\nCOMMIT;")
@@ -130,10 +174,11 @@ class Journal:
                 raise JournalError("journal_schema_mismatch")
             marks = ", ".join("?" for _ in REMOVED_KINDS)
             connection.execute(f"DELETE FROM journal WHERE kind IN ({marks})", REMOVED_KINDS)
+            _new_boot(connection, BOOT_ID())
         except BaseException:
             connection.close()
             raise
-        return cls(connection, clock, schemas)
+        return cls(connection, clock, schemas, path=path)
 
     @property
     def head(self) -> int:
@@ -304,3 +349,16 @@ class Journal:
                 self._closed = True
                 self._cond.notify_all()
                 self._db.close()
+                if self._checkpointer is not None:
+                    self._checkpointer.close()
+
+    def checkpoint(self) -> None:
+        """Copy the WAL into the database on a connection of its own (`PRAGMA wal_checkpoint(PASSIVE)`), never under
+        the journal's lock: the flush to the disk a checkpoint needs does not hold up a commit (HOT-51 stage 2); a
+        passive checkpoint does not wait for the writers either."""
+        if self._path is None or self._closed:
+            return
+        if self._checkpointer is None:
+            self._checkpointer = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
+            self._checkpointer.execute("PRAGMA synchronous = NORMAL")
+        self._checkpointer.execute("PRAGMA wal_checkpoint(PASSIVE)")

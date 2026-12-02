@@ -48,16 +48,22 @@ class Control:
         self.appended: list[tuple[str, dict[str, Any]]] = []
 
     def resolve_session(self, token: str | None, peer_uid: int | None = None) -> dict[str, Any]:
+        if "session.resolve" in self.slow:
+            assert self.release.wait(30)
+        if "session.resolve" in self.fail:
+            raise ApiSockError("unavailable")
         return {"id": SESSION_ID, "workspace": f"/srv/sessions/{SESSION_ID}/work"}
 
     def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+        if "journal.append" in self.slow and kind == "session.hook":
+            assert self.release.wait(30)
         self.appended.append((kind, body))
         return 1
 
     def call(self, op: str, args: dict[str, Any] | None = None, timeout: float | None = None) -> dict[str, Any]:
         self.calls.append((op, dict(args or {})))
         if op in self.slow:
-            assert self.release.wait(10)
+            assert self.release.wait(30)
         if op in self.fail:
             raise ApiSockError("unavailable")
         if op in self.raise_on:

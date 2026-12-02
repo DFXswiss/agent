@@ -5,20 +5,25 @@ decision ends the session only when the guest's state now contradicts what Claud
 
 from __future__ import annotations
 
+import http.client
 import json
+import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
 
 from agent_guest import hooks, server
+from agent_guest.apisock import ApiClient
 from agent_guest.config import GuestConfig
 from agent_guest.hooks import HookAddon, HookCall
+from agent_guest.routing import Router
 from agent_guest.sandbox import settings
 from agent_guest.schema import SchemaSet
 from agent_guest.server import ApiContext
-from tests.platform.guest.conftest import SESSION_ID
+from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN
 from tests.platform.guest.hooks.conftest import hook_body, tool_body
 from tests.platform.guest.hooks.test_fail_closed import Control, handle
 from tests.platform.guest.hooks.test_hooks import NOTICE
@@ -96,7 +101,7 @@ def test_a_prompt_refused_late_leaves_the_session_alone(guest_config: GuestConfi
 
 
 @pytest.mark.parametrize("event", ["Stop", "StopFailure"])
-def test_a_late_end_of_turn_is_answered_in_time_and_still_ends_the_turn(
+def test_a_slow_addon_of_a_turns_end_is_answered_in_time_and_still_ends_the_turn(
     guest_config: GuestConfig, schemas: SchemaSet, event: str
 ) -> None:
     control = Control()
@@ -106,6 +111,111 @@ def test_a_late_end_of_turn_is_answered_in_time_and_still_ends_the_turn(
     control.release.set()
     eventually(lambda: idle.calls == [event])  # the addon that ends the turn still ran
     assert control.reported() == []
+
+
+@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
+def test_a_late_decision_of_a_turns_end_still_ends_the_turn(
+    guest_config: GuestConfig, schemas: SchemaSet, event: str
+) -> None:
+    """The record of the turn's end itself is late (the control process held up): `{}` in time, then the idle addon
+    still ends the turn; the session goes on."""
+    control = Control(slow=("journal.append",))
+    idle = Recording(frozenset({"Stop", "StopFailure"}))
+    response = handle(guest_config, schemas, control, event, hook_body(event), addons=[("idle", cast(HookAddon, idle))])
+    assert (response.status, body_of(response)) == (200, {})
+    control.release.set()
+    eventually(lambda: idle.calls == [event])
+    assert failures(control) == 1
+    assert control.reported() == []
+
+
+@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
+def test_a_turns_end_tries_the_control_process_again(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """A short outage of the control process does not lose the turn's end (`TURN_RETRY_SECONDS`)."""
+    waits: list[float] = []
+    control = Control(fail=("session.resolve",))
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 2:
+            control.fail = ()  # the control process is back
+
+    monkeypatch.setattr(hooks, "SLEEP", wait)
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    idle = Recording(frozenset({"Stop", "StopFailure"}))
+    response = handle(guest_config, schemas, control, event, hook_body(event), addons=[("idle", cast(HookAddon, idle))])
+    assert (response.status, body_of(response)) == (200, {})
+    assert waits == list(hooks.TURN_RETRY_SECONDS[:2])
+    assert idle.calls == [event]
+    assert control.reported() == []
+
+
+def test_a_turns_end_without_any_control_process_answers_in_time(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
+    control = Control(fail=("session.resolve",))
+    response = handle(guest_config, schemas, control, "Stop", hook_body("Stop"))
+    assert (response.status, body_of(response)) == (200, {})  # never the 503 of a missing decision
+
+
+def test_an_answer_that_left_late_is_reported_once_the_session_is_known(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This process itself was held up past Claude Code's hook time before the worker even named the session: the
+    worker reports it as soon as it does (Claude Code may have gone on without the decision)."""
+    monkeypatch.setattr(hooks, "HOOK_TIMEOUT_SECONDS", hooks.LATE_MARGIN_SECONDS)  # every answer counts as late
+    control = Control(slow=("session.resolve",))
+    response = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert body_of(response) == hooks.closed_answer("PreToolUse")
+    assert control.reported() == []  # the session is not known yet
+    control.release.set()
+    eventually(lambda: control.reported() == [{"session_id": SESSION_ID, "event": "PreToolUse"}])
+
+
+def test_when_every_worker_is_busy_a_tool_call_is_denied_at_once(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "WORKERS", 1)
+    monkeypatch.setattr(hooks, "_WORKERS", hooks._Workers())
+    control = Control(slow=("hook.pre_tool_use",))
+    first = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert body_of(first) == hooks.closed_answer("PreToolUse")  # its worker still waits for the decision
+    started = time.monotonic()
+    second = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert time.monotonic() - started < DEADLINE  # at once, without a worker
+    assert body_of(second) == hooks.closed_answer("PreToolUse")
+    assert [op for op, _ in control.calls].count("hook.pre_tool_use") == 1  # the second call was never decided
+    control.release.set()
+    eventually(control.done.is_set)
+
+
+def test_the_router_answers_closed_when_even_its_own_time_passed(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The API process stalls past the server's `HANDLER_TIMEOUT` before the deadline's answer: the router sends the
+    closed answer, never the `503` Claude Code would take as no decision."""
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", 5.0)
+    control = Control(slow=("hook.pre_tool_use",))
+    context = ApiContext(config=guest_config, schemas=schemas, control=cast(ApiClient, control))
+    api = server.ApiHttpServer(replace(guest_config, api_port=0), Router(hooks.routes([])), context)
+    api.handler_timeout = 0.3
+    serving = threading.Thread(target=api.serve_forever, args=(0.05,), daemon=True)
+    serving.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", api.server_address[1], timeout=30)
+        body = json.dumps(tool_body("PreToolUse", "Read", {})).encode()
+        connection.request("POST", "/hooks/PreToolUse", body=body, headers={"Authorization": f"Bearer {SESSION_TOKEN}"})
+        answer = connection.getresponse()
+        status, payload = answer.status, json.loads(answer.read())
+        connection.close()
+        assert (status, payload) == (200, hooks.closed_answer("PreToolUse"))
+    finally:
+        control.release.set()
+        api.shutdown()
+        api.server_close()
 
 
 def test_an_addon_of_a_decorated_answer_does_not_run_once_the_answer_left(
@@ -138,6 +248,46 @@ def test_a_decision_in_time_carries_the_addon_texts(
     assert body_of(response)["hookSpecificOutput"]["additionalContext"] == NOTICE
     assert failures(control) == 0
     assert control.reported() == []
+
+
+def test_a_decision_after_eleven_seconds_never_lets_the_tool_run(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The security finding of HOT-51 stage 2, with the real limits through the real API server: the control process
+    decides a `PreToolUse` only after 11 s. Before, the server answered `503` after its 10 s (`HANDLER_TIMEOUT`) -
+    Claude Code takes that as no decision and runs the tool unchecked - and the guest ended the session only for an
+    answer of 14 s or more. Now Claude Code gets `deny` in time (before the server's limit), so the tool does not run;
+    the late `allow` changes nothing and the session goes on."""
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    control = Control(slow=("hook.pre_tool_use",))
+    context = ApiContext(config=guest_config, schemas=schemas, control=cast(ApiClient, control))
+    api = server.ApiHttpServer(replace(guest_config, api_port=0), Router(hooks.routes([])), context)
+    assert api.handler_timeout == server.HANDLER_TIMEOUT == 10.0
+    serving = threading.Thread(target=api.serve_forever, args=(0.05,), daemon=True)
+    serving.start()
+    decided = threading.Timer(11.0, control.release.set)  # the decision comes after 11 s
+    try:
+        started = time.monotonic()
+        decided.start()
+        connection = http.client.HTTPConnection("127.0.0.1", api.server_address[1], timeout=30)
+        body = json.dumps(tool_body("PreToolUse", "Bash", {"command": "rm -rf /work"})).encode()
+        connection.request("POST", "/hooks/PreToolUse", body=body, headers={"Authorization": f"Bearer {SESSION_TOKEN}"})
+        answer = connection.getresponse()
+        status, payload = answer.status, json.loads(answer.read())
+        elapsed = time.monotonic() - started
+        connection.close()
+        assert status == 200  # not the 503 Claude Code would take as no decision
+        assert payload == hooks.closed_answer("PreToolUse")
+        assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert REAL_DEADLINE <= elapsed < server.HANDLER_TIMEOUT
+        assert not control.done.is_set()  # the answer left before the decision
+        eventually(lambda: control.done.is_set() and failures(control) == 1)
+        assert control.reported() == []  # the tool never ran: the session goes on
+    finally:
+        decided.cancel()
+        control.release.set()
+        api.shutdown()
+        api.server_close()
 
 
 def test_the_deadline_leaves_room_below_the_server_and_claude_code() -> None:
