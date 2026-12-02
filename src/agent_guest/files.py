@@ -608,6 +608,8 @@ def git_blob(fd: int) -> str:
     while data := os.read(fd, CHUNK):
         digest.update(data)
         read += len(data)
+        if read > size:
+            raise FilesError("state_conflict")  # growing meanwhile: never read to its end
     if read != size:
         raise FilesError("state_conflict")  # written meanwhile
     return digest.hexdigest()

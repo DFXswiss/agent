@@ -539,7 +539,7 @@ class WorkspaceScanner:
         only those the import already put in place."""
         prefix = f"{directory}/"
         for rel in deleted:
-            if in_place_only and os.path.lexists(self._work_path(f"{prefix}{rel}")):
+            if in_place_only and self._entry(f"{prefix}{rel}") is not False:
                 continue
             if self.known.pop(f"{prefix}{rel}", None) is not None:
                 self._remember(f"{prefix}{rel}", None)
@@ -555,14 +555,27 @@ class WorkspaceScanner:
             self.known[f"{prefix}{rel}"] = known
             self._remember(f"{prefix}{rel}", content)
 
-    def _work_path(self, rel: str) -> str:
-        return f"{self.base}/{WORK}/{rel}"
+    def _entry(self, rel: str) -> os.stat_result | bool | None:
+        """The entry at ``rel`` below the work directory, its parents opened without following a link: its stat,
+        False when it is not there, None when that cannot be said (a parent is a link or missing)."""
+        parent, _, name = rel.rpartition("/")
+        try:
+            fd = open_dir(self.base, [WORK, *parent.split("/")] if parent else [WORK])
+        except OSError:
+            return None
+        try:
+            return os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
 
     def _in_place(self, rel: str, known: Known) -> bool:
         """The staged file of ``known`` is at ``rel`` (a rename keeps its inode: the same mtime and size)."""
-        try:
-            info = os.stat(self._work_path(rel), follow_symlinks=False)
-        except OSError:
+        info = self._entry(rel)
+        if not isinstance(info, os.stat_result):
             return False
         return stat.S_ISREG(info.st_mode) and (info.st_mtime_ns, info.st_size) == (known.mtime_ns, known.size)
 
