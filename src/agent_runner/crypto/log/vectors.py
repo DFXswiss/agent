@@ -1730,6 +1730,18 @@ def _platform_join_negatives(ctx: Context, joined: LogBuilder) -> list[Json]:
             "log_rights",
         ),
         neg("platform_join_after_admin_assignment", "verify_log", broken(PLATFORM_JOIN_COUNT, join()), "log_rights"),
+        # joining again under a new certification of the same device (its old key compromised) would make the old key
+        # valid again: only the certification it joined with
+        neg(
+            "platform_join_again_under_another_certification",
+            "verify_log",
+            broken(
+                REMOVABLE_COUNT,
+                join(signer="pdev-new", platform_seq=PDEV_RECERT_SEQ),
+                platform=_platform_ref(len(recertified_builder().entries), "platform_recertified"),
+            ),
+            "log_rights",
+        ),
         neg("platform_join_without_platform_access", "append_log", hub(2, joined.entries[2]), "log_rights"),
         neg(
             "platform_join_decertified",

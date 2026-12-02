@@ -7427,6 +7427,39 @@
     },
     {
       "args": {
+        "entries": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "platform_seq": 13,
+              "prev": "o-as3t4jPJsX_Mbc1SBx2O8rsyTGxEyrnNGu-wZ3aHY",
+              "seq": 9,
+              "ts": "2026-11-21T12:09:00.000Z",
+              "type": "device_assign_org",
+              "v": 1
+            },
+            "sig": "NSMbinEefaKZXKsvd7PBS7p82jpQVY-Fs0pTJSmW3Io6snPduS-QQBgm3kOtgNNB8hj7WafsDHXeBKiQ8W74Bw"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 9,
+          "name": "platform_join"
+        },
+        "platform": {
+          "count": 14,
+          "name": "platform_recertified",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "log_rights",
+      "name": "platform_join_again_under_another_certification",
+      "op": "verify_log"
+    },
+    {
+      "args": {
         "append": [
           {
             "body": {

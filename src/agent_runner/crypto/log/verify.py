@@ -481,7 +481,7 @@ def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> 
     """`platform_join`: L4 under the signing key of the device's certification named by `platform_seq` in the
     verifier's platform state (`log_signature` without one), at the hub also platform access and a still valid
     certification (`log_rights`); the device becomes a principal assigned to the whole organization (a device joining
-    again keeps the seq it first joined at and takes the keys of the certification it names now)."""
+    again stays the principal it was, and only under the certification it joined with, `log_rights` otherwise)."""
     device = cast(str, body["device"])
     platform_seq = body.get("platform_seq")
     cert = None if ctx.platform is None or platform_seq is None else ctx.platform.certification(cast(int, platform_seq))
@@ -493,10 +493,11 @@ def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> 
         fail("log_signature")
     _rights(ctx.now is None or (ctx.platform_access and cast(PlatformState, ctx.platform).valid(cert.seq)))
     found = state.principals.get(device)
-    principal = (
-        Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True)
-        if found is None
-        else replace(found, kem=cert.kem, sig=cert.sig, platform_seq=cert.seq)
+    # joining again only under the certification it joined with: a recertification never makes the old keys valid
+    # again (`agent_hub.log.platform`), as for an admin's assignment (`_platform_device`)
+    _rights(found is None or found.platform_seq == cert.seq)
+    principal = found or Principal(
+        device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True
     )
     return replace(
         state,

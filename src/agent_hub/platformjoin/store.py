@@ -8,7 +8,8 @@ verified platform log, at most `PAGE` organizations
 - in whose log the device was never a principal (no `hub.org_member` row), or that it joined by itself and is no
   longer assigned to (`sql.self_joined`, an active member without an active `org_device` row: an admin took it out,
   also because the org had lost platform access; an admin's `remove` keeps it out for good, and an assignment by an
-  admin stays as it is), and
+  admin stays as it is) under the certification it joined with (a recertified device's old keys never count again),
+  and
 - whose active devices have all announced `log.platform_join` and `log.org_assign` (an older runner would stop at the
   entry; `agent_hub.orgs.append` refuses such a batch with `409 peer_outdated` anyway),
 
@@ -52,10 +53,14 @@ MAY_JOIN = (
     " AND m.removed_seq IS NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.org_device x WHERE x.org_id = o.id AND x.device_id = %(device)s"
     " AND x.unassigned_seq IS NULL)"
-    f" AND {self_joined('o.id', '%(device)s')}))"
+    f" AND {self_joined('o.id', '%(device)s')}"
+    " AND NOT EXISTS (SELECT 1 FROM hub.membership_entry r WHERE r.org_id = o.id AND r.subject_id = %(device)s"
+    " AND r.by_id = %(device)s AND r.type = 'device_assign_org'"
+    " AND (r.entry_text::jsonb #>> '{body,platform_seq}')::bigint <> %(seq)s)))"
 )
 """The org `o` is one the device may join by itself (module docstring): never a principal, or joined by itself and
-no longer assigned (`agent_hub.log.verify.platform_join`)."""
+no longer assigned, under the certification `seq` it joined with (`agent_hub.log.verify.platform_join`, `_join`: a
+recertification never makes the old keys valid again)."""
 
 
 @dataclass(frozen=True)
@@ -99,7 +104,7 @@ def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict
         "   WHERE m.org_id = o.id AND m.kind = 'device' AND m.removed_seq IS NULL"
         "   AND NOT COALESCE(%(join)s = ANY(d.features) AND %(assign)s = ANY(d.features), false))"
         " ORDER BY o.created_at, o.id LIMIT %(page)s",
-        {"device": device, "join": LOG_PLATFORM_JOIN, "assign": LOG_ORG_ASSIGN, "page": PAGE},
+        {"device": device, "seq": seq, "join": LOG_PLATFORM_JOIN, "assign": LOG_ORG_ASSIGN, "page": PAGE},
     ).fetchall()
     return [
         {"org_id": str(row[0]), "platform_seq": seq, "log_head": {"seq": int(row[1]), "hash": str(row[2])}}
@@ -152,7 +157,8 @@ def join(
         unchanged()  # a repeat answers the stored head; the join itself was audited (`log.device_assign_org`)
         return Joined(replay, None)
     found = connection.execute(
-        f"SELECT o.platform_access AND {MAY_JOIN} FROM hub.org o WHERE o.id = %(org)s", {"device": device, "org": org}
+        f"SELECT o.platform_access AND {MAY_JOIN} FROM hub.org o WHERE o.id = %(org)s",
+        {"device": device, "org": org, "seq": seq},
     ).fetchone()
     if found is None or not found[0]:
         # one answer for an unknown org, one without platform access and one the device may not join

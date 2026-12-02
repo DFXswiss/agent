@@ -190,6 +190,7 @@ def test_platform_device_joins_by_itself() -> None:
         "platform_join_while_assigned",
         "platform_join_after_admin_removed_it",
         "platform_join_after_admin_assignment",
+        "platform_join_again_under_another_certification",
         "platform_join_without_platform_access",
         "platform_join_decertified",
     } <= names

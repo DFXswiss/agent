@@ -28,7 +28,9 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
 
 - **Rule (L5, all verifiers: hub, runner, web client, agent tool).** A `device_assign_org` whose author is the device
   itself (`by == device`) is valid when the device was never a principal of the organization, or joined it by itself
-  and is no longer assigned to it (below: an admin's `device_unassign_org`), and the entry is signed
+  and is no longer assigned to it (below: an admin's `device_unassign_org`) and names the certification it joined
+  with (a recertified device's old keys never count again, `log_rights`, as for an admin's assignment), and the entry
+  is signed
   with the signing key of the certification `platform_seq` names in the verifier's verified platform log
   (`log_signature` otherwise: without a platform state, without `platform_seq`, another device's certification or
   another key). At the hub the organization must have platform access (ADR-026, ADR-079: private, an explicit

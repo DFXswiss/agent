@@ -611,7 +611,8 @@ device then stores OK/WK from the package and requests wraps for later epochs vi
    the devices already in the organization within one reconcile run, the members' clients at their next sync. An
    admin's `remove` keeps the device out for good, as does an admin's own assignment of it (it never joins by itself
    again); after an admin's `device_unassign_org` - also the one an admin client sends when the organization lost
-   platform access - it joins again while the organization has platform access.
+   platform access - it joins again while the organization has platform access, under the certification it joined
+   with only (a recertification never makes the old keys valid again).
 
 ### 5.10 Grant, remove, unpair, rotate
 

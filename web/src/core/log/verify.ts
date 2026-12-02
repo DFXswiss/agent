@@ -505,7 +505,7 @@ export function platformJoin(state: OrgState, body: Body): boolean {
 
 /** `platformJoin`: L4 under the signing key of the certification `platform_seq` names in the verifier's platform
  * state (`log_signature` without one), at the hub platform access and a valid certification (`log_rights`); a device
- * joining again keeps the seq it first joined at and takes the keys of the certification it names now. */
+ * joining again stays the principal it was, and only under the certification it joined with (`log_rights`). */
 async function join(state: OrgState, body: Body, entry: Body, seq: number, ctx: Context): Promise<OrgState> {
   const device = body.device as string;
   const cert = Object.hasOwn(body, 'platform_seq')
@@ -515,6 +515,8 @@ async function join(state: OrgState, body: Body, entry: Body, seq: number, ctx: 
     fail('log_signature');
   rights(ctx.now === null || (ctx.platformAccess && ctx.platform!.valid(cert.seq)));
   const found = state.principals.get(device);
+  // joining again only under the certification it joined with: a recertification never makes the old keys valid again
+  rights(found === undefined || found.platformSeq === cert.seq);
   const principal: Principal =
     found === undefined
       ? {
@@ -530,7 +532,7 @@ async function join(state: OrgState, body: Body, entry: Body, seq: number, ctx: 
           ...PLAIN,
           selfJoined: true,
         }
-      : { ...found, kem: cert.kem, sig: cert.sig, platformSeq: cert.seq };
+      : found;
   return state.with({
     principals: withEntry(state.principals, device, principal),
     orgAssignments: withEntry(state.orgAssignments, device, seq),
