@@ -55,11 +55,14 @@ The base branch is the binding one, as for every rule of a pull request: a pull 
 
 ### 3. What is judged
 
-The **visible part** is the text outside `<details>…</details>` and outside HTML comments; a tag inside inline code or
-a code block as GitHub renders it (a fence closed by one at least as long or open to the end of the text, an indented
-block after a blank line) is text, not a tag, and every line of a visible code block counts (a pasted log belongs into
-`<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?` before a space or the
-line end ends one. A comment that is one sentence needs no `<details>`. A repository rule needs
+The **visible part** is what GitHub shows unfolded: everything but HTML comments and the content of a closed
+`<details>…</details>`. The content of a `<details open>` is shown, and so is the `<summary>` of a shown `<details>`;
+a summary that is a short label (at most 60 characters, no end of a sentence, like `Details`) is no part of the
+summary, a longer one or one with sentences counts as a visible line. `<br>` and `<p>` break the line. A tag inside
+inline code or a code block as GitHub renders it (a fence closed by one at least as long or open to the end of the
+text, an indented block after a blank line) is text, not a tag, and every line of a visible code block counts (a
+pasted log belongs into `<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?`
+before a space, a tag or the line end ends one. A comment that is one sentence needs no `<details>`. A repository rule needs
 the labels for more, and for a pull request text always: `EN:` first, optionally `DE:`, each alone on its own line and
 once. The judged text is what the operation leaves on GitHub: the `body`, also an empty one, and the empty text of a
 new pull request without a `body`; an update without `body` leaves the text as it is and is not judged. A text with
@@ -81,8 +84,8 @@ The **kind** of a comment comes first:
   <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
   reports a review result, without the machine block. A review result is a result (`no defects`, `3 findings`,
   `defects = 0`, `approved`, `passed`, `keine Mängel`) that belongs to the review run(s) named right before it
-  (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `First review
-  approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
+  (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `Reviews 1 and
+  2: no defects`, `Review 1/2: no defects`, `First review approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
   review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
   ("Review 1: 2 findings, fixed in the next commit."). A title names the model, which may contain dots
   (`First review with Claude Opus 5.5`), but does not end like a sentence. Such a text is refused with the

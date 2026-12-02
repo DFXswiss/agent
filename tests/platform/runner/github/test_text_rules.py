@@ -144,8 +144,29 @@ def test_a_flag_makes_any_text_a_review_comment() -> None:
 def test_hidden_parts_are_not_visible() -> None:
     assert visible("A.\n<details>\nB.\n<details>\nC.\n</details>\nD.\n</details>\nE.") == "A.\n\nE."
     assert visible("A.<!-- B.\nC. -->") == "A."
-    assert visible("A.\n<DETAILS open>\nB.\n</Details>") == "A.\n"
     assert codes("One.\n<!-- a\nhidden\nnote -->\n<details>\n<summary>More</summary>\n\nTwo.\nThree.\n</details>") == []
+
+
+def test_what_github_shows_unfolded_is_visible() -> None:
+    # an open details block is shown expanded, also inside another open one; a closed one inside it stays hidden
+    assert visible("A.\n<DETAILS open>\nB.\n</Details>") == "A.\n\nB.\n"
+    assert visible("A.\n<details class='x' open=''>\nB.\n<details>\nC.\n</details>\n</details>") == "A.\n\nB.\n\n"
+    assert visible("A.\n<details>\n<details open>\nB.\n</details>\n</details>") == "A.\n"
+    assert codes("Done.\n<details open>\nTwo.\nThree.\n</details>") == ["summary_too_long"]
+    # a summary is always shown: a short label is no sentence, but sentences or a long text in it count
+    assert visible("A.\n<details><summary>Details</summary>\nB.\n</details>") == "A.\n\n"
+    assert visible("A.\n<details><summary>Log. More.</summary>\nB.\n</details>") == "A.\n\nLog. More.\n"
+    assert codes("Done.\n<details><summary>S1. S2. S3.</summary>\nB.\n</details>") == ["summary_too_long"]
+    assert codes("Done.\n<details><summary>" + "word " * 13 + "</summary>\n</details>") == ["summary_too_long"]
+    assert codes("Done.\n<details><summary>" + "w" * 60 + "</summary>\n</details>") == []
+    assert codes("Done.\n<details open><summary>Label</summary>\nMore.\n</details>") == ["summary_too_long"]
+    # only the summary of a shown block is shown
+    assert visible("A.\n<details>\n<details><summary>Inner. Text.</summary>\n</details>\n</details>") == "A.\n"
+    # <br> and <p> break the line, and a sentence also ends before a tag
+    assert visible("A.<br>B.<BR/>C.<p>D.</p>") == "A.\nB.\nC.\nD.\n"
+    assert codes("First.<br>Second.<br>Third.") == ["summary_too_long"]
+    assert text_rules.sentences(["<b>One.</b><i>Two.</i>"]) == 2
+    assert text_rules.sentences(["<b>Done.</b>"]) == 1
 
 
 @pytest.mark.parametrize("text", ["One.\n<details>\nTwo.", "</details>\nOne.", "<details>\n</details>\n</details>"])
@@ -277,6 +298,13 @@ def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(tex
         ("- **Review 2 (Model B)**: no defects", {"second"}),
         ("Review 1: **no defects**", {"first"}),
         ("## Review 2: approved", {"second"}),
+        ("Review 1 and 2 found no defects.", {"first", "second"}),
+        ("Reviews 1 and 2: no defects", {"first", "second"}),
+        ("Review 1/2: no defects", {"first", "second"}),
+        ("Review #1 & 2 approved", {"first", "second"}),
+        ("Review 1 (Model A) + 2 (Model B): no defects", {"first", "second"}),
+        ("Done.\n<details>\n\nReviews 1, 2: keine Mängel\n\n</details>", {"first", "second"}),
+        ("Review 2 (Model 1, 4 runs): no defects", {"second"}),
     ],
 )
 def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(text: str, runs: set[str]) -> None:
@@ -302,6 +330,7 @@ def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(te
         "Requested the second review after the plan was approved.",
         "The note `Review 1: no defects` is an example.",
         "Please move the log into a `<details>` block.",
+        "Review 1, 2 more commits to go.",
     ],
 )
 def test_a_progress_note_that_mentions_review_is_judged_as_text(text: str) -> None:

@@ -3,10 +3,12 @@
 `text_gate` reads the binding rule of the target repository and calls these functions before the operation is
 registered. Every refusal names the broken rules as `CODES` and a sentence with the fix per rule.
 
-**Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`); code - inline,
-fenced or indented, as GitHub renders it (`without_code`) - is text, not markup, so a tag inside it is no tag, and
-every line of a visible code block counts. Each non-blank visible line is counted as at least one sentence, and every
-`.`, `!` or `?` followed by a space or the line end ends one (`sentences`). A comment that is one sentence needs no
+**Visible part.** What GitHub shows unfolded (`visible`): everything but HTML comments and the content of a closed
+`<details>`; the content of a `<details open>` is shown, and so is the `<summary>` of a shown `<details>`, which counts
+unless it is a short label (`LABEL_LIMIT`); `<br>` and `<p>` break the line. Code - inline, fenced or indented, as
+GitHub renders it (`without_code`) - is text, not markup, so a tag inside it is no tag, and every line of a visible
+code block counts. Each non-blank visible line is counted as at least one sentence, and every `.`, `!` or `?` followed
+by a space, a tag or the line end ends one (`sentences`). A comment that is one sentence needs no
 `<details>`. A text with nothing visible - also an empty text and a new pull request without one (`written`) - has no
 summary.
 
@@ -23,7 +25,8 @@ block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carry
 reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment
 (its titles, status line or lane lines) or that reports a review result (`_REPORTED`: a result - `no defects`,
 `3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s) named right before it - `Review 1:`,
-`Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`, with a dash or an arrow as well -, also
+`Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`, `Reviews 1 and 2:`, `Review 1/2:`, with a
+dash or an arrow as well -, also
 inside `<details>`; markers, titles and results inside code are quoted, not used) is refused with the
 guard's reason for a missing marker, and with the reason for both runs in one comment when it names both runs
 (`reports_review`); a result word elsewhere in a sentence is no review result. A pull request text never carries a
@@ -70,8 +73,14 @@ _INDENTED = re.compile(r"^(?: {4}|\t)")
 _INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 _HEADING = re.compile(r"^#{1,6}[ \t]+")
 _EMPHASIS = re.compile(r"\*+|(?<!\w)__+|__+(?!\w)")
-_DETAILS = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
-_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
+_TAG = re.compile(r"<(/?)(details|summary)\b([^>]*)>", re.IGNORECASE)
+_OPEN = re.compile(r"(?:^|\s)open(?:[\s=]|$)", re.IGNORECASE)
+_BREAK = re.compile(r"<br\s*/?>|</?p\b[^>]*>", re.IGNORECASE)
+LABEL_LIMIT = 60
+"""The longest `<summary>` text that is a label, not a sentence: it is always visible, but a short label without the
+end of a sentence (`Details`) is no part of the summary."""
+_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$|<)")
+_ANY_TAG = re.compile(r"<[^>]*>")
 _LABELED = re.compile(r"^(EN|DE):")
 _REPO_RULE = re.compile(
     r"^Visible summary: at most (?P<en>\w+) sentences? of English(?:, then at most (?P<de>\w+) sentences? of German)?,"
@@ -85,11 +94,15 @@ _REVIEW_SHAPE = re.compile(
     r"|Ready after \d+ review passes\.|Bereit nach \d+ Review-Durchläufen\."
     r"|[*_\s]*Lane\s+`?(?:conformity|logic)-[ab]`?\s*:.*)$"
 )
-_NUMBERED = r"review\s*(?:run\s*|#\s*|no\.\s*|nr\.\s*|-\s*)?"
+_NUMBERED = r"reviews?\s*(?:run\s*|#\s*|no\.\s*|nr\.\s*|-\s*)?"
 _FIRST_RUN = rf"{_NUMBERED}1|first\s+review|erste[rn]?\s+review"
 _SECOND_RUN = rf"{_NUMBERED}2|second\s+review|zweite[rn]?\s+review"
 _RUN = re.compile(rf"\b(?:(?P<first>{_FIRST_RUN})|(?P<second>{_SECOND_RUN}))\b", re.IGNORECASE)
 _ONE_RUN = rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b(?:\s*\([^)]*\))?"
+_JOIN = r"\s*(?:,|and|und|/|&|\+)\s*"
+_NUMBER_ONLY = r"[12]\b(?:\s*\([^)]*\))?"
+"""A further run named by its number alone after a numbered one: `Review 1 and 2`, `Reviews 1/2`, `Review 1 & 2`."""
+_ALSO = re.compile(rf"{_JOIN}([12])\b")
 _RESULT = (
     r"(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
     r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b"
@@ -100,9 +113,10 @@ _LINK = (
     r"\s*(?:(?:results?|verdict|outcome|status|ergebnis)\s*)?"
     rf"(?:[:=#>|{_ARROWS}-]+\s*|(?:found|finds|reports?|reported|has|had|gave|gives|is|was|ergab|ergibt|meldet|hat)\s+)?"
 )
-_REPORTED = re.compile(rf"{_ONE_RUN}(?:\s*(?:,|and|und)\s*{_ONE_RUN})*{_LINK}{_RESULT}", re.IGNORECASE)
+_REPORTED = re.compile(rf"{_ONE_RUN}(?:{_JOIN}(?:{_ONE_RUN}|{_NUMBER_ONLY}))*{_LINK}{_RESULT}", re.IGNORECASE)
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
-findings`, `Review 1 and Review 2 found no defects`, `First review approved`."""
+findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`."""
+_ASIDE = re.compile(r"\([^)]*\)")
 GUARD_MIXED = "local CI report and review record must be separate comments"
 """The guard's reason for one comment with both marker pairs (`a38_review.check_comment`)."""
 GUARD_NO_MARKER = "review markers missing or duplicated"
@@ -207,28 +221,52 @@ def plain(line: str) -> str:
 
 
 def visible(body: str) -> str | None:
-    """The text outside `<details>` and HTML comments; None when a `<details>` tag has no partner. Code is text
-    (`without_code`), so a tag inside it is no tag."""
-    text = _COMMENT.sub("", without_code(body))
+    """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
+    content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
+    shown `<details>` (as its own line, `_label`); `<br>` and `<p>` break the line. Code is text (`without_code`), so a
+    tag inside it is no tag."""
+    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body)))
     kept: list[str] = []
-    depth = 0
+    shown: list[bool] = []  # per enclosing <details>: True when it is open
     start = 0
-    for match in _DETAILS.finditer(text):
-        if depth == 0:
+    label: int | None = None
+    for match in _TAG.finditer(text):
+        closing, tag = bool(match.group(1)), match.group(2).lower()
+        if all(shown):
             kept.append(text[start : match.start()])
-        depth += -1 if match.group(1) else 1
-        if depth < 0:
-            return None
+        if tag == "details":
+            if closing and not shown:
+                return None
+            if closing:
+                shown.pop()
+            else:
+                shown.append(_OPEN.search(match.group(3)) is not None)
+        elif shown and not shown[-1] and all(shown[:-1]):  # the summary of a closed <details> that is itself shown
+            if not closing:
+                label = match.end()
+            elif label is not None:
+                kept.append(_label(text[label : match.start()]))
+                label = None
         start = match.end()
-    if depth:
+    if shown:
         return None
     kept.append(text[start:])
     return "".join(kept)
 
 
+def _label(summary: str) -> str:
+    """The visible line of a `<summary>`: none for a label (`LABEL_LIMIT`), else its text."""
+    text = " ".join(summary.split())
+    if len(text) <= LABEL_LIMIT and _SENTENCE_END.search(text) is None:
+        return "\n"
+    return f"\n{text}\n"
+
+
 def sentences(lines: list[str]) -> int:
     """Sentences of the lines (module docstring)."""
-    return sum(max(1, len([part for part in _SENTENCE_END.split(line) if part.strip()])) for line in lines)
+    return sum(
+        max(1, len([part for part in _SENTENCE_END.split(line) if _ANY_TAG.sub("", part).strip()])) for line in lines
+    )
 
 
 def _too_long(count: int, limit: int, language: str, rule: Rule) -> Broken:
@@ -379,6 +417,8 @@ def reports_review(body: str) -> set[str]:
         for reported in _REPORTED.finditer(plain(line)):
             named = _RUN.finditer(reported.group(0))
             runs |= {name for match in named for name, text in match.groupdict().items() if text}
+            numbers = _ALSO.finditer(_ASIDE.sub("", reported.group(0)))
+            runs |= {"first" if match.group(1) == "1" else "second" for match in numbers}
     return runs
 
 
