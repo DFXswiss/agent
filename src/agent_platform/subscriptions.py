@@ -128,6 +128,8 @@ CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
+IMAP_PORT = 993
+"""The IMAP port of an own mailbox when none is named (IMAP over TLS)."""
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -476,7 +478,7 @@ def _account(value: object) -> dict[str, Any]:
 def _mailbox_body(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise PlatformError("invalid_argument", reason="mailbox")
-    body = {"imap_port": 993, **value}
+    body = {"imap_port": IMAP_PORT, **value}
     if not valid_mailbox(body):
         raise PlatformError("invalid_argument", reason="mailbox")
     return body
@@ -614,7 +616,7 @@ def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
         raise PlatformError("invalid_argument", reason="mailbox")
     return {
         "imap_host": args.mailbox_host.strip(),
-        "imap_port": args.mailbox_port,
+        "imap_port": IMAP_PORT if args.mailbox_port is None else args.mailbox_port,
         "imap_user": args.mailbox_user.strip(),
         "imap_password": context.read_stdin().removesuffix("\n"),
         "email": args.mailbox_email.strip(),
@@ -783,7 +785,7 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
     from the KAS account (`--from-kas`, `agent_platform.kas_mailbox`)."""
     _wait_option(args)
     if args.from_kas:
-        given = (args.mailbox_host, args.mailbox_user, args.mailbox_email)
+        given = (args.mailbox_host, args.mailbox_port, args.mailbox_user, args.mailbox_email)
         if args.clear or args.check or args.mailbox_password_stdin or any(value is not None for value in given):
             raise PlatformError("invalid_argument", reason="kas_target")
         from agent_platform import kas_mailbox  # noqa: PLC0415 - kas_mailbox builds on this module
@@ -1004,7 +1006,7 @@ def _login_options(sub: Any) -> None:
 
 def _mailbox_options(sub: Any) -> None:
     sub.add_argument("--mailbox-host", help="the subscription's own mailbox: IMAP host")
-    sub.add_argument("--mailbox-port", type=int, default=993, help="IMAP port (default 993)")
+    sub.add_argument("--mailbox-port", type=int, help=f"IMAP port (default {IMAP_PORT})")
     sub.add_argument("--mailbox-user", help="IMAP user")
     sub.add_argument("--mailbox-email", help="the mailbox's own address")
     sub.add_argument("--mailbox-password-stdin", action="store_true", help="read the IMAP password from stdin")

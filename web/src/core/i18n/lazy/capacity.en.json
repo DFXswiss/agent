@@ -7,6 +7,7 @@
   "why.title": "Why capacity is low",
   "why.close": "Close",
   "why.rule": "A device's capacity is low when its CPU load is over the limit up to which it starts new VMs, or when less than 10 % of its memory for VMs is free.",
+  "why.ended": "The warning has ended: nothing is short any more.",
   "why.cpu.short": "CPU: load {load} of {cores} cores, over the limit {bound} – low.",
   "why.cpu.ok": "CPU: load {load} of {cores} cores, within the limit {bound} – not low.",
   "why.cpu.short.percent": "CPU: load {load} % per core, over the limit {bound} % – low.",
