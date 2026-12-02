@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner import files
+from agent_runner import files, registry
 from agent_runner.metrics import tasks
 from agent_runner.store.pool import host_mib, store_size
 from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, vm_footprint_mib
@@ -21,10 +21,24 @@ from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, vm_footprint_mib
 
 def test_the_need_counts_the_store_the_vms_and_a_base() -> None:
     assert files.max_vms(0) == 1
-    assert files.max_vms(256 * 1024) == 256 * 1024 * MEMORY_OVERCOMMIT // vm_footprint_mib(2048)
     assert files.need(118, 0) == 256 + 118 + 16
-    # the host of the finding (38 VMs, 118 store connections, 244 descriptors) is far below its need
-    assert files.need(118, 64 * 1024) > 244 * 2
+    assert MEMORY_OVERCOMMIT == 2  # the values below follow from it
+    assert vm_footprint_mib(2048) == 2256
+    assert files.max_vms(64 * 1024) == 58
+    assert files.max_vms(512 * 1024) == 464
+
+
+def test_the_numbers_of_the_night_of_the_finding() -> None:
+    """HOT-61, 2026-12-02: a pool of 542 connections, up to 60 work VMs and 10 session VMs, 244 descriptors open shortly
+    before the outage (118 store connections, 38 VMs). Need and limit leave a wide reserve over all of it."""
+    needed = files.need(542, 512 * 1024)
+    assert needed == 256 + 542 + 16 * 464 == 8222
+    assert files.max_vms(512 * 1024) >= 60 + 10
+    assert files.limit_for(needed) == 33792
+    # measured: 244 descriptors with 118 store connections and 38 VMs - scaled to the full pool and 70 VMs
+    measured = 244 + (542 - 118) + (70 - 38) * 3
+    assert files.limit_for(needed) > 30 * measured
+    assert files.limit_for(needed) * files.ALERT_SHARE > 20 * measured  # the 70 % alarm comes long before the end
 
 
 @pytest.mark.parametrize(("needed", "limit"), [(1, 10240), (2560, 10240), (2561, 11264), (5000, 20480)])
@@ -33,16 +47,21 @@ def test_the_limit_is_four_times_the_need_at_least_10240_in_steps_of_1024(needed
 
 
 def test_the_plist_limit_follows_the_hosts_memory() -> None:
-    memory = 512 * 1024
-    assert files.plist_limit(memory) == files.limit_for(files.need(files.plist_connections(memory), memory))
+    assert files.plist_connections(512 * 1024) == 64 + 512 + 32
+    assert files.plist_limit(64 * 1024) == 10240
+    assert files.plist_limit(512 * 1024) == 33792
     assert files.plist_limit() >= files.FLOOR
     assert files.host_mib() == host_mib()
 
 
 @pytest.mark.parametrize("memory", [0, 8 * 1024, 31 * 1024, 32 * 1024, 64 * 1024, 512 * 1024])
-def test_the_plist_bound_is_never_below_the_default_pool(memory: int) -> None:
-    """`files` does not import `store.pool` (psycopg stays out of the agent tool): its bound must keep up with it."""
-    assert files.plist_connections(memory) >= store_size(None, files.TASK_ALLOWANCE, memory)
+def test_the_plist_bound_is_never_below_the_daemons_pool(memory: int) -> None:
+    """`files` does not import `store.pool` (psycopg stays out of the agent tool): its bound must keep up with the pool
+    the daemon opens - with the daemon's real number of tasks - so the plist's limit is never below the daemon's."""
+    tasks = len(registry.tasks())
+    assert tasks <= files.TASK_ALLOWANCE
+    assert files.plist_connections(memory) >= store_size(None, tasks, memory)
+    assert files.plist_limit(memory) >= files.limit_for(files.need(store_size(None, tasks, memory), memory))
 
 
 def test_the_memory_query_reports_0_when_the_system_does_not_say(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,16 +137,28 @@ def test_the_start_raises_and_logs_the_limit(limits: Any) -> None:
     assert log.getvalue().splitlines()[1] == f"runner.alert open_files_limit_low limit=300 need={needed}"
 
 
+def test_an_unlimited_soft_limit_raises_no_alarm_and_is_stored_as_a_number(limits: Any) -> None:
+    limits(resource.RLIM_INFINITY, resource.RLIM_INFINITY)
+    log = io.StringIO()
+    needed = files.need(100, 8192)
+    assert files.start(100, log, memory_mib=8192) == (files.UNLIMITED, needed)
+    assert log.getvalue() == f"runner.files limit={files.UNLIMITED} need={needed} wanted=10240\n"
+
+
 def test_the_start_uses_the_hosts_memory(limits: Any) -> None:
     limits(256, resource.RLIM_INFINITY)
     assert files.start(10, io.StringIO())[1] >= files.need(10, 0)
 
 
 def test_open_descriptors_are_counted(tmp_path: Path) -> None:
-    before = files.count_open()
-    assert before is not None
-    with open(tmp_path / "x", "w", encoding="utf-8"):
-        assert files.count_open() == before + 1
+    """The entries of the descriptor directory less the one the listing opens (a fixed directory here: the process's
+    own count moves with threads and the garbage collector)."""
+    for name in ("0", "1", "2", "3", "7"):
+        (tmp_path / name).touch()
+    assert files.count_open(str(tmp_path)) == 4
+    real = files.count_open()
+    assert real is not None
+    assert real >= 3  # at least the standard streams
     assert files.count_open(str(tmp_path / "missing")) is None
     assert files.soft_limit() == resource.getrlimit(resource.RLIMIT_NOFILE)[0]
 

@@ -129,7 +129,7 @@ async def _serve(
     dsn: str,
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
-    open_files: tuple[int, int] = (0, 0),
+    open_files: tuple[int, int],
 ) -> int:
     log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
     pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=log)

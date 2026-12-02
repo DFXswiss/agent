@@ -47,6 +47,8 @@ FLOOR = 10240
 STEP = 1024
 OPEN_MAX = 10240
 """macOS's `OPEN_MAX`: the fallback when the system refuses a larger soft limit."""
+UNLIMITED = 2**63 - 1
+"""How an unlimited soft limit is logged and stored (macOS's own `RLIM_INFINITY`)."""
 TASK_ALLOWANCE = 64
 """Daemon tasks counted for the plist's limit (the installer does not discover them; the daemon counts its own)."""
 STATE_KEY = "open_files"
@@ -126,6 +128,8 @@ def start(connections: int, log: Any, memory_mib: int | None = None) -> tuple[in
     needed = need(connections, host_mib() if memory_mib is None else memory_mib)
     wanted = limit_for(needed)
     limit = raise_limit(wanted)
+    if limit == resource.RLIM_INFINITY:  # unlimited (Linux reports -1): no alarm, a number the doctor can read
+        limit = UNLIMITED
     log.write(f"runner.files limit={limit} need={needed} wanted={wanted}\n")
     if limit < needed:
         log.write(f"runner.alert open_files_limit_low limit={limit} need={needed}\n")
