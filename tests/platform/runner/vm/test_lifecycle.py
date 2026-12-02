@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import shutil
+import subprocess
 from datetime import timedelta
 from typing import Any
 
@@ -382,6 +384,148 @@ def test_idle_work_vms_give_way_before_another_workgroup_is_stopped(harness: Har
     assert row.state == "running"
     assert harness.reclaimed == [8192]
     assert not any(name == "vm.lru_stop" for name, _ in harness.logs)
+
+
+def test_a_waiting_work_vm_keeps_its_vcpus_from_a_new_session(harness: Harness) -> None:
+    """ADR-364 addendum 1, fewest active first: 12 cores leave 10 vCPUs, one running VM of 4 leaves 6; a work VM of 4
+    vCPUs waits with fewer active instances, so a new session leaves it its vCPUs (`turn`) although the memory holds
+    both; once it is gone the session starts."""
+    from agent_runner.admission import WORK  # noqa: PLC0415
+
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    harness.cores = 12
+    first = harness.run(ensure(wg=WG_A))
+    harness.session(first.id, WG_A, "working")
+
+    async def body(manager: VmManager) -> Any:
+        async with manager.env.admission.waits(WORK, 8192, cpus=4):
+            with pytest.raises(RunnerError) as caught:
+                await manager.ensure_vm(ORG, WG_B)
+        second = await manager.ensure_vm(ORG, WG_B)
+        return caught.value.name, second.state
+
+    assert harness.run(body) == ("turn", "running")
+
+
+@pytest.mark.parametrize("yields", [True, False])
+def test_idle_work_vms_give_their_vcpus_to_a_workgroup_vm_unless_they_became_busy(
+    harness: Harness, yields: bool
+) -> None:
+    """ADR-364 addendum 1: 9 cores leave 7 vCPUs; an idle work VM reserves 4, so 3 are free now. Asked for the one vCPU
+    it lacks, it gives way and the workgroup VM starts; one that became busy meanwhile keeps its vCPUs, and the start is
+    refused (`cpu`) - read again from the rows, never overcommitted."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    harness.cores = 9
+    harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192, cpus=4, yielding_cpus=4)
+    harness.yields = yields
+
+    async def body(manager: VmManager) -> Any:
+        try:
+            return (await manager.ensure_vm(ORG, WG_A)).state
+        except RunnerError as error:
+            return error.name
+
+    assert harness.run(body) == ("running" if yields else "cpu")
+    # a VM that kept its vCPUs is asked once more after the pool: nothing else gives way, so the start waits
+    assert harness.reclaimed_cpus == ([1] if yields else [1, 1])
+
+
+def test_the_holds_of_builds_are_granted_in_turn_and_wait_with_a_ticket(harness: Harness) -> None:
+    """ADR-364 addendum 1: 10 cores leave 8 vCPUs; a running VM reserves 4. The hold of a crashed build goes, the
+    oldest waiting build (4) is granted, the next one waits with a ticket that keeps its vCPUs from a new session
+    (`turn`); once the first build ended and deleted its hold, the second is granted and its ticket goes."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    harness.cores = 10
+    running = harness.run(ensure(wg=WG_A))
+    harness.session(running.id, WG_A, "working")
+    ended = subprocess.run(["/bin/sh", "-c", "echo $$"], capture_output=True, text=True, check=True)
+    for holder, pid, state, minute in (
+        ("crashed-build", int(ended.stdout), "granted", 0),
+        ("golden-build", os.getpid(), "waiting", 1),
+        ("workvm-image-build", os.getpid(), "waiting", 2),
+    ):
+        harness.sql(
+            "INSERT INTO runner.vcpu_hold (holder, pid, cpus, memory_mib, state, since)"
+            " VALUES (%s, %s, 4, 8192, %s, %s)",
+            (holder, pid, state, NOW + timedelta(minutes=minute)),
+        )
+
+    async def body(manager: VmManager) -> Any:
+        first = await manager.hold_pass()
+        builds = [(ticket.kind, ticket.cpus) for ticket in manager.env.admission.live() if ticket.kind == "build"]
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_B)
+        harness.sql("DELETE FROM runner.vcpu_hold WHERE holder = 'golden-build'")  # the first build ended
+        second = await manager.hold_pass()
+        left = [ticket.kind for ticket in manager.env.admission.live() if ticket.kind == "build"]
+        return first, builds, caught.value.name, second, left
+
+    assert harness.run(body) == (1, [("build", 4)], "turn", 1, [])
+    assert harness.sql("SELECT holder, state FROM runner.vcpu_hold ORDER BY holder") == [
+        {"holder": "workvm-image-build", "state": "granted"}
+    ]
+    names = [name for name, _ in harness.logs]
+    assert ("vm.hold_dropped", {"holder": "crashed-build"}) in harness.logs
+    assert names.count("vm.hold_granted") == 2
+    assert ("vm.hold_waiting", {"holder": "workvm-image-build", "cpus": 4, "reason": "cpu"}) in harness.logs
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_a_vm_of_an_older_size_is_restarted_with_its_own_vcpus(harness: Harness, busy: bool) -> None:
+    """ADR-364 addendum 1: a stopped VM of an older size (8 vCPUs) is restarted for its sessions with its own 8, not
+    with the 4 of `VM_CPUS` now. 10 cores leave 8; another workgroup's VM reserves 4: when it is busy the restart
+    waits for CPU (as 4 it would have overcommitted by 4), when it is idle it is stopped and the restart starts."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0, cpus=8)
+    old = stop_vm_of(harness)
+    harness.settings = settings(pool_size=0)  # `VM_CPUS` lowered to 4
+    other = harness.run(ensure(wg=WG_B))
+    if busy:
+        harness.session(other.id, WG_B, "working")
+    harness.cores = 10
+    harness.now = NOW + timedelta(hours=1)
+
+    async def body(manager: VmManager) -> Any:
+        try:
+            return (await manager.ensure_vm(ORG, WG_A, prefer=[old.id])).id
+        except RunnerError as error:
+            return error.name
+
+    assert harness.run(body) == ("cpu" if busy else old.id)
+    assert harness.sql("SELECT cpus FROM runner.vm WHERE id = %s", (old.id,)) == [{"cpus": 8}]
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_pool_vm_that_frees_too_few_vcpus_is_followed_by_the_lru_stop(harness: Harness, busy: bool) -> None:
+    """ADR-364 addendum 1: 9 cores leave 7 vCPUs; the VM of another workgroup (4) and an outdated pool VM (4) reserve 8,
+    above the budget. The pool VM goes and leaves 3 - not enough for a VM of 4 - so the idle VM of the other workgroup
+    is stopped and the new VM starts; when that VM is busy, nothing more gives way and the start waits for CPU."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    other = harness.run(ensure(wg=WG_A))
+    if busy:
+        harness.session(other.id, WG_A, "working")
+    harness.settings = settings(pool_size=1)
+    assert harness.run(lambda manager: manager.refill()) == 1
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+    harness.add_golden("g2", minute=5)  # the pool VM is of an older golden: the new VM is a clone
+    harness.cores = 9
+    harness.now = NOW + timedelta(hours=1)
+
+    async def body(manager: VmManager) -> Any:
+        try:
+            return (await manager.ensure_vm(ORG, WG_C)).state
+        except RunnerError as error:
+            return error.name
+
+    assert harness.run(body) == ("cpu" if busy else "running")
+    assert any(name == "vm.slot_from_pool" for name, _ in harness.logs)
+    states = {row["id"]: row["state"] for row in harness.vms()}
+    assert states[other.id] == ("running" if busy else "stopped")
+    assert (("vm.lru_stop", {"vm_id": other.id}) in harness.logs) is not busy
 
 
 @pytest.mark.parametrize(("cores", "disk", "reason"), [(5, None, "cpu"), (None, 1024, "disk")])
@@ -1009,10 +1153,26 @@ def test_refill_counts_reserved_slots(harness: Harness) -> None:
     harness.physical_mib = 32768 + 8400
 
     async def body(manager: VmManager) -> Any:
-        manager.reserved = 1
-        return await manager.refill()
+        manager._claims.append((4, 8192))  # a clone in flight claims the one slot
+        return await manager.refill(), manager.reserved
 
-    assert harness.run(body) == 0
+    assert harness.run(body) == (0, 1)
+
+
+def test_a_claim_of_another_size_counts_with_its_own_size(harness: Harness) -> None:
+    """A restart of a VM of an older size holds its own vCPUs and memory while it starts (ADR-364 addendum 1): the
+    capacity and the admission's pending count them, not the size of a new VM."""
+    harness.cores = 36
+
+    async def body(manager: VmManager) -> Any:
+        manager._claims.append((8, 16384))
+        capacity = await manager.capacity()
+        admission = manager.env.admission
+        return capacity.cpu, capacity.promised_mib, admission.pending_cpus(), admission.pending()
+
+    cpu, promised, pending_cpus, pending = harness.run(body)
+    assert (cpu.reserved, pending_cpus) == (8, 8)
+    assert promised == pending == 16384 + 208
 
 
 def test_tokens_never_appear_in_logs_or_events(harness: Harness) -> None:
@@ -1069,7 +1229,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
         arrived: list[int] = []
         both = asyncio.Event()
 
-        async def capacity(in_flight: int = 0) -> Any:
+        async def capacity(in_flight: int = 0, **extra: int) -> Any:
             # Both checks start before either finishes (the store query is the await between check and claim).
             arrived.append(in_flight)
             if len(arrived) == 2:
@@ -1077,7 +1237,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
             if len(arrived) <= 2:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(both.wait(), 0.5)
-            return await original(in_flight)
+            return await original(in_flight, **extra)
 
         manager.env.capacity = capacity  # type: ignore[method-assign]
         results = await asyncio.gather(

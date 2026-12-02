@@ -185,9 +185,9 @@ def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
         original = manager._take_slot
         cores = iter([36])  # the restart gets its vCPUs; then only 3 are left for VMs (5 cores)
 
-        async def take(wg_id: str | None, *, evict: bool) -> None:
+        async def take(wg_id: str | None, **options: Any) -> None:
             harness.cores = next(cores, 5)
-            await original(wg_id, evict=evict)
+            await original(wg_id, **options)
 
         manager._take_slot = take  # type: ignore[method-assign]
         with pytest.raises(RunnerError) as caught:

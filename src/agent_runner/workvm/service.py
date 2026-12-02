@@ -48,6 +48,7 @@ from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
+from agent_runner.vm import holds
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import Usage, compute, cpu_book, measured_used_mib, physical_memory_mib
 from agent_runner.workvm import accounts, firewall, records, volume
@@ -403,14 +404,15 @@ def workvms_for(context: Any) -> WorkVms | None:
     async def free_memory_mib() -> int:
         """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has
         free beyond its base need and the bounded promise of the VMs of every kind (`vm.capacity.compute`; without a
-        measurement the promise counts), less a workgroup VM admitted and in flight."""
+        measurement the promise counts), less a workgroup VM admitted and in flight and the build VMs of granted holds
+        (`vm.holds`)."""
         count = len(await records.live(db, *records.MEMORY_STATES)) + len(await records.pool(db))
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,
             vm_memory_mib=config.vm_memory_mib,
             vms=await vm_records.slot_rows(db),
-            other=Usage(vms=count, memory_mib=await records.memory_in_use(db)),
+            other=Usage(vms=count, memory_mib=await records.memory_in_use(db)) + await holds.granted_usage(db),
             measured_used_mib=await asyncio.to_thread(measured_used_mib),
         )
         return found.balance_mib - device_admission.pending()
@@ -418,12 +420,13 @@ def workvms_for(context: Any) -> WorkVms | None:
     async def free_cpus() -> int | None:
         """The vCPUs a new VM may reserve now (ADR-364 addendum 1), negative while the device runs above its budget:
         the cores minus the host reserve, less the vCPUs of every workgroup and pool VM, work VM and work VM pool entry
-        that is not stopped, less the workgroup VMs admitted and in flight; None when the cores are unknown."""
+        that is not stopped and of every build VM of a granted hold (`vm.holds`), less the workgroup VMs admitted and
+        in flight; None when the cores are unknown."""
         book = cpu_book(
             os.cpu_count(),
             [(state, cpus) for state, _memory, cpus in await vm_records.slot_rows(db)],
             in_flight_cpus=device_admission.pending_cpus(),
-            other=Usage(cpus=await records.cpus_in_use(db, SIZES[POOL_SIZE][0])),
+            other=Usage(cpus=await records.cpus_in_use(db, SIZES[POOL_SIZE][0])) + await holds.granted_usage(db),
         )
         return None if book is None else book.free
 

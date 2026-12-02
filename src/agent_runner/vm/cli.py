@@ -40,7 +40,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.store.cluster import start_store, stop_store, store_exists
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import cli_pool, cli_replace, golden, lima
+from agent_runner.vm import cli_pool, cli_replace, golden, holds, lima
+from agent_runner.workvm.manager import POOL_SIZE, SIZES
 
 EXIT_OK = 0
 IMAGE_LOG = "image.log"
@@ -71,6 +72,16 @@ def register(subparsers: Any) -> None:
     adopt.set_defaults(handler=cmd_adopt)
     cli_pool.register(subparsers)
     cli_replace.register(subparsers)
+
+
+def build_hold(dsn: str, holder: str, *, cpus: int, memory_mib: int) -> contextlib.AbstractContextManager[None]:
+    """The hold of a build VM of `cpus` vCPUs and `memory_mib` (`vm.holds.held`, ADR-364 addendum 1): the daemon grants
+    it under its admission, or - when no daemon runs - the build itself once the vCPUs fit beside every VM."""
+
+    def alone(conn: Any) -> bool:
+        return holds.fits_alone(conn, holds.host_cores(), cpus, SIZES[POOL_SIZE][0])
+
+    return holds.held(dsn, holder, cpus=cpus, memory_mib=memory_mib, alone=alone)
 
 
 def make_lima(config: Config, env: Any) -> lima.Lima:
@@ -138,7 +149,12 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
         raise RunnerError("test_mode_required", "test-model-port")
     source = golden.load_source(config.golden_template)
     _prepare(config)
-    with store(config, ctx) as dsn, tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="image-") as scratch:
+    with (
+        store(config, ctx) as dsn,
+        tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="image-") as scratch,
+        # the build VM reserves its vCPUs and memory through the device's admission (ADR-364 addendum 1)
+        build_hold(dsn, holds.GOLDEN_HOLDER, cpus=config.vm_cpus, memory_mib=config.vm_memory_mib),
+    ):
         builder = _builder(config, ctx, dsn, Path(scratch))
         result = builder.build(
             source,

@@ -212,8 +212,9 @@ other VMs ran `pytest -n 12`. Memory had no such problem: it is admitted by the 
 ### Decision
 
 1. **Admission by reserved vCPUs, not by load.** Every VM reserves its vCPUs while it is not stopped - workgroup VMs
-   and their warm pool, VMs being started or cloned, work, login, browser and test run VMs, CI VMs and the warm work VM
-   pool. The sum over all of them never exceeds the device's cores minus `HOST_CPU_RESERVE`:
+   and their warm pool, VMs being started or cloned (a restart of a VM of an older size with its own size), work,
+   login, browser and test run VMs, CI VMs, the warm work VM pool and the build VMs of the golden and work image builds
+   (point 7). The sum over all of them never exceeds the device's cores minus `HOST_CPU_RESERVE`:
 
        vcpu budget = cores - HOST_CPU_RESERVE          (vm.capacity.vcpu_budget)
        a new VM of n vCPUs is admitted when  reserved + in flight + n <= vcpu budget
@@ -246,8 +247,9 @@ other VMs ran `pytest -n 12`. Memory had no such problem: it is admitted by the 
      may exceed the physical cores. Nothing stops the framework itself from overcommitting; this admission is what
      does. `taskpolicy`/`renice` on the VM's process could lower its priority but bounds nothing, so it is not used.
    - **Remaining**: the cores of the device include its efficiency cores; a vCPU the scheduler puts there runs slower.
-     The host reserve absorbs the host's own threads; a host that needs more than 2 cores for itself (for example while
-     it builds a golden) can still take time from the VMs - the device sample (08-monitoring.md) shows it.
+     The host reserve absorbs the host's own threads (macOS, the runner, its store, the Lima host agents); a host that
+     needs more than 2 cores for itself can still take time from the VMs - the device sample (08-monitoring.md) shows
+     it. Build VMs are no host load: they are admitted like every VM (point 7).
 4. **Placement across devices.** A current runner's `vm_slots_free` counts only VMs of the default size whose memory
    **and** vCPUs fit, so a device whose cores are reserved offers no slot and the hub places elsewhere; among devices
    with the same level and free slots the one with more free vCPUs goes first, then more free memory
@@ -268,6 +270,16 @@ other VMs ran `pytest -n 12`. Memory had no such problem: it is admitted by the 
    ended. `vcpus_reserved` shows the excess, the warning is up, and every new VM waits (`cpu`) until VMs stop or end and
    the sum is back under the budget; idle work VMs give way to a waiting request as usual. Roll-out: hub first, then
    runners (an older hub closes a heartbeat with the new counters).
+7. **Builds.** The golden build (`agent-runner image build`) and the work image build (`agent-runner workvm image
+   build`) run in their own process - an operator's command or the scheduled maintenance run - and start a real VM. They
+   pass the same admission through a hold in the store (`runner.vcpu_hold`, migration `0057_vcpu_hold`, `vm.holds`):
+   the build asks with its vCPUs and memory and waits; the daemon grants holds under its admission lock when they fit
+   now (`VmManager.hold_pass`, every 5 s), a waiting hold keeps a ticket so newer requests leave it the room, a granted
+   hold counts like a running VM everywhere until the build deletes it, and the hold of a build whose process ended
+   goes. Only the daemon knows the VMs it is starting, so a build never grants itself while a daemon runs; without one
+   (no store connection of `application_name` `agent-runner`) nothing else starts and the build grants itself once its
+   vCPUs fit beside every VM. A hold not granted within an hour ends the build with `capacity_exhausted` `cpu`. The work
+   image build VM is started with the size its hold reserves (a standard work VM), not the template's.
 
 ### Consequences
 

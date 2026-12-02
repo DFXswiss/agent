@@ -64,8 +64,10 @@ from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.vm import cli as vm_cli
+from agent_runner.vm import holds
 from agent_runner.vm.capacity import physical_memory_mib
 from agent_runner.workvm import accounts, firewall, image, service, volume
+from agent_runner.workvm.manager import POOL_SIZE, SIZES
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -612,9 +614,13 @@ def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
     def announce(name: str, fields: dict[str, str | int | bool]) -> None:
         ctx.out.fact(name, fields)
 
+    cpus, memory_mib, disk_gib = SIZES[POOL_SIZE]
     with (
         vm_cli.store(config, ctx) as dsn,
         tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="workvm-image-") as scratch,
+        # the build VM (a standard work VM) reserves its vCPUs and memory through the device's admission (ADR-364
+        # addendum 1)
+        vm_cli.build_hold(dsn, holds.WORKVM_IMAGE_HOLDER, cpus=cpus, memory_mib=memory_mib),
     ):
         builder = image.Builder(
             lima=image_lima(config, ctx.host.env),
@@ -624,6 +630,7 @@ def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
             export_dir=None if config.workvm_slots_self else service.IMAGES_DIR,
             announce=announce,
             log=_image_log(config),
+            size=(cpus, memory_mib, disk_gib),
         )
         built = builder.build(args.name)
     ctx.out.fact("workvm.image", {"name": built.name, "state": "ready", "seconds": f"{built.seconds:.3f}"})

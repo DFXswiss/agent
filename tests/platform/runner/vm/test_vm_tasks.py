@@ -68,6 +68,10 @@ class Stopper:
         self.calls.append("rebuild")
         return []
 
+    async def hold_pass(self) -> int:
+        self.calls.append("hold")
+        return 0
+
     def turn(self, name: str) -> None:
         self.calls.append(name)
         if self.calls.count(name) >= self.rounds:
@@ -166,7 +170,10 @@ def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: An
     assert calls[0] == "reconciled"
     assert calls.count("health") == 13
     assert calls.count("idle") == 1
-    assert calls.index("idle") == calls.index("health") + 12 + 1
+    # the holds of builds are granted every round, after the probe (ADR-364 addendum 1)
+    assert calls[1:3] == ["health", "hold"]
+    assert calls.count("hold") == 13
+    assert calls[-3:] == ["health", "idle", "hold"]  # the 13th round, 60 s after the first
     assert set(fake_clock.sleeps) == {5.0}
 
 

@@ -67,6 +67,7 @@ from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.vm import records
 from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, vm_footprint_mib
+from agent_runner.vm.holds import process_alive
 from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
 from agent_runner.vm.room import Room
@@ -235,6 +236,8 @@ class VmEnv:
     (ADR-364)."""
     # The build records of the goldens (`$AGENT_RUNNER_HOME/golden`), removed with an unused golden (HOT-38).
     golden_records: Path | None = None
+    alive: Callable[[int], bool] = process_alive
+    """Whether a build process still runs (`vm.holds.drop_dead`: the hold of a build that crashed goes)."""
 
     # -- helpers shared by pool and lifecycle ------------------------------------------------------------------
 
@@ -338,9 +341,10 @@ class VmEnv:
         self.log("vm.deleted", {"vm_id": row.id, "lima_name": row.lima_name})
         return deleted
 
-    async def capacity(self, in_flight: int = 0) -> Capacity:
+    async def capacity(self, in_flight: int = 0, *, in_flight_cpus: int = 0, in_flight_mib: int = 0) -> Capacity:
         """The device's capacity now: the VM rows, the other areas, the memory the host really uses (ADR-364) and the
-        vCPUs every VM reserves of the host's cores (ADR-364 addendum 1)."""
+        vCPUs every VM reserves of the host's cores (ADR-364 addendum 1); `in_flight` VMs of the default size are being
+        started, `in_flight_cpus`/`in_flight_mib` what they hold beyond that size (a restart of an older size)."""
         return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
@@ -351,6 +355,8 @@ class VmEnv:
             measured_used_mib=await self.blocking(self.measured_used_mib),
             cores=self.cpus(),
             vm_cpus=self.settings.cpus,
+            in_flight_cpus=in_flight_cpus,
+            in_flight_mib=in_flight_mib,
         )
 
     def new_ids(self) -> tuple[str, str]:

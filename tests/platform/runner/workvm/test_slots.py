@@ -26,7 +26,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records, service
-from agent_runner.workvm.manager import WAIT_TEXT, CallFailed, SlotState, Waiter, WorkVms
+from agent_runner.workvm.manager import WAIT_TEXT, CallFailed, Deps, SlotState, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
@@ -639,6 +639,36 @@ def test_an_idle_work_vm_gives_its_vcpus_to_a_request_that_lacks_them(world: Wor
     assert any("gave_way need_mib=0 need_cpus=4 released_mib=8192 released_cpus=4" in line for line in world.logs)
 
 
+def test_without_a_vcpu_reading_the_cores_are_not_judged() -> None:
+    """`Deps.free_cpus` defaults to unknown cores (None): a manager wired without it is judged by its memory alone."""
+    found = {item.name: item for item in dataclasses.fields(Deps)}["free_cpus"].default_factory
+    assert callable(found)
+    assert asyncio.run(found()()) is None
+
+
+def test_can_start_needs_an_image_a_slot_and_the_vcpus(world: World) -> None:
+    """The look of the CI controller (`can_start`): no work image, no free slot or too few vCPUs - no start."""
+    world.settings = dataclasses.replace(world.settings, slots=1, pool_size=0)
+    image = world.image
+    world.image = None
+
+    async def nothing(vms: WorkVms) -> bool:
+        return await vms.can_start("standard")  # no work image is offered
+
+    assert world.run(nothing) is False
+    world.image = image
+
+    async def body(vms: WorkVms) -> list[bool]:
+        world.free_cpus = 3
+        short = await vms.can_start("standard")  # 4 vCPUs do not fit into 3
+        world.free_cpus = 4
+        fits = await vms.can_start("standard")
+        await vms.request(of(TASK), {})  # the one slot is held now
+        return [short, fits, await vms.can_start("standard")]
+
+    assert world.run(body) == [False, True, False]
+
+
 def test_a_larger_request_waits_for_cpu_while_the_vcpus_of_a_busy_vm_stay_reserved(world: World) -> None:
     """ADR-364 addendum 1: a `large` request (8 vCPUs) on a device with 6 free vCPUs and a busy VM never starts
     overcommitted: nothing idle can give way, so it waits for CPU and times out with that reason."""
@@ -674,7 +704,7 @@ def test_an_idle_work_vm_gives_way_before_a_stopped_vm_waits_to_start_again(worl
 
     assert world.run(body) == [False, "running", "stopped"]
     assert [reason for state, reason in states(world) if state == "stopped"] == ["idle", "idle"]
-    assert any("gave_way need_mib=7376 released_mib=8192" in line for line in world.logs)
+    assert any("gave_way need_mib=7376 need_cpus=0 released_mib=8192 released_cpus=4" in line for line in world.logs)
 
 
 def test_the_pressure_pass_stops_idle_vms_while_the_host_is_short(world: World) -> None:

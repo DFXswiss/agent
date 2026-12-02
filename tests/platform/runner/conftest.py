@@ -30,6 +30,7 @@ from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
 from agent_runner.sync import outbox as runner_outbox
 from agent_runner.vm import capacity as vm_capacity
+from agent_runner.vm import holds as vm_holds
 from tests.platform.contracts.audit_rows import audit_refusal
 
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
@@ -43,6 +44,14 @@ def _host_memory_unmeasured(monkeypatch: pytest.MonkeyPatch) -> None:
     capacity counts the promise, so every test sees the same host; a test that measures passes its own reading."""
     monkeypatch.setattr(vm_capacity, "VM_STAT", "/nonexistent/vm_stat")
     monkeypatch.setattr(vm_capacity, "HELD", vm_capacity.HeldReading())
+
+
+@pytest.fixture(autouse=True)
+def _host_cores_of_the_platform_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The build commands judge the vCPUs of their build VM by the cores of the machine (`vm.holds.fits_alone`, ADR-364
+    addendum 1): the runner's tests see the 36 cores of the platform device, not those of the machine they run on; a
+    test about the cores passes its own."""
+    monkeypatch.setattr(vm_holds, "host_cores", lambda: 36)
 
 
 @pytest.fixture(autouse=True)

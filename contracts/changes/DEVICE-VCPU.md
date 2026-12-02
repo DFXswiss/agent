@@ -9,7 +9,8 @@ validates no part of `$defs/capacity` (`scripts/guest_version.py`), so its versi
   - `vcpus_total`: the vCPUs the VMs of the device may reserve together, its cores minus `HOST_CPU_RESERVE` (2;
     `vm.capacity.vcpu_budget`);
   - `vcpus_reserved`: the vCPUs of every VM that is not stopped, of every kind (workgroup and pool VMs, VMs in flight,
-    work, login, browser, test and CI VMs and the warm work VM pool; `vm.capacity.CpuBook`). It is above
+    work, login, browser, test and CI VMs, the warm work VM pool and the build VMs of granted holds; `vm.capacity.
+    CpuBook`, `vm.holds`). It is above
     `vcpus_total` only after a deploy onto a device that ran more: nothing running is ended, no new VM starts until the
     sum is back under the budget.
 - The runner's admission counts these vCPUs instead of the load, so such a runner no longer sends `cpu_load_max_pct`

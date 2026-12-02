@@ -120,6 +120,7 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
         "vms": [],
         "sessions": [],
         "workvm": None,
+        "held_cpus": 0,
         "kinds": [],
         "goldens": [],
     }
@@ -149,13 +150,18 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
             states = list(SLOT_STATES)
             slots = conn.execute(WORKVM_SLOTS, (states, states, states)).fetchone()
             kinds = conn.execute(ADMISSION, (ACTIVE_VM_STATES, ACTIVE_WORKVM_STATES, list(admission.KINDS))).fetchall()
+            held = conn.execute(
+                "SELECT coalesce(sum(cpus), 0) FROM runner.vcpu_hold WHERE state = 'granted'"
+            ).fetchone()
             goldens = guest_stand.golden_uses(conn, lima)
     except psycopg.Error:
         raise RunnerError("store_unavailable") from None
     assert row is not None
     assert counts is not None
     assert slots is not None
+    assert held is not None
     return {
+        "held_cpus": int(held[0]),
         "state": state,
         "last": int(row[0]),
         "backlog": int(row[1]),
@@ -226,7 +232,8 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     slots = [(str(vm[2]), int(vm[5]), int(vm[6])) for vm in found["vms"]]
     physical = capacity_module.physical_memory_mib()
     held = capacity_module.SLOT_STATES
-    work_cpus = 0 if found["workvm"] is None else found["workvm"][6]
+    # the work VMs and their pool, and the build VMs of granted holds (`vm.holds`)
+    work_cpus = (0 if found["workvm"] is None else found["workvm"][6]) + found["held_cpus"]
     capacity = capacity_module.compute(
         physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,

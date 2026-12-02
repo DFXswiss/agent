@@ -32,6 +32,7 @@ from psycopg.rows import dict_row
 from agent_guest.config import load_config
 from agent_guest.control import ControlService
 from agent_runner.store.pool import open_pool
+from agent_runner.vm import holds
 from agent_runner.vm.capacity import NO_USAGE, Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
@@ -240,7 +241,8 @@ class Harness:
             self.logs.append((name, fields))
 
         async def other_usage() -> Usage:
-            return self.other
+            # as the registry's providers in production: the other areas, and the VM area's build VMs of granted holds
+            return self.other + await holds.granted_usage(db)
 
         async def reclaim(need_mib: int, need_cpus: int = 0) -> int:
             """The other areas' VMs give way (as if idle) and are gone - unless they became busy (`yields`)."""

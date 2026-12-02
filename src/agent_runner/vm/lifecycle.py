@@ -130,16 +130,17 @@ from datetime import timedelta
 from typing import NoReturn
 
 from agent_runner import registry
-from agent_runner.admission import SESSION, Demand
+from agent_runner.admission import SESSION, Demand, Ticket
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.vm import guest_stand, records
+from agent_runner.vm import guest_stand, holds, records
 from agent_runner.vm.capacity import Candidate, Capacity, cpu_load_pct, lru_victim, vm_footprint_mib
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
+from agent_runner.vm.holds import BUILD
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
 from agent_runner.vm.records import GoldenRef, VmRow
@@ -230,11 +231,18 @@ class VmManager:
         self.retire = retire if retire is not None else Retire()
         self.provisioner = Provisioner(env)
         self.pool = Pool(env, self.provisioner, on_change=self.wake_refill, reserved=lambda: self.reserved)
-        # Slots claimed by a running restart or hot-path clone (counted as used until it finished).
-        self.reserved = 0
+        # Slots claimed by a running restart or hot-path clone, each with its `(cpus, memory_mib)`: a restart claims the
+        # size of its row, which may be an older one (counted as used until it finished).
+        self._claims: list[tuple[int, int]] = []
+        # The admission tickets of the builds whose holds wait for their vCPUs (`hold_pass`), by holder.
+        self._hold_tickets: dict[str, Ticket] = {}
         # the workgroup VMs admitted and still in flight count for every kind (the device's one admission)
-        env.admission.pending = lambda: (self.pool.filling + self.reserved) * vm_footprint_mib(env.settings.memory_mib)
-        env.admission.pending_cpus = lambda: (self.pool.filling + self.reserved) * env.settings.cpus
+        env.admission.pending = lambda: self.pool.filling * vm_footprint_mib(env.settings.memory_mib) + sum(
+            vm_footprint_mib(memory) for _cpus, memory in self._claims
+        )
+        env.admission.pending_cpus = lambda: self.pool.filling * env.settings.cpus + sum(
+            cpus for cpus, _memory in self._claims
+        )
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
         self._locks: dict[str, asyncio.Lock] = {}
@@ -276,8 +284,54 @@ class VmManager:
     def reconciled(self) -> bool:
         return self._reconciled.is_set()
 
+    @property
+    def reserved(self) -> int:
+        """Slots claimed by a running restart or hot-path clone."""
+        return len(self._claims)
+
+    async def hold_pass(self) -> int:
+        """Grant the waiting holds of builds (`vm.holds`, ADR-364 addendum 1) under the admission's lock, oldest first,
+        while their vCPUs and memory fit now; the first that does not fit stops the pass, and every hold that still
+        waits keeps a ticket of kind `BUILD` in the admission, so freed room goes to it before newer requests. Holds of
+        builds whose process ended go first. Returns the holds granted."""
+        env = self.env
+        for holder in await holds.drop_dead(env.db, env.alive):
+            env.log("vm.hold_dropped", {"holder": holder})
+        granted = 0
+        async with self.pool.slot_lock:
+            waiting = await holds.waiting(env.db)
+            for hold in waiting:
+                capacity = await self.capacity()
+                if not capacity.fits(vm_footprint_mib(hold.memory_mib), cpus=hold.cpus, now=True):
+                    break
+                if await holds.grant(env.db, hold.holder):
+                    granted += 1
+                    env.log("vm.hold_granted", {"holder": hold.holder, "cpus": hold.cpus, "memory_mib": hold.memory_mib})
+            still = {hold.holder: hold for hold in await holds.waiting(env.db)}
+            admission = env.admission
+            for holder, ticket in list(self._hold_tickets.items()):
+                if holder not in still:
+                    admission.tickets.remove(ticket)
+                    del self._hold_tickets[holder]
+            for holder, hold in still.items():
+                if holder not in self._hold_tickets:
+                    ticket = Ticket(BUILD, vm_footprint_mib(hold.memory_mib), admission.clock(), cpus=hold.cpus)
+                    admission.tickets.append(ticket)
+                    self._hold_tickets[holder] = ticket
+                    env.log("vm.hold_waiting", {"holder": holder, "cpus": hold.cpus, "reason": "cpu"})
+        return granted
+
+    def _in_flight(self) -> dict[str, int]:
+        """What the claims hold beyond as many VMs of the default size (a restart of an older size, ADR-364 addendum
+        1): the vCPUs and the memory with its host share, for `VmEnv.capacity`."""
+        settings = self.env.settings
+        return {
+            "in_flight_cpus": sum(cpus - settings.cpus for cpus, _memory in self._claims),
+            "in_flight_mib": sum(memory - settings.memory_mib for _cpus, memory in self._claims),
+        }
+
     async def capacity(self) -> Capacity:
-        return await self.env.capacity(self.pool.filling + self.reserved)
+        return await self.env.capacity(self.pool.filling + self.reserved, **self._in_flight())
 
     async def report(self) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
@@ -288,7 +342,7 @@ class VmManager:
         env = self.env
         load = await env.admission.cpu_load()
         # no free vCPU for a VM of the default size: `vm_slots_free` is 0, the hub places elsewhere (ADR-364 addendum 1)
-        capacity = await env.capacity(self.pool.filling + self.reserved)
+        capacity = await self.capacity()
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None:
@@ -757,7 +811,8 @@ class VmManager:
     async def _restart(self, row: VmRow, *, evict: bool = True) -> VmRow:
         """Start a stopped (or interrupted `stopping`) VM of the workgroup again."""
         env = self.env
-        async with self._slot(row.wg_id, evict=evict):
+        # admitted with the size of the row: a VM of an older size starts with its own vCPUs (ADR-364 addendum 1)
+        async with self._slot(row.wg_id, evict=evict, size=(row.cpus, row.memory_mib)):
             try:
                 await self._start_assigned(row)
             except (RunnerError, GuestError) as exc:
@@ -842,39 +897,44 @@ class VmManager:
         return health.state == "assigned" and health.wg_id == row.wg_id
 
     @contextlib.asynccontextmanager
-    async def _slot(self, wg_id: str | None, *, evict: bool = True) -> AsyncIterator[Callable[[], None]]:
-        """Claim one slot for a restart or clone while it runs (section 3.4), or raise `capacity_exhausted`; without
-        `evict` no other workgroup's VM is stopped for it (a pool VM may still be given up).
+    async def _slot(
+        self, wg_id: str | None, *, evict: bool = True, size: tuple[int, int] | None = None
+    ) -> AsyncIterator[Callable[[], None]]:
+        """Claim one slot for a restart or clone of `size` (`(cpus, memory_mib)`, default the size of a new VM) while
+        it runs (section 3.4), or raise `capacity_exhausted`; without `evict` no other workgroup's VM is stopped for it
+        (a pool VM may still be given up).
 
         Yields `release`: a clone calls it once its `assigning` row exists, because from then on the row occupies the
         slot (`capacity.SLOT_STATES`); counting both would take two slots per clone (PFM-01, PERF-05). A restart keeps
         its reservation to the end (a `stopping` row it restarts counts twice meanwhile, on the safe side).
         """
+        claim = size if size is not None else (self.env.settings.cpus, self.env.settings.memory_mib)
         # Check and claim under the pool's slot lock (the check awaits the store): a concurrent clone, restart or
         # refill sees the slot as used.
         async with self.pool.slot_lock:
-            await self._free_slot(wg_id, evict=evict)
-            self.reserved += 1
+            await self._free_slot(wg_id, evict=evict, size=claim)
+            self._claims.append(claim)
         held = True
 
         def release() -> None:
             nonlocal held
             if held:
                 held = False
-                self.reserved -= 1
+                self._claims.remove(claim)
 
         try:
             yield release
         finally:
             release()
 
-    async def _free_slot(self, wg_id: str | None, *, evict: bool = True) -> None:
+    async def _free_slot(self, wg_id: str | None, *, evict: bool = True, size: tuple[int, int]) -> None:
         """The device's one admission for a workgroup VM (kind `SESSION`, 05-runner.md section 3.8): a refusal keeps
         the session's place (its age) while the hub places its next attempt, here or on another device."""
+        cpus, memory_mib = size
         try:
-            await self._take_slot(wg_id, evict=evict)
+            await self._take_slot(wg_id, evict=evict, cpus=cpus, memory_mib=memory_mib)
         except RunnerError:
-            await self.env.admission.refused(SESSION, self.env.settings.memory_mib, self.env.settings.cpus)
+            await self.env.admission.refused(SESSION, memory_mib, cpus)
             raise
         await self.env.admission.started(SESSION)
 
@@ -893,15 +953,16 @@ class VmManager:
         room = capacity.cpu_room(now=True)
         return 0 if room is None else max(cpus - room, 0)
 
-    async def _take_slot(self, wg_id: str | None, *, evict: bool) -> None:
+    async def _take_slot(self, wg_id: str | None, *, evict: bool, cpus: int, memory_mib: int) -> None:
+        """Admit a workgroup VM of `cpus` vCPUs and `memory_mib` (section 3.4) or raise `capacity_exhausted` with the
+        short resource; what is idle gives way first, running work is never ended."""
         env = self.env
         disk = env.disk_free_mib()
         if disk is not None and disk < env.settings.disk_gib * 1024:
             raise RunnerError("capacity_exhausted", "disk")
         capacity = await self.capacity()
-        cpus = env.settings.cpus
         # fewest active first: waiting requests of another kind that go first keep the RAM and vCPUs they need
-        demand = Demand(SESSION, vm_footprint_mib(env.settings.memory_mib), cpus=cpus)  # with its host share
+        demand = Demand(SESSION, vm_footprint_mib(memory_mib), cpus=cpus)  # with its host share
         ahead_mib, ahead_cpus = await env.admission.ahead(demand, env.admission.hold(SESSION))
         cpu_now = capacity.cpu_room(now=True)
         if (ahead_mib and capacity.room_now_mib - ahead_mib < demand.memory_mib) or (
@@ -911,12 +972,15 @@ class VmManager:
         # the real host decides, no count of slots (ADR-364): the VM fits into the measured room, and its vCPUs beside
         # the vCPUs of every other VM into the cores minus the host reserve (addendum 1: no CPU overcommit)
         if capacity.fits(demand.memory_mib, cpus=cpus):
-            if not capacity.fits(demand.memory_mib, cpus=cpus, now=True):  # idle work VMs hold the room: they give way
-                released = await env.reclaim(env.settings.memory_mib, self._cpus_lacking(capacity, cpus))
-                env.log("vm.slot_from_work_vms", {"released_mib": released})
-                if not await self._cpus_now(cpus):  # an idle VM became busy and kept its vCPUs: never overcommit
-                    raise RunnerError("capacity_exhausted", "cpu")
-            return
+            if capacity.fits(demand.memory_mib, cpus=cpus, now=True):
+                return
+            # idle work VMs hold the room: they give way
+            released = await env.reclaim(memory_mib, self._cpus_lacking(capacity, cpus))
+            env.log("vm.slot_from_work_vms", {"released_mib": released})
+            if await self._cpus_now(cpus):
+                return
+            # one became busy and kept its vCPUs: never overcommit - the pool and idle VMs of other workgroups go next
+            capacity = await self.capacity()
         memory_short = capacity.room_mib < demand.memory_mib
         for candidate in await records.live(env.db, "pool"):
             if await env.delete(candidate, expect=("pool",)) is not None:
@@ -925,10 +989,8 @@ class VmManager:
                     return
                 break
         # idle work VMs give way (stopped, disk kept); running work is never ended
-        released = await env.reclaim(
-            env.settings.memory_mib if memory_short else 0, self._cpus_lacking(await self.capacity(), cpus)
-        )
-        if (not memory_short or released >= env.settings.memory_mib) and await self._cpus_now(cpus):
+        released = await env.reclaim(memory_mib if memory_short else 0, self._cpus_lacking(await self.capacity(), cpus))
+        if (not memory_short or released >= memory_mib) and await self._cpus_now(cpus):
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
         if evict and await self._stop_lru(wg_id) and await self._cpus_now(cpus):

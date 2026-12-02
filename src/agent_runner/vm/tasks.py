@@ -181,6 +181,8 @@ async def run_idle(context: Any) -> None:
         if clock() - last_idle >= IDLE_INTERVAL_S:
             last_idle = clock()
             await guard("idle_pass", manager.idle_pass())
+        # a build waiting for its vCPUs gets them within seconds of their being free (ADR-364 addendum 1)
+        await guard("hold_pass", manager.hold_pass())
         await sleep(HEALTH_INTERVAL_S)
 
 

@@ -806,6 +806,13 @@ use it up to 100 %.
   host really has free beyond its base need, and the bounded promise of the VMs of every kind (ADR-364); the disk it
   needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's licence, 16 §8.4) - the only fixed number;
   then the turn (above). The host's load is no check.
+- **Builds** (ADR-364 addendum 1 point 7): the golden build and the work image build run in their own process and
+  hold their VM's vCPUs and memory through the store (`runner.vcpu_hold`, `vm.holds`): a `waiting` hold is granted by
+  the daemon under the admission lock when it fits now (`VmManager.hold_pass`, task `vm-idle`, every 5 s; logged
+  `vm.hold_waiting`/`vm.hold_granted`), keeps a ticket of kind `build` while it waits, and counts like a running VM
+  once granted (the VM area's `USAGE`, the work VMs' `free_cpus`, `agent-runner status`) until the build deletes it; a
+  hold whose process ended goes (`vm.hold_dropped`). Without a running daemon the build grants itself once its vCPUs
+  fit; after an hour without a grant it ends with `capacity_exhausted` `cpu`.
 - **Above the budget after a deploy**: a device that already runs more vCPUs than its budget (before this rule
   152 vCPUs ran on 36 cores) ends nothing; every new VM waits (`cpu`) until VMs stop or end and the sum is back under
   the budget, and idle work VMs give way to a waiting request as usual.

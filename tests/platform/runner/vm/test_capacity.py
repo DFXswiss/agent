@@ -67,7 +67,8 @@ def test_capacity_low_is_true_only_when_the_host_is_really_short() -> None:
     assert low(0, 0) is True  # a device without memory for VMs
     assert low(50_000, cpu=capacity.CpuBook(34, 31)) is True  # 3 of 34 vCPUs free: under a tenth
     assert low(50_000, cpu=capacity.CpuBook(34, 30)) is False  # 4 of 34 free
-    assert low(50_000, cpu=capacity.CpuBook(34, 31, yielding=4)) is False  # idle work VMs give 4 back
+    # vCPUs idle work VMs would give back are still reserved: the hub sees the same two counters and the same rule
+    assert low(50_000, cpu=capacity.CpuBook(34, 31, yielding=4)) is True
     assert low(50_000, cpu=capacity.CpuBook(0, 0)) is True  # a device without cores for VMs
 
 
@@ -393,8 +394,7 @@ def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:
 
 
 def test_own_usage_and_disk_free() -> None:
-    assert asyncio.run(capacity.USAGE(None)) == capacity.NO_USAGE
-    assert asyncio.run(capacity.RECLAIM(None, 8192)) == 0
+    assert asyncio.run(capacity.RECLAIM(None, 8192)) == 0  # its `USAGE` (the holds of builds): `test_holds`
     assert asyncio.run(capacity.RECLAIM(None, 8192, 4)) == 0
     assert asyncio.run(pool._no_reclaim(8192)) == 0  # a `VmEnv` without other areas
     assert asyncio.run(pool._no_reclaim(8192, 4)) == 0

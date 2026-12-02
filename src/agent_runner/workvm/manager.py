@@ -296,9 +296,6 @@ class Free:
     mib: int
     cpus: int | None = None
 
-    def cpus_fit(self, cpus: int) -> bool:
-        return self.cpus is None or self.cpus >= cpus
-
 
 @dataclass(frozen=True)
 class SlotState:

@@ -135,6 +135,9 @@ class Builder:
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     token_hex: Callable[[int], str] = secrets.token_hex
     copy_disk: Callable[[Path, Path], None] = copy_sparse
+    size: tuple[int, int, int] | None = None
+    """`(cpus, memory_mib, disk_gib)` of the build VM, the size its hold reserves (ADR-364 addendum 1); None: the
+    template's."""
 
     @contextlib.contextmanager
     def _step(self, step: str, name: str) -> Iterator[None]:
@@ -201,7 +204,11 @@ class Builder:
 
     def _provision(self, name: str) -> None:
         with self._step("create", name):
-            self.lima.create(name, str(self.template))
+            if self.size is None:
+                self.lima.create(name, str(self.template))
+            else:
+                cpus, memory_mib, disk_gib = self.size
+                self.lima.create(name, str(self.template), cpus=cpus, memory_mib=memory_mib, disk_gib=disk_gib)
         with self._step("start", name):
             self.lima.start(name)
         with self._step("bundle", name):

@@ -135,9 +135,10 @@ class CpuBook:
 
     @property
     def short(self) -> bool:
-        """Less than 10 % of the budget is free for a new VM (counting what idle VMs give back), the rule of the memory
-        (`LOW_FRACTION`) in whole numbers; a device without a budget is short."""
-        return self.budget == 0 or self.room() * 10 < self.budget
+        """Less than 10 % of the budget is free (`LOW_FRACTION` in whole numbers); a device without a budget is short.
+        The vCPUs idle work VMs would give back still count as reserved: they are, until those VMs stop, and the hub
+        and the web judge the same two counters of the heartbeat (`vcpus_total`, `vcpus_reserved`) by the same rule."""
+        return self.budget == 0 or self.room(now=True) * 10 < self.budget
 
     def heartbeat(self) -> dict[str, int]:
         """The heartbeat's `vcpus_total` and `vcpus_reserved` (contracts/changes/DEVICE-VCPU.md)."""
@@ -235,13 +236,14 @@ def compute(
     cores: int | None = None,
     vm_cpus: int = 1,
     in_flight_cpus: int = 0,
+    in_flight_mib: int = 0,
 ) -> Capacity:
-    """Capacity from the VM rows `(state, memory_mib[, cpus])` plus `in_flight` VMs of the default size being created,
-    the VMs of `other` areas and the memory the host really uses (`measured_used_mib`, None: unknown) - module
-    docstring.
+    """Capacity from the VM rows `(state, memory_mib[, cpus])` plus `in_flight` VMs of the default size being created
+    (with `in_flight_mib` and `in_flight_cpus` more or less when one of them has another size), the VMs of `other`
+    areas and the memory the host really uses (`measured_used_mib`, None: unknown) - module docstring.
     Every VM costs its memory plus its host share (`VM_HOST_MIB`); `reserve_mib` None: the host's own base need
     (`host_reserve_mib`). With the host's `cores` every VM also reserves its vCPUs (a row without them none; the VMs in
-    flight `in_flight` x `vm_cpus` plus `in_flight_cpus` of other kinds): the slots count only VMs of the default size
+    flight `in_flight` x `vm_cpus` plus `in_flight_cpus`): the slots count only VMs of the default size
     (`vm_memory_mib`, `vm_cpus`) whose memory and vCPUs both fit. The default size only converts the room into VMs for
     the heartbeat; it never bounds what runs."""
     reserve = host_reserve_mib(reserve_mib)
@@ -256,7 +258,7 @@ def compute(
         in_flight_cpus=in_flight * vm_cpus + in_flight_cpus,
         other=other,
     )
-    flight = in_flight * size
+    flight = in_flight * size + in_flight_mib
     promised = sum(vm_footprint_mib(memory) for memory in occupying) + flight + other.memory_mib
     promised += other.vms * VM_HOST_MIB
     yielding = other.yielding_mib + other.yielding_vms * VM_HOST_MIB
@@ -335,9 +337,12 @@ def plausible_used_mib(measured_mib: int | None, physical_mib: int) -> int | Non
     return measured_mib
 
 
-async def own_usage(_context: Any) -> Usage:
-    """The VM area's own `USAGE`: nothing beyond its `runner.vm` rows, which `compute` counts itself."""
-    return NO_USAGE
+async def own_usage(context: Any) -> Usage:
+    """The VM area's own `USAGE` beyond its `runner.vm` rows (which `compute` counts itself): the build VMs of the
+    granted holds (`vm.holds`, ADR-364 addendum 1)."""
+    from agent_runner.vm import holds  # noqa: PLC0415 - `holds` builds on this module
+
+    return await holds.granted_usage(context.pool)
 
 
 USAGE = own_usage
