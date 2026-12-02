@@ -155,8 +155,9 @@ does not have the requirement.
 
 ## Pull requests
 
-The agent does not merge. Open pull requests as drafts as soon as the first
-signed task commit exists
+The agent does not merge. Open the draft pull request before any code is
+written: the branch, one signed initial commit (empty is allowed), the push and
+the draft
 ([pull request lifecycle](../../../../docs/pull-request-lifecycle.md)); a human
 merges. Full tests and these review gates are Ready requirements, not draft
 publication gates.
