@@ -464,6 +464,9 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('workvm.request', { size: 'large' })).toBe('large');
     expect(subjectOf('workvm.release', {})).toBe('task');
     expect(subjectOf('workvm.release', { scope: 'session' })).toBe('session');
+    expect(subjectOf('mac.request', { purpose: 'Build the iOS app' })).toBe('Build the iOS app');
+    expect(subjectOf('mac.release', {})).toBe('task');
+    expect(subjectOf('mac.release', { scope: 'session' })).toBe('session');
     expect(subjectOf('test.run', { kind: 'unit', command: 'npm test' })).toBe('unit: npm test');
     expect(subjectOf('test.run', { command: 'make check' })).toBe('custom: make check');
     expect(subjectOf('test.run', { kind: 'lint' })).toBeNull();
@@ -522,6 +525,16 @@ describe('subjectOf and factsOf', () => {
       { label: 'workvm', text: 'wvm-0123abcd' },
     ]);
     expect(factsOf('workvm.release', { released: false }, none)).toEqual([]);
+    // the dedicated Mac (ADR-325)
+    expect(
+      factsOf('mac.request', { mac_id: 'mac-0123abcd', box: 'mini-01', until: '2026-12-02T08:00:00Z' }, none),
+    ).toEqual([
+      { label: 'mac', text: 'mac-0123abcd' },
+      { label: 'box', text: 'mini-01' },
+      { label: 'until', text: '2026-12-02T08:00:00Z' },
+    ]);
+    expect(factsOf('mac.request', { state: 'waiting' }, none)).toEqual([]);
+    expect(factsOf('mac.release', { mac_id: 'mac-0123abcd' }, none)).toEqual([{ label: 'mac', text: 'mac-0123abcd' }]);
     expect(factsOf('test.run', { run_id: 'tr-0123456789ab', exit_code: 1 }, none)).toEqual([
       { label: 'run', text: 'tr-0123456789ab' },
       { label: 'exit_code', text: '1' },

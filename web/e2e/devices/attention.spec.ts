@@ -65,7 +65,7 @@ test('a question waits under "Needs a decision" and is answered from the page', 
   await ask(await working(task), 'human.question', 'Which version should the notes cover?');
   await home(page);
   const entry = entryIn(page, 'needs_decision', 'Prepare the release notes');
-  await expect(entry.getByTestId('attention.item.reason')).toHaveText('The agent has a question');
+  await expect(entry.getByTestId('attention.item.state')).toHaveText('Question for you');
   await expect(entry.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
   await expect(entry.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
   await expect(tile(page, 'waiting')).toHaveAttribute('data-count', '1');
@@ -140,7 +140,7 @@ test('a missing connection, a refused action and a failed session show under the
   const crashed = entryIn(page, 'no_agent', 'Build the site');
   await expect(crashed.getByTestId('attention.item.reason')).toHaveText('The agent stopped with an error');
   await expect(tile(page, 'no_agent')).toHaveAttribute('data-count', '2');
-  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 2 stuck');
+  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 2 failed or paused');
   // "Try again" sends the newest prompt again: a new main session starts and the task leaves "No agent"
   await crashed.getByTestId('attention.retry').click();
   await expect(entryIn(page, 'no_agent', 'Build the site')).toHaveCount(0);
@@ -165,7 +165,7 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await home(page);
   await show(page, 'working');
   const entry = entryIn(page, 'working', 'Review the repository');
-  await expect(entry.getByTestId('attention.item.reason')).toHaveText('Working');
+  await expect(entry.getByTestId('attention.item.state')).toHaveText('Agent is working');
   await expect(entry.getByTestId('attention.item.since')).toContainText('Running for');
   await expect(entry.getByTestId('attention.tree')).toHaveCount(0);
   await entry.getByTestId('attention.item.toggle').click();

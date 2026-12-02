@@ -68,6 +68,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_quota": ("latest", "the newest reading per subscription"),
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
+        "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
+        "hosted_orchestrator": ("latest", "one row per user: the task of the user's hosted orchestrator (ADR-320)"),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "user_settings": ("latest", "one row per user"),
         "platform_policy": ("latest", "one row per switch of the platform log"),
