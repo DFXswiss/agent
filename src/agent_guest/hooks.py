@@ -50,8 +50,9 @@ Every request:
    ``session.hook`` only when it never reached the control process; a record that still fails is only counted. So a
    control process busy for a while (large file transfers of several sessions) does not lose the turn's end and does
    not end the session. The workers are bounded like the server's handlers (``WORKERS``): when all are busy a
-   ``PreToolUse`` or ``UserPromptSubmit`` is answered closed at once. An addon of a decorated answer does not run once Claude Code has
-   its answer (it would consume what it cannot deliver; a text that was ready too late is counted and lost).
+   ``PreToolUse`` or ``UserPromptSubmit`` is answered closed at once. An addon of a decorated answer does not run once
+   Claude Code has its answer (it would consume what it cannot deliver; a text that was ready too late is counted and
+   lost).
    Reported to the control process (``session.hook_failed``), which ends the session with ``hook_unavailable``: the
    fault switch ``500``; a failing decision of ``UserPromptSubmit``, or of ``Stop``/``StopFailure`` after its
    attempts (a ``PreToolUse`` gets its ``deny``, the tool never runs); a failing addon of ``Stop``/``StopFailure``
