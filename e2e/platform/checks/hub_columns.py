@@ -184,7 +184,7 @@ support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:ti
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
-  sealed:code@ciphertext linked_by:uuid@ids
+  sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
   fetched_at:time device_id:uuid
@@ -216,6 +216,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   agent_profile:json@profiles
   agent_path:code@mainagents
   local_session:flag
+  recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
@@ -224,6 +225,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
+  completed_by:code
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code

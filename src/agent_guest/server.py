@@ -4,9 +4,11 @@ Started by ``agent-guest-api.service`` as ``python3 -m agent_guest.server``. Ser
 ``api_routes/*:ROUTES`` (``/mcp``, ``/hooks/<Event>``, ``/model/...`` are added by later packages; this package has
 ``GET /v1/health``); unknown paths answer ``404 {"error":"not_found"}``. Every handler is bounded by
 ``HANDLER_TIMEOUT`` (10 s, below the 15 s hook timeout of Claude Code) unless the route sets its own ``timeout``
-(MCP waits of 03-api.md section 12: 20 s / 30 s) and answers ``503 unavailable`` after it. At most
-``MAX_CONNECTIONS`` connections and ``MAX_HANDLERS`` running handlers (including abandoned ones) exist at a time, so
-one session cannot exhaust the process shared by all sessions of the VM.
+(MCP waits of 03-api.md section 12: 20 s / 30 s) and answers ``503 unavailable`` after it. The open connections and
+the running handlers (including abandoned ones) are bounded by what the VM has, not by a fixed number
+(``agent_guest.capacity``, HOT-42: a VM of 8 GiB takes 1024 connections and 2048 handlers); ``MAX_CONNECTIONS`` and
+``MAX_HANDLERS`` replace the measured values (tests). Calls that wait for the runner are never refused for being
+many: the handshake and the hooks find a handler beside them because every connection has one.
 
 The process has no write path: it never opens the journal or any file for writing. Records, pending calls and
 session lookups go to the control process over ``api.sock`` (``ApiContext.control``, an ``apisock.ApiClient``).
@@ -24,15 +26,17 @@ from http.server import ThreadingHTTPServer
 from types import FrameType
 from typing import Any
 
-from agent_guest import registry
+from agent_guest import capacity, registry
 from agent_guest.apisock import ApiClient
 from agent_guest.config import ConfigError, GuestConfig, load_config
 from agent_guest.routing import Handler, Router
 from agent_guest.schema import SchemaSet
 
 HANDLER_TIMEOUT = 10.0
-MAX_CONNECTIONS = 256
-MAX_HANDLERS = 64
+MAX_CONNECTIONS: int | None = None
+"""None: measured on the VM (`capacity.measured`)."""
+MAX_HANDLERS: int | None = None
+"""None: twice the connections (`capacity.handlers`)."""
 
 
 @dataclass
@@ -58,12 +62,14 @@ class ApiHttpServer(ThreadingHTTPServer):
         self.router = router
         self.context = context
         self.schemas = context.schemas
-        self.handler_slots = threading.BoundedSemaphore(MAX_HANDLERS)
-        self.connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.connections = MAX_CONNECTIONS if MAX_CONNECTIONS is not None else capacity.measured()
+        self.handlers = MAX_HANDLERS if MAX_HANDLERS is not None else capacity.handlers(self.connections)
+        self.handler_slots = threading.BoundedSemaphore(self.handlers)
+        self.connection_slots = threading.BoundedSemaphore(self.connections)
         super().__init__((config.api_host, config.api_port), ApiHandler)
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        """At most ``MAX_CONNECTIONS`` open connections; more are closed at once (one session cannot starve others)."""
+        """At most ``connections`` open connections; more are closed at once (the VM's memory and open files)."""
         if not self.connection_slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
@@ -78,7 +84,8 @@ class ApiHttpServer(ThreadingHTTPServer):
 
 def create_server(config: GuestConfig) -> ApiHttpServer:
     schemas = SchemaSet(config.contracts)
-    context = ApiContext(config=config, schemas=schemas, control=ApiClient(config.api_socket))
+    control = ApiClient(config.api_socket)
+    context = ApiContext(config=config, schemas=schemas, control=control)
     return ApiHttpServer(config, Router(registry.api_routes()), context)
 
 

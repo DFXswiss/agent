@@ -378,6 +378,9 @@
    "MAX_EVENTS": "page",
    "MAX_SEQ": "integer"
   },
+  "src/agent_hub/failover/watchdog.py": {
+   "MAX_SECONDS": "time"
+  },
   "src/agent_hub/github/identities.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -483,6 +486,9 @@
   "src/agent_hub/scheduler/waiting.py": {
    "WAITING_MAX": "time"
   },
+  "src/agent_hub/sessions/recovery.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
    "limit": "page"
@@ -508,6 +514,9 @@
   },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page"
+  },
+  "src/agent_hub/tasks/completion.py": {
+   "MAX_ITEMS": "answer"
   },
   "src/agent_hub/tasks/queue.py": {
    "QUEUE_MAX": "open",
@@ -750,6 +759,14 @@
   },
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
+  },
+  "src/agent_runner/github/migration_numbers.py": {
+   "DESCRIPTION_MAX": "size",
+   "FILE_MAX": "size",
+   "MAX_DECLARATION_BYTES": "size",
+   "MAX_FILE_PAGES": "external",
+   "MAX_LISTED": "answer",
+   "MAX_SERIES": "answer"
   },
   "src/agent_runner/github/merge_base.py": {
    "LIMIT_S": "time",
@@ -1102,6 +1119,9 @@
   "src/agent_runner/sessions/service.py": {
    "BACKOFF_MAX_S": "time"
   },
+  "src/agent_runner/startguard/reconcile.py": {
+   "AGENT_START_MAX_S": "time"
+  },
   "src/agent_runner/store/pool.py": {
    "MAX_SIZE": "size"
   },
@@ -1392,6 +1412,12 @@
   },
   "contracts/api/device-platform-log.response.json": {
    "/properties/entries/maxItems": "answer"
+  },
+  "contracts/api/device-pr-outcomes-post.request.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/device-pr-outcomes-post.response.json": {
+   "/properties/items/maxItems": "answer"
   },
   "contracts/api/device-pull.request.json": {
    "/properties/cursor/maxItems": "answer"
@@ -2117,6 +2143,12 @@
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",
+   "/$defs/migration_check/properties/added/items/properties/version/maximum": "integer",
+   "/$defs/migration_check/properties/added/maxItems": "answer",
+   "/$defs/migration_check/properties/findings/maxItems": "answer",
+   "/$defs/migration_check/properties/overlaps/items/properties/number/maximum": "integer",
+   "/$defs/migration_check/properties/overlaps/items/properties/version/maximum": "integer",
+   "/$defs/migration_check/properties/overlaps/maxItems": "answer",
    "/$defs/pull_address/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/0/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/1/properties/number/maximum": "integer"

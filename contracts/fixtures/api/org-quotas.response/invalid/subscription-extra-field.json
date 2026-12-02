@@ -45,10 +45,5 @@
   },
   "platform": {
     "available": true
-  },
-  "summary": {
-    "usable": 1,
-    "exhausted": 2,
-    "next_release": "2026-11-21T14:05:00.000Z"
   }
 }

@@ -15,7 +15,7 @@
   "version": "Version {version}",
   "workgroups": "Workgroups",
   "no-workgroups": "Keiner Workgroup zugewiesen",
-  "capacity": "{used} von {total} VM-Plätzen belegt",
+  "capacity": "{used} von {total} GiB Arbeitsspeicher belegt",
   "capacity-low": "Kapazität knapp",
   "decertified": "Nicht mehr zertifiziert",
   "cancel": "Abbrechen",

@@ -16,7 +16,8 @@ The scan reads every module of `src/agent_hub` and `src/agent_runner`:
   the other a person (`user`, `user_id`, `owner`, `owner_id`, `triggered_by`, `created_by`, `starter`, `caller`,
   `person`), and neither side goes through the mapping (`acting`).
 - **SQL** (string constants): `author_id` compared with a parameter or with a person column (`= %s`, `<> %(x)s`,
-  `= e.recipient_id` ...) in a statement that does not resolve the author through `hub.agent`.
+  `= e.recipient_id` ...) in a statement that does not resolve the author through `hub.agent` and does not read
+  `runner.prompt_event` (whose `author_id` the runner stores as the acting person).
 
 Every finding must be fixed or listed in `ALLOWED` with the reason why it is no person check: the binding of a signed
 header to its signer (the author must be the key that signed, not its user), and the written exceptions of
@@ -53,7 +54,10 @@ SQL_AUTHOR = re.compile(
     r"|(user_id|owner_id|recipient_id|triggered_by|created_by)\s*(=|<>|!=)\s*\w*\.?author_id",
     re.IGNORECASE,
 )
-SQL_MAPPED = re.compile(r"hub\.agent\b|runner\.agent\b")
+SQL_MAPPED = re.compile(r"hub\.agent\b|runner\.agent\b|runner\.prompt_event\b")
+"""SQL that resolves the author through the agent table, or reads `runner.prompt_event`, whose `author_id` is stored
+as the acting person already (`agent_runner.prompts.consumers.keep_prompt`: `OrgState.acting` maps an agent to its
+user)."""
 
 SIGNER = "binds a signed header to the key that signed it: the author must be the signer itself, not its user"
 
@@ -77,16 +81,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("agent_runner/vnc/requests.py", "flow.requester != flow.user"): (
         "a screen that waits for a human (captcha, second factor) is taken over by the person only - the written"
         " exception for checks for humans"
-    ),
-    (
-        "agent_runner/modes/quote.py",
-        "SQL: SELECT e.event_id::text FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id ="
-        " e.event_id WHERE d.session_id = %s AND d.state = 'accepted' AND e.author_id = %s ORDER BY e.scope_seq DESC"
-        " LIMIT 1",
-    ): (
-        "binds the quoted prompt to the signed author of the current turn (`operation.actor_id` is"
-        " `session.turn_actor`, the author as signed, not mapped to a user): an agent's own instruction counts like"
-        " its user's (ADR-098 section 3)"
     ),
 }
 """`(path below src, the comparison as `ast.unparse` writes it)` -> why it is no person check."""
@@ -201,4 +195,7 @@ def test_the_scan_accepts_the_mapping() -> None:
         "SELECT 1 FROM hub.event WHERE author_id = %s OR author_id IN (SELECT id FROM hub.agent WHERE user_id = %s)"
     )
     assert list(statements(repr(mapped))) == []
+    # the runner keeps a prompt's author as the acting person (agent_runner/modes/quote.py, KOR-75)
+    acting = "SELECT e.event_id FROM runner.prompt_event e WHERE e.author_id = %s"
+    assert list(statements(repr(acting))) == []
     assert findings(), "the scan reads the sources"

@@ -9,8 +9,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    ``401 authentication_error``; after too many failed checks of that UID ``429 rate_limit_error`` with ``Retry-After``
    (``authguard.py``, ATK-36).
 2. **Body** - a JSON object with a string ``model`` and none of the OpenRouter routing fields ``ROUTING_FIELDS``
-   (``400 invalid_request_error`` otherwise; nothing is forwarded). At most ``MAX_MODEL_REQUESTS`` model requests
-   wait for their upstream at a time (else ``529 overloaded_error``), so hooks and MCP keep handler slots.
+   (``400 invalid_request_error`` otherwise; nothing is forwarded). At most half the API process's handlers (measured
+   on the VM, ``capacity.model_requests``; HOT-42) wait for their upstream at a time (else ``529
+   overloaded_error``), so hooks and MCP keep handler slots.
 3. **Credential** - taken over from the control process (``credential.take``, serialized) into
    ``CredentialStore``. None provisioned (a restart of this process lost it, KOR-09): journal
    ``guest.error credential_missing`` (the runner provisions again or ends the session with
@@ -65,7 +66,7 @@ from email.message import Message
 from typing import Any, NoReturn
 from urllib.parse import urlencode
 
-from agent_guest import peer
+from agent_guest import capacity, peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
 from agent_guest.gateway_credentials import Credential, CredentialStore, parse_credential
 from agent_guest.routing import Request, Response, json_response, parse_json
@@ -107,8 +108,9 @@ REQUEST_ID_HEADERS = ("request-id", "x-request-id", "x-generation-id")
 ROUTING_FIELDS = frozenset({"models", "provider", "route", "transforms", "preset"})
 # The only query parameter forwarded to the provider (Claude Code sends `?beta=true`).
 FORWARDED_QUERY = frozenset({"beta"})
-# Model requests may hold at most this many of the API process's 64 handler slots (hooks and MCP keep the rest).
-MAX_MODEL_REQUESTS = 32
+# Model requests may hold at most half the API process's handlers (hooks and MCP keep the rest); measured on the VM,
+# no fixed number (`capacity.model_requests`, HOT-42). A number replaces the measured value (tests).
+MAX_MODEL_REQUESTS: int | None = None
 
 
 def anthropic_error(status: int, error_type: str, message: str, headers: dict[str, str] | None = None) -> Response:
@@ -342,7 +344,10 @@ class Gateway:
         self.connect_timeout = connect_timeout
         self.read_timeout = read_timeout
         self.tls = tls
-        self._slots = threading.BoundedSemaphore(MAX_MODEL_REQUESTS)
+        requests = MAX_MODEL_REQUESTS
+        if requests is None:
+            requests = capacity.model_requests(capacity.handlers(capacity.measured()))
+        self._slots = threading.BoundedSemaphore(requests)
         self._take_lock = threading.Lock()
         # Replaced (never changed) under the take lock; read without it.
         self._active: frozenset[str] = frozenset()

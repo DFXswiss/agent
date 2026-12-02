@@ -243,6 +243,12 @@ def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, 
     # an orchestration route passes the gate (its handler then judges the body)
     answer = client.post(f"/v1/sessions/{scene.session}/control", json={"action": "x"}, extensions=NOT_CONTRACT)
     assert answer.status_code != 403, answer.text
+    # the working modes of a task pass the gate as well (E-49); the mode routes then judge as for every session agent
+    # (ADR-098 section 3), never with the gate's `forbidden`
+    switches: tuple[tuple[str, dict[str, Any]], ...] = (("PUT", {"json": {}}), ("DELETE", {}))
+    for method, payload in switches:
+        switched = client.request(method, f"/v1/tasks/{scene.task}/modes/test", extensions=NOT_CONTRACT, **payload)
+        assert switched.json().get("error") != "forbidden", (method, switched.text)
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
     # a main orchestrator of an ordinary session keeps every route of its user
     plain = build(world, fleet)

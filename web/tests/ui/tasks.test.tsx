@@ -1001,6 +1001,38 @@ describe('task page', () => {
     );
   });
 
+  it('tells that the platform started the session again by itself (HOT-51)', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'scheduling', state_reason: 'recovering' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const failed = '0190f000-0000-7000-8000-0000000000b1';
+    const recovered = { recovery_of: failed, recovery_cause: 'agent_start_failed', recovery_attempt: 2 };
+    // the attempt repeats an interrupted instruction (failover_of): the recovery note is the one shown
+    putSession(t.store, sessionRow(t, { state: 'requested', failover_of: failed, ...recovered }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    const note = screen.getByTestId('task.recovery');
+    expect(note).toHaveAttribute('data-from', failed);
+    expect(note).toHaveTextContent('The platform started this session again by itself after the previous one failed');
+    expect(note).toHaveTextContent('automatic attempt 2');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+  });
+
+  it('shows the automatic attempt in German', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'scheduling', state_reason: 'recovering' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const recovered = {
+      recovery_of: '0190f000-0000-7000-8000-0000000000b1',
+      recovery_cause: 'stalled',
+      recovery_attempt: 1,
+    };
+    putSession(t.store, sessionRow(t, { state: 'requested', ...recovered }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
+    expect(screen.getByTestId('task.recovery')).toHaveTextContent(
+      'Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war (Session hing fest)',
+    );
+  });
+
   it('shows the device failure in German', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { state: 'scheduling', state_reason: 'device_failed' }) as TaskRow;

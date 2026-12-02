@@ -31,6 +31,7 @@ from agent_runner.store.cluster import (
     ClusterTools,
     device_tools,
     durable_wal_sync_method,
+    ensure_connections,
     ensure_durable,
     start_store,
     stop_store,
@@ -276,6 +277,18 @@ TABLES = {
         "created_at",
         "notified_at",
     ],
+    # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
+    "pr_outcome": [
+        "operation_id",
+        "outcome",
+        "outcome_at",
+        "checked_at",
+        "epoch",
+        "tag",
+        "task_state",
+        "waiting",
+        "reported_at",
+    ],
     # 0049 (ADR-320 section 4): the sealed state of a claimed orchestrator, kept for its move to another VM
     "orchestrator_state": ["session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
@@ -371,7 +384,7 @@ TABLES = {
         "closed_at",
         "close_reason",
     ],
-    "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at"],
+    "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
@@ -909,6 +922,29 @@ def test_every_start_checks_and_sets_the_wal_sync_method(tmp_path: Path) -> None
         assert ensure_durable(admin, ClusterTools(wal_sync_method="open_sync")) == "set"
     finally:
         stop_store(pg_dir)
+
+
+def test_the_daemons_cluster_gets_the_connections_its_pools_need(tmp_path: Path) -> None:
+    """HOT-42: PostgreSQL's 100 connections of `initdb` capped the daemon's pools below what the host carries. The
+    daemon's start raises `max_connections` once (a restart of its own cluster, before it opens its pools); later
+    starts only check it. Tools of a shared server never change it."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=150)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_connections").fetchone()
+        assert row == ("150",)
+        assert "max_connections = '150'" in (pg_dir / "data" / "postgresql.auto.conf").read_text(encoding="utf-8")
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_connections(admin, pg_dir, 150, tools) == "ok"
+        assert ensure_connections(admin, pg_dir, 120, tools) == "ok"  # more than enough already: never lowered
+        assert ensure_connections(admin, pg_dir, 999, ClusterTools()) == "default"
+        assert start_store(pg_dir, tools, connections=150) == dsn
+    finally:
+        stop_store(pg_dir)
+    assert device_tools().own_server is True
+    assert ClusterTools().own_server is False
 
 
 def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None:

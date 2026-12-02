@@ -42,7 +42,14 @@ SPEND = {"day": 1.25}
 def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot:
     """The sample at Unix time `wall`; counters grow with `step`."""
     capacity = Capacity(
-        budget_mib=65536, used_mib=16384, slots_total=8, slots_free=0 if capacity_low else 6, pool_ready=1
+        budget_mib=65536,
+        used_mib=16384,
+        slots_total=8,
+        slots_free=0 if capacity_low else 6,
+        pool_ready=1,
+        # the RAM a new VM may take (HOT-50): none when the capacity is low, else what the free slots need
+        room_mib=0 if capacity_low else 49152,
+        room_now_mib=0 if capacity_low else 49152,
     )
     device = DeviceEntry(
         values=DeviceValues(1.5, 10 * GIB, 32 * GIB, 100 * GIB, 1000 * GIB, 5, 6, 3600, True),
@@ -61,6 +68,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_workvm_starts_total": 3 + step,
             "agent_runner_workvm_cold_starts_total": 1 + step,
             "agent_runner_workvm_start_failures_total": 0,
+            "agent_runner_device_start_timeouts_total": 0,
             "agent_runner_workvm_start_queue_seconds_total": 0.5 + 2.0 * step,
             "agent_runner_workvm_start_clone_seconds_total": 12.25 + 12.0 * step,
             "agent_runner_workvm_start_boot_seconds_total": 30.0 + 25.0 * step,

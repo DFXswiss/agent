@@ -107,6 +107,8 @@ SPEC_SESSION_FAILURES = (
     " device_failed"
     # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
     " vm_set_aside"
+    # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
+    " stalled"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -191,6 +193,7 @@ KOR47_AUDIT = "github.default github.primary task.github_identity runner.operato
 KOR50_AUDIT = "session.model_switched task.model_consent"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
+HOT53_AUDIT = "pr.outcome"
 # ADR-087 section 2 (contracts/changes/KOR-58.md): the hub marks and clears the interruption of a session.
 KOR58_AUDIT = "session.interrupted session.interruption_ended"
 KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
@@ -206,6 +209,8 @@ KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 
 DBG01_AUDIT = "dfx.read"
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
+HOT51_AUDIT = "session.recovered session.recovery_exhausted"
+"""ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -216,7 +221,10 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 CI01_AUDIT = "ci.job"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
-SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
+SPEC_WAITING_REASONS = (
+    "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
+    " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
+)
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
 SPEC_ATTENTION = {
     "needs_decision": (
@@ -228,9 +236,10 @@ SPEC_ATTENTION = {
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
-        " vm_set_aside",  # HOT-34
+        " vm_set_aside"  # HOT-34
+        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
+    "working": ("since_desc", "queued starting working operation subagents"),
     "done": ("since_desc", "idle closed"),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
