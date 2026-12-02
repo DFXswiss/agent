@@ -1,6 +1,7 @@
 // Saved views of the task dashboard (ADR-455 section 6): the org-scope kind `view.profile`, header `ref` = the view ID,
 // sealed under the org key, kept on the hub (E-50: the same views in every browser). Body `body_view_profile` of
-// contracts/events/objects.json: `{name, shared, mode, filters, columns, sort, widths?, deleted?}`.
+// contracts/events/objects.json: `{name, shared, mode, filters, columns, sort, widths?, group_by?, collapsed?,
+// deleted?}` (`group_by` and `collapsed`: the grouping of section 5a, `grouping.ts`).
 //
 // - Owned by its author: the newest verified event of a `ref` written by the person of the author of the `ref`'s first
 //   event wins (an agent of that person writes for it); an event of another member is ignored. `deleted: true` removes
@@ -16,6 +17,7 @@ import type { EventEntry } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import { isDate } from './fields';
+import { COLLAPSED_MAX, isGroupBy } from './grouping';
 import { refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
@@ -76,6 +78,10 @@ export interface ViewBody {
   /** null: the default order (`DEFAULT_SORT`). */
   readonly sort: TableSort | null;
   readonly widths: Readonly<Record<string, number>>;
+  /** The grouping of the list and the table (ADR-455 section 5a; null: none). */
+  readonly groupBy: string | null;
+  /** The keys of the collapsed groups. */
+  readonly collapsed: readonly string[];
 }
 
 export interface SavedView extends ViewBody {
@@ -196,6 +202,8 @@ export function parseView(body: unknown): ViewBody | null {
     columns: texts(body.columns).filter(isColumn),
     sort: parseSort(body.sort),
     widths: widths as Record<string, number>,
+    groupBy: isGroupBy(body.group_by) ? body.group_by : null,
+    collapsed: isGroupBy(body.group_by) ? texts(body.collapsed) : [],
   };
 }
 
@@ -264,6 +272,10 @@ const viewBody = (view: ViewBody) => ({
   columns: view.columns,
   sort: view.sort ?? DEFAULT_SORT,
   widths: view.widths,
+  // the grouping only when one is chosen, its collapsed groups only when there are some (at most COLLAPSED_MAX)
+  ...(view.groupBy !== null && { group_by: view.groupBy }),
+  ...(view.groupBy !== null &&
+    view.collapsed.length > 0 && { collapsed: [...new Set(view.collapsed)].slice(0, COLLAPSED_MAX) }),
 });
 
 /** Deletes the own view (a newer version with `deleted: true`). */

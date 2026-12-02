@@ -11,10 +11,13 @@
 //    opened by the event reader like every event. Consecutive bodies are compared field by field: title, description,
 //    GitHub organisation and repository (a body without a field leaves it unchanged, as a device's title does), every
 //    custom value and the labels. An event the reader holds no key for shows as `locked`, never as empty.
+// 3. The other task of a link row that is not in the store is looked up once (`GET /v1/tasks/{task}`): one the hub
+//    refuses is named "a task you cannot read".
 //
 // Who: the audit row's actor or the event's signed author; `byAgent` marks the request of a user's agent, an agent
 // session and an agent principal.
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { HubError } from '../net/signedFetch';
 import { type AuditActors, type AuditRow, parseAuditPage } from '../monitoring/audit';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
@@ -25,6 +28,7 @@ import { TITLE_KIND } from './directory';
 import { type FieldValue, parseSet, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
 import type { TasksContext } from './pull';
+import { loadTask } from './send';
 
 /** Audit pages read at most, and rows per page (the hub's largest page). */
 export const HISTORY_PAGES = 20;
@@ -245,6 +249,37 @@ export interface HistorySource {
   readonly actors: AuditActors;
   /** Both sources were read to their start. */
   readonly complete: boolean;
+  /** The linked tasks the reader cannot read (the hub answered `not_found` or `forbidden`). */
+  readonly unreadable: readonly string[];
+}
+
+/** Other tasks of link rows looked up at most (one `GET /v1/tasks/{task}` each). */
+export const LINKED_MAX = 50;
+
+/**
+ * The other tasks of the link rows that are not in the store, looked up once (at most `LINKED_MAX`): those the hub
+ * refuses are unreadable ("a task you cannot read"); any other failure leaves the task unnamed.
+ */
+async function unreadableOthers(context: TasksContext, rows: readonly AuditRow[]): Promise<string[]> {
+  const others = new Set(
+    rows.flatMap((row) =>
+      (row.action === 'task.link' || row.action === 'task.unlink') && typeof row.detail.other_task_id === 'string'
+        ? [row.detail.other_task_id]
+        : [],
+    ),
+  );
+  const missing = [...others].filter((id) => context.store.getState().tasks.tasks[id] === undefined);
+  const unreadable: string[] = [];
+  for (const id of missing.slice(0, LINKED_MAX)) {
+    try {
+      await loadTask(context, id);
+    } catch (failure) {
+      if (failure instanceof HubError && (failure.code === 'not_found' || failure.code === 'forbidden')) {
+        unreadable.push(id);
+      }
+    }
+  }
+  return unreadable;
 }
 
 /**
@@ -279,5 +314,6 @@ export async function loadHistory(
     await context.ingest(org, wg, read.events);
     before = read.nextBefore;
   }
-  return { rows, actors, complete: next === null && before === null };
+  const unreadable = await unreadableOthers(context, rows);
+  return { rows, actors, complete: next === null && before === null, unreadable };
 }

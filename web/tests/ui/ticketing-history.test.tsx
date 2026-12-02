@@ -11,6 +11,7 @@ import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
 
 const STRANGER_ID = '0190f000-0000-7000-8000-0000000000ee';
+const FOURTH = '0190f000-0000-7000-8000-000000000104';
 const DEVICE_ID = '0190f000-0000-7000-8000-0000000000d1';
 const SESSION_ID = '0190f000-0000-7000-8000-0000000000a1';
 
@@ -76,10 +77,18 @@ describe('the history tab', () => {
       row(t, 4, 'task.close', {}, { actor_id: null, actor_kind: 'platform' }),
       row(t, 5, 'task.link', { kind: 'blocks', other_task_id: OTHER, direction: 'in' }, { agent_id: SESSION_ID }),
       row(t, 6, 'task.unlink', { kind: 'relates', other_task_id: THIRD, direction: 'out' }),
-      row(t, 7, 'task.fields', { assignee_id: t.me.id, topic_id: TOPIC, urgency: 'low' }),
-      row(t, 8, 'task.fields', { topic_id: null }, { actor_id: STRANGER_ID }),
+      row(t, 7, 'task.unlink', { kind: 'duplicates', other_task_id: FOURTH, direction: 'in' }),
+      row(t, 8, 'task.fields', { assignee_id: t.me.id, topic_id: TOPIC, urgency: 'low' }),
+      row(t, 9, 'task.fields', { topic_id: null }, { actor_id: STRANGER_ID }),
     ].reverse();
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    // a linked task the hub refuses is unreadable; one it cannot answer for now stays unnamed
+    t.client.on(`GET /v1/tasks/${THIRD}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    t.client.on(`GET /v1/tasks/${FOURTH}`, () => {
+      throw new HubError('unavailable', 503);
+    });
     putEvents(t.store, t.wg, [
       sealed(t, 10, 10, 'task.meta', { title: 'Alpha' }),
       sealed(t, 11, 11, 'task.fields', { values: { 'f-points': 3, 'f-gone': 'x' }, labels: ['l1', 'l9'] }, STRANGER_ID),
@@ -102,7 +111,8 @@ describe('the history tab', () => {
       'Reopened the task',
       'Closed the task',
       'Added the link: is blocked by #12',
-      'Removed the link: relates to Another task',
+      'Removed the link: relates to a task you cannot read',
+      'Removed the link: is duplicated by Another task',
       'Urgency: not recorded → Low',
       'Person: not recorded → Ada',
       'Topic: not recorded → Billing',
@@ -121,7 +131,7 @@ describe('the history tab', () => {
     expect(who()[2]).toBe('An execution device');
     expect(who()[4]).toBe('The platform');
     // an author the directory does not name
-    expect(who()[10]).not.toBe('Ada');
+    expect(who()[11]).not.toBe('Ada');
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
     expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
     expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');

@@ -18,6 +18,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
+import { toggleCollapsed } from '../../../core/tasks/grouping';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { DEFAULT_CONFIG, fieldOf, hubOrder, type TableConfig } from '../../../core/tasks/table';
@@ -34,6 +35,7 @@ import { StateFilter, TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
 import { selectLogs, useTopicsOf } from './tickets';
 import { useFieldDefs, useLabelsOf } from './fieldkit';
+import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
 import { LabelsDialog } from './LabelsDialog';
 import { labelFilters, TableView } from './TableView';
 import { ViewsBar } from './ViewsBar';
@@ -112,6 +114,7 @@ export function OverviewScreen() {
   const [mode, setMode] = useState<ViewMode>('list');
   const [labels, setLabels] = useState<readonly string[]>([]);
   const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
+  const [grouping, setGrouping] = useState<Grouping>(NO_GROUPING);
   const [activeView, setActiveView] = useState<string | null>(null);
   const [dialog, setDialog] = useState(false);
   const labelsBy = useLabelsOf(all);
@@ -138,6 +141,17 @@ export function OverviewScreen() {
   const key = hubKey(filter, tickets, listOrder);
   const listFilters = useMemo(() => labelFilters(labels), [labels]);
   const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
+  // the grouping of the list and the table (ADR-455 section 5a)
+  const groupName = useGroupName(listOrgs, grouping.by ?? '', fields, labelsBy);
+  const group: GroupProps | null =
+    grouping.by === null
+      ? null
+      : {
+          by: grouping.by,
+          collapsed: grouping.collapsed,
+          name: groupName,
+          onToggle: (item) => setGrouping({ ...grouping, collapsed: toggleCollapsed(grouping.collapsed, item) }),
+        };
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
   const choose = (next: Situation | null) => {
@@ -202,6 +216,8 @@ export function OverviewScreen() {
     columns: table.columns,
     sort: mode === 'table' ? table.sort : { column: order, direction: 'desc' },
     widths: table.widths,
+    groupBy: grouping.by,
+    collapsed: grouping.collapsed,
   };
   const apply = (view: SavedView) => {
     const chosenFilters = view.filters;
@@ -230,6 +246,7 @@ export function OverviewScreen() {
       widths: view.widths,
       filters: chosenFilters.fields,
     });
+    setGrouping({ by: view.groupBy, collapsed: view.collapsed });
   };
   const labelOptions = [...labelsBy.values()].flat().filter((item) => !item.archived);
   const writable = writableWorkgroups(state, userId);
@@ -414,6 +431,7 @@ export function OverviewScreen() {
       <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
         <ViewSwitch value={mode} onChange={setMode} />
+        <GroupControl value={grouping} onChange={setGrouping} fields={fields} />
         <ViewsBar
           org={org}
           userId={userId}
@@ -447,6 +465,7 @@ export function OverviewScreen() {
           githubRepo={tickets.githubRepo}
           columns={listFilters}
           showWorkgroup
+          group={group}
           empty={empty}
         />
       ) : (
@@ -467,6 +486,7 @@ export function OverviewScreen() {
           onTickets={setTickets}
           fields={fields}
           labels={labelsBy}
+          group={group}
           empty={empty}
         />
       )}

@@ -16,6 +16,7 @@ import { byOverview, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { loadTaskFields } from '../../../core/tasks/fields';
+import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
 import type { ColumnFilter } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -28,6 +29,7 @@ import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
+import { type GroupProps, GroupHeader } from './Grouping';
 import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 
 /** The most rows rendered at once. */
@@ -55,8 +57,61 @@ export interface TaskTableProps {
   readonly columns?: readonly ColumnFilter[];
   /** Show the workgroup of each row (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
+  /** The grouping of the dashboard (ADR-455 section 5a; absent: one list). */
+  readonly group?: GroupProps | null;
   /** What an empty list says. */
   readonly empty: ReactNode;
+}
+
+/** The loaded rows in groups (at most `MAX_ROWS` rows), each group collapsible; "Load more" below. */
+function GroupedRows({
+  group,
+  items,
+  more,
+}: {
+  readonly group: GroupProps;
+  readonly items: readonly TaskItemData[];
+  readonly more: ReactNode;
+}) {
+  const { app } = useAppEnv();
+  const shown = useMemo(() => items.slice(0, MAX_ROWS), [items]);
+  const rows = useMemo(() => shown.map((item) => item.row), [shown]);
+  const keys = useStore(
+    useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
+    app.store,
+  );
+  const groups = groupRows(shown, group.by, (item) => keys.get(item.row.task_id)!, group.name);
+  return (
+    <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
+      {groups.map(({ key, rows: members }) => {
+        const collapsed = group.collapsed.includes(key);
+        return (
+          <section key={key} className="flex min-w-0 flex-col gap-1" data-testid="tasks.group.section" data-group={key}>
+            <GroupHeader
+              group={key}
+              name={group.name(key)}
+              count={members.length}
+              collapsed={collapsed}
+              onToggle={() => group.onToggle(key)}
+            />
+            {!collapsed && (
+              <ul className="flex flex-col">
+                {members.map((item) => {
+                  const { className, ...data } = taskRowAttributes(item);
+                  return (
+                    <li key={item.row.task_id} className={className} {...data}>
+                      <TaskItem item={item} />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      {more}
+    </div>
+  );
 }
 
 export function TaskTable({
@@ -71,6 +126,7 @@ export function TaskTable({
   githubRepo = '',
   columns = NO_COLUMNS,
   showWorkgroup = false,
+  group = null,
   empty,
 }: TaskTableProps) {
   const { app } = useAppEnv();
@@ -92,11 +148,12 @@ export function TaskTable({
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
   // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a label
-  // filter their `task.fields`
+  // filter and a grouping their `task.fields`
   useTitles(view.merged);
+  const grouped = group !== null;
   useEffect(() => {
-    if (columns.length > 0 && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
-  }, [app, columns, view.merged]);
+    if ((columns.length > 0 || grouped) && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
+  }, [app, columns, grouped, view.merged]);
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);
@@ -168,22 +225,43 @@ export function TaskTable({
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
-      <WindowedList
-        listId={listId}
-        items={items}
-        getKey={taskKey}
-        Row={TaskItem}
-        same={sameTaskItem}
-        newest="start"
-        page={PAGE_SIZE}
-        maxRows={MAX_ROWS}
-        testId="tasks.list"
-        testIds={{ loadMore: 'tasks.more' }}
-        rowAttributes={taskRowAttributes}
-        hasMore={paging && view.binding !== null}
-        loading={view.busy}
-        onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-      />
+      {group === null ? (
+        <WindowedList
+          listId={listId}
+          items={items}
+          getKey={taskKey}
+          Row={TaskItem}
+          same={sameTaskItem}
+          newest="start"
+          page={PAGE_SIZE}
+          maxRows={MAX_ROWS}
+          testId="tasks.list"
+          testIds={{ loadMore: 'tasks.more' }}
+          rowAttributes={taskRowAttributes}
+          hasMore={paging && view.binding !== null}
+          loading={view.busy}
+          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+        />
+      ) : (
+        <GroupedRows
+          group={group}
+          items={items}
+          more={
+            paging &&
+            view.binding !== null && (
+              <button
+                type="button"
+                className="min-h-11 self-start rounded border border-gray-300 px-3 text-sm disabled:opacity-50"
+                disabled={view.busy}
+                onClick={() => void loadOverviewMore(app.tasks, query)}
+                data-testid="tasks.more"
+              >
+                {t(view.busy ? 'lists.loading' : 'lists.load-more')}
+              </button>
+            )
+          }
+        />
+      )}
       {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
     </div>
   );

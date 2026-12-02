@@ -674,6 +674,18 @@ switch – a board – can sit beside):
   built-ins are "Name" (title), "Repo", "Zuständig" (person), "Status", "Prio" (urgency).
 - Phone: the table scrolls sideways inside its frame (`table.frame`); the page never does.
 
+**Grouping ([ADR-455](../adr/455-jira-like-tickets.md) §5a).** Beside the view switch, "Group by" (`tasks.group.by`)
+groups the list and the table by topic, label, status, urgency, person or a single-choice custom field of the topic
+filter, and the one-click "Group by topic" (`tasks.group.topic`, a second click ends the grouping) puts the tasks of
+each topic – for example the security holes of the organization – into a group of their own. Each group has a header
+with its name and count (`tasks.group.header`, `aria-expanded`); a click collapses or expands it. Tasks without a value
+form "No topic", "No label", "No person" or "No value", shown last; status and urgency groups follow their code order
+(to do, begun, completed; urgent, high, normal, low), every other grouping is sorted by name; a task with several
+labels stands in the group of each of them. The groups are formed in the browser over the loaded rows (at most 200, the
+names are sealed; "Load more" and the table's "Load all" complete them), inside a group the rows keep the list's order or
+the table's sort; the list renders one section per group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one
+`<tbody>` per group.
+
 "Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
 `view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters, mode, columns,
 order and widths; for the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" / "Make private"
@@ -683,7 +695,9 @@ agent of the owner writes for the owner). The body is `body_view_profile` of `co
 set filters (organization and workgroup, state, open-task group, status, urgency, person, topic, GitHub organisation
 and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search), the column
 keys of `view_column` and an order always (the list's order, or the table's sort; the latest activity first when none
-is chosen); the table's text filters of title, organisation and repository are no part of a view.
+is chosen), and the grouping with its collapsed groups when one is chosen (`group_by`, `collapsed`: the keys of the
+collapsed groups, a code, an ID or `none`); the table's text filters of title, organisation and repository are no part
+of a view.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -811,7 +825,9 @@ status, urgency, person and topic (`task.fields` rows: the new value, the old on
 reopened, links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
 organisation and repository, every custom value (named by the topic's definitions) and the labels. Each entry names
 who (a person from the member directory, an agent marked "by agent", a device, the platform) and when; an event the
-browser holds no key for shows as "locked", never as empty.
+browser holds no key for shows as "locked", never as empty. A link names the other task by its number; the other task
+of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and
+one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 

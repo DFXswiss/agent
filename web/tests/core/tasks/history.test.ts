@@ -13,10 +13,13 @@ import {
   type HistoryEntry,
   type HistoryPeople,
   historyTarget,
+  LINKED_MAX,
   loadHistory,
   selectHistoryEvents,
 } from '../../../src/core/tasks/history';
-import { taskWorld } from './world';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { taskRow, taskWorld } from './world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -286,5 +289,72 @@ describe('loadHistory', () => {
       .on(`GET /v1/scopes/${u.wg}/events`, () => ({ events: [], next_before: 1 }));
     expect((await loadHistory(u.context, u.org, u.wg, TASK)).complete).toBe(false);
     expect(u.client.of(`GET /v1/scopes/${u.wg}/events`)).toHaveLength(EVENT_PAGES);
+  });
+
+  it('looks up the other tasks of link rows once: those the hub refuses are unreadable', async () => {
+    const t = await taskWorld();
+    const [known, readable, hidden, refused, broken] = ['a', 'b', 'c', 'd', 'e'].map(
+      (end) => `0190f000-0000-7000-8000-00000000010${end}`,
+    ) as [string, string, string, string, string];
+    putTasks(t.store, [taskRow(t, { task_id: known }) as TaskRow]);
+    const link = (seq: number, other: string | number, action = 'task.link') =>
+      audit(seq, action, { link_id: `l${seq}`, kind: 'relates', other_task_id: other, direction: 'out' });
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({
+        rows: [
+          link(1, known),
+          link(2, readable),
+          link(3, hidden),
+          link(4, hidden, 'task.unlink'),
+          link(5, refused),
+          link(6, broken),
+          link(7, 5),
+          audit(8, 'task.close'),
+        ],
+        next_before: null,
+      }))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }))
+      .on(`GET /v1/tasks/${readable}`, () => ({ task: taskRow(t, { task_id: readable }), sessions: [] }))
+      .on(`GET /v1/tasks/${hidden}`, () => {
+        throw new HubError('not_found', 404);
+      })
+      .on(`GET /v1/tasks/${refused}`, () => {
+        throw new HubError('forbidden', 403);
+      })
+      .on(`GET /v1/tasks/${broken}`, () => {
+        throw new HubError('unavailable', 503);
+      });
+    const source = await loadHistory(t.context, t.org, t.wg, TASK);
+    expect(source.unreadable).toEqual([hidden, refused]);
+    expect(t.client.of(`GET /v1/tasks/${known}`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/tasks/${hidden}`)).toHaveLength(1);
+    expect(t.store.getState().tasks.tasks[readable]).toBeDefined();
+  });
+
+  it('looks up at most LINKED_MAX other tasks', async () => {
+    const t = await taskWorld();
+    const others = Array.from(
+      { length: LINKED_MAX + 2 },
+      (_, index) => `0190f000-0000-7000-8000-${String(100000000000 + index)}`,
+    );
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({
+        rows: others.map((other, index) =>
+          audit(index + 1, 'task.link', {
+            link_id: `l${index}`,
+            kind: 'blocks',
+            other_task_id: other,
+            direction: 'in',
+          }),
+        ),
+        next_before: null,
+      }))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    for (const other of others) {
+      t.client.on(`GET /v1/tasks/${other}`, () => {
+        throw new HubError('not_found', 404);
+      });
+    }
+    expect((await loadHistory(t.context, t.org, t.wg, TASK)).unreadable).toHaveLength(LINKED_MAX);
   });
 });

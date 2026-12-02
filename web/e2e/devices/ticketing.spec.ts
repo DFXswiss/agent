@@ -3,7 +3,8 @@
 // "Capture task" (a unique value another task holds is refused), the organization's labels on a task and as a
 // dashboard filter, a link between two tasks shown on both, the history of a task (captured, fields, labels, links),
 // and the table view of the dashboard reproducing the list "ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv"
-// (columns chosen and moved, sorted, filtered, a cell edited), saved as a shared view and applied again after a reload.
+// (columns chosen and moved, sorted, filtered, a cell edited, grouped by status), saved as a shared view and applied
+// again after a reload, and the list grouped by topic in one click.
 // On a phone the table scrolls sideways inside its frame, never the page.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
@@ -226,6 +227,18 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(logsRow.locator('[data-column="github_repo"]').getByTestId('table.value')).toHaveText('acme/logs');
   await fits(page);
 
+  // grouped by status (ADR-455 section 5a): one body per group, a group collapses and expands again
+  await page.getByTestId('tasks.group.by').selectOption('status');
+  const groups = page.getByTestId('tasks.group.header');
+  await expect(groups).toHaveText(['▾To do (1)', '▾Begun (1)']);
+  await groups.first().click();
+  await expect(groups.first()).toHaveAttribute('aria-expanded', 'false');
+  await expect(table).toHaveCount(1);
+  await expect(table.first()).toHaveAttribute('data-task', logs);
+  await groups.first().click();
+  await expect(table).toHaveCount(2);
+  await fits(page);
+
   // saved as a shared view, applied again after a reload (kept on the hub, not in the browser)
   await page.getByTestId('views.save-as').click();
   await page.getByTestId('views.name').fill('Security list');
@@ -249,6 +262,17 @@ test('defines fields, labels and links, shows the history and the table of the l
     'Aktiv',
   ]);
   await expect(page.getByTestId('table.row')).toHaveCount(2);
+  // and the grouping
+  await expect(page.getByTestId('tasks.group.by')).toHaveValue('status');
+  await expect(page.getByTestId('table.group')).toHaveCount(2);
   // the frame scrolls sideways when the columns are wider than the screen, the page never does
+  await fits(page);
+
+  // the list grouped by topic in one click: the security tasks stand apart from every other task
+  await page.getByTestId('tasks.mode.list').click();
+  await page.getByTestId('tickets.filter.topic').selectOption('');
+  await page.getByTestId('tasks.group.topic').click();
+  await expect(page.getByTestId('tasks.group.header').first()).toHaveText('▾Security (2)');
+  await expect(page.getByTestId('tasks.group.section').first().getByTestId('tasks.row')).toHaveCount(2);
   await fits(page);
 });

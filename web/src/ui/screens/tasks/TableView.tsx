@@ -14,6 +14,8 @@
 //   other cell, and every cell of a reader, is read-only.
 // - Column widths (drag the edge, or the arrow keys on it) and order are part of the settings (`TableConfig`) the
 //   parent keeps and a saved view stores. On a phone the table scrolls sideways inside its frame, never the page.
+// - Grouped (ADR-455 section 5a, `Grouping.tsx`): one `<tbody>` per group with its header (name, count; a click
+//   collapses or expands it); the rows keep the table's order inside their group.
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
@@ -31,6 +33,7 @@ import {
   writeTaskFields,
   EMPTY_SET,
 } from '../../../core/tasks/fields';
+import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -84,6 +87,7 @@ import { FieldInput, type RawValue, rawOf, valueHints, valueText } from './field
 import { useDirectories } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { scanPages, useSearchScan } from './scan';
+import { type GroupProps, GroupHeader } from './Grouping';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
 import { type TicketFilterValues } from './TicketFilters';
@@ -128,9 +132,15 @@ export interface TableViewProps {
   readonly fields: readonly FieldDef[];
   /** The labels of the organizations, by organization. */
   readonly labels: ReadonlyMap<string, readonly Label[]>;
+  /** The grouping of the dashboard (ADR-455 section 5a; absent: no groups). */
+  readonly group?: GroupProps | null;
   /** What an empty table says. */
   readonly empty: ReactNode;
 }
+
+const NO_KEYS: ReadonlyMap<string, readonly string[]> = new Map();
+/** The groups of no grouping. */
+const noGroupKeys = () => NO_KEYS;
 
 /** The browser filter of a label filter (tasks with every one of the labels; none without labels). */
 export const labelFilters = (labels: readonly string[]): ColumnFilter[] =>
@@ -792,7 +802,15 @@ export function TableView(props: TableViewProps) {
       sort.direction,
     );
   }, [view.rows, sort, columns, cells, names, t]);
-  const shown = sorted.slice(0, TABLE_ROWS);
+  const shown = useMemo(() => sorted.slice(0, TABLE_ROWS), [sorted]);
+  // the grouping (ADR-455 section 5a): the shown rows in groups, each keeping the table's order
+  const group = props.group ?? null;
+  const groupBy = group?.by ?? null;
+  const groupKeys = useStore(
+    useMemo(() => (groupBy === null ? noGroupKeys : selectGroupKeys(shown, groupBy)), [groupBy, shown]),
+    app.store,
+  );
+  const groups = group === null ? null : groupRows(shown, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
   const available = [...BUILTIN_COLUMNS, ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id))];
   const canWrite = (row: TaskRow) => {
     const log: OrgState | undefined = logs.get(row.org_id);
@@ -817,6 +835,80 @@ export function TableView(props: TableViewProps) {
     } finally {
       setLoadingAll(false);
     }
+  };
+  /** One row of the table: its cells, each with its editor where the user may write the task. */
+  const renderRow = (row: TaskRow) => {
+    const values = cells.get(row.task_id)!;
+    const writer = canWrite(row);
+    return (
+      <tr
+        key={row.task_id}
+        className="border-b border-gray-100 align-top"
+        data-testid="table.row"
+        data-task={row.task_id}
+      >
+        {columns.map((column, index) => {
+          const value = values[index] ?? null;
+          const field = names.field(column);
+          const text = cellText(t, names, row, column, value);
+          const hints = field !== null && value !== null ? valueHints(field, value as FieldValue) : [];
+          const edit = writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
+          const open = editing?.task === row.task_id && editing.column === column;
+          return (
+            <td key={column} className="break-words px-1 py-1" data-testid="table.cell" data-column={column}>
+              {open ? (
+                <CellEditor
+                  row={row}
+                  column={column}
+                  field={field}
+                  value={value}
+                  people={people}
+                  topics={topicsBy.get(row.org_id)!}
+                  labels={props.labels.get(row.org_id) ?? []}
+                  wgs={readable(row)}
+                  onDone={() => setEditing(null)}
+                />
+              ) : (
+                <div className="flex min-h-11 flex-wrap items-center gap-1">
+                  {column === 'title' || column === 'number' ? (
+                    <Link
+                      className="flex min-h-11 min-w-11 items-center text-blue-800 underline"
+                      to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=details`}
+                      data-testid="table.value"
+                    >
+                      {text}
+                    </Link>
+                  ) : (
+                    <span data-testid="table.value">{text}</span>
+                  )}
+                  {hints.map((hint) => (
+                    <span
+                      key={hint}
+                      className="rounded bg-amber-100 px-1 text-xs text-amber-900"
+                      data-testid="table.hint"
+                      data-hint={hint}
+                    >
+                      {t(`ticketing.hint.${hint}`)}
+                    </span>
+                  ))}
+                  {edit && (
+                    <button
+                      type="button"
+                      className="min-h-11 min-w-11 text-xs text-gray-600 underline"
+                      aria-label={t('ticketing.table.edit-named', { name: names.column(column) })}
+                      onClick={() => setEditing({ task: row.task_id, column })}
+                      data-testid="table.edit.open"
+                    >
+                      {t('ticketing.value.edit')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </td>
+          );
+        })}
+      </tr>
+    );
   };
   const clientSort = sort !== null && hubOrder(sort) === null;
   const total = columns.reduce((sum, column) => sum + width(column), 0);
@@ -898,81 +990,29 @@ export function TableView(props: TableViewProps) {
               ))}
             </tr>
           </thead>
-          <tbody>
-            {shown.map((row) => {
-              const values = cells.get(row.task_id)!;
-              const writer = canWrite(row);
+          {groups === null ? (
+            <tbody>{shown.map((row) => renderRow(row))}</tbody>
+          ) : (
+            groups.map(({ key, rows: members }) => {
+              const collapsed = group!.collapsed.includes(key);
               return (
-                <tr
-                  key={row.task_id}
-                  className="border-b border-gray-100 align-top"
-                  data-testid="table.row"
-                  data-task={row.task_id}
-                >
-                  {columns.map((column, index) => {
-                    const value = values[index] ?? null;
-                    const field = names.field(column);
-                    const text = cellText(t, names, row, column, value);
-                    const hints = field !== null && value !== null ? valueHints(field, value as FieldValue) : [];
-                    const edit = writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
-                    const open = editing?.task === row.task_id && editing.column === column;
-                    return (
-                      <td key={column} className="break-words px-1 py-1" data-testid="table.cell" data-column={column}>
-                        {open ? (
-                          <CellEditor
-                            row={row}
-                            column={column}
-                            field={field}
-                            value={value}
-                            people={people}
-                            topics={topicsBy.get(row.org_id)!}
-                            labels={props.labels.get(row.org_id) ?? []}
-                            wgs={readable(row)}
-                            onDone={() => setEditing(null)}
-                          />
-                        ) : (
-                          <div className="flex min-h-11 flex-wrap items-center gap-1">
-                            {column === 'title' || column === 'number' ? (
-                              <Link
-                                className="flex min-h-11 min-w-11 items-center text-blue-800 underline"
-                                to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=details`}
-                                data-testid="table.value"
-                              >
-                                {text}
-                              </Link>
-                            ) : (
-                              <span data-testid="table.value">{text}</span>
-                            )}
-                            {hints.map((hint) => (
-                              <span
-                                key={hint}
-                                className="rounded bg-amber-100 px-1 text-xs text-amber-900"
-                                data-testid="table.hint"
-                                data-hint={hint}
-                              >
-                                {t(`ticketing.hint.${hint}`)}
-                              </span>
-                            ))}
-                            {edit && (
-                              <button
-                                type="button"
-                                className="min-h-11 min-w-11 text-xs text-gray-600 underline"
-                                aria-label={t('ticketing.table.edit-named', { name: names.column(column) })}
-                                onClick={() => setEditing({ task: row.task_id, column })}
-                                data-testid="table.edit.open"
-                              >
-                                {t('ticketing.value.edit')}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
+                <tbody key={key} data-testid="table.group" data-group={key}>
+                  <tr className="border-b border-gray-200 bg-gray-50">
+                    <th scope="colgroup" colSpan={columns.length} className="px-1 text-left">
+                      <GroupHeader
+                        group={key}
+                        name={group!.name(key)}
+                        count={members.length}
+                        collapsed={collapsed}
+                        onToggle={() => group!.onToggle(key)}
+                      />
+                    </th>
+                  </tr>
+                  {!collapsed && members.map((row) => renderRow(row))}
+                </tbody>
               );
-            })}
-          </tbody>
+            })
+          )}
         </table>
       </div>
       {view.status === 'ready' && view.code === null && view.rows.length === 0 && !scan.loading && (

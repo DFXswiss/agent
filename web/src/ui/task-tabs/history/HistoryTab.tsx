@@ -96,6 +96,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
     () => new Map([...byTopic.values()].flat().map((def): [string, FieldDef] => [def.id, def])),
     [byTopic],
   );
+  const unreadable = new Set(loaded.status === 'ready' ? loaded.unreadable : []);
   const who = (entry: HistoryEntry): string => {
     if (entry.actor === null) return t('ticketing.history.platform');
     if (entry.actorKind === DEVICE) return t('ticketing.history.device');
@@ -137,10 +138,14 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
               .join(', ');
       default: {
         const number = tasks[item.other]?.number;
-        return t('ticketing.history.link', {
-          side: t(`ticketing.link.${item.side}`),
-          task: number === undefined ? t('ticketing.links.unknown') : t('ticketing.history.number', { number }),
-        });
+        // the linked task as its number; one the hub refused to show "a task you cannot read" (ADR-455 section 4)
+        const other =
+          number !== undefined
+            ? t('ticketing.history.number', { number })
+            : unreadable.has(item.other)
+              ? t('ticketing.history.unreadable')
+              : t('ticketing.links.unknown');
+        return t('ticketing.history.link', { side: t(`ticketing.link.${item.side}`), task: other });
       }
     }
   };

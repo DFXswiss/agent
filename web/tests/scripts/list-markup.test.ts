@@ -161,12 +161,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the eight label colors (closed list)',
   },
   'src/ui/screens/tasks/TableView.tsx': {
-    count: 11,
+    count: 14,
     reason:
       'a real table of at most TABLE_ROWS (200) rows: the columns to choose (the twelve built-ins and the fields of one ' +
       'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
       'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 100 ' +
-      'options of a field), the two bounds of a range, the hints of one value (at most three) and the rows',
+      'options of a field), the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
+      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
+  },
+  'src/ui/screens/tasks/Grouping.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the groupings: five built-ins and the single-choice fields of one topic (at most 50, ADR-455 ' +
+      'section 5a)',
   },
   'src/ui/screens/tasks/ViewsBar.tsx': {
     count: 1,
@@ -341,7 +348,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
   },
-  'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
+  'src/ui/screens/tasks/TaskTable.tsx': {
+    count: 3,
+    reason:
+      'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
+      'their rows, together at most MAX_ROWS (200) loaded rows; "Load more" pages as the windowed list does',
+  },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
     reason:

@@ -11,6 +11,7 @@ import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setLog } from '../../../src/core/store/slices/orgs';
+import { COLLAPSED_MAX } from '../../../src/core/tasks/grouping';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import type { ColumnFilter } from '../../../src/core/tasks/table';
 import {
@@ -72,10 +73,20 @@ const BODY: ViewBody = {
   columns: ['number', 'title', 'field:f1'],
   sort: { column: 'created', direction: 'asc' },
   widths: { title: 300 },
+  groupBy: null,
+  collapsed: [],
 };
 
-/** BODY as written: only its set filters. */
-const WRITTEN = { ...BODY, filters: { labels: ['l1'], status: 'todo', mine: true } };
+/** BODY as written: only its set filters, no grouping. */
+const WRITTEN = {
+  name: BODY.name,
+  shared: BODY.shared,
+  mode: BODY.mode,
+  filters: { labels: ['l1'], status: 'todo', mine: true },
+  columns: BODY.columns,
+  sort: BODY.sort,
+  widths: BODY.widths,
+};
 
 const text = (id: string, value: string): ColumnFilter => ({ column: `field:${id}`, kind: 'text', text: value });
 const options = (id: string, ...values: string[]): ColumnFilter => ({ column: `field:${id}`, kind: 'options', values });
@@ -256,6 +267,8 @@ describe('the view body', () => {
       columns: [],
       sort: null,
       widths: {},
+      groupBy: null,
+      collapsed: [],
     });
     const messy = parseView({
       ...BODY,
@@ -288,6 +301,17 @@ describe('the view body', () => {
       ],
     ] as const;
     for (const [sort, expected] of sorts) expect(parseView({ ...BODY, sort })!.sort).toEqual(expected);
+  });
+
+  it('reads the grouping and its collapsed groups (ADR-455 section 5a); none without a known grouping', () => {
+    expect(parseView({ ...WRITTEN, group_by: 'topic', collapsed: ['t1', 5, 'none'] })).toMatchObject({
+      groupBy: 'topic',
+      collapsed: ['t1', 'none'],
+    });
+    expect(parseView({ ...WRITTEN, group_by: 'field:f1' })).toMatchObject({ groupBy: 'field:f1', collapsed: [] });
+    for (const group_by of ['kanban', 'field:', 7]) {
+      expect(parseView({ ...WRITTEN, group_by, collapsed: ['t1'] })).toMatchObject({ groupBy: null, collapsed: [] });
+    }
   });
 
   it('checks view names', () => {
@@ -400,5 +424,17 @@ describe('loading, saving and deleting', () => {
     await deleteView(t.context, t.org, { ...BODY, id: V1, author: t.me.id });
     expect(await sent(2)).toEqual({ ref: V1, body: { ...WRITTEN, deleted: true } });
     expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: ' ' }))).toBe('request_invalid');
+    // the grouping with its collapsed groups (each once, at most COLLAPSED_MAX); none without collapsed groups
+    const many = Array.from({ length: COLLAPSED_MAX + 5 }, (_, index) => `k${index}`);
+    await saveView(t.context, t.org, { ...BODY, groupBy: 'topic', collapsed: ['t1', 't1', ...many] }, V2);
+    expect(await sent(3)).toEqual({
+      ref: V2,
+      body: { ...WRITTEN, group_by: 'topic', collapsed: ['t1', ...many].slice(0, COLLAPSED_MAX) },
+    });
+    await saveView(t.context, t.org, { ...BODY, groupBy: 'status', collapsed: [] }, V2);
+    expect(await sent(4)).toEqual({ ref: V2, body: { ...WRITTEN, group_by: 'status' } });
+    // collapsed groups without a grouping are not written
+    await saveView(t.context, t.org, { ...BODY, collapsed: ['t1'] }, V2);
+    expect(await sent(5)).toEqual({ ref: V2, body: WRITTEN });
   });
 });

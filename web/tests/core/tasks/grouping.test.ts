@@ -1,0 +1,130 @@
+// ADR-455 section 5a (grouping of the dashboard's list and table): the groupings, a row's groups (none without a value,
+// one per label), the order of the groups (code order for status and urgency, by name otherwise, none last), the rows
+// keeping their order inside a group, and collapsing a group.
+import { describe, expect, it } from 'vitest';
+import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import type { TaskRow } from '../../../src/core/store/slices/tasks';
+import {
+  COLLAPSED_MAX,
+  GROUP_BYS,
+  groupKeys,
+  groupRows,
+  isGroupBy,
+  NO_VALUE,
+  selectGroupKeys,
+  toggleCollapsed,
+} from '../../../src/core/tasks/grouping';
+import { taskRow, type TaskWorld, taskWorld } from './world';
+
+const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
+const PERSON = '0190f000-0000-7000-8000-0000000000aa';
+
+function entry(t: TaskWorld, seq: number, task: string, body: unknown): EventEntry {
+  return {
+    org: t.org,
+    scopeId: t.wg,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: { header: { id: `e${seq}` } },
+    status: 'verified',
+    code: null,
+    header: { id: `e${seq}`, author: t.me.id, kind: 'task.fields', task, ts: '2026-11-21T12:00:00.000Z' },
+    body,
+  };
+}
+
+const row = (t: TaskWorld, overrides: Record<string, unknown> = {}) =>
+  taskRow(t, { state: 'idle', main_session_id: null, ...overrides }) as TaskRow;
+
+describe('groupings', () => {
+  it('knows the groupings and a field grouping', () => {
+    expect(GROUP_BYS.every(isGroupBy)).toBe(true);
+    expect(isGroupBy('field:f1')).toBe(true);
+    expect(isGroupBy('field:')).toBe(false);
+    expect(isGroupBy('title')).toBe(false);
+    expect(isGroupBy(5)).toBe(false);
+    expect(COLLAPSED_MAX).toBe(100);
+  });
+});
+
+describe('groupKeys', () => {
+  it('names the groups of a row: its code or ID, each label, the option of a field, none without a value', async () => {
+    const t = await taskWorld();
+    const full = row(t, { task_id: 't1', status: 'todo', urgency: 'high', assignee_id: PERSON, topic_id: TOPIC });
+    const bare = row(t, { task_id: 't2' });
+    const empty = row(t, { task_id: 't3' });
+    putEvents(t.store, t.wg, [
+      entry(t, 1, 't1', { values: { f1: 'o1', f2: 3, f3: '' }, labels: ['l1', 'l2'] }),
+      entry(t, 2, 't3', { values: {}, labels: [] }),
+    ]);
+    const keys = (task: TaskRow, by: string) => groupKeys(t.store.getState(), task, by);
+    expect(GROUP_BYS.map((by) => keys(full, by))).toEqual([[TOPIC], ['l1', 'l2'], ['todo'], ['high'], [PERSON]]);
+    expect(keys(full, 'field:f1')).toEqual(['o1']);
+    // a value that is no option ID (a number, an empty text) has no group of its own
+    expect(keys(full, 'field:f2')).toEqual([NO_VALUE]);
+    expect(keys(full, 'field:f3')).toEqual([NO_VALUE]);
+    expect(GROUP_BYS.map((by) => keys(bare, by))).toEqual([
+      [NO_VALUE],
+      [NO_VALUE],
+      ['inProgress'],
+      ['normal'],
+      [NO_VALUE],
+    ]);
+    expect(keys(empty, 'labels')).toEqual([NO_VALUE]);
+    expect(keys(bare, 'field:f1')).toEqual([NO_VALUE]);
+  });
+
+  it('selects the groups of every row, the same map while no row changed its groups', async () => {
+    const t = await taskWorld();
+    const first = row(t, { task_id: 't1' });
+    const select = selectGroupKeys([first, row(t, { task_id: 't2' })], 'labels');
+    const before = select(t.store.getState());
+    expect([...before]).toEqual([
+      ['t1', [NO_VALUE]],
+      ['t2', [NO_VALUE]],
+    ]);
+    putEvents(t.store, t.wg, [entry(t, 3, 't9', { values: {}, labels: ['l9'] })]);
+    expect(select(t.store.getState())).toBe(before);
+    putEvents(t.store, t.wg, [entry(t, 4, 't1', { values: {}, labels: ['l1'] })]);
+    expect(select(t.store.getState()).get('t1')).toEqual(['l1']);
+  });
+});
+
+describe('groupRows', () => {
+  const names: Record<string, string> = { a: 'Alpha', b: 'beta', c: 'Gamma' };
+  const nameOf = (key: string) => names[key] ?? key;
+
+  it('sorts by name, keeps the rows in their order, puts a row in each of its groups and none last', () => {
+    const rows = [
+      { id: 1, keys: ['c'] },
+      { id: 2, keys: [NO_VALUE] },
+      { id: 3, keys: ['a', 'c'] },
+      { id: 4, keys: ['b'] },
+      { id: 5, keys: ['c'] },
+    ];
+    const groups = groupRows(rows, 'labels', (item) => item.keys, nameOf);
+    expect(groups.map((group) => [group.key, group.rows.map((item) => item.id)])).toEqual([
+      ['a', [3]],
+      ['b', [4]],
+      ['c', [1, 3, 5]],
+      [NO_VALUE, [2]],
+    ]);
+    expect(groupRows([], 'topic', () => [], nameOf)).toEqual([]);
+  });
+
+  it('follows the code order of status and urgency', () => {
+    const of = (codes: string[]) => codes.map((code, id) => ({ id, code }));
+    const status = groupRows(of(['completed', 'todo', 'inProgress', 'todo']), 'status', (item) => [item.code], nameOf);
+    expect(status.map((group) => group.key)).toEqual(['todo', 'inProgress', 'completed']);
+    expect(status[0]!.rows.map((item) => item.id)).toEqual([1, 3]);
+    const urgency = groupRows(of(['low', 'urgent', 'normal', 'high']), 'urgency', (item) => [item.code], nameOf);
+    expect(urgency.map((group) => group.key)).toEqual(['urgent', 'high', 'normal', 'low']);
+  });
+});
+
+describe('toggleCollapsed', () => {
+  it('collapses a group and expands it again', () => {
+    expect(toggleCollapsed([], 'a')).toEqual(['a']);
+    expect(toggleCollapsed(['a', 'b'], 'a')).toEqual(['b']);
+  });
+});
