@@ -35,9 +35,11 @@ credit or model pause holds it (the notice could not be handed over):
    (GitHub's tree must equal the computed one), `POST /git/commits` with the parents `[head, base tip]` and the message
    `MESSAGE`, attributed and signed as every task commit (FIX-03, `Signer`: only now the identity of a write of the
    task's branch is resolved - the one that signs and may write the repository is preferred, as for the task's own
-   commits - with `commit.commit_identity` and `commit.attributed`; when it cannot be signed the keeper does not merge
-   and the outcome is `behind`, so the session merges itself and its `github.commit` names the reason), then `PATCH
-   /git/refs/heads/<branch> {force: false}` (a branch that moved meanwhile refuses it: the next round tries again).
+   commits - with `commit.commit_identity` and `commit.attributed`, and the blobs, tree, commit and ref update are
+   written with that identity's token; when it cannot be signed or that identity does not open, the keeper does not
+   merge and the outcome is `behind`, so the session merges itself and its `github.commit` names the reason), then
+   `PATCH /git/refs/heads/<branch> {force: false}` (a branch that moved meanwhile refuses it: the next round tries
+   again).
    Then the workspace gets the merged files (one import as `github.merge_base` does, the head's contents from the
    export) and the runner remembers it as clean at the merge commit (`merge_prep.remember`): row and notice `merged`.
    An import that fails is `stale`: the notice asks to check out the branch before the next commit;
@@ -370,12 +372,12 @@ class Signer:
     request: PrecheckRequest
     env: Any
 
-    async def attribution(self) -> dict[str, Any] | None:
+    async def attribution(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
         """The identity of a write of the task's branch (`identity.resolve` of a push to the repository: the one that
-        signs and may write it is preferred, as for the task's own commits) and `commit.commit_identity` for it:
-        author, committer, co-authors and the signer - signed as every task commit (never unsigned: the workgroup's
-        permission needs a request that asks for it); None when the commit could not be signed (the session merges
-        itself, and its `github.commit` names the reason)."""
+        signs and may write it is preferred, as for the task's own commits) - its data, with which the merge commit is
+        written - and `commit.commit_identity` for it: author, committer, co-authors and the signer, signed as every
+        task commit (never unsigned: the workgroup's permission needs a request that asks for it). None when the commit
+        could not be signed (the session merges itself, and its `github.commit` names the reason)."""
         try:
             resolved = await identity.resolve(self.request)
         except (CheckFailed, HubTransportError):
@@ -383,7 +385,7 @@ class Signer:
             return None
         token = identity.CURRENT.set(resolved)
         try:
-            return await commit.commit_identity(self.request)
+            return resolved.data(), await commit.commit_identity(self.request)
         except CheckFailed as refused:
             _line(self.env, f"unsigned_refused session_id={self.request.session.id} code={refused.code}")
             return None
@@ -477,9 +479,10 @@ async def act(
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts), told
-    attribution = await signer.attribution() if clean else None
-    if attribution is None:
+    signed = await signer.attribution() if clean else None
+    if signed is None:
         return BEHIND, None, [], told
+    writer, attribution = signed
     wanted = set(merge_base.workspace_view(found.result).values())
     extra = keeper_migrations.base_versions(plan, found.result, found.b)
     try:
@@ -501,7 +504,13 @@ async def act(
             keeper_migrations.apply, plan, found.result, found.b, found.store
         )
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
-    sha = await merge_commit(client, item.repo, pull, found, told, signed=(signer, attribution))
+    try:
+        # written with the identity that signs it (FIX-03): one identity for the task's commits and the keeper's merges
+        async with ops.identity_client(env.context, signer.request.operation, writer) as signing_client:
+            sha = await merge_commit(signing_client, item.repo, pull, found, told, signed=(signer, attribution))
+    except ops.NotConnected:
+        _line(env, f"unsigned_refused session_id={session.id} code=not_connected")
+        return BEHIND, None, [], told
     files = merge_base.workspace_view(found.result)
     async with env.transaction() as conn:
         kept = await checkout.modes_kept(conn, session.id, item.repo)

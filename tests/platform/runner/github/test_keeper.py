@@ -26,12 +26,18 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, merge_prep, snapshot, tasks
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.orgs.keys import store_scope_key
 from agent_runner.prompts.resume import RESUMED
 
+from ..credentials.identity_kit import ORG_A, IdentityHub, deliver, identity_body
+from ..credentials.kit import ALICE, ck
 from ..operations.kit import TASK, WG
 from .conftest import REPO
-from .run10_kit import R10, FilesGuest, run10
+from .run10_kit import R10, FilesGuest, run10, user_signing_key
 from .test_merge_base import APP, advance, files_of, repo, root_of, world
+
+BOT_SEED = bytes(range(32, 64))
+BOT_TOKEN = "double-bot-token"  # not a secret: the double only compares it
 
 
 @dataclass
@@ -166,6 +172,50 @@ def test_conflicts_are_reported_at_once(store_dsn: str, start_github: Any, tmp_p
             assert await cur.fetchall() == [("conflict", ["src/app.py"])]
 
     run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_the_keeper_merges_as_the_identity_that_signs_the_tasks_commits(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """FIX-03: the person's own account holds no key, the organization's company account does and may write the
+    repository: the keeper's round reads with the person's account as before, but its merge commit is attributed to,
+    signed by and written with the company account - the identity of the task's own commits - and GitHub verifies it."""
+    data = world()
+    data["users"].append(
+        {
+            "login": "octo-bot",
+            "id": 103,
+            "name": None,
+            "email": None,
+            "tokens": [BOT_TOKEN],
+            "ssh_signing_keys": [user_signing_key(BOT_SEED)["public"]],
+        }
+    )
+    data["installations"][0]["users"].append("octo-bot")
+    github = start_github(world=data)
+    head = repo(github).refs["refs/heads/feature"]
+    tip = advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        hub = IdentityHub(r.ok.env.hub).install()
+        async with r.ok.env.pool.connection() as conn:
+            await store_scope_key(conn, r.ok.env.sync.storage_key, ("cred", ORG_A, 1), ck(ORG_A, 1), source="wrap")
+        bot = identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, signing_key=user_signing_key(BOT_SEED))
+        hub.add(bot, owner=ORG_A, kind="org")
+        sid, deliverer = await ready(r)
+        await deliver(r.ok.env.pool, ALICE, 1, task_id=TASK, session_id=sid)  # the person who instructed the task
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        merged = repo(github).refs["refs/heads/feature"]
+        made = repo(github).objects.commit(merged)
+        assert made.parents == (head, tip)
+        assert (made.author.name, made.committer.name) == ("octo-bot", "octo-bot")
+        # a commit of the company account names the person who instructed the task (ADR-113 section 3)
+        assert "Co-authored-by: octo-user <101+octo-user@users.noreply.github.com>" in made.message
+        found = repo(github).verification(merged)
+        assert (found.verified, found.reason) == (True, "valid")
+
+    run10(store_dsn, github, tmp_path, body, guest=files, keyed=False)
 
 
 def test_a_merge_the_keeper_cannot_sign_is_left_to_the_session(

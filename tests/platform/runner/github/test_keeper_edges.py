@@ -180,10 +180,13 @@ def computed(tmp_path: Path, result: dict[str, tuple[str, str]]) -> keeper.Compu
 
 
 class Signed:
-    """A signer with an attribution (FIX-03); never reached where the merge commit is refused before it is made."""
+    """A signer with the data of the signing identity and an attribution (FIX-03); never reached where the merge
+    commit is refused before it is made."""
 
-    async def attribution(self) -> dict[str, Any]:
-        return {"signing": "key"}
+    request: Any = type("Request", (), {"operation": None})()
+
+    async def attribution(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        return {"github_identity": "signing"}, {"signing": "key"}
 
 
 NEVER: Any = (Signed(), {})
@@ -358,20 +361,41 @@ class Stage:
         self.messages.append(migrations)
         return C
 
-    def act(self, signer: Any = None) -> tuple[str, str | None, list[str], str]:
-        env: Any = Env()
+    def act(self, env: Any = None) -> tuple[str, str | None, list[str], str]:
         session: Any = Session()
         client: Any = None
-        stub: Any = signer or Signed()
+        stub: Any = Signed()
+        used: Any = env or Env()
         found: tuple[str, str | None, list[str], str] = run(
-            keeper.act(env, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path, signer=stub)
+            keeper.act(used, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path, signer=stub)
         )
         return found
+
+
+class Writer:
+    """The client of the signing identity (FIX-03); `refused`: the identity does not open."""
+
+    def __init__(self, refused: bool = False) -> None:
+        self.refused = refused
+        self.opened: list[Any] = []
+
+    def __call__(self, _context: Any, _operation: Any, data: Any) -> Writer:
+        self.opened.append(data)
+        return self
+
+    async def __aenter__(self) -> Any:
+        if self.refused:
+            raise ops.NotConnected()
+        return "signing-client"
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
 
 
 @pytest.fixture
 def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     found = Stage(tmp_path)
+    monkeypatch.setattr(ops, "identity_client", Writer())
 
     async def yes(*_args: Any) -> bool:
         return True
@@ -388,6 +412,19 @@ def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     monkeypatch.setattr(keeper, "refresh", yes)
     monkeypatch.setattr(checkout, "modes_kept", yes)  # the directory holds git's modes (HOT-62)
     return found
+
+
+def test_the_merge_is_written_with_the_identity_that_signs_it(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FIX-03: the blobs, tree, commit and ref update of the keeper's merge go out with the client of the identity its
+    signature belongs to; when that identity does not open, nothing is merged and the session merges itself."""
+    writer = Writer()
+    monkeypatch.setattr(ops, "identity_client", writer)
+    assert stage.act()[:2] == (keeper.MERGED, C)
+    assert writer.opened == [{"github_identity": "signing"}]
+    monkeypatch.setattr(ops, "identity_client", Writer(refused=True))
+    env: Any = Env()
+    assert stage.act(env)[:2] == (keeper.BEHIND, None)
+    assert any("unsigned_refused" in line and "code=not_connected" in line for line in env.lines)
 
 
 def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:
