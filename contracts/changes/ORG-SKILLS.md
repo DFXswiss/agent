@@ -1,3 +1,40 @@
 # ORG-SKILLS – contract changes
 
-ADR-027 section 3 (additive). Organization skill sets: the contract changes follow in this pull request.
+ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-422 (organization skill sets,
+rule E-50).
+
+## Common (`common.json`)
+- `event_kind` and the header kinds add `settings.skills`.
+- `session_failure_reason` adds `skills_unavailable` (also `enums/session-failure-reasons.json`).
+- New `skill_error`: `settings_unreadable`, `github_not_connected`, `source_unreachable`, `source_not_found`,
+  `tree_truncated`, `manifest_invalid`, `path_invalid`, `symlink`, `skill_invalid`, `size_exceeded`, `guest_outdated`.
+
+## Events (`events/`)
+- New kind `settings.skills` (`events/settings.skills.json`, `events/kinds.json`: org scope, users, `device_pull`
+  true; `enums/event-kinds.json`: right `org_admin`, header `wg` and `task` empty, `ref` set): body
+  `{source: {repo, ref, manifest} | null}` (`objects.json#/$defs/body_settings_skills`, `skill_source`). `ref` = the
+  organization (its source) or a workgroup (its override); the newest event of a `ref` wins.
+- `body_session_status` adds the variant `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
+  the skill set of one start of a session, sealed like every session event.
+
+## Skills (`skills/manifest.json`, new)
+- The manifest of a skill source `{version: 1, skills: [<dir>]}` and the definitions `skill_dir`, `skill_name`,
+  `skill_file_path` and `skill` (a delivered skill: `{name, files: [{path, content_b64u}]}`); limits in the
+  description (64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest).
+
+## Guest (`guest/sessions-create.request.json`)
+- `POST /v1/sessions` adds the optional `harness.skills` (1 to 64 skills): installed root-owned and read-only at
+  `$CLAUDE_CONFIG_DIR/skills/`. Sent only to guests 0.25.0 and later; a session whose organization has a source and
+  whose guest is older fails `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
+
+## Outbox and audit
+- `enums/outbox-audit-actions.json`, `enums/audit-actions.json` (group `session`): `session.skills`;
+  `audit/session.skills.json` `{outcome, origin, sha, setting, skills, error}` (metadata only, never the source);
+  `outbox/objects.json` `body_audit` inlines it.
+- `api/objects.json` `notification_row.kind` adds `skills.failed` (`ref` = `skills:<setting or empty>:<error>`).
+- `enums/attention.json`: reason `skills_unavailable` in the category `blocked`.
+
+Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it, writes the
+`skills` status and the audit row, and fails a start with `skills_unavailable`; the hub stores the audit row, notifies
+the admins and derives the attention record. An older hub refuses the new audit action and failure reason, so the
+roll-out is hub first, then the runners and the goldens (guest 0.25.0).
