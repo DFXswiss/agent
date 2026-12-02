@@ -1190,6 +1190,7 @@ class WorkVms:
         await records.update(self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason=reason)
         self._wake()
         self.last_call.pop(vm.id, None)
+        self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             del self.runs[job_id]
         return True
@@ -1817,8 +1818,10 @@ class WorkVms:
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
             self.last_call[vm.id] = self.deps.now()
-            # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`)
-            ran = self._ran(need, vm, self.enlarged.pop(vm.id, None) or previous)
+            # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`); only a job
+            # (`workvm_exec`) records it, another tool leaves the mark for the job
+            marked = self.enlarged.pop(vm.id, None) if tool == "workvm_exec" else None
+            ran = self._ran(need, vm, marked or previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:
@@ -1976,6 +1979,8 @@ class WorkVms:
         """Remove the marker; log a start that failed or was cancelled, and keep a failure for the next call of the
         scope (`start_failed`). It runs before any waiting call resumes (its callback was added first)."""
         del self.starting[key]
+        if task.cancelled() or task.exception() is not None:
+            self.enlarged.pop(start.vm.id, None)  # no VM came of it: nothing records `enlarged`
         if task.cancelled():
             error = "resized" if start.resized else "cancelled"
         else:

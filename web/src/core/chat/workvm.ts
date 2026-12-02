@@ -137,33 +137,24 @@ export const parseWorkvmRun = (body: unknown): WorkvmRun | null =>
 export const parseWorkvmState = (body: unknown): WorkvmState | null =>
   matches(body, STATE_SHAPE) ? (body as unknown as WorkvmState) : null;
 
-/** CPUs and GiB of memory of each work VM size (13-work-vm.md section 2). */
-const SIZE_SHAPES: Readonly<Record<WorkvmResources['size'], readonly [number, number]>> = {
-  standard: [4, 8],
-  large: [8, 16],
-  xlarge: [16, 32],
-};
-
-/** MiB as GiB, one decimal when it is not whole. */
-const gib = (mib: number): string => (mib % 1024 === 0 ? String(mib / 1024) : (mib / 1024).toFixed(1));
-
-/** The line of a job's `resources` (ADR-390): which text (`workvm.resources.<reason>`) and its values. */
+/**
+ * The line of a job's `resources` (ADR-390): which text (`workvm.resources.<reason>`), the size (shown by its label
+ * `workvm.state.size.*`; its CPUs and memory are the work VM's own, which `workvm.state.resources` shows) and what the
+ * declaration asks for.
+ */
 export interface ResourcesText {
   readonly key: 'workvm.resources.declared' | 'workvm.resources.not_declared' | 'workvm.resources.enlarged';
   readonly size: WorkvmResources['size'];
-  readonly cpus: number;
-  readonly memory: string;
   /** The declaration: `path:line` of each, what it asks for; null without one. */
   readonly need: {
     readonly sources: string;
     readonly cpus: number;
-    readonly memory: string;
+    readonly memory_mib: number;
     readonly disk: number | null;
   } | null;
 }
 
 export function resourcesText(given: WorkvmResources): ResourcesText {
-  const [cpus, memory] = SIZE_SHAPES[given.size];
   const declared = given.declared;
   return {
     key:
@@ -171,15 +162,13 @@ export function resourcesText(given: WorkvmResources): ResourcesText {
         ? 'workvm.resources.not_declared'
         : `workvm.resources.${given.reason === 'enlarged' ? 'enlarged' : 'declared'}`,
     size: given.size,
-    cpus,
-    memory: String(memory),
     need:
       declared === null
         ? null
         : {
             sources: declared.sources.join(', '),
             cpus: declared.cpus,
-            memory: gib(declared.memory_mib),
+            memory_mib: declared.memory_mib,
             disk: declared.disk_gib,
           },
   };

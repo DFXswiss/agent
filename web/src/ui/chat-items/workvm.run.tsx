@@ -37,14 +37,16 @@ export function Invalid() {
  * script declares nothing and the job ran on the standard size.
  */
 export function ResourcesLine({ resources }: { readonly resources: WorkvmResources }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const shown = resourcesText(resources);
+  // GiB as the work VM's own line shows them (`workvm.state.tsx`)
+  const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const need =
     shown.need === null
       ? ''
       : t(shown.need.disk === null ? 'workvm.resources.need' : 'workvm.resources.need.disk', {
           cpus: shown.need.cpus,
-          memory: shown.need.memory,
+          memory: gib.format(shown.need.memory_mib / 1024),
           disk: shown.need.disk ?? 0,
         });
   return (
@@ -56,8 +58,6 @@ export function ResourcesLine({ resources }: { readonly resources: WorkvmResourc
     >
       {t(shown.key, {
         size: t(`workvm.state.size.${shown.size}`),
-        cpus: shown.cpus,
-        memory: shown.memory,
         sources: shown.need?.sources ?? '',
         need,
       })}

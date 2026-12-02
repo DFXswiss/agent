@@ -170,7 +170,7 @@ describe('chat item workvm.run', () => {
   it.each([
     [
       { declared: null, size: 'standard', reason: 'not_declared' },
-      'No resource declaration – Standard: 4 CPU, 8 GiB RAM',
+      'No resource declaration – Standard',
       'text-amber-800',
     ],
     [
@@ -179,7 +179,7 @@ describe('chat item workvm.run', () => {
         size: 'large',
         reason: 'declared',
       },
-      'Declared in ci.sh:2 (8 CPU, 16 GiB RAM) – Large: 8 CPU, 16 GiB RAM',
+      'Declared in ci.sh:2 (8 CPU, 16 GiB RAM) – Large',
       'text-gray-600',
     ],
     [
@@ -188,7 +188,7 @@ describe('chat item workvm.run', () => {
         size: 'xlarge',
         reason: 'enlarged',
       },
-      'Declared in a.sh:1, Makefile:9 (12 CPU, 1.5 GiB RAM, 150 GiB disk) – enlarged to Extra large: 16 CPU, 32 GiB RAM',
+      'Declared in a.sh:1, Makefile:9 (12 CPU, 1.5 GiB RAM, 150 GiB disk) – enlarged to Extra large',
       'text-gray-600',
     ],
   ])('shows the size the job got and why (ADR-390): %o', (given, text, colour) => {

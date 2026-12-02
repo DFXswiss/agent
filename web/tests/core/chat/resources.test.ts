@@ -104,8 +104,6 @@ describe('resourcesText', () => {
     expect(resourcesText({ ...valid, declared: null, size: 'standard', reason: 'not_declared' } as never)).toEqual({
       key: 'workvm.resources.not_declared',
       size: 'standard',
-      cpus: 4,
-      memory: '8',
       need: null,
     });
   });
@@ -114,9 +112,7 @@ describe('resourcesText', () => {
     expect(resourcesText(valid as never)).toEqual({
       key: 'workvm.resources.declared',
       size: 'large',
-      cpus: 8,
-      memory: '16',
-      need: { sources: 'ci.sh:2', cpus: 8, memory: '16', disk: null },
+      need: { sources: 'ci.sh:2', cpus: 8, memory_mib: 16384, disk: null },
     });
     const enlarged = {
       ...valid,
@@ -127,9 +123,7 @@ describe('resourcesText', () => {
     expect(resourcesText(enlarged as never)).toEqual({
       key: 'workvm.resources.enlarged',
       size: 'xlarge',
-      cpus: 16,
-      memory: '32',
-      need: { sources: 'a:1, b:2', cpus: 2, memory: '1.5', disk: 150 },
+      need: { sources: 'a:1, b:2', cpus: 2, memory_mib: 1536, disk: 150 },
     });
   });
 });

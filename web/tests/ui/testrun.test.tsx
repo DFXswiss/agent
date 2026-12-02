@@ -99,7 +99,7 @@ describe('chat item test.run', () => {
     };
     const { unmount } = renderAlone(testItem, testRun({ resources }));
     expect(screen.getByTestId('chat.workvm.resources').textContent).toBe(
-      'Declared in pyproject.toml:1 (8 CPU, 16 GiB RAM) – Large: 8 CPU, 16 GiB RAM',
+      'Declared in pyproject.toml:1 (8 CPU, 16 GiB RAM) – Large',
     );
     unmount();
     renderAlone(testItem, testRun());

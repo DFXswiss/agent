@@ -97,9 +97,9 @@ test-all:
 {"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=8 memory=16GiB"}}
 ```
 
-**Which file** – the command is split like the shell splits it (lines, `;`, `&&`, `||`, `|`, `&`, sub-shells,
-redirections; a line continuation joins lines, a word that starts with `#` begins a comment to the line end, the lines
-of a here-document `<<EOF` … `EOF` are text); `cd`, `cd -`, `pushd` and `popd` move the working directory (inside a
+**Which file** – the command is split like the shell splits it (quotes, lines, `;`, `&&`, `||`, `|`, `&`, sub-shells,
+redirections; a quoted operator or `#` is text; a line continuation joins lines, a `#` that starts a word outside quotes
+begins a comment to the line end, the lines of a here-document `<<EOF` … `EOF` are text); `cd`, `cd -`, `pushd` and `popd` move the working directory (inside a
 sub-shell until it closes; a brace group `{ …; }` and the words of `if`/`while` keep it; an absolute path inside
 `/workspace` needs no known directory); prefixes are skipped (`VAR=value`,
 `sudo`, `env`, `time`, `nice`, `nohup`, `exec`, `command`, `timeout`, `uv`/`poetry`/`pipenv`/`pdm run`, `npx`). Per
@@ -108,7 +108,7 @@ simple command:
 | Command | Declaration read |
 |---|---|
 | `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (a shell's FILE needs a file extension or a `/`, an interpreter's a file extension: `python app` and `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
-| `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd` before or after NAME, up to `--`) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
+| `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd` before or after NAME, up to `--`; the value of `--loglevel`, `--registry`, `--network-timeout` and the like is no NAME) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
 | `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
 | `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from `--rootdir`, else from the common ancestor of the path arguments (`.`, or words with a `/`, `::` or `.py` whose last part is a directory or a `.py` file - a number, a file of another kind or a hidden file is an option's value; a file stands for its directory, `path::test` for its path), else from the working directory |
 

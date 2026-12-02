@@ -383,9 +383,30 @@ def test_comments_line_continuations_and_here_documents() -> None:
         "cat <<-'END' | tee x\n\t./big.sh\n\tEND\n./ci.sh",
         "cat <<A <<B\n./big.sh\nA\n./big.sh\nB\n./ci.sh",
         "cat <<<'./big.sh'; ./ci.sh",
+        # a quote in the text of a here-document is no quote of the command
+        "cat <<EOF > note.txt\nit's fine\nEOF\n./ci.sh",
+        'cat <<"END"\nsay "hi\nEND\n./ci.sh',
+        "cat <<\\EOF; echo '<<NOT' # <<NOR\nit's\nEOF\n./ci.sh",
+        "cat <<'E O'\n'\nE O\n./ci.sh",
+        r'echo "a\"<<X"; cat <<EOF' + "\n'\nEOF\n./ci.sh",
+        # a quote in a comment is no quote; a quoted `#` or operator is text, not a comment or an operator
+        "bash ci.sh # don't forget",
+        "# it's the CI\nbash ci.sh",
+        "echo '#' && bash ci.sh",
+        'echo "# x" && bash ci.sh',
+        "echo '&& ./big.sh' ')' && bash ci.sh",
+        'echo "a\\\nb" "\\$x \\` \\\\ \\q" && bash ci.sh',
+        "echo a\\ b ''; bash c\\i.sh",
+        "echo x;# ./big.sh\nbash ci.sh",
+        "cat <<EOF\n./big.sh\nEOF",  # nothing after the here-document
     ):
-        assert declared(command, files) == LARGE, command
+        expected = None if command.endswith("EOF") else LARGE
+        assert declared(command, files) == expected, command
     assert declared("cat <<EOF\n./ci.sh", files) is None  # a here-document without its end is all text
+    assert declared("cat <<A <<B\n./ci.sh\nA\n./ci.sh", files) is None  # the second one never ends
+    assert declared("echo 'open; bash ci.sh", files) is None  # an open quote: the shell refuses it
+    assert declared('echo "open \\" bash ci.sh', files) is None
+    assert declared("bash ci.sh \\", files) == LARGE  # a backslash at the very end
 
 
 def test_prefixes_are_skipped() -> None:
@@ -429,6 +450,8 @@ def test_npm_yarn_and_pnpm_scripts() -> None:
         "npm run test --prefix=web",
         "npm run --prefix web test",
         "npm --prefix web test -- --prefix elsewhere",
+        "npm --loglevel silent --prefix web test",
+        "cd web && yarn --network-timeout 100000 test",
     ):
         assert declared(command, files) == test, command
     assert declared("cd web && yarn e2e", files) == need(16, 32768, "web/package.json:9")

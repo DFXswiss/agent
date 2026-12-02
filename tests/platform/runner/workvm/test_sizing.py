@@ -316,7 +316,7 @@ def test_a_smaller_start_in_flight_is_started_again_larger(world: World, monkeyp
 
 def test_enlarged_is_kept_while_the_larger_vm_still_starts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """The replacement starts cold and the call answers `starting`: that answer and the first job on the new VM say
-    `enlarged`; a later job says `declared`."""
+    `enlarged`, also when another tool reaches the new VM first; a later job says `declared`."""
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
     gate = Gate()
 
@@ -328,6 +328,7 @@ def test_enlarged_is_kept_while_the_larger_vm_still_starts(world: World, monkeyp
         gate.event.set()
         for start in list(vms.starting.values()):
             await asyncio.wait({start.task})
+        await vms.call(None, session(), "workvm_browse", {"url": "https://example.test/"})
         answers.append(await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
         answers.append(await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
         return answers
@@ -337,6 +338,76 @@ def test_enlarged_is_kept_while_the_larger_vm_still_starts(world: World, monkeyp
     reasons = [answer["resources"]["reason"] for answer in (starting, first, later)]
     assert reasons == ["enlarged", "enlarged", "declared"]
     assert first["resources"]["message"] == ENLARGED
+
+
+def test_the_enlarged_mark_goes_with_a_larger_start_that_ends(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A larger start that is cancelled or fails, or a replacement VM deleted before its first job, leaves no mark."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, str]]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        vms.deps.base_for = gate.base_for
+        await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        marks = [dict(vms.enlarged)]
+        await vms._cancel_starts(list(vms.starting))
+        marks.append(dict(vms.enlarged))
+        gate.event.set()
+        return marks
+
+    marked, cancelled = world.run(body)
+    assert list(marked.values()) == ["standard"]
+    assert cancelled == {}
+
+
+def test_the_enlarged_mark_goes_with_a_failed_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, str]]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+
+        async def broken(slot: int, image: str) -> str:
+            await gate.base_for(slot, image)
+            raise RuntimeError("clone failed")
+
+        vms.deps.base_for = broken
+        await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        marks = [dict(vms.enlarged)]
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        marks.append(dict(vms.enlarged))
+        return marks
+
+    marked, failed = world.run(body)
+    assert list(marked.values()) == ["standard"]
+    assert failed == {}
+
+
+def test_the_enlarged_mark_goes_with_its_deleted_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, str]]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        vms.deps.base_for = gate.base_for
+        await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        marks = [dict(vms.enlarged)]
+        [vm] = [vm for vm in await records.live(vms.deps.db) if vm.size == "large"]
+        await vms.delete(vm, reason="released")
+        marks.append(dict(vms.enlarged))
+        return marks
+
+    marked, deleted = world.run(body)
+    assert list(marked.values()) == ["standard"]
+    assert deleted == {}
 
 
 def test_the_starting_answer_of_an_older_guest_has_no_resources(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

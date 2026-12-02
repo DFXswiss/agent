@@ -45,9 +45,9 @@
   "panel.phase.stopped": "angehalten – startet bei der nächsten Nutzung wieder",
   "run.log": "Vollständiges Log öffnen",
   "state.reason.resized": "durch eine größere ersetzt",
-  "resources.not_declared": "Keine Ressourcen-Angabe – {size}: {cpus} CPU, {memory} GiB RAM",
-  "resources.declared": "Angegeben in {sources} ({need}) – {size}: {cpus} CPU, {memory} GiB RAM",
-  "resources.enlarged": "Angegeben in {sources} ({need}) – vergrößert auf {size}: {cpus} CPU, {memory} GiB RAM",
+  "resources.not_declared": "Keine Ressourcen-Angabe – {size}",
+  "resources.declared": "Angegeben in {sources} ({need}) – {size}",
+  "resources.enlarged": "Angegeben in {sources} ({need}) – vergrößert auf {size}",
   "resources.need": "{cpus} CPU, {memory} GiB RAM",
   "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher"
 }

@@ -24,11 +24,12 @@ format (also `agent-resources` without its colon, `agent-resources=` or in anoth
 header or comment block, or an `agent-resources` entry of a `package.json` that is not
 a text in this format is an error that names the file and the line (`DeclarationError`); it is never ignored.
 
-**Resolution** (`declared`): the command of the job is split like the shell splits it (`shlex`, lines, operators `;`,
-`&&`, `||`, `|`, `&`, sub-shells, redirections dropped; a line continuation joins lines, a word that starts with `#`
-begins a comment, the lines of a here-document are text); `cd`, `cd -`, `pushd` and `popd` move the working directory
-of the following commands (inside a sub-shell only until it closes; a brace group `{ ...; }` and the words of
-`if`/`while` keep it; an absolute path inside `/workspace` needs no known directory).
+**Resolution** (`declared`): the command of the job is split like the shell splits it (`_tokens`: quotes, lines,
+operators `;`, `&&`, `||`, `|`, `&` outside quotes, sub-shells, redirections dropped; a line continuation joins lines,
+a `#` that starts a word outside quotes begins a comment, the lines of a here-document are text); `cd`, `cd -`,
+`pushd` and `popd` move the working directory of the following commands (inside a sub-shell only until it closes; a
+brace group `{ ...; }` and the words of `if`/`while` keep it; an absolute path inside `/workspace` needs no known
+directory).
 Prefixes are skipped (`VAR=value`, `sudo`, `env`, `time`, `nice`,
 `nohup`, `exec`, `command`, `timeout`, `uv run`, `poetry run`, `pipenv run`, `pdm run`, `npx`). Then per simple
 command, as far as it can be resolved deterministically:
@@ -39,7 +40,7 @@ command, as far as it can be resolved deterministically:
   `bash -eo pipefail FILE` skips the option's name;
 - a command word with a `/` (`./run.sh`, `scripts/ci.py`): the header of that file;
 - `npm|yarn|pnpm run NAME` (also `npm test`, `npm start`, `yarn NAME`; `--prefix`/`-C`/`--dir`/`--cwd` before or
-  after NAME, up to `--`): the
+  after NAME, up to `--`; the value of an option of `_PACKAGE_WITH_VALUE` is no name): the
   `agent-resources` entry of NAME in `package.json`, else the script's own command, resolved the same way;
 - `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
   default goal (`.DEFAULT_GOAL`, else the first rule);
@@ -62,7 +63,6 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-import shlex
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -109,6 +109,9 @@ _PREFIXES = frozenset({"sudo", "env", "time", "nice", "nohup", "exec", "command"
 _RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm"})
 _GROUPING = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"})
 """Words of a brace group or a compound command that run the command after them in the same directory."""
+_PUNCTUATION = ";&|()<>"
+"""The characters of the shell's operators (`_tokens`)."""
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|()<>'\"]+))")
 _EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 _ARGUMENTS: Mapping[str, frozenset[str]] = {
     "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
@@ -123,6 +126,11 @@ _NPM_LIFECYCLE = frozenset({"start", "stop", "restart"})
 _YARN_BUILTINS = frozenset(
     {"add", "remove", "install", "i", "ci", "upgrade", "up", "dlx", "exec", "create", "init", "info", "why", "link"}
 )
+_PACKAGE_WITH_VALUE = frozenset(
+    {"--loglevel", "--registry", "--cache", "--userconfig", "--globalconfig", "--tag", "--script-shell", "--reporter"}
+    | {"--network-timeout", "--cache-folder", "--modules-folder", "--mutex", "--store-dir", "--virtual-store-dir"}
+)
+"""Options of npm, yarn and pnpm whose value is the next word (it is no script name)."""
 _PYTEST_WITH_VALUE = frozenset(
     {"-k", "-m", "-p", "-n", "-o", "-W", "-r", "--deselect", "--ignore", "--ignore-glob", "--maxfail", "--durations"}
     | {"--tb", "--cov", "--cov-report", "--junitxml", "--basetemp", "--log-level", "--timeout", "--dist"}
@@ -437,21 +445,95 @@ def join(base: str | None, path: str) -> str | None:
     return None if joined == ".." or joined.startswith("../") else joined
 
 
-def _tokens(command: str) -> list[str] | None:
-    """The words and operators of `command`; every line end is the word `_LINE`. A line continuation joins its lines;
-    a `#` is kept in the word (it starts a comment only at the start of a word, which `command` drops)."""
-    text = command.replace("\\\n", " ").replace("\n", f" {_LINE} ")
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        return list(lexer)
-    except ValueError:  # an open quote: the shell refuses it as well
-        return None
+class _Operator(str):
+    """An operator of a command (`;`, `&&`, `|`, `(`, `>`, `<<`, ...) - never a quoted word that looks like one."""
+
+    __slots__ = ()
 
 
-def _operator(token: str) -> bool:
-    return bool(token) and all(char in ";&|()<>" for char in token)
+def _tokens(command: str) -> list[str] | None:  # noqa: PLR0912 - one branch per kind of character
+    """The words and operators (`_Operator`) of `command` as the shell splits them; every line end is the word
+    `_LINE`. A quoted text stays one word (an operator or a `#` in quotes is text); a line continuation joins its
+    lines; a `#` that starts a word begins a comment up to the line end; the text lines of a here-document (`<<EOF` up
+    to the line `EOF`) are left out. An open quote is None (the shell refuses it as well)."""
+    tokens: list[str] = []
+    word: str | None = None  # None: no word begun (`''` begins an empty one)
+    heredocs: list[tuple[str, bool]] = []
+    index, length = 0, len(command)
+    while index < length:
+        char = command[index]
+        if char == "\\":
+            if command.startswith("\n", index + 1):  # a line continuation
+                index += 2
+                continue
+            word = (word or "") + command[index + 1 : index + 2]
+            index += 2
+        elif char in "'\"":
+            end = _closing(command, index)
+            if end is None:
+                return None
+            word = (word or "") + _unquoted(command[index + 1 : end], char)
+            index = end + 1
+        elif char not in " \t\n" and char not in _PUNCTUATION and not (char == "#" and word is None):
+            word = (word or "") + char
+            index += 1
+        else:
+            if word is not None:
+                tokens.append(word)
+                word = None
+            if char == "#":  # a comment, up to the line end
+                newline = command.find("\n", index)
+                index = length if newline < 0 else newline
+            elif char == "\n":
+                tokens.append(_LINE)
+                index = _past_bodies(command, index + 1, heredocs)
+                heredocs = []
+            elif char in _PUNCTUATION:
+                end = index
+                while end < length and command[end] in _PUNCTUATION:
+                    end += 1
+                tokens.append(_Operator(command[index:end]))
+                if command[index:end] == "<<" and (match := _HEREDOC.match(command, index)) is not None:
+                    heredocs.append((next(text for text in match.groups()[1:] if text is not None), match[1] == "-"))
+                index = end
+            else:
+                index += 1
+    if word is not None:
+        tokens.append(word)
+    return tokens
+
+
+def _closing(command: str, start: int) -> int | None:
+    """The index of the quote that closes the one at `start` (a `\\` in double quotes escapes the next character)."""
+    quote = command[start]
+    index = start + 1
+    while index < len(command):
+        if command[index] == quote:
+            return index
+        index += 2 if quote == '"' and command[index] == "\\" else 1
+    return None
+
+
+def _unquoted(text: str, quote: str) -> str:
+    """The text of a quoted word: single quotes keep everything; in double quotes `\\` escapes `$`, `` ` ``, `"`, `\\`
+    and a line end (which it removes)."""
+    if quote == "'":
+        return text
+    return re.sub(r'\\([$`"\\\n])', lambda match: "" if match[1] == "\n" else match[1], text)
+
+
+def _past_bodies(command: str, index: int, heredocs: Sequence[tuple[str, bool]]) -> int:
+    """Where the commands go on after the here-documents a line opened (their text starts at `index`): past the line of
+    each delimiter (`<<-`: tabs before it allowed); an unterminated one runs to the end, as in the shell."""
+    for delimiter, tabs in heredocs:
+        while index < len(command):
+            newline = command.find("\n", index)
+            end = len(command) if newline < 0 else newline
+            line = command[index:end]
+            index = end + 1
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                break
+    return min(index, len(command))
 
 
 def _strip(words: list[str]) -> list[str]:
@@ -489,55 +571,34 @@ class _Resolver:
     async def files(self, paths: Sequence[str]) -> Mapping[str, bytes]:
         return await self.read(list(dict.fromkeys(paths)))
 
-    async def command(self, command: str, cwd: str | None, depth: int) -> Need | None:  # noqa: PLR0912
-        """The declaration of the simple commands of `command`, the working directory followed from one to the next;
-        a comment (a word that starts with `#`) ends its line, and the lines of a here-document (`<<EOF` ... `EOF`)
-        are text, not commands."""
+    async def command(self, command: str, cwd: str | None, depth: int) -> Need | None:
+        """The declaration of the simple commands of `command` (split by `_tokens`, which leaves out comments and the
+        text of here-documents), the working directory followed from one to the next."""
         tokens = _tokens(command)
         if tokens is None or depth > MAX_DEPTH:
             return None
         need: Need | None = None
         stack: list[str | None] = []
         words: list[str] = []
-        skip = heredoc = comment = False
-        pending: list[str] = []
-        body: list[str] | None = None
+        skip = False
         for token in [*tokens, _LINE]:
-            if body is not None:  # inside a here-document: up to the line that is only its delimiter
-                if token != _LINE:
-                    body.append(token)
-                elif body == [pending[0]]:
-                    pending.pop(0)
-                    body = [] if pending else None
-                else:
-                    body = []
-                continue
             if skip:  # the target of a redirection; of `<<` the delimiter of a here-document
                 skip = False
-                if heredoc:
-                    pending.append(token.removeprefix("-"))
                 continue
-            if comment and token != _LINE:
-                continue
-            if token == _LINE or (_operator(token) and "<" not in token and ">" not in token):
+            if token == _LINE or (isinstance(token, _Operator) and "<" not in token and ">" not in token):
                 cwd, found = await self._simple(words, cwd, depth)
                 need = _merged(need, found)
-                words, comment = [], False
-                if token == _LINE:
-                    body = [] if pending else None
-                    continue
-                for char in token:
+                words = []
+                for char in "" if token == _LINE else token:
                     if char == "(":
                         stack.append(cwd)
                     elif char == ")" and stack:
                         cwd = stack.pop()
-            elif _operator(token):
+            elif isinstance(token, _Operator):
                 # a redirection and its target (`> out.log`, `2>&1`: the descriptor before it goes as well)
                 if words and words[-1].isdigit():
                     words.pop()
-                skip, heredoc = True, token == "<<"
-            elif token.startswith("#"):
-                comment = True
+                skip = True
             else:
                 words.append(token)
         return need
@@ -653,6 +714,8 @@ class _Resolver:
                 directory = join(cwd, value)
             elif option in ("--workspace", "-w", "--filter", "-F", "--workspaces", "-ws", "-r", "--recursive"):
                 return None  # another package than the one in the directory
+            elif word in _PACKAGE_WITH_VALUE:
+                index += 1  # `--loglevel silent`: the value is no script name
             elif not word.startswith("-"):
                 names.append(word)
             index += 1
