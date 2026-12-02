@@ -444,8 +444,13 @@ describe('memory timeline of a test run', () => {
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('Peak 3.0 GiB');
     expect(screen.queryByTestId('job.memory.oom')).toBeNull();
     expect(await screen.findByTestId('uplot')).toHaveTextContent('Memory of the run: Run, Available in the VM');
+    // the CPU between the points: none around the missed point (a gap, never 0), so no chart and no peak
+    expect(screen.getByTestId('job.cpu.peak')).toHaveTextContent('Peak –');
+    const cpu = document.querySelector<HTMLElement>('[data-chart="job-cpu"]')!;
+    expect(within(cpu).getByTestId('monitoring.chart.empty')).toBeInTheDocument();
     // the missed point is a gap, never 0
-    fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
+    const memory = document.querySelector<HTMLElement>('[data-chart="job-memory"]')!;
+    fireEvent.click(within(memory).getByTestId('monitoring.chart.table-toggle'));
     const rows = screen.getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent('3.0 GiB4.0 GiB');
@@ -481,7 +486,34 @@ describe('memory timeline of a test run', () => {
     fireEvent.click(screen.getByTestId('job.memory.open'));
     expect(await screen.findByTestId('job.memory.peak')).toHaveTextContent('Peak –');
     expect(screen.queryByTestId('job.memory.oom')).toBeNull();
-    expect(screen.getByTestId('monitoring.chart.empty')).toBeInTheDocument();
+    expect(screen.getAllByTestId('monitoring.chart.empty')).toHaveLength(2);
+  });
+
+  it('shows the cores the run used between neighbouring points, a gap next to a missed point', async () => {
+    const w = await logWorld();
+    const GIB = 1024 ** 3;
+    w.t.client.on('GET /v1/monitoring/job', () =>
+      timeline({
+        samples: [
+          [0, GIB, null, null, null, 0],
+          [5000, GIB, null, null, null, 7_500_000],
+          [10_000, null, null, null, null, null],
+          [15_000, GIB, null, null, null, 20_000_000],
+          [20_000, GIB, null, null, null, 25_000_000],
+        ],
+      }),
+    );
+    mountItem(w, testItem, 'test.run', testRun());
+    fireEvent.click(screen.getByTestId('job.memory.open'));
+    expect(await screen.findByTestId('job.cpu.peak')).toHaveTextContent('Peak 1.50 cores');
+    const cpu = document.querySelector<HTMLElement>('[data-chart="job-cpu"]')!;
+    expect(await within(cpu).findByTestId('uplot')).toHaveTextContent('CPU of the run: Cores used');
+    fireEvent.click(within(cpu).getByTestId('monitoring.chart.table-toggle'));
+    // newest first: 1.00 cores, then the gap on both sides of the missed point, then 1.50 cores and the first point
+    const cells = within(cpu)
+      .getAllByTestId('monitoring.chart.table.row')
+      .map((row) => within(row).getAllByRole('cell')[0]!.textContent);
+    expect(cells).toEqual(['1.00 cores', '–', '–', '1.50 cores', '–']);
   });
 
   it('says when there is no timeline and when it could not be read', async () => {

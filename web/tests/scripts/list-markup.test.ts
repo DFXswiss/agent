@@ -192,8 +192,18 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'at most TABLE_ROWS buckets of a chart range, a real table (header cells, rows, cells)',
   },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
+    count: 1,
+    reason: 'the charts of one entity kind (a closed list)',
+  },
+  'src/ui/screens/monitoring/parts.tsx': {
+    count: 1,
+    reason: 'the options of a fixed choice: the chart ranges (seven), RAM | CPU of the device load (two)',
+  },
+  'src/ui/screens/monitoring/DeviceLoad.tsx': {
     count: 2,
-    reason: 'the fixed chart ranges and the charts of one entity kind (closed lists)',
+    reason:
+      "the fixed categories of a device's RAM or cores in its bar (nine), the tasks of one VM's sessions (a VM holds " +
+      'a few sessions)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,

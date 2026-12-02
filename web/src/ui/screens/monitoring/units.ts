@@ -4,7 +4,14 @@
 import { useMemo } from 'react';
 import { formatEventTime, formatMoney, formatNumber, type I18n, localTimeZone } from '../../../core/i18n';
 import type { Locale } from '../../../core/i18n/locale';
-import { formatBytes, formatCores, formatDuration, formatPercent, formatRate } from '../../../core/monitoring/units';
+import {
+  formatBytes,
+  formatCores,
+  formatDuration,
+  formatLoad,
+  formatPercent,
+  formatRate,
+} from '../../../core/monitoring/units';
 import type { ChartUnit } from '../../../core/monitoring/series';
 import { useI18n } from '../../i18n';
 
@@ -13,6 +20,8 @@ export interface Units {
   readonly rate: (value: number) => string;
   readonly cores: (value: number) => string;
   readonly percent: (value: number) => string;
+  /** A plain number with two decimals (load, vCPUs). */
+  readonly load: (value: number) => string;
   readonly duration: (seconds: number) => string;
   readonly money: (usd: number) => string;
   readonly number: (value: number) => string;
@@ -53,12 +62,20 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     rate: (value) => formatRate(value, locale),
     cores: (value) => t('monitoring.unit.cores', { value: formatCores(value, locale) }),
     percent: (value) => formatPercent(value, locale),
+    load: (value) => formatLoad(value, locale),
     duration: formatDuration,
     money: (usd) => formatMoney(usd, locale),
     number: (value) => formatNumber(value, locale),
     time: (epochMs) => formatEventTime(epochMs, { locale, timeZone, now: Date.now() }),
     tick: (seconds, spanSeconds) => tickFormat(locale, timeZone, spanSeconds > 86_400).format(seconds * 1000),
   };
-  const byUnit = { bytes: units.bytes, rate: units.rate, cores: units.cores, ratio: units.percent };
+  const byUnit = {
+    bytes: units.bytes,
+    rate: units.rate,
+    cores: units.cores,
+    ratio: units.percent,
+    stall: units.percent,
+    load: units.load,
+  };
   return { ...units, of: (unit) => byUnit[unit] };
 }

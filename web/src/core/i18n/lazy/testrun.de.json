@@ -39,5 +39,8 @@
   "memory.peak": "Spitze {bytes}",
   "memory.oom": "Vom OOM-Killer beendet",
   "memory.job": "Lauf",
-  "memory.available": "Verfügbar in der VM"
+  "memory.available": "Verfügbar in der VM",
+  "cpu.title": "CPU des Laufs",
+  "cpu.peak": "Spitze {cores}",
+  "cpu.job": "Genutzte Kerne"
 }

@@ -39,5 +39,8 @@
   "memory.peak": "Peak {bytes}",
   "memory.oom": "Killed by the OOM killer",
   "memory.job": "Run",
-  "memory.available": "Available in the VM"
+  "memory.available": "Available in the VM",
+  "cpu.title": "CPU of the run",
+  "cpu.peak": "Peak {cores}",
+  "cpu.job": "Cores used"
 }

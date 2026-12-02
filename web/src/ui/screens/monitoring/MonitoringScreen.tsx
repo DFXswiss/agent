@@ -8,15 +8,31 @@
 // The entries not assigned to a listed device or VM are not shown here: one quiet link with their number leads to
 // their subpage (`UnassignedScreen`), and it is absent while there are none. Live values, reads and the windowed
 // list: `view.tsx`.
-import { Link } from 'react-router-dom';
+//
+// Admins of the organization also get a link to the page "Device load" (DEVICE-LOAD), the view `?view=load` of this
+// route (`DeviceLoad.tsx`).
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../i18n';
+import { useOrgView } from '../tasks/hooks';
+import { DeviceLoadPage } from './DeviceLoad';
 import { unassignedCount } from './tree';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
 
+/** The query of the view "Device load" of the monitoring route. */
+export const LOAD_VIEW = 'load';
+
 export function MonitoringScreen() {
+  const { org } = useParams() as { org: string };
+  const [search] = useSearchParams();
+  return search.get('view') === LOAD_VIEW ? <DeviceLoadPage org={org} /> : <MonitoringPage />;
+}
+
+function MonitoringPage() {
   const { t } = useI18n();
   const view = useMonitoringView('assigned');
   const { org, overview, tree } = view;
+  const { state, userId } = useOrgView(org);
+  const admin = state !== null && userId !== null && state.isAdmin(userId);
   const low = overview?.devices.filter((item) => item.capacity_low).length ?? 0;
   const unassigned = tree === null ? 0 : unassignedCount(tree);
   return (
@@ -25,16 +41,27 @@ export function MonitoringScreen() {
         <h1 className="text-xl font-semibold" data-testid="monitoring.title">
           {t('monitoring.title')}
         </h1>
-        {unassigned > 0 && (
-          <Link
-            className="inline-flex min-h-11 items-center text-sm text-gray-700 underline"
-            to={`/o/${encodeURIComponent(org)}/monitoring/unassigned`}
-            data-testid="monitoring.unassigned.link"
-            data-count={unassigned}
-          >
-            {t('monitoring.unassigned.link', { count: unassigned })}
-          </Link>
-        )}
+        <div className="flex flex-wrap gap-4">
+          {admin && (
+            <Link
+              className="inline-flex min-h-11 items-center text-sm text-gray-700 underline"
+              to={`/o/${encodeURIComponent(org)}/monitoring?view=${LOAD_VIEW}`}
+              data-testid="monitoring.load.link"
+            >
+              {t('monitoring.load.link')}
+            </Link>
+          )}
+          {unassigned > 0 && (
+            <Link
+              className="inline-flex min-h-11 items-center text-sm text-gray-700 underline"
+              to={`/o/${encodeURIComponent(org)}/monitoring/unassigned`}
+              data-testid="monitoring.unassigned.link"
+              data-count={unassigned}
+            >
+              {t('monitoring.unassigned.link', { count: unassigned })}
+            </Link>
+          )}
+        </div>
       </div>
       {low > 0 && (
         <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.capacity-warning">

@@ -96,5 +96,14 @@
   "metric.mem_available_bytes": "Verfügbar",
   "metric.mem_total_bytes": "Gesamt",
   "metric.mem_psi_some_avg10": "Teilweise blockiert",
-  "metric.mem_psi_full_avg10": "Voll blockiert"
+  "metric.mem_psi_full_avg10": "Voll blockiert",
+  "chart.busy": "CPU-Auslastung",
+  "chart.load": "Last",
+  "chart.stall": "Wartezeit auf eine CPU",
+  "metric.cpu_busy_ratio": "Ausgelastet",
+  "metric.cpu_psi_some_avg10": "Wartend (10 s)",
+  "metric.cpu_psi_some_total_usec": "Wartend",
+  "metric.load1": "Last (1 min)",
+  "metric.vcpus": "vCPUs",
+  "load.link": "Gerätelast"
 }

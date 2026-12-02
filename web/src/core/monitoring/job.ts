@@ -3,12 +3,19 @@
 // per point since the job started, the peak and whether the OOM killer ended it; `404 not_found` means the job has no
 // timeline (a run of an older work image, a hub before this change). A point whose `job_bytes` is null was missed: the
 // chart draws a gap there, never a zero and never an interpolated value.
+//
+// CPU-HEALTH: every point also carries the job's CPU time so far (`job_cpu_usec`, the cgroup's `usage_usec`), so two
+// neighbouring points give the cores the job used between them: the CPU time between them over the time between them.
+// A pair with a missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { ChartData } from './series';
 
-/** `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10]`; null = not measured at that point. */
-export type JobSample = readonly [number, number | null, number | null, number | null, number | null];
+/**
+ * `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; null = not measured at that
+ * point. A point of five values (the form before CPU-HEALTH, never released) is malformed.
+ */
+export type JobSample = readonly [number, number | null, number | null, number | null, number | null, number | null];
 
 export interface JobTimeline {
   readonly job_id: string;
@@ -40,7 +47,7 @@ const textOrNull = (value: unknown): value is string | null => value === null ||
 const IDS = ['run_id', 'workvm_id', 'session_id', 'task_id', 'wg_id'] as const;
 
 function isJobSample(value: unknown): value is JobSample {
-  return Array.isArray(value) && value.length === 5 && isAmount(value[0]) && value.slice(1).every(amountOrNull);
+  return Array.isArray(value) && value.length === 6 && isAmount(value[0]) && value.slice(1).every(amountOrNull);
 }
 
 /** The body of `GET /v1/monitoring/job`; a malformed body is `unavailable`, malformed points are left out. */
@@ -85,15 +92,49 @@ export function jobPeak(timeline: JobTimeline): number | null {
   return measured.length === 0 ? null : Math.max(...measured);
 }
 
+const ordered = (timeline: JobTimeline): JobSample[] => [...timeline.samples].sort((a, b) => a[0] - b[0]);
+
+/** The x axis of the timeline's points in unix seconds (start + offset). */
+const axis = (timeline: JobTimeline, samples: readonly JobSample[]): number[] => {
+  const start = Date.parse(timeline.started_at);
+  return samples.map((sample) => (start + sample[0]) / 1000);
+};
+
 /** The chart of the timeline: x in unix seconds (start + offset), the job's bytes and the VM's available bytes. */
 export function jobChartData(timeline: JobTimeline): ChartData {
-  const start = Date.parse(timeline.started_at);
-  const samples = [...timeline.samples].sort((a, b) => a[0] - b[0]);
+  const samples = ordered(timeline);
   return {
-    x: samples.map((sample) => (start + sample[0]) / 1000),
+    x: axis(timeline, samples),
     series: [
       { metric: 'job_bytes', values: samples.map((sample) => sample[1]) },
       { metric: 'mem_available_bytes', values: samples.map((sample) => sample[2]) },
     ],
   };
+}
+
+/**
+ * The cores the job used between each point and the one before it (the CPU time between them in microseconds over the
+ * time between them): null for the first point, for a pair with a missed point (no CPU time), for a CPU time that fell
+ * and for two points at the same offset.
+ */
+export function jobCores(samples: readonly JobSample[]): (number | null)[] {
+  return samples.map((sample, index) => {
+    const before = index === 0 ? null : samples[index - 1]!;
+    if (before === null || before[5] === null || sample[5] === null) return null;
+    const elapsedUsec = (sample[0] - before[0]) * 1000;
+    if (elapsedUsec <= 0 || sample[5] < before[5]) return null;
+    return (sample[5] - before[5]) / elapsedUsec;
+  });
+}
+
+/** The chart of the job's CPU use: x as in `jobChartData`, the cores between each point and the one before it. */
+export function jobCpuChartData(timeline: JobTimeline): ChartData {
+  const samples = ordered(timeline);
+  return { x: axis(timeline, samples), series: [{ metric: 'job_cores', values: jobCores(samples) }] };
+}
+
+/** The most cores the job used between two points, null without any. */
+export function jobPeakCores(timeline: JobTimeline): number | null {
+  const measured = jobCores(ordered(timeline)).filter((value): value is number => value !== null);
+  return measured.length === 0 ? null : Math.max(...measured);
 }

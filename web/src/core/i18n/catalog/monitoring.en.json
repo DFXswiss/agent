@@ -96,5 +96,14 @@
   "metric.mem_available_bytes": "Available",
   "metric.mem_total_bytes": "Total",
   "metric.mem_psi_some_avg10": "Some stalled",
-  "metric.mem_psi_full_avg10": "Fully stalled"
+  "metric.mem_psi_full_avg10": "Fully stalled",
+  "chart.busy": "CPU busy",
+  "chart.load": "Load",
+  "chart.stall": "Time waiting for a CPU",
+  "metric.cpu_busy_ratio": "Busy",
+  "metric.cpu_psi_some_avg10": "Waiting (10 s)",
+  "metric.cpu_psi_some_total_usec": "Waiting",
+  "metric.load1": "Load (1 min)",
+  "metric.vcpus": "vCPUs",
+  "load.link": "Device load"
 }

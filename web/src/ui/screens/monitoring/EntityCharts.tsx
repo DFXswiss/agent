@@ -1,9 +1,10 @@
 // The charts of one device, VM or session (06-web.md section 9.1, 08-monitoring.md section 6): a range switch (15 min,
 // 1 h, 6 h, 24 h from raw samples; 7, 30, 90 days from rollups) and the charts CPU, memory, disk (workspace for a
-// session) and network – for a VM and a work VM also the memory health (available of total, pressure) –, each with
+// session) and network – for a VM and a work VM also the memory health (available of total, pressure) and the CPU
+// health (busy share with CPU pressure, load with vCPUs, time waiting for a CPU) –, each with
 // legend, tooltip and data table. The series are read when the panel opens or the
 // range changes; the slice keeps only the series of the shown window.
-import { type KeyboardEvent, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';
 import {
   chartsOf,
@@ -20,6 +21,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Chart } from '../../charts/Chart';
+import { Choices } from './parts';
 import { useUnits } from './units';
 
 function ChartOf(props: {
@@ -60,16 +62,15 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   const units = useUnits();
   const [rangeId, setRangeId] = useState(DEFAULT_RANGE);
   const range = rangeOf(rangeId);
-  // arrow keys move the choice and the focus (a radio group, 06-web.md section 12.3)
-  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    if (step === undefined) return;
-    event.preventDefault();
-    const index = (RANGES.indexOf(range) + step + RANGES.length) % RANGES.length;
-    setRangeId(RANGES[index]!.id);
-    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-    buttons[index]!.focus();
-  };
+  const options = useMemo(
+    () =>
+      RANGES.map((item) => ({
+        id: item.id,
+        label: t(`monitoring.range.${item.id}`),
+        testId: `monitoring.range.${item.id}`,
+      })),
+    [t],
+  );
   // the window is fixed when the panel opens or the range changes (a new window means new requests)
   const window = useMemo(() => seriesWindow(range, app.tasks.now()), [range, app]);
   const requests = useMemo(
@@ -87,22 +88,7 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   }, [app, requests]);
   return (
     <div className="flex flex-col gap-3" data-testid="monitoring.charts" data-range={range.id}>
-      <div role="radiogroup" aria-label={t('monitoring.range.label')} className="flex flex-wrap gap-1" onKeyDown={keys}>
-        {RANGES.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="radio"
-            aria-checked={item.id === range.id}
-            tabIndex={item.id === range.id ? 0 : -1}
-            className={`min-h-11 min-w-11 rounded border px-2 text-sm ${item.id === range.id ? 'border-blue-700 bg-blue-700 text-white' : 'border-gray-300'}`}
-            onClick={() => setRangeId(item.id)}
-            data-testid={`monitoring.range.${item.id}`}
-          >
-            {t(`monitoring.range.${item.id}`)}
-          </button>
-        ))}
-      </div>
+      <Choices label={t('monitoring.range.label')} options={options} value={range.id} onChange={setRangeId} />
       <p className="text-xs text-gray-600" data-testid="monitoring.range.source">
         {t(range.rollup ? 'monitoring.range.rollups' : 'monitoring.range.raw', { step: units.duration(range.step) })}
       </p>

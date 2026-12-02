@@ -96,13 +96,39 @@ export function jobBody(extra: Record<string, unknown> = {}) {
     oom_kills: 0,
     oom_killed: false,
     samples: [
-      [0, GIB, 6 * GIB, 0, 0],
-      [10_000, null, null, null, null],
-      [20_000, 3 * GIB, 4 * GIB, 0.05, 0.01],
+      [0, GIB, 6 * GIB, 0, 0, 0],
+      [10_000, null, null, null, null, null],
+      [20_000, 3 * GIB, 4 * GIB, 0.05, 0.01, 30_000_000],
     ],
     ...extra,
   };
 }
+
+/** A device load (DEVICE-LOAD): a device of 64 GiB and 10 cores. */
+export const LOAD = {
+  ram: {
+    total_bytes: 64 * GIB,
+    wired_bytes: 4 * GIB,
+    workvm_bytes: 24 * GIB,
+    sessionvm_bytes: 16 * GIB,
+    lima_bytes: GIB / 4,
+    runner_bytes: GIB,
+    system_bytes: 3 * GIB,
+    unassigned_bytes: 2 * GIB,
+    cache_bytes: 8 * GIB,
+    free_bytes: 5.75 * GIB,
+  },
+  cpu: {
+    cores: 10,
+    workvm_cores: 3.6,
+    sessionvm_cores: 1.2,
+    lima_cores: 0.1,
+    runner_cores: 0.3,
+    system_cores: 0.2,
+    unassigned_cores: 0.1,
+    free_cores: 4.5,
+  },
+};
 
 /** An audit row as `GET /v1/orgs/{org}/audit` lists it. */
 export function auditRow(seq: number, at: number, extra: Record<string, unknown> = {}) {

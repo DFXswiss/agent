@@ -11,7 +11,7 @@ import {
   memoryHealth,
   parseOverview,
 } from '../../../src/core/monitoring/overview';
-import { chartData, chartsOf, CHARTS, MEMORY_CHARTS } from '../../../src/core/monitoring/series';
+import { chartData, chartsOf, CHARTS, CPU_CHARTS, MEMORY_CHARTS } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { DEV, GIB, iso, jobBody, overviewBody, S1, sample, T0, TASK, WG } from './fixtures';
 
@@ -123,9 +123,9 @@ describe('memory alerts', () => {
 });
 
 describe('memory charts', () => {
-  it('adds available and pressure to the charts of a VM and a work VM only', () => {
-    expect(chartsOf('vm')).toEqual([...CHARTS, ...MEMORY_CHARTS]);
-    expect(chartsOf('workvm')).toEqual([...CHARTS, ...MEMORY_CHARTS]);
+  it('adds available and pressure (and the CPU health) to the charts of a VM and a work VM only', () => {
+    expect(chartsOf('vm')).toEqual([...CHARTS, ...MEMORY_CHARTS, ...CPU_CHARTS]);
+    expect(chartsOf('workvm')).toEqual([...CHARTS, ...MEMORY_CHARTS, ...CPU_CHARTS]);
     expect(chartsOf('device')).toBe(CHARTS);
     expect(chartsOf('session')).toBe(CHARTS);
     expect(MEMORY_CHARTS.map((spec) => [spec.id, spec.unit, spec.metrics])).toEqual([
@@ -157,7 +157,9 @@ describe('job memory timeline', () => {
 
   it('parses the timeline and leaves malformed points out', () => {
     const timeline = parseJobTimeline(
-      jobBody({ samples: [...jobBody().samples, [5], [-1, 1, 1, 1, 1], [1, 'x', 1, 1, 1], 'x'] }),
+      jobBody({
+        samples: [...jobBody().samples, [5], [-1, 1, 1, 1, 1, 1], [1, 'x', 1, 1, 1, 1], [1, 1, 1, 1, 1], 'x'],
+      }),
     );
     expect(timeline).toMatchObject({ job_id: 'tr-0123456789ab', run_id: 'tr-0123456789ab', oom_killed: false });
     expect(timeline.samples).toEqual(jobBody().samples);
@@ -189,7 +191,7 @@ describe('job memory timeline', () => {
   it('finds the peak: the hub value, else the largest measured point', () => {
     expect(jobPeak(parseJobTimeline(jobBody()))).toBe(3 * GIB);
     expect(jobPeak(parseJobTimeline(jobBody({ peak_bytes: null })))).toBe(3 * GIB);
-    expect(jobPeak(parseJobTimeline(jobBody({ peak_bytes: null, samples: [[0, null, 1, 0, 0]] })))).toBeNull();
+    expect(jobPeak(parseJobTimeline(jobBody({ peak_bytes: null, samples: [[0, null, 1, 0, 0, null]] })))).toBeNull();
   });
 
   it('charts the job bytes with the available bytes, a gap for a missed point', () => {
@@ -197,9 +199,9 @@ describe('job memory timeline', () => {
       parseJobTimeline(
         jobBody({
           samples: [
-            [20_000, 3 * GIB, 4 * GIB, 0, 0],
-            [0, GIB, 6 * GIB, 0, 0],
-            [10_000, null, 5 * GIB, 0, 0],
+            [20_000, 3 * GIB, 4 * GIB, 0, 0, 2_000_000],
+            [0, GIB, 6 * GIB, 0, 0, 0],
+            [10_000, null, 5 * GIB, 0, 0, null],
           ],
         }),
       ),

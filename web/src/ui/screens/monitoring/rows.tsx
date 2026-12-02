@@ -12,8 +12,9 @@ import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
-import { MemoryAlerts, MemoryValues } from './memory';
+import { CpuValues, MemoryAlerts, MemoryValues } from './memory';
 import { Age, Metric, orNone, Toggle } from './parts';
+import { VmStatusBadges } from './status';
 import {
   chartsKey,
   type DeviceRow,
@@ -189,10 +190,12 @@ function WorkvmView({ row }: { readonly row: WorkvmRow }) {
           {item.state}
         </span>
         <MemoryAlerts alerts={item.memory_alerts} prefix="monitoring.workvm" />
+        <VmStatusBadges status={item.status} prefix="monitoring.workvm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={item} prefix="monitoring.workvm" />
         <MemoryValues item={item} prefix="monitoring.workvm" />
+        <CpuValues item={item} prefix="monitoring.workvm" />
         <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
           {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
@@ -225,10 +228,12 @@ function VmView({ row }: { readonly row: VmRow }) {
         </span>
         <Reachable sample={vm} prefix="monitoring.vm" />
         <MemoryAlerts alerts={vm.memory_alerts} prefix="monitoring.vm" />
+        <VmStatusBadges status={vm.status} prefix="monitoring.vm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={vm} prefix="monitoring.vm" />
         <MemoryValues item={vm} prefix="monitoring.vm" />
+        <CpuValues item={vm} prefix="monitoring.vm" />
         <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
           {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>

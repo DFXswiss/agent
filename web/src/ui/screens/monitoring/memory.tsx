@@ -1,8 +1,10 @@
 // The memory health of a VM and a work VM on its row (06-web.md section 9.1, 08-monitoring.md sections 1 and 4.1): the
 // badge of the hub's `memory_alerts` with its reasons, and the values MemAvailable of MemTotal and the memory pressure
-// (PSI some / full over 10 s) measured inside the guest. An older hub sends neither: no badge and no values.
-import { type MemoryAlert, memoryHealth, type Sampled } from '../../../core/monitoring/overview';
+// (PSI some / full over 10 s) measured inside the guest. An older hub sends neither: no badge and no values. The same
+// for the CPU health (CPU-HEALTH): busy share, CPU pressure, load of the vCPUs.
+import { cpuHealth, type MemoryAlert, memoryHealth, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
+import '../../../core/i18n/lazy/deviceload';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
 
@@ -48,6 +50,39 @@ export function MemoryValues(props: { readonly item: Sampled; readonly prefix: s
         {t('monitoring.memory-pressure.value', {
           some: orNone(health.psiSome, units.percent),
           full: orNone(health.psiFull, units.percent),
+        })}
+      </Metric>
+    </>
+  );
+}
+
+/**
+ * The CPU health of the newest sample (CPU-HEALTH): the busy share of the vCPUs, the CPU pressure and the load of the
+ * vCPUs measured inside the guest (nothing without CPU health).
+ */
+export function CpuValues(props: { readonly item: Sampled; readonly prefix: string }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const health = cpuHealth(props.item.latest);
+  if (health === null) return null;
+  if (health.probe === 'unavailable')
+    return (
+      <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
+        {t('monitoring.memory-probe.unavailable')}
+      </Metric>
+    );
+  return (
+    <>
+      <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
+        {orNone(health.busy, units.percent)}
+      </Metric>
+      <Metric label={t('deviceload.vm.cpu-wait')} testId={`${props.prefix}.cpu-wait`}>
+        {orNone(health.psiSome, units.percent)}
+      </Metric>
+      <Metric label={t('deviceload.vm.load')} testId={`${props.prefix}.load`}>
+        {t('deviceload.vm.load.value', {
+          load: orNone(health.load1, units.load),
+          vcpus: orNone(health.vcpus, units.number),
         })}
       </Metric>
     </>
