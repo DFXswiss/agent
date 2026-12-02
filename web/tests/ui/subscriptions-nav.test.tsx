@@ -23,7 +23,7 @@ const ME = '0190f000-0000-7000-8000-0000000000e1';
 function entries(): NavEntry[] {
   return navEntries()
     .filter((entry) => ['home', 'orchestrator', 'tasks', 'subscriptions'].includes(entry.id))
-    .map((entry) => ({ ...entry, Badge: undefined }));
+    .map(({ Badge: _badge, ...entry }) => entry);
 }
 
 function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = {}) {
@@ -59,7 +59,13 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
 describe('subscriptions navigation entry', () => {
   it('is discovered right below Orchestrator and links to /subscriptions', () => {
     expect(nav).toEqual([
-      { id: 'subscriptions', order: 17, to: '/subscriptions', labelKey: 'subscriptionsnav.nav', hidden: subscriptionsHidden },
+      {
+        id: 'subscriptions',
+        order: 17,
+        to: '/subscriptions',
+        labelKey: 'subscriptionsnav.nav',
+        hidden: subscriptionsHidden,
+      },
     ]);
     const ids = navEntries().map((entry) => entry.id);
     expect(ids.indexOf('subscriptions')).toBe(ids.indexOf('orchestrator') + 1);
@@ -81,12 +87,11 @@ describe('subscriptions navigation entry', () => {
     expect(within(desktop).getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
     expect(within(desktop).getByTestId('shell.nav.orchestrator')).not.toHaveAttribute('aria-current');
     // the entries keep their order: Home, Tasks, Orchestrator, Subscriptions
-    expect(within(desktop).getAllByRole('link').map((item) => item.dataset.testid)).toEqual([
-      'shell.nav.home',
-      'shell.nav.tasks',
-      'shell.nav.orchestrator',
-      'shell.nav.subscriptions',
-    ]);
+    expect(
+      within(desktop)
+        .getAllByRole('link')
+        .map((item) => item.dataset.testid),
+    ).toEqual(['shell.nav.home', 'shell.nav.tasks', 'shell.nav.orchestrator', 'shell.nav.subscriptions']);
     await act(async () => router.navigate('/orchestrator'));
     expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
     expect(screen.getByTestId('shell.nav.orchestrator')).toHaveAttribute('aria-current', 'page');

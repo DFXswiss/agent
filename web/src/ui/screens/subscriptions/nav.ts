@@ -7,5 +7,11 @@ import type { NavEntry } from '../../nav';
 export const subscriptionsHidden = (state: StoreState): boolean => state.me.userId === null;
 
 export const nav: NavEntry[] = [
-  { id: 'subscriptions', order: 17, to: '/subscriptions', labelKey: 'subscriptionsnav.nav', hidden: subscriptionsHidden },
+  {
+    id: 'subscriptions',
+    order: 17,
+    to: '/subscriptions',
+    labelKey: 'subscriptionsnav.nav',
+    hidden: subscriptionsHidden,
+  },
 ];
