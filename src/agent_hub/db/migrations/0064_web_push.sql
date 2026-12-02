@@ -1,4 +1,4 @@
--- 0064_web_push: push notifications of the installed web app (ADR on web push, 02-data-model.md section 2.6;
+-- 0064_web_push: push notifications of the installed web app (ADR-456, 02-data-model.md section 2.6;
 -- 2026-12-02).
 --
 -- - `push_key`: the hub's VAPID key pair (RFC 8292), used for nothing but push and apart from the signing key. One row,

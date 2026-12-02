@@ -1,4 +1,4 @@
-"""Push notifications to the installed web app (ADR on web push, extends ADR-020): which notifications are pushed and
+"""Push notifications to the installed web app (ADR-456, extends ADR-020): which notifications are pushed and
 how they are sent.
 
 `deliver(rows)` is called by `agent_hub.notifications.rules.publish_rows` after the commit, for every notification row

@@ -1,4 +1,4 @@
-"""Routes of the push area (03-api.md section 4.9; ADR on web push).
+"""Routes of the push area (03-api.md section 4.9; ADR-456).
 
 | Route | Right |
 |---|---|
