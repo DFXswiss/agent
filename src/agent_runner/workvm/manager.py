@@ -219,7 +219,8 @@ def not_started(error: RunnerError) -> str:
     known = error.reason if isinstance(error, LimaError) else None
     if not isinstance(error, LimaError) or known is None:
         return NOT_STARTED
-    return f"The work VM did not start: {START_REASON_TEXT[known]} ({error.attempts} attempts). Try again."
+    tries = "1 attempt" if error.attempts == 1 else f"{error.attempts} attempts"
+    return f"The work VM did not start: {START_REASON_TEXT[known]} ({tries}). Try again."
 
 
 @dataclass(frozen=True)
