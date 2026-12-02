@@ -1,4 +1,4 @@
-"""`subscriptions history`: the course of "net x% free" of every provider (SUB-HISTORY, ADR-091 section 3c; twin of
+"""`subscriptions history`: the course of "net x% free" per category and provider (SUB-HISTORY, ADR-091 §3c; twin of
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
 `subscriptions history [--range 24h|7d|30d|90d] [--fable]` reads `GET /v1/me/subscriptions/history` for the range (the
@@ -21,7 +21,6 @@ its span and step, and per category that holds a subscription and provider (`lin
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -29,12 +28,15 @@ from urllib.parse import urlencode
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
+from agent_platform.inbox import RANGES as SERIES_RANGES
+from agent_platform.inbox import now_ms, series_window
 from agent_platform.modelaccess import parsed_time
 from agent_platform.subscriptions import overview
 from agent_runner.crypto.encoding import format_time
 
-RANGES = {"24h": (86_400, 300), "7d": (604_800, 1_800), "30d": (2_592_000, 7_200), "90d": (7_776_000, 21_600)}
-"""Per range its length and step in seconds: those of the web (`RANGES` of `web/src/core/monitoring/series.ts`)."""
+RANGES = tuple(range_id for range_id in SERIES_RANGES if range_id in ("24h", "7d", "30d", "90d"))
+"""The ranges of `monitoring --range` read from the rollups (`agent_platform.inbox.RANGES`, as the web's
+`HISTORY_RANGES`): their lengths and steps are those of the monitoring's series."""
 DEFAULT_RANGE = "24h"
 STALE_MS = 30 * 60 * 1000
 """How old the newest measurement may be at the end of a step for the step to have a point (two rounds of 15 min)."""
@@ -45,10 +47,6 @@ PROVIDER = ("claude", "Claude")
 WORKSPACE, VIEW = "workspace", "view"
 CATEGORIES = (WORKSPACE, VIEW)
 """The categories of the page (`CATEGORIES` of the web): what sessions may use, what is only to look at."""
-
-
-def now_ms() -> int:
-    return int(time.time() * 1000)
 
 
 def _ms(value: object) -> int | None:
@@ -128,13 +126,40 @@ def record_sample(value: object) -> dict[str, Any]:
 
 
 def file_sample(value: object) -> dict[str, Any] | None:
-    """One sample of a token file as the web's row of it (`operatorRow`, `fileFable`); None for a file never read."""
+    """One sample of a token file as the web's row of it (`operatorRow`, `fileFable`), with its entry from each later
+    reset of its windows on (`later`: the hub computes the entry at the time of the request); None for a file never
+    read."""
     entry = value.get("entry") if isinstance(value, dict) else None
     at = _ms(value.get("at")) if isinstance(value, dict) else None
     if at is None or not isinstance(entry, dict) or not isinstance(entry.get("readable"), bool):
         raise unverified("response_invalid")
     if entry.get("fetched_at") is None:
         return None
+    later = value.get("later") or [] if isinstance(value, dict) else []
+    if not isinstance(later, list) or not all(isinstance(item, dict) for item in later):
+        raise unverified("response_invalid")
+    found = _file_entry(at, entry)
+    found["later"] = sorted((_later(at, item) for item in later), key=lambda item: item[0])
+    return found
+
+
+def _later(at: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    start, entry = _ms(item.get("from")), item.get("entry")
+    if start is None or not isinstance(entry, dict) or not isinstance(entry.get("readable"), bool):
+        raise unverified("response_invalid")
+    return start, _file_entry(at, entry)
+
+
+def at_time(sample: dict[str, Any] | None, at: int) -> dict[str, Any] | None:
+    """A sample as it counts at `at`: a token file with the newest of its later entries from before `at` (`entryAt` of
+    the web), anything else as it is."""
+    if sample is None:
+        return None
+    later = [found for start, found in sample.get("later", []) if start <= at]
+    return later[-1] if later else sample
+
+
+def _file_entry(at: int, entry: dict[str, Any]) -> dict[str, Any]:
     state = entry.get("state")
     counted = state in ("usable", "exhausted")
     usage = state if counted else "other"
@@ -245,10 +270,8 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
         raise PlatformError("invalid_argument", reason="range")
-    seconds, step = RANGES[range_id]
     now = now_ms()
-    until = (now // (step * 1000) + 1) * step * 1000
-    since = until - seconds * 1000
+    since, until, step = series_window(range_id, now)
     query = urlencode({"since": _text(since), "until": _text(until), "step": str(step)})
     answer = account.call("GET", f"/v1/me/subscriptions/history?{query}")
     if not isinstance(answer.get("subscriptions"), list):
@@ -289,7 +312,7 @@ def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: 
     for _entry, own, named in rows:
         sample = sample_at(own, at) or sample_at(named, at)
         measuring = measuring or fresh(sample, start, at)
-        found = figure(sample, fable, at)
+        found = figure(at_time(sample, at), fable, at)
         if found is not None:
             counted.append(found)
     return {"at": _text(start), "free_percent": sum(counted) / len(counted) if counted and measuring else None}

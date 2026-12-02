@@ -178,7 +178,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    which only to look at), so the hub keeps no figure of its own but what the figure is computed from: per subscription
    record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
    measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
-   them at that time, a token file's entry as `GET /v1/orgs/{org}/quotas` gives it – written with each `quota` and
+   them at that time, a token file's snapshot entry with its windows, from which the hub's answer computes its entry of
+   `GET /v1/orgs/{org}/quotas` at that time and after each later reset of its windows (`later`: that entry is computed
+   at the time of the request) – written with each `quota` and
    `operator_quota` item (`agent_hub.subscriptions.history`; the devices measure every 15 minutes, so every round is a
    sample; the bucket bounds the rows when a device reports more often) and kept 90 days, like the rollups of the
    monitoring (job `subscriptions.prune_history`). `GET /v1/me/subscriptions/history` gives, of each own record and,
@@ -190,7 +192,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    is usable again, as the hub's list computes the state at the time it is read; the switch "Fable" (`forFable`) and
    the totals per category and provider (`sections`) at the step's end – now for the step that holds now, so its point
    is the figure the page shows. So the chart follows "Fable" without a second series. A step in which no
-   subscription of a provider was measured – none in the step and none in the 30 minutes (two rounds) before its end,
+   subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two
+   rounds) before its end,
    now for the current step – is a gap, never a line over a time in which nothing was measured. The
    ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
    90 days in 6 hours); the chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of

@@ -1,13 +1,14 @@
 // U-WEB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the course of "net free" – the answer of
 // `GET /v1/me/subscriptions/history` checked item by item (token files only of granted organizations, the newest per
 // step), the measurement of a row up to a step's end (its newest, whatever its age, or a token file named like it), and
-// the chart computed with the page's own totals: one line per provider, the switch "Fable", gaps for steps in which no
-// subscription of a provider was measured.
+// the chart computed with the page's own totals: one line per category and provider, the switch "Fable", gaps for steps
+// in which no subscription of a line was measured.
 import { describe, expect, it } from 'vitest';
 import { RANGES, seriesWindow, type SeriesWindow } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   DEFAULT_HISTORY_RANGE,
+  entryAt,
   fresh,
   HISTORY_RANGES,
   historyChart,
@@ -379,6 +380,75 @@ describe('rowsAt and historyChart', () => {
       release: null,
     });
     expect(stateAt({ state: 'exhausted', binding: 'five_hour', release: T + 1 }, T)!.state).toBe('exhausted');
+  });
+
+  it("counts a token file with the hub's entry after a later reset and keeps the newest read of a label", () => {
+    const later = (from: number, used: number) => ({ from: iso(from), entry: entry('seat-a', T - 8 * MIN, used) });
+    const answer = (samples: unknown[]) => ({
+      subscriptions: [],
+      operator: [{ org_id: ORG, subscriptions: [{ label: 'seat-a', samples }] }],
+    });
+    const file = [row('operator:seat-a', { source: 'operator', name: 'seat-a' })];
+    // measured 11:52 with 80 % used; from 11:57 on (its 5 hours reset) the week binds with 40 %; malformed ones go
+    const measured = parseHistory(
+      answer([
+        {
+          at: iso(T - 8 * MIN),
+          entry: entry('seat-a', T - 8 * MIN, 80),
+          later: [later(T - 3 * MIN, 40), { from: 'noon', entry: {} }, 'noise'],
+        },
+      ]),
+      WINDOW,
+      [ORG],
+    );
+    const [sample] = measured.files.get('seat-a')!;
+    expect(sample!.later.map((item) => item.from)).toEqual([T - 3 * MIN]);
+    expect(entryAt(sample!, T - 4 * MIN).usedPercent).toBe(80);
+    expect(entryAt(sample!, T - 3 * MIN).usedPercent).toBe(40);
+    // the step to 11:55 counts before the reset (20 %), the step that holds now after it (60 %)
+    expect(historyChart(measured, file, false, T).series[0]!.values.slice(4)).toEqual([20, 60]);
+    // a sample of a device that never read the file, newer in the same step, does not replace the read one
+    const unread = entry('seat-a', T - 2 * MIN, null, { fetched_at: null });
+    const both = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-a', samples: [{ at: iso(T - 4 * MIN), entry: entry('seat-a', T - 4 * MIN, 30) }] },
+            ],
+          },
+          { org_id: OTHER, subscriptions: [{ label: 'seat-a', samples: [{ at: iso(T - 2 * MIN), entry: unread }] }] },
+        ],
+      },
+      WINDOW,
+      [ORG, OTHER],
+    );
+    expect(both.files.get('seat-a')!.map((item) => item.sub.usedPercent)).toEqual([30]);
+    // two read ones: the newer read wins, also when it arrives first
+    const reads = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-a', samples: [{ at: iso(T - 2 * MIN), entry: entry('seat-a', T - 2 * MIN, 10) }] },
+            ],
+          },
+          {
+            org_id: OTHER,
+            subscriptions: [
+              { label: 'seat-a', samples: [{ at: iso(T - 4 * MIN), entry: entry('seat-a', T - 4 * MIN, 30) }] },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG, OTHER],
+    );
+    expect(reads.files.get('seat-a')!.map((item) => item.sub.usedPercent)).toEqual([10]);
   });
 
   it('measures the step that holds now at now: no gap just after a step boundary', () => {

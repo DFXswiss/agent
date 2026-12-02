@@ -17,7 +17,8 @@
 //   then is usable again (`stateAt`, as the page's list computes it at the time it is read);
 // - a token file (only for the holder of the platform role `operator`, `operatorOrgs`) is a row of its own unless an
 //   own record carries its name: then it is that record (its reading when the record has none of its own), as on the
-//   page;
+//   page; with its entry as the hub computes it at that time (`entryAt`: the fullest window and the release for Fable
+//   change when a window resets), and per step the newest read of the organizations, as the page keeps it;
 // - the switch "Fable" (`forFable`) and the totals per category and provider (`sections`) are the page's, at the step's
 //   end (now for the current step) – so the chart follows the switch exactly as the list does, and the hub stores no
 //   second series;
@@ -64,7 +65,7 @@ export const historyRange = (id: string): Range =>
   HISTORY_RANGES.find((range) => range.id === id) ??
   HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
 
-/** How old the newest measurement of a provider may be at the end of a step for the step to have a point: two
+/** How old the newest measurement of a line may be at the end of a step for the step to have a point: two
  *  measurement rounds (the devices measure every 15 minutes), so a round that ends just after a step boundary or one
  *  missed report leaves no gap, and a time without any measurement is a gap after half an hour. A time window of its
  *  own: `STALE_MS` of `core/monitoring/overview.ts` (60 s) marks a live monitoring value as stale. */
@@ -78,10 +79,12 @@ export interface RecordSample {
   readonly fableUsage: Usage;
 }
 
-/** One measurement of a token file. */
+/** One measurement of a token file: its entry at its time and, as `GET /v1/orgs/{org}/quotas` computes the entry at
+ *  the time of the request, the entry from each later reset of its windows on (`later`, oldest first). */
 export interface FileSample {
   readonly at: number;
   readonly sub: OperatorSubscription;
+  readonly later: readonly { readonly from: number; readonly sub: OperatorSubscription }[];
 }
 
 export interface History {
@@ -108,12 +111,33 @@ function recordSample(value: unknown): RecordSample | null {
     : { at, reading: read, usage: state, fableUsage: fable };
 }
 
+function laterEntry(value: unknown): { readonly from: number; readonly sub: OperatorSubscription } | null {
+  const from = isRecord(value) ? time(value.from) : null;
+  const sub = isRecord(value) ? operatorSubscription(value.entry) : null;
+  return from === null || sub === null ? null : { from, sub };
+}
+
 function fileSample(value: unknown): FileSample | null {
   if (!isRecord(value)) return null;
   const at = time(value.at);
   const sub = operatorSubscription(value.entry);
-  return at === null || sub === null ? null : { at, sub };
+  const later = samplesOf(value.later, laterEntry).sort((a, b) => a.from - b.from);
+  return at === null || sub === null ? null : { at, sub, later };
 }
+
+/** A token file's entry at `at`: the newest of its later entries from before `at`, else the one of its time. */
+export const entryAt = (sample: FileSample, at: number): OperatorSubscription =>
+  sample.later.filter((item) => item.from <= at).at(-1)?.sub ?? sample.sub;
+
+/** The order of two samples of one label in a step, as the page keeps the newest read one: by the time of the read
+ *  (a file never read last), then by the measurement. */
+const readOrder = (sample: FileSample): readonly [number, number] => [sample.sub.fetchedAt ?? -1, sample.at];
+const newer = (a: FileSample, b: FileSample | undefined): boolean => {
+  if (b === undefined) return true;
+  const [readA, atA] = readOrder(a);
+  const [readB, atB] = readOrder(b);
+  return readA !== readB ? readA > readB : atA > atB;
+};
 
 const samplesOf = <T>(value: unknown, parse: (item: unknown) => T | null): T[] =>
   Array.isArray(value) ? value.map(parse).filter((item) => item !== null) : [];
@@ -145,7 +169,7 @@ export function parseHistory(body: unknown, window: SeriesWindow, granted: reado
       newest.set(item.label, steps);
       for (const sample of samplesOf(item.samples, fileSample)) {
         const step = stepOf(window, sample.at);
-        if ((steps.get(step)?.at ?? -Infinity) < sample.at) steps.set(step, sample);
+        if (newer(sample, steps.get(step))) steps.set(step, sample);
       }
     }
   }
@@ -199,12 +223,13 @@ export function stateAt(usage: Usage | null, at: number): Usage | null {
     : usage;
 }
 
-/** A row as it was measured by `sample` at `at` (null: not measured then – it counts in no total). A token file keeps
- *  the state of its snapshot, as the page shows it. */
+/** A row as it was measured by `sample` at `at` (null: not measured then – it counts in no total): a record with its
+ *  states at `at` (`stateAt`), a token file with its entry at `at` (`entryAt`: the hub's entry as computed then; its
+ *  state is that of its snapshot, as the page shows it). */
 function measured(row: SubscriptionRow, sample: RecordSample | FileSample | null, at: number): SubscriptionRow {
   if (sample === null) return { ...row, reading: null, usage: null, fableUsage: null, fableWindows: null };
   if ('sub' in sample) {
-    const file = operatorRow(sample.sub);
+    const file = operatorRow(entryAt(sample, at));
     return {
       ...row,
       reading: file.reading,

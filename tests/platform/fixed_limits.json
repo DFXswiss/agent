@@ -1716,6 +1716,7 @@
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-history.response.json": {
+   "/$defs/operator_sample/properties/later/maxItems": "answer",
    "/properties/operator/items/properties/subscriptions/items/properties/samples/maxItems": "page",
    "/properties/operator/items/properties/subscriptions/maxItems": "answer",
    "/properties/operator/maxItems": "answer",

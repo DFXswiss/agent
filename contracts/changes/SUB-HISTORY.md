@@ -1,7 +1,7 @@
 # SUB-HISTORY – contract changes
 
-ADR-027 section 3 (additive). Request of 2026-12-02: "net x% free" of every provider on "My subscriptions" as a chart
-over time, at the top of the page (ADR-091 section 3c).
+ADR-027 section 3 (additive). Request of 2026-12-02: "net x% free" of each category and provider on "My subscriptions"
+as a chart over time, at the top of the page (ADR-091 section 3c).
 
 ## API (`api/INDEX.json`, section 4.8 of 03-api.md)
 | Endpoint | Right | Purpose |
