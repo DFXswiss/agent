@@ -42,7 +42,7 @@
     },
     "operator": {
       "type": "array",
-      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with a sample in the span or before it, by label",
+      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with a sample in the span or before it, only those of the devices' current snapshots (the files the page lists), by label",
       "items": {
         "type": "object",
         "properties": {

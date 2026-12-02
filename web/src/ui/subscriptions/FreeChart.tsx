@@ -1,10 +1,10 @@
 // The course of "net x% free" at the top of "My subscriptions", above the categories (ADR-091 section 3c, 2026-12-02;
 // `core/subscriptions/history.ts`): a line per category and provider the page lists – "DFX Workspace · Claude", "View
 // only · Claude" – (y the share left in percent, 0 to 100 %; x the time), the range switch of the monitoring charts
-// (24 h, 7, 30, 90 days), the legend and the tooltip with the exact value and time (uPlot, wide screens), a sparkline of
-// every line on a phone, and the accessible data table; a step without a measurement is a gap. It follows the switch
-// "Fable" of the page. Read when shown, when the range changes and every `REFRESH_MS`; the figures are computed again
-// with every new list of the page.
+// (24 h, 7, 30, 90 days), the legend and the tooltip with the exact value and time (uPlot, wide screens), a sparkline
+// of every line on a phone, and the accessible data table; a step without a measurement is a gap. It follows the
+// switch "Fable" of the page. Read when shown, when the range changes and every `REFRESH_MS`; the figures are computed
+// again with every new list of the page.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import {

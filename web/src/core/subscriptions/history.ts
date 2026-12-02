@@ -10,19 +10,20 @@
 // - the ranges and steps are those of the monitoring charts read from the rollups (`RANGES` of
 //   `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
 //   the window aligned to the step (`seriesWindow`);
-// - per step, every row of the page as it was then: the row as listed now (provider, name, use – so the category and the
-//   provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as the
-//   page counts the newest reading of every subscription; the hub also gives the newest one before the range); a
+// - per step, every row of the page as it was then: the row as listed now (provider, name, use – so the category and
+//   the provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as
+//   the page counts the newest reading of every subscription; the hub also gives the newest one before the range); a
 //   subscription without one counts in no total, as on the page; a record's used-up state whose release has passed by
 //   then is usable again (`stateAt`, as the page's list computes it at the time it is read);
-// - a token file (only for the holder of the platform role `operator`, `operatorOrgs`) is a row of its own unless an own
-//   record carries its name: then it is that record (its reading when the record has none of its own), as on the page;
+// - a token file (only for the holder of the platform role `operator`, `operatorOrgs`) is a row of its own unless an
+//   own record carries its name: then it is that record (its reading when the record has none of its own), as on the
+//   page;
 // - the switch "Fable" (`forFable`) and the totals per category and provider (`sections`) are the page's, at the step's
 //   end (now for the current step) – so the chart follows the switch exactly as the list does, and the hub stores no
 //   second series;
 // - a step in which no subscription of a line (its category and provider) was measured – none in the step and none at
-//   most `STALE_MS` before its end, now for the current step (`measuredLines`) – is null: a gap, never a line over a time in which nothing was
-//   measured.
+//   most `STALE_MS` before its end, now for the current step (`measuredLines`) – is null: a gap, never a line over a
+//   time in which nothing was measured.
 //
 // One line per category and provider the page lists (`lineOf`: `<category>:<provider>`), in the page's order.
 import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';

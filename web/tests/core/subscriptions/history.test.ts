@@ -326,7 +326,7 @@ describe('rowsAt and historyChart', () => {
     expect(historyChart(passed, [], false, T)).toEqual({ x: data6(), series: [] });
   });
 
-  it('counts a used-up record usable again once its release has passed, as the list does; a token file keeps its state', () => {
+  it('counts a used-up record usable once its release passed, as the list does; a file keeps its state', () => {
     const released = T - 2 * MIN;
     const used = { usable: false, binding: 'five_hour', release: iso(released) };
     const passed = parseHistory(
