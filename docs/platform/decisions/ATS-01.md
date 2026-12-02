@@ -29,7 +29,8 @@ ADR-008; ADR-027). Results: `docs/platform/atk/M0.md`.
    list) that gives the members of `agent-ctl` (the Lima default user) `sudo` for the evidence collection. The boot
    hardening still runs and everything a session sees (managed settings, units, Landlock, nftables, users) is the
    production configuration. Deviation from production, test clones only: the Lima default user keeps full `sudo`;
-   no session can reach that user.
+   no session can reach that user. *Addendum 2026-12-02:* since ADR-465 section 6 production goldens give that user
+   root too, so this is no longer a deviation; the step stays and adds nothing.
 5. **One VM per mode, both in parallel.** The fault switch is a property of the guest API service, so the modes need
    separate VMs. Per VM at most three attack sessions run at a time, plus the idle victim session: at most four sessions
    (07 section 2.3 / package text).

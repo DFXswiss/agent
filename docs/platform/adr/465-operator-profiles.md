@@ -9,7 +9,9 @@ Status: Accepted (2026-12-02) · Decision of the client · Specification: `docs/
 On a platform device the guest control process of each runner VM used 1.5-2 cores while its sessions were idle, with
 thousands of context switches per second per thread. It could not be profiled: the operator's shell in a VM has no
 root, no sudo and no profiler, and `/proc` of root processes is unreadable. The task asks for a profile at any time,
-without a root shell and without weakening the session sandbox.
+without a root shell and without weakening the session sandbox. The platform owner then decided that the operator
+has root in every guest VM anyway (decision 6); the profile command stays the journaled, bounded path that needs
+no shell on the device.
 
 ## Decision
 1. **Path.** A new device request kind `process.profile` (`agent-platform device profile`), served by the runner
@@ -47,8 +49,15 @@ without a root shell and without weakening the session sandbox.
    process, and changing nftables, the sandbox or the guest's code at run time. A compromise of the runner account on
    the host is therefore at once a silent, live compromise of every running session's secrets; before, it needed a
    visible stop of the VM or went through the journaled control API, which hands out no credentials. The protection
-   now rests on the host: the runner account has no sudo there, only the operator can use it, and its `limactl shell`
-   key stays in its private home. Sessions themselves gain nothing.
+   now rests on the runner account on the host and on who controls it. That account has no general root there: its
+   only sudo rules are the work VM wrapper as the slot accounts, the read-only `pfctl` commands (ADR-059) and the
+   profile wrapper of decision 2; its `limactl shell` key stays in its private home. Sessions themselves gain nothing.
+
+   *Who gets it:* the rule is in the golden, so it gives root to the runner account of **every** device that runs
+   these goldens - also an organisation's own device (ADR-074). There, whoever controls that device's runner
+   account (normally its owner) gets live root in every session VM of that device, including the sessions of other
+   members of the organisations the device serves and their credentials while in use. The decision names "the
+   operator"; on a platform device that is the platform's operator, on an own device it is the device's owner.
 
 ## Consequences
 - An operator gets speedscope JSON, an SVG flame graph and the hottest frames on their own computer

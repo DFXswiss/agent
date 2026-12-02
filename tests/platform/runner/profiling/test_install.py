@@ -268,6 +268,7 @@ def test_ensure_writes_nothing_into_a_folder_someone_else_could_change(
     refused(shared / "l", **mine(tmp_path))  # a writable folder above it
     real = tmp_path / "real"
     real.mkdir()
+    real.chmod(0o755)  # whatever the umask of the test
     (tmp_path / "link").symlink_to(real)
     refused(tmp_path / "link", **mine(tmp_path))  # the folder itself is a link
     install.check_tree(real, **mine(tmp_path))
