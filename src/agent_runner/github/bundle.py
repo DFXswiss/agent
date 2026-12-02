@@ -35,7 +35,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner import bulkio
-from agent_runner.github import access, archives, checkout, gitwire, heavy, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, checkout, gitwire, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -127,13 +127,14 @@ async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
-        async with heavy.slot(ctx.context, "bundle", ctx.env.log):
-            answer = scratch / "answer"
-            async with bulkio.FileSink(answer) as sink:
-                bounded = snapshot.BoundedSink(sink, LIMIT)
-                await github.upload_pack(repo, gitwire.fetch_request(wants), bounded.write)
-            objects, size = await bulkio.run(build, answer, named, scratch / "import.tar")
-            await checkout.import_tar(ctx, directory(repo), scratch / "import.tar")
+        # no slot: the fetch streams, the build runs in the `bulkio` pool (review of HOT-43: nothing waits for a fixed
+        # number of heavy parts)
+        answer = scratch / "answer"
+        async with bulkio.FileSink(answer) as sink:
+            bounded = snapshot.BoundedSink(sink, LIMIT)
+            await github.upload_pack(repo, gitwire.fetch_request(wants), bounded.write)
+        objects, size = await bulkio.run(build, answer, named, scratch / "import.tar")
+        await checkout.import_tar(ctx, directory(repo), scratch / "import.tar")
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except gitwire.FetchRefused:

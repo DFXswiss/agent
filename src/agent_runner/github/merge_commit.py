@@ -14,7 +14,10 @@ conflict must hold its merge result (same blob, or absent when the merge deleted
 `deleted` or `edited` says otherwise and the tree matches it; every conflict without markers needs a decision that the
 tree matches (`head`/`base`: the blob of that side or its absence, `deleted`: absent, `edited`: present and not
 hidden); a decision of a `content` conflict is checked the same way; a file of the head the merge did not touch may be
-missing only with the decision `deleted`; any other decision for a path the merge did not change is refused. So a
+missing only with the decision `deleted`; a path the merge did not change needs no decision (the session's own edit
+on top of the merge), and a decision given for it is checked like any other (`edited`: present; `deleted`: absent;
+`head`/`base`: that side's blob) - before HOT-52 every such decision was refused, also `edited` for a file the session
+changed after the preparation, which the message then asked for. So a
 "merge" whose tree drops the base's or the head's files - an empty or foreign workspace, an ignored binary conflict -
 is never committed.
 
@@ -47,7 +50,9 @@ from agent_runner.operations.extensions import CheckFailed
 MAX_NAMED = 20
 UNRESOLVED = (
     "The merge commit does not match the prepared merge at: {paths}. Resolve these paths and record a decision for each"
-    " with decisions: [{{path, choice: head|base|deleted|edited}}]."
+    " with decisions: [{{path, choice: head|base|deleted|edited}}] that matches the file in the workspace (edited: the"
+    " file is there; deleted: it is gone; head/base: it is that side's version). A file the merge did not change needs"
+    " no decision."
 )
 MARKED = "Conflict markers are left in: {paths}. Remove them before the merge commit."
 Files = Mapping[str, tuple[str, str]]
@@ -126,12 +131,14 @@ def unresolved(
 ) -> list[str]:
     """The paths that do not match the preparation and its decisions (module docstring, "Verification")."""
     head = sides[0]
+    # a decision for a path the merge did not change (the session edited, added or removed it after the preparation)
+    # needs no decision, but one that is given must match the tree like any other (HOT-52: `edited` was refused here)
     bad = [
         path
         for path in decisions
         if path not in prep.changed
         and path not in prep.conflicts
-        and not (path in head and decisions[path] == "deleted")
+        and not _check(path, decisions[path], new.get(path), prep, sides)
     ]
     # a file of the head the merge left alone may only disappear with the decision `deleted`
     for path, entry in head.items():
