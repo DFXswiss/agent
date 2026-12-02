@@ -346,6 +346,104 @@ def test_a_failed_own_replacement_is_answered_and_keeps_the_task_vm(
     assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
 
 
+async def fail_own_replacement(vms: WorkVms, gate: Gate) -> Any:
+    """A main session with a task VM and its own VM (both standard) whose larger replacement failed while no call
+    waited: the failure is kept. Returns the clone of the store (`base_for`) from before."""
+    await guest(vms)
+    await vms.request(session(), {})
+    await vms.request(session(), {"scope": "session"})
+    original = vms.deps.base_for
+
+    async def broken(slot: int, image: str) -> str:
+        await gate.base_for(slot, image)
+        raise RuntimeError("clone failed")
+
+    vms.deps.base_for = broken
+    vms.deps.sleep = poll
+    assert (await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))["state"] == "starting"
+    gate.event.set()
+    for start in list(vms.starting.values()):
+        await asyncio.wait({start.task})
+    return original
+
+
+def test_the_session_stays_in_its_own_scope_after_the_failure_was_answered(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #441: once the failure was answered, the next call starts the own replacement again; it never falls
+    back to the task VM and never replaces it."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.base_for = await fail_own_replacement(vms, Gate())
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+
+    world.run(body)
+    assert sorted((vm.scope, vm.size) for vm in live(world)) == [("session", "large"), ("task", "standard")]
+    [task_vm] = [vm for vm in live(world) if vm.scope == "task"]
+    assert not any(f"resizing workvm_id={task_vm.id}" in line for line in world.logs)
+
+
+def test_every_tool_and_the_status_look_at_the_own_scope_until_the_task_vm_is_requested(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #441: while the own replacement's failure is kept, `workvm_status` shows what the other tools see
+    (no VM), not the task VM; a request of the task VM ends the own scope and its kept failure."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], CallFailed, dict[str, Any], dict[str, Any]]:
+        await fail_own_replacement(vms, Gate())
+        status = await vms.call(None, session(), "workvm_status", {})
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})
+        task_vm = await vms.request(session(), {})
+        await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})  # it reaches the task VM again
+        assert vms.start_failed == {} and vms.own_scope == set()
+        return status, caught.value, task_vm, await vms.call(None, session(), "workvm_status", {})
+
+    status, failed, task_vm, after = world.run(body)
+    assert status == {"workvm": None, "jobs": []}
+    assert failed.error == "not_found"
+    assert task_vm["created"] is False
+    assert (after["workvm"]["workvm_id"], after["workvm"]["scope"]) == (task_vm["workvm_id"], "task")
+
+
+def test_an_own_scope_ends_with_its_session(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> set[str]:
+        await fail_own_replacement(vms, Gate())
+        await vms.session_ended(session())
+        return vms.own_scope
+
+    assert world.run(body) == set()
+
+
+def test_two_concurrent_first_jobs_take_the_mark_once(world: World) -> None:
+    """Review 2 of #441: of two first jobs on a replacement VM that run at once, only one records `enlarged` and gets
+    the forced mirror; the other one is not the first job."""
+
+    async def body(vms: WorkVms) -> tuple[list[dict[str, Any]], dict[str, str], set[str]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"size": "large"})
+        answers = await asyncio.gather(
+            vms.call(None, session(), "workvm_exec", run("jest")),
+            vms.call(None, session(), "workvm_exec", run("jest")),
+        )
+        return list(answers), dict(vms.enlarged), set(vms.claimed)
+
+    answers, marks, claimed = world.run(body)
+    assert sorted(answer["resources"]["reason"] for answer in answers) == ["enlarged", "not_declared"]
+    assert sorted("synced" in answer for answer in answers) == [False, True]
+    assert world.exports == ["."]
+    assert (marks, claimed) == ({}, set())
+
+
 def test_a_smaller_vm_already_deleted_by_another_call_lets_the_replacement_go_on(world: World) -> None:
     """`delete` answers False because another call removed the VM first: nothing holds the scope, so `_replace`
     does not refuse."""
