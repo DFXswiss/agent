@@ -19,6 +19,7 @@ import {
   isNotificationRow,
   markAllRead,
   markRead,
+  reconcileUnread,
   type NotificationRow,
   putPage,
   setListError,
@@ -57,7 +58,17 @@ export async function loadNotifications(context: TasksContext, more = false): Pr
 export async function readNotification(context: TasksContext, id: string): Promise<void> {
   const generation = context.store.generation;
   await context.client.request('POST', '/v1/notifications/read', { body: { ids: [id] } });
-  if (context.store.generation === generation) markRead(context.store, [id], formatTime(context.now()));
+  if (context.store.generation !== generation) return;
+  markRead(context.store, [id], formatTime(context.now()));
+  const expected = context.store.getState().notifications.unread;
+  void context.client
+    .request('GET', '/v1/me')
+    .then((profile) => {
+      if (context.store.generation === generation && isRecord(profile)) {
+        reconcileUnread(context.store, profile.unread_notifications, expected);
+      }
+    })
+    .catch(() => undefined);
 }
 
 /** Marks every notification read. */

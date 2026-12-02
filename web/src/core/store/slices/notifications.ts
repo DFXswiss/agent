@@ -104,7 +104,12 @@ export function isNotificationRow(value: unknown): value is NotificationRow {
 /** `unread_notifications` of the `GET /v1/me` body (0 when absent). */
 export function profileUnread(state: StoreState): number {
   const count = state.me.profile?.unread_notifications;
-  return Number.isSafeInteger(count) && (count as number) >= 0 ? (count as number) : 0;
+  return isUnreadCount(count) ? count : 0;
+}
+
+/** A count the hub may use as `unread_notifications`. */
+export function isUnreadCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 /** The bell's count (module comment). */
@@ -178,6 +183,15 @@ export function markRead(store: Store, ids: readonly string[], at: string): void
     for (const id of unread) rows[id] = { ...rows[id]!, read_at: at };
     return { ...withUnread(whole, state, -unread.length), rows };
   });
+}
+
+/** Reconciles the count with a profile fetched after one READ, unless a newer local count mutation won the race. */
+export function reconcileUnread(store: Store, value: unknown, expected: NotificationsState['unread']): void {
+  if (!isUnreadCount(value)) return;
+  const whole = store.getState();
+  store.update('notifications', (state) =>
+    state.unread === expected ? { ...state, unread: { count: value, base: profileUnread(whole) } } : state,
+  );
 }
 
 /** Every row read and the count 0 (`{all:true}`). */
