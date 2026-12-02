@@ -253,6 +253,20 @@ class Admission:
         """Active instances per registered kind or group."""
         return Counter({key: await count() for key, count in self.counters.items()})
 
+    def reserving(self) -> list[Ticket]:
+        """The waiting requests whose RAM is kept for them: every request of a queue, but of the holds of a kind only
+        the oldest - a refused session's next attempt often starts on another device, so the holds of many refused
+        tasks keep one VM's RAM, as the one hold per kind did before VM-QUEUE (the report still lists every hold)."""
+        found: list[Ticket] = []
+        held: set[str] = set()
+        for ticket in sorted(self.live(), key=lambda item: item.since):
+            if ticket.until is not None:
+                if ticket.kind in held:
+                    continue
+                held.add(ticket.kind)
+            found.append(ticket)
+        return found
+
     async def waiting(self) -> Counter[str]:
         """Waiting requests per kind."""
         return Counter(ticket.kind for ticket in self.live())
@@ -262,7 +276,7 @@ class Admission:
         since = own.since if own is not None else self.clock()
         active = await self.active()
         ahead = 0
-        for ticket in self.live():
+        for ticket in self.reserving():
             if ticket is own:
                 continue
             if ticket.kind != demand.kind:

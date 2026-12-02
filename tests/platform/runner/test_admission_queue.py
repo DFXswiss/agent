@@ -19,12 +19,14 @@ from agent_runner.admission import (
     Admission,
     Demand,
     Device,
+    Verdict,
 )
 from agent_runner.metrics import sampler
 
 VM = 8192
 TASK = "01930014-0000-7000-8000-0000000000a1"
 OTHER = "01930014-0000-7000-8000-0000000000a2"
+THIRD = "01930014-0000-7000-8000-0000000000a3"
 WALL = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
 
 
@@ -34,6 +36,14 @@ async def idle() -> float:
 
 async def busy() -> float:
     return 2.0
+
+
+async def zero() -> int:
+    return 0
+
+
+async def one() -> int:
+    return 1
 
 
 def test_the_reasons_are_the_verdicts_reasons() -> None:
@@ -144,6 +154,34 @@ def test_every_refused_session_holds_its_own_task_size_age_and_newest_reason() -
     assert [entry["task_id"] for entry in gate.report(WALL)["entries"]] == [TASK]
     now[0] += REFUSAL_HOLD_S + 1  # the hold ran out
     assert gate.report(WALL)["counts"]["session"] == 0
+
+
+def test_many_refused_sessions_keep_the_ram_of_one_and_are_all_reported() -> None:
+    """A refused session's next attempt often starts on another device: the holds of a kind keep one VM's RAM (the
+    oldest), so a work VM is not held back by a burst of refusals while the host has room; the report lists all."""
+    now = [0.0]
+    gate = Admission(cpu_load=idle, clock=lambda: now[0])
+    gate.counters[SESSION] = zero
+    gate.counters[WORK] = one
+
+    async def body() -> tuple[int, int, Verdict]:
+        for index, task in enumerate((TASK, OTHER, THIRD)):
+            now[0] = float(index)
+            with admission.requesting(task):
+                await gate.refused(SESSION, VM, reason="memory")
+        now[0] = 10.0
+        async with gate.waits(WORK, VM) as work:
+            ahead = await gate.ahead_mib(Demand(WORK, VM), work)
+            kept = sum(ticket.memory_mib for ticket in gate.reserving())
+            # room for the work VM and one session: three holds do not make it wait
+            return ahead, kept, await gate.judge(Demand(WORK, VM), Device(free_mib=2 * VM), work)
+
+    ahead, kept, verdict = asyncio.run(body())
+    assert ahead == VM  # one hold goes first (fewer sessions active), not three
+    assert kept == 2 * VM  # the oldest hold and the waiting work VM
+    assert verdict == Verdict(True)
+    assert [entry["task_id"] for entry in gate.report(WALL)["entries"]] == [TASK, OTHER, THIRD]
+    assert [ticket.task_id for ticket in gate.reserving()] == [TASK]
 
 
 def test_requesting_outside_names_no_task() -> None:

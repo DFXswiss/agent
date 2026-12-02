@@ -799,8 +799,9 @@ use it up to 100 %.
   (`vm_queue`). A session hold is one per kind and task (formerly one per kind, which named only the first refused
   task and counted one session however many were refused): each refused session keeps its own age and newest reason,
   `started` ends only its own hold, and the report marks it as a hold (`hold`: the hub places the session's next
-  attempt, here or on another device). The RAM of every held session counts for the requests of other kinds that it
-  goes before (`ahead_mib`), as one hold did before.
+  attempt, here or on another device). The RAM kept for waiting requests (`Admission.reserving`: `ahead_mib` and the
+  warm pool's `Pool.missing`) counts of the holds of a kind only the oldest - one VM's RAM, as the one hold per kind
+  did before - because a refused session's next attempt often starts on another device.
 
 ### 3.9 Minimum guest stand, clean-up, figures (HOT-38, ADR-093 addendum HOT-38)
 

@@ -524,7 +524,7 @@ class Pool:
         capacity = await self.env.capacity(self.filling + self._reserved())
         # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
-        waiting = sum(ticket.memory_mib for ticket in self.env.admission.live())
+        waiting = sum(ticket.memory_mib for ticket in self.env.admission.reserving())
         room = capacity.slots_free_now - -(-waiting // vm_footprint_mib(self.env.settings.memory_mib))
         return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
 
