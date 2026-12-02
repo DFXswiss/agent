@@ -212,7 +212,7 @@ is still open (one setting turns it, point 3).
    "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
    presets the person to the creator.
 7. **Existing tasks.** Migration `NNNN_task_assignee_owner` (number from the owner; it also adds the two columns of
-   point 8) sets
+   point 8 and the link columns of point 9) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
 8. **The start page filter and the stored view (KONZEPT E-50).** The start page ("All tasks – n open", the situation
@@ -225,6 +225,36 @@ is still open (one setting turns it, point 3).
    only, nothing sealed is needed). The view is the default of every web list on every device and browser; a filter
    chosen on a page changes only that page until it is left. A stored workgroup the person no longer reads is ignored.
    The view filters, it never widens: rights stay as they are.
+9. **`pr list` in one call, in seconds (owner, 2026-12-02: "muss in 10 sekunden erfolgen sowas").** Without an
+   argument `pr list` answers the pull requests of the default of point 3 (an agent: its person's) across every
+   organization of the user. For each it gives the number and repository, title, draft or ready, the task with its
+   state and status, the assignee, and the time of the last push. It needs one hub request per organization and no
+   GitHub request:
+   - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a body
+     sealed under the same workgroup key and bound to the link like `sealed`: `{title, draft, head, head_sha, merged,
+     closed}`. It also gains `pushed_at` (time of the last push to the head branch, in clear like every time at the
+     hub) and `facts_at`. The runner writes them with `POST /v1/device/pr-links/facts {session_id, epoch, tag, facts,
+     pushed_at?}` after each succeeded operation of the platform that changes them: `github.create_pull_request`
+     (title, draft, head), `github.update_pull_request` (title, draft), `github.push`, `github.rebase` and a merge
+     commit pushed to the head branch (head SHA, `pushed_at` = the operation's end), `github.merge` (merged). The
+     runner works through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after
+     a restart. A newer `facts_at` wins, an older one is ignored.
+   - **Reading.** `GET /v1/orgs/{org}/pr-links` (new, `org:member`) lists the links of every workgroup of the
+     organization the caller reads, joined with `hub.task` (`task_id`, number, state, status, `assignee_id`). It takes
+     the filters `assignee` (point 3), `wg`, `state` (`open`: not merged and not closed) and `order`
+     (`pushed`, the default: last push first; `created`). Pages hold up to 200 rows. The client opens `sealed` and
+     `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
+     belongs to which person.
+   - **Live state on request.** The fresh GitHub state (mergeable, checks, a push made outside the platform) is read
+     through a device only with `--status` (today's default, which makes the list slow, becomes the choice); `pr show`
+     keeps it by default.
+   - **Links without facts.** Links made before this change, or linked by a person with `pr link`, show the fields as
+     unknown until a platform operation touches them. Once per device, the runner fills them from the succeeded
+     operations still in its journal; `pr list --status` fills the rest from GitHub.
+   - **Limit.** A push or edit made on GitHub directly, not through the platform, appears only with `--status`.
+   - **Evidence.** A hub test with 500 links in 20 workgroups: one query with an index on `(wg_id, pushed_at DESC)`,
+     answered in under one second. A CLI test answers `pr list` from one recorded hub answer per organization and
+     fails on any device or GitHub request. The goal of the owner: the whole command in under 10 seconds.
 
 ### Consequences
 - Agents and the CLI see their person's work first; the work of others needs one explicit choice (`--assignee all`).
