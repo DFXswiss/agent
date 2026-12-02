@@ -98,6 +98,14 @@ Visible summary: at most four sentences of English, then at most four sentences 
 
 Commit messages: a short English sentence ending with a period. No session-id prefix on commits. No force-push except rebasing an unmerged feature branch onto its current base. Do not squash the feature branch.
 
+## Work of other sessions
+
+Many sessions work in this repository at the same time. Read another session's branch, pull request, or workspace only to diagnose. Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead.
+
+## Python versions
+
+The package supports Python 3.11 and later (`requires-python` in `pyproject.toml`); CI runs 3.12. Code must behave the same on every supported version. `Path.exists()` raises some `OSError`s up to Python 3.13 (for example a name that is too long) but returns `False` for every `OSError` from 3.14 on. Do not use it to tell a missing path from an unreadable one: call `stat()` and handle `FileNotFoundError` separately from other `OSError`s.
+
 ## Legacy hub `agent_core` (former repository agent-core)
 
 The legacy hub `agent_core` came with the former repository `DFXswiss/agent-core`, which was merged into this one

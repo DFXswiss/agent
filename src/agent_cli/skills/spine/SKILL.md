@@ -18,6 +18,13 @@ agent session skill attach --id <session-id> --skill spine
 Without spine, `task`, `checklist`, `round`, `check`, `work`, `allow`, `next`,
 `close-step`, and `run` refuse.
 
+Repeat `--skill` once per skill, for example `--skill spine --skill review-loop
+--skill pr-review`. A registration without `--skill` attaches none. Registering
+an existing session again adds the skills it is missing.
+
+`agent session close` is final: a closed session cannot be registered again and
+there is no reopen. Close a session only when no further work can come to it.
+
 ## One open step
 
 The static script owns execution and progression. A model lane must not invoke
@@ -54,6 +61,7 @@ agent allow --action claim-done|pr-ready|pr-create|task-done [--session ID] [--t
 ```
 
 Once the draft pull request exists, attach it with `agent task pr --id <task-id> --repo <owner/name> --pr <number>`; the one-review path and queued gate findings read it from there.
+Do not pass a branch name as `--ref` to `agent task create`: `agent task pr` refuses to replace a `ref` that is not a pull request number, so that task can never carry its pull request. Without one, a rejected gate queues nothing (`no pull request on this task: findings not queued`), the second-review `n_a` cannot check `one_review_authors`, and `agent small-change` has no base to measure against.
 Each task pins the provider of model slots `first` and `second`, plus an optional `implementer`; `ai-accounts.json` supplies those defaults when the task is created. Change a slot explicitly with `agent task models`; the reason is recorded on the task. The change applies to later agent rows of that slot, and for a review slot (`first`, `second`) also to later gate rows; those rows require the new provider. Existing rows keep their recorded vendor. An `unavailable` review is recorded as `unavailable` before the switch.
 After a verified human merge, close the attached task with `agent task close-from-pr --id <task-id>`, or close eligible tasks in one session with `agent task close-from-pr --session <session-id>`.
 
@@ -68,6 +76,20 @@ Keys are `pending`, `ja`, `nein`, `n_a`, or `unavailable`. `ja`, `n_a`, and
 `review_1_logic`, `review_2_quality`, `review_2_logic`; it is not `n_a` and it
 blocks `done`. Unavailable is not allowed for other keys.
 
+`local_check_pass=ja` needs at least one `pass` or `skip` record from
+`agent check record` on the same task. Checklist evidence alone, or a record on
+another task, does not count. Check records count per `--name`: the latest
+record of a name is its result, and a name whose latest result is `fail` blocks
+`done`. A later `pass` under another name does not clear it; record the
+corrected result under the same name.
+
+Without a deviation, close `deviation_declared` and then `deviation_granted`
+as `n_a` with evidence (source `human`). `nein` or `pending` on either key
+blocks `done`. A real grant is written only with `agent checklist set --key
+deviation_granted --status ja --source human --deviation-granted true
+--granted-by <login> --actor-session <human-session-id> --evidence "…"`;
+`close-step` cannot pass those flags.
+
 ## Task states
 
 `gate-blocked` is a PR-lane outage. It is not enough for Ready:
@@ -76,7 +98,11 @@ blocks `done`. Unavailable is not allowed for other keys.
 
 `superseded` is the terminal state for obsolete or never-started work. It is
 not `failed`, does not require `spec_written` / `pushed`, and `session close`
-treats it like `done` / `failed`. Cannot supersede a `done` task.
+treats it like `done` / `failed`. Cannot supersede a `done` task. Set it with
+`agent task state <uuid> superseded`; do not invent missing gates to reach
+`done`. Because `done` cannot become `superseded`, keep a task whose pull
+request may still be replaced or closed unmerged in `pr-review` until the merge
+is verified.
 
 `merged` is the terminal state for a task whose attached pull request has a
 verified human merge but whose remaining checklist evidence does not satisfy

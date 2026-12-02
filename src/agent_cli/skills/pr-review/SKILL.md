@@ -60,6 +60,13 @@ agent gate record --task <uuid> --stage review-1 --dimension quality --vendor <f
 
 Then the same two dimensions with `--vendor <second-slot provider>` and `--stage review-2`.
 
+`--head` is compared exactly as written, so use the full 40-character SHA for
+every gate of a task; a short SHA counts as another head. A `review-2` gate is
+refused unless the latest `review-1` gates of both dimensions are `approved`,
+by the first-slot provider, at that same head. `--agent` names the finished
+`pr-reviewer-<dimension>` row of that stage and provider; the inner-loop
+`reviewer` role does not count.
+
 Review lanes execute no software (no tests, builds, or servers).
 
 The first review run reads `CONTRIBUTING.md` and `REVIEW.md` at the base
