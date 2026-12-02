@@ -9,11 +9,12 @@ of `REASONS` with its fixed `next` step; nothing the hub sends is printed as tex
 A missing, expired or unreadable own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
 `fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
 when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
-none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1). A running task whose newest session
-(by `created_at`) is still in `agent_starting` or `prompt_delivering` more than `STUCK_SECONDS` after it entered that
-state (its newest transition into it, else its creation) is `session_start_stuck` instead of `task_running`: its
-device has not handed the prompt to the agent yet, for example while it still catches up on the workgroup's events
-(05-runner.md section 2.3).
+none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
+
+A running task whose newest session (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than
+`STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
+`session_start_stuck` instead of `task_running`: its device has not handed the prompt to the agent yet, for example
+while it still catches up on the workgroup's events (05-runner.md section 2.3).
 """
 
 from __future__ import annotations

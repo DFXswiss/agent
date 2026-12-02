@@ -124,7 +124,7 @@ def package_epochs(log: VerifiedLog, device: str, scope: str, scope_id: str) -> 
         log.states[invite.seq - 1].epoch(scope, scope_id)
         for invite in log.state.invites.values()
         if invite.accepted_seq is not None
-        and log.entries[invite.accepted_seq].get("subject") == device
+        and cast(dict[str, object], log.entries[invite.accepted_seq]["body"])["subject"] == device
         and (scope == ORG or scope_id in invite.wgs)
     }
 
