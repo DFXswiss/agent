@@ -107,8 +107,16 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     # defaults wait for the runners of the org's devices
     code, refused = ada.tool.run("github", "default", "set", "--org", org, "--identity", identity)
     assert (code, refused["hub_error"], refused["devices"]) == (1, "peer_outdated", [device.id])
-    real.fleet.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["github.identities"], device.id)
+    real.fleet.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", ["github.identities", "github.enablement"], device.id
+    )
     run_ok(ada.tool, "github", "default", "set", "--org", org, "--identity", identity)
+    # a workgroup's default and a task's choice need the account enabled for the workgroup (ADR-113)
+    code, refused = ada.tool.run("github", "default", "set", "--wg", wg, "--identity", identity)
+    assert (code, refused["hub_error"]) == (1, "identity_forbidden")
+    enabled = run_ok(ada.tool, "github", "enable", "--identity", identity, "--wg", wg)
+    assert enabled["wg_ids"] == [wg]
+    assert run_ok(ada.tool, "github", "accounts")["enablement"] == [{"identity_id": identity, "wg_id": wg}]
     run_ok(ada.tool, "github", "default", "set", "--wg", wg, "--identity", identity)
     defaults = run_ok(ada.tool, "github", "accounts")["defaults"]
     assert sorted((item["scope"], item["scope_id"], item["identity_id"]) for item in defaults) == [
@@ -128,4 +136,4 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     # removed with its defaults
     removed = run_ok(ada.tool, "github", "remove", "--identity", identity)
     assert (removed["status"], removed["owner_kind"]) == ("removed", "org")
-    assert run_ok(ada.tool, "github", "accounts") == {"ok": True, "identities": [], "defaults": []}
+    assert run_ok(ada.tool, "github", "accounts") == {"ok": True, "identities": [], "defaults": [], "enablement": []}

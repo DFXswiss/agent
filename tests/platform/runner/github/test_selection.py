@@ -29,7 +29,7 @@ from ..credentials.identity_kit import (
     operation_of,
     session_of,
 )
-from ..credentials.kit import ALICE, Env, kit_env, pid
+from ..credentials.kit import ALICE, Env, kit_env, pid, world_with_users
 
 Body = Callable[[Env, IdentityHub], Awaitable[None]]
 OTHER_SESSION = pid("session/two")
@@ -37,7 +37,7 @@ OTHER_SESSION = pid("session/two")
 
 def run(dsn: str, body: Body) -> None:
     async def main() -> None:
-        async with kit_env(dsn) as env:
+        async with kit_env(dsn, world_with_users(private=False)) as env:  # a team organization (ADR-113)
             await body(env, IdentityHub(env.hub).install())
 
     asyncio.run(main())
@@ -141,6 +141,49 @@ def test_a_new_session_takes_the_task_choice_of_another_session_of_the_task(stor
             await selection.store(conn, answer)
             assert await selection.choices(conn, session_of()) == selection.Choices(None, chosen)
             assert await selection.choices(conn, session_of(task_id=pid("task/none"))) == selection.Choices(None, None)
+
+    run(store_dsn, body)
+
+
+def test_the_enablement_is_kept_and_unknown_until_a_hub_sends_it(store_dsn: str) -> None:
+    """ADR-113: `github_enablement` replaces the stored list; without the field the list stays as it was, and while no
+    hub ever sent it every company record is enabled (the rule of ADR-078)."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        record, other = pid("company"), pid("other")
+        async with env.pool.connection() as conn, conn.transaction():
+            assert await selection.enabled(conn, record, WG_A) is True  # never sent: ADR-078
+            assert await identities.generation(conn) is None
+            await selection.store(conn, {"github_enablement": [{"identity_id": record, "wg_id": WG_A}] * 2})
+            assert await selection.enabled(conn, record, WG_A) is True
+            assert await selection.enabled(conn, other, WG_A) is False
+            assert await selection.enabled(conn, record, pid("wg/other")) is False
+            first = await identities.generation(conn)
+            await selection.store(conn, {})  # a field left out keeps the list
+            assert await selection.enabled(conn, record, WG_A) is True
+            await selection.store(conn, {"github_enablement": []})
+            assert await selection.enabled(conn, record, WG_A) is False  # known, and empty
+            assert await identities.generation(conn) not in (None, first)
+        assert selection.parse_enablement({}) is None
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"github_enablement": "x"},
+        {"github_enablement": ["x"]},
+        {"github_enablement": [{"identity_id": "x", "wg_id": WG_A}]},
+        {"github_enablement": [{"identity_id": WG_A, "wg_id": None}]},
+    ],
+)
+def test_a_malformed_enablement_fails_the_step(store_dsn: str, answer: dict[str, Any]) -> None:
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        run_ = await env.desired()
+        run_.desired = answer
+        with pytest.raises(ResponseInvalid):
+            await STEPS[1].run(run_)
 
     run(store_dsn, body)
 
