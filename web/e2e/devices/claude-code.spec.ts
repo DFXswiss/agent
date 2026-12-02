@@ -1,10 +1,10 @@
 // The task tab "Claude Code" (KONZEPT E-43 and E-46, ADR-105) against the real hub and the device double, on the
 // desktop and both phones:
 //
-// - Look: the page is the task's text protocol over the whole window (one slim bar) in Claude Code's look – dark, in a
-//   terminal font – with the prompt, the outputs, the tool calls and the file changes of the session as text, and one
-//   input docked at the bottom; no terminal screen, no recording (E-46); no layout, touch-target or accessibility
-//   problem, no runtime <style> (CSP fixture).
+// - Look: the page is the task's text protocol over the whole window (one slim bar), drawn the way Claude Code draws a
+//   conversation – dark, in a terminal font, its header, prompts, answers, a folded run of tool calls and a file
+//   change, one input docked at the bottom and the status line below it; no terminal screen, no recording (E-46); no
+//   layout, touch-target or accessibility problem on the desktop and both phones, no runtime <style> (CSP fixture).
 // - Use: Enter sends a signed prompt (it appears in the protocol and the chat), Shift+Enter starts a line, Esc
 //   interrupts the turn (`interrupt` control); a failed send and being offline are lines above the input (the browser
 //   half of the merged coverage, decision WEB-03 section 18c).
@@ -48,8 +48,15 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   const protocol = page.getByTestId('task.terminal.protocol');
   await expect(protocol).toContainText('Sessions that expire during a request are still accepted.');
   await expect(protocol).toContainText('Reading the expiry check.');
-  await expect(protocol).toContainText('npm test');
-  await expect(protocol).toContainText('src/session.ts');
+  // drawn as Claude Code draws it (ADR-105 addendum of 2026-12-02): its header, `❯` prompts, `●` answers, a run of
+  // tool calls folded into one line that opens on a click, a file change as `Update(path)`
+  await expect(protocol.getByTestId('claude.header')).toContainText('Claude Code');
+  await expect(protocol.getByTestId('chat.prompt.text').first()).toContainText('❯');
+  await expect(protocol.getByTestId('claude.tools.summary')).toHaveText('Ran 1 shell command');
+  await protocol.getByTestId('claude.tools.summary').click();
+  await expect(protocol).toContainText('Bash(npm test)');
+  await expect(protocol).toContainText('Update(src/session.ts)');
+  await expect(page.getByTestId('claude.status')).toContainText("don't ask on");
   // no terminal screen of any kind, one input on the whole page
   await expect(page.locator('.xterm, canvas')).toHaveCount(0);
   await expect(page.locator('textarea')).toHaveCount(1);

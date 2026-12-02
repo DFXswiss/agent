@@ -1,0 +1,1206 @@
+// U-WEB-ui-claude-items: every renderer of the tab "Claude Code" (`src/ui/claude-items/`, ADR-105 addendum of
+// 2026-12-02) in the task page, with each of its forms – the platform's own items as Claude Code gives them to its own
+// (operations, work VM jobs and states, test runs, the dedicated Mac, the browser, the waiting card, the model access
+// notice), file changes and their folds, single tool calls and hook decisions, prompts that were withdrawn, the
+// header of a session without model or version, an earlier start that failed, the session states, the queue's actions,
+// an empty and an unverifiable protocol. The look of each kind is fixed by `claude-look.test.tsx`.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { TimelineItem } from '../../src/core/chat/timeline';
+import { formatTime } from '../../src/core/encoding/time';
+import { HubError } from '../../src/core/net/signedFetch';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { setGithub } from '../../src/core/store/slices/github';
+import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
+import { putQueue } from '../../src/core/store/slices/queue';
+import { putSession, putTasks } from '../../src/core/store/slices/tasks';
+import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
+import { claudeItems } from '../../src/ui/registries/chat-items';
+import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
+import { ClaudeLine, DetailedContext } from '../../src/ui/task-tabs/terminal/look';
+import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
+import { CLAUDE } from '../../src/ui/task-tabs/terminal/theme';
+import { BROWSER, BROWSER2, state as browserState } from '../core/browser/world';
+import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { MAIN, mount, TASK, verified } from './chat-world';
+
+const OP = '0190f000-0000-7000-8000-0000000000b1';
+const OP2 = '0190f000-0000-7000-8000-0000000000b2';
+const EARLIER = '0190f000-0000-7000-8000-0000000000a0';
+
+beforeAll(async () => {
+  // the browser item is a lazy chunk: loaded once here
+  await import('../../src/ui/browser/ClaudeState');
+});
+
+/** The task page on its default tab "Claude Code". */
+async function tab(
+  options: {
+    session?: Record<string, unknown>;
+    task?: Record<string, unknown>;
+    sessions?: Record<string, unknown>[];
+    member?: boolean;
+    noSession?: boolean;
+  } = {},
+) {
+  const t = await taskWorld({ member: options.member ?? false });
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+    task: taskRow(t, { state: 'idle', ...options.task }),
+    sessions: [
+      ...(options.noSession === true
+        ? []
+        : [{ session: sessionRow(t, { state: 'idle', ...options.session }), transitions: [] }]),
+      ...(options.sessions ?? []).map((session) => ({ session: sessionRow(t, session), transitions: [] })),
+    ],
+  }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, next_after: null, head: 0 }));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
+  t.client.on('GET /v1/me/credentials', () => ({ credentials: [] }));
+  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}`);
+  await screen.findByTestId('task.terminal');
+  return t;
+}
+
+const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.store, t.wg, entries));
+const event = (t: TaskWorld, kind: string, body: unknown, ts = '2026-11-21T12:00:05.000Z') =>
+  verified(t, kind, body, { session: MAIN, ts });
+const protocol = () => within(screen.getByTestId('task.terminal.protocol'));
+const items = (kind: string) =>
+  protocol()
+    .getAllByTestId('chat.item')
+    .filter((item) => item.dataset.kind === kind);
+const bullet = (element: HTMLElement) => within(element).getAllByTestId('claude.bullet')[0]!.style.color;
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+
+function opRow(t: TaskWorld, overrides: Partial<OperationRow> = {}): OperationRow {
+  return {
+    operation_id: OP,
+    org_id: t.org,
+    wg_id: t.wg,
+    task_id: TASK,
+    session_id: MAIN,
+    device_id: 'd1',
+    actor_id: t.me.id,
+    type: 'github.create_pull_request',
+    state: 'executing',
+    error_code: null,
+    retryable: false,
+    duplicate_of: null,
+    attempt: 1,
+    params_event_id: null,
+    result_event_id: null,
+    created_at: '2026-11-21T12:00:01.000Z',
+    decided_at: null,
+    started_at: null,
+    finished_at: null,
+    ...overrides,
+  };
+}
+
+let opSeq = 900;
+function opEvent(t: TaskWorld, kind: string, body: unknown, op = OP, author = 'd1'): EventEntry {
+  const s = opSeq++;
+  const header = { id: `o${s}`, kind, ref: op, author, task: TASK, session: MAIN, ts: '2026-11-21T12:00:05.000Z' };
+  return {
+    org: t.org,
+    scopeId: t.wg,
+    scopeSeq: s,
+    receivedAt: null,
+    event: { header },
+    status: 'verified',
+    code: null,
+    header,
+    body,
+  };
+}
+const both = (t: TaskWorld, id: string, type: string, params: unknown, result: unknown, status = 'succeeded') => [
+  opEvent(t, 'operation.params', { operation_id: id, type, params }, id),
+  opEvent(t, 'operation.result', { operation_id: id, status, result }, id),
+];
+
+describe('platform operations in the form of a tool call', () => {
+  it('draws type, subject, state, facts, duplicates, errors, renames and the end of each operation', async () => {
+    const t = await tab();
+    act(() => {
+      putOperations(t.store, [
+        opRow(t, { state: 'duplicate', duplicate_of: OP2, triggered_by: t.me.id } as Partial<OperationRow>),
+        opRow(t, { operation_id: OP2, type: 'github.comment', state: 'failed', error_code: 'repo_not_allowed' }),
+        opRow(t, { operation_id: 'op-3', type: 'task.set_title', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-6', type: 'custom.thing', state: 'accepted' }),
+        opRow(t, { operation_id: 'op-7', type: 'github.push', state: 'accepted' }),
+      ]);
+      putEvents(t.store, t.wg, [
+        opEvent(t, 'operation.params', {
+          operation_id: OP,
+          type: 'github.create_pull_request',
+          params: { repo: 'dfx/agent', head: 'feat', base: 'main', title: 'Add x' },
+        }),
+        opEvent(
+          t,
+          'operation.params',
+          { operation_id: OP2, type: 'github.comment', params: { repo: 'a/b', number: 2, body: 'x' } },
+          OP2,
+        ),
+        opEvent(
+          t,
+          'operation.result',
+          {
+            operation_id: OP2,
+            status: 'failed',
+            error: { code: 'repo_not_allowed', message: 'Next step: allow a/b.' },
+          },
+          OP2,
+        ),
+        ...both(t, 'op-3', 'task.set_title', { title: 'Better title' }, {}),
+        opEvent(t, 'operation.params', { operation_id: 'op-6', type: 'custom.thing', params: {} }, 'op-6'),
+        opEvent(
+          t,
+          'operation.params',
+          { operation_id: 'op-7', type: 'github.push', params: {} },
+          'op-7',
+          'someone-else',
+        ),
+        opEvent(t, 'operation.result', { operation_id: 'op-9', status: 7 }, 'op-9'),
+        opEvent(t, 'operation.result', { status: 'failed' }, 'op-10'),
+        opEvent(t, 'operation.params', { type: 'x' }, 'op-11'),
+      ]);
+    });
+    const cards = await screen.findAllByTestId('operation.card');
+    const by = (id: string) => cards.find((card) => card.dataset.operation === id)!;
+    expect(within(by(OP)).getByTestId('operation.type')).toHaveTextContent('Create pull request');
+    expect(within(by(OP)).getByTestId('operation.subject')).toHaveTextContent('(dfx/agent');
+    expect(within(by(OP)).getByTestId('operation.duplicate-of')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}?tab=operations&op=${OP2}`,
+    );
+    expect(within(by(OP)).getByTestId('operation.triggered-by')).toHaveTextContent('Triggered by you');
+    expect(within(by(OP)).getByTestId('operation.open')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}?tab=operations&op=${OP}`,
+    );
+    expect(bullet(by(OP))).toBe(rgb(CLAUDE.inactive));
+    expect(bullet(by(OP2))).toBe(rgb(CLAUDE.error));
+    expect(within(by(OP2)).getByTestId('operation.error')).toHaveTextContent('Error: Repository not allowed');
+    expect(within(by(OP2)).getByTestId('operation.error').querySelector('[data-code]')).toHaveAttribute(
+      'data-code',
+      'repo_not_allowed',
+    );
+    expect(within(by(OP2)).getByTestId('operation.error.message')).toHaveTextContent('Next step: allow a/b.');
+    expect(within(by('op-3')).getByTestId('operation.renamed')).toHaveTextContent('Renamed by session');
+    expect(within(by('op-3')).getByTestId('operation.fact')).toHaveTextContent('New title: Better title');
+    expect(bullet(by('op-3'))).toBe(rgb(CLAUDE.success));
+    expect(within(by('op-6')).getByTestId('operation.type')).toHaveTextContent('custom.thing');
+    expect(within(by('op-7')).getByTestId('operation.params.unverifiable')).toHaveTextContent('header_invalid');
+    // the end of an operation, as Claude Code reports a finished background task
+    const ends = screen.getAllByTestId('chat.operation-result');
+    expect(ends.map((end) => end.dataset.status)).toEqual(['failed', 'succeeded']);
+    expect(ends[0]).toHaveTextContent('Comment finished: Failed');
+    expect(bullet(ends[0]!)).toBe(rgb(CLAUDE.error));
+    expect(screen.getAllByTestId('chat.operation.invalid')).toHaveLength(3);
+  });
+
+  it('draws listed issues and pull requests, a read issue and an unverifiable result as lines', async () => {
+    const t = await tab();
+    const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({
+      number,
+      title,
+      state: 'open',
+      state_reason: null,
+      author: 'octo',
+      labels: [],
+      assignees: [],
+      comments: 0,
+      created_at: '2026-11-20T10:00:00Z',
+      updated_at: '2026-11-20T10:00:00Z',
+      closed_at: null,
+      url: `https://github.com/dfx/agent/issues/${number}`,
+      ...extra,
+    });
+    act(() => {
+      putOperations(t.store, [
+        opRow(t, { operation_id: 'op-1', type: 'github.list_issues', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-2', type: 'github.list_pull_requests', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-3', type: 'github.list_issues', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-4', type: 'github.get_issue', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-5', type: 'github.get_issue', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-6', type: 'github.get_issue', state: 'succeeded' }),
+        opRow(t, { operation_id: OP, state: 'succeeded' }),
+      ]);
+      putEvents(t.store, t.wg, [
+        ...both(
+          t,
+          'op-1',
+          'github.list_issues',
+          { repo: 'dfx/agent' },
+          {
+            issues: [
+              issue(4, 'Login fails', { labels: ['bug', 'p1'] }),
+              issue(3, 'Closed one', { state: 'closed', url: 'javascript:alert(1)', author: null }),
+            ],
+            next_page: 2,
+            truncated: true,
+          },
+        ),
+        ...both(
+          t,
+          'op-2',
+          'github.list_pull_requests',
+          { repo: 'dfx/agent' },
+          {
+            pull_requests: [
+              {
+                number: 7,
+                title: 'Draft PR',
+                state: 'open',
+                draft: true,
+                author: 'octo',
+                head: 'feat',
+                base: 'main',
+                created_at: '2026-11-20T10:00:00Z',
+                updated_at: '2026-11-20T10:00:00Z',
+                url: 'https://github.com/dfx/agent/pull/7',
+              },
+            ],
+            next_page: null,
+            truncated: false,
+          },
+        ),
+        ...both(
+          t,
+          'op-3',
+          'github.list_issues',
+          { repo: 'dfx/other' },
+          { issues: [], next_page: null, truncated: false },
+        ),
+        ...both(
+          t,
+          'op-4',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 4 },
+          {
+            ...issue(4, 'Login fails', { state: 'closed', state_reason: 'completed' }),
+            body: 'Steps:\n1. open',
+            pull_request: false,
+            comments_total: 3,
+            comments: [
+              { id: 11, author: 'alice', body: 'Seen it too', created_at: '2026-11-21T09:00:00Z' },
+              { id: 12, body: 'anon' },
+            ],
+            comments_next_page: 2,
+            truncated: false,
+          },
+        ),
+        ...both(
+          t,
+          'op-5',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 7 },
+          {
+            ...issue(7, 'A pull request', { author: null }),
+            body: null,
+            pull_request: true,
+            comments_total: 0,
+            comments: [],
+            comments_next_page: null,
+            truncated: true,
+          },
+        ),
+        ...both(
+          t,
+          'op-6',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 8 },
+          { number: 8, title: 'T', body: '', comments: [] },
+        ),
+        opEvent(t, 'operation.params', {
+          operation_id: OP,
+          type: 'github.create_pull_request',
+          params: { repo: 'dfx/agent', head: 'feat', base: 'main', title: 'Add x' },
+        }),
+        { ...opEvent(t, 'operation.result', null), status: 'unverifiable', code: 'signature_invalid', header: null },
+      ]);
+    });
+    const cards = await screen.findAllByTestId('operation.card');
+    const by = (id: string) => within(cards.find((card) => card.dataset.operation === id)!);
+    const entries = by('op-1').getAllByTestId('operation.entry');
+    expect(entries[0]).toHaveTextContent('#4 Login fails bug p1 octo');
+    expect(within(entries[0]!).getByRole('link')).toHaveAttribute('href', 'https://github.com/dfx/agent/issues/4');
+    expect(within(entries[1]!).queryByRole('link')).toBeNull();
+    expect(within(entries[1]!).getByTestId('operation.entry.state')).toHaveTextContent('(closed)');
+    expect(by('op-1').getByTestId('operation.listing.next')).toHaveTextContent('More on page 2.');
+    expect(by('op-1').getByTestId('operation.truncated')).toBeInTheDocument();
+    expect(by('op-2').getByTestId('operation.entry.draft')).toHaveTextContent('(draft)');
+    expect(by('op-3').getByTestId('operation.listing.empty')).toHaveTextContent('No issues.');
+    expect(by('op-4').getByTestId('operation.issue')).toHaveTextContent('octo · completed');
+    expect(by('op-4').getByTestId('operation.issue.body')).toHaveTextContent('Steps: 1. open');
+    expect(by('op-4').getByTestId('operation.issue.comments-count')).toHaveTextContent('Comments: 2 of 3');
+    expect(by('op-4').getByTestId('operation.issue.comments')).toHaveTextContent('alice 2026-11-21 Seen it too ? anon');
+    expect(by('op-4').getByTestId('operation.issue.next')).toHaveTextContent('More comments on page 2.');
+    expect(by('op-5').getByTestId('operation.issue')).toHaveTextContent('This number is a pull request.');
+    expect(by('op-5').getByTestId('operation.truncated')).toBeInTheDocument();
+    expect(by('op-6').queryByTestId('operation.issue.body')).toBeNull();
+    expect(by(OP).getByTestId('operation.result.unverifiable')).toHaveTextContent('signature_invalid');
+  });
+});
+
+describe('work VM jobs and states, test runs, the dedicated Mac and the browser', () => {
+  const job = (overrides: Record<string, unknown> = {}) => ({
+    workvm_id: 'wvm-0123abcd',
+    job_id: 'j-0123456789ab',
+    kind: 'exec',
+    command: 'make test',
+    state: 'running',
+    exit_code: null,
+    started_at: '2026-11-21T12:00:01.000Z',
+    ended_at: null,
+    duration_ms: 0,
+    output: 'line 1\n',
+    output_bytes: 7,
+    ...overrides,
+  });
+  const vm = (overrides: Record<string, unknown> = {}) => ({
+    workvm_id: 'wvm-0123abcd',
+    state: 'created',
+    scope: 'session',
+    size: 'standard',
+    cpus: 4,
+    memory_mib: 8192,
+    disk_gib: 50,
+    implicit: false,
+    reason: null,
+    started_at: '2026-11-21T12:00:00.000Z',
+    ended_at: null,
+    runtime_ms: 0,
+    ...overrides,
+  });
+  const resources = (declared: boolean) => ({
+    declared: declared ? { cpus: 8, memory_mib: 16384, disk_gib: null, sources: ['ci.sh:2'] } : null,
+    size: declared ? 'large' : 'standard',
+    reason: declared ? 'declared' : 'not_declared',
+    message: 'm',
+  });
+
+  it('draws jobs as shell commands with their state, size, output and log', async () => {
+    const t = await tab();
+    put(
+      t,
+      event(t, 'workvm.run', job()),
+      event(
+        t,
+        'workvm.run',
+        job({ job_id: 'j-0123456789ac', state: 'exited', exit_code: 0, duration_ms: 1500, resources: resources(true) }),
+      ),
+      event(
+        t,
+        'workvm.run',
+        job({
+          job_id: 'j-0123456789ad',
+          state: 'exited',
+          exit_code: 2,
+          duration_ms: 10,
+          output: 'a\nb\nc\nd\ne\n',
+          output_bytes: 9000,
+          resources: resources(false),
+          log: { object_id: '0190f000-0000-7000-8000-00000000f001', bytes: 9000, stored_bytes: 9000, truncated: false },
+        }),
+      ),
+      event(
+        t,
+        'workvm.run',
+        job({ job_id: 'j-0123456789ae', state: 'killed', exit_code: null, output: '', output_bytes: 0 }),
+      ),
+      event(t, 'workvm.run', { odd: true }),
+    );
+    const runs = screen.getAllByTestId('chat.workvm.run');
+    expect(runs.map((run) => bullet(run))).toEqual([
+      rgb(CLAUDE.inactive),
+      rgb(CLAUDE.success),
+      rgb(CLAUDE.error),
+      rgb(CLAUDE.error),
+    ]);
+    expect(within(runs[0]!).getByTestId('chat.workvm.run.command')).toHaveTextContent('(make test)');
+    expect(within(runs[0]!).getByTestId('chat.workvm.run.state')).toHaveTextContent('Running');
+    expect(within(runs[1]!).getByTestId('chat.workvm.resources').style.color).toBe(rgb(CLAUDE.inactive));
+    expect(within(runs[2]!).getByTestId('chat.workvm.resources').style.color).toBe(rgb(CLAUDE.warning));
+    expect(within(runs[2]!).getByTestId('chat.workvm.run.tail')).toBeInTheDocument();
+    // the output folds after three lines, as Claude Code folds it, and opens on a click
+    expect(within(runs[2]!).getByTestId('chat.workvm.run.text')).toHaveTextContent('a b c');
+    fireEvent.click(within(runs[2]!).getByTestId('chat.workvm.run.text.more'));
+    expect(within(runs[2]!).getByTestId('chat.workvm.run.text')).toHaveTextContent('a b c d e');
+    expect(within(runs[3]!).getByTestId('chat.workvm.run.no-output')).toBeInTheDocument();
+    expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+
+  it('draws work VM states as dim status lines', async () => {
+    const t = await tab();
+    put(
+      t,
+      event(t, 'workvm.state', vm()),
+      event(t, 'workvm.state', vm({ state: 'stopped', reason: 'idle', runtime_ms: 65_000 })),
+      event(t, 'workvm.state', 'odd'),
+    );
+    const states = screen.getAllByTestId('chat.workvm.state');
+    expect(states[0]).toHaveTextContent('✻ Work VM created');
+    expect(states[1]).toHaveTextContent('1 min');
+    expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+
+  it('draws test runs as shell commands with their summary, state, reason, size, output and log', async () => {
+    const t = await tab();
+    const run = (overrides: Record<string, unknown> = {}) => ({
+      run_id: 'tr-0123456789ab',
+      operation_id: '0190f000-0000-7000-8000-00000000c009',
+      kind: 'unit',
+      command: 'npm test',
+      cwd: '/workspace',
+      size: 'standard',
+      state: 'failed',
+      exit_code: 1,
+      started_at: '2026-11-21T12:00:00.000Z',
+      ended_at: '2026-11-21T12:01:00.000Z',
+      duration_ms: 60_000,
+      ready_ms: 4_000,
+      summary: { passed: 12, failed: 3, skipped: null, errors: null },
+      log: null,
+      tail: 'FAIL a.test.ts\n',
+      reason: null,
+      ...overrides,
+    });
+    put(
+      t,
+      event(t, 'test.run', run({ resources: resources(false) })),
+      event(
+        t,
+        'test.run',
+        run({
+          run_id: 'tr-0123456789ac',
+          state: 'running',
+          exit_code: null,
+          ended_at: null,
+          ready_ms: 0,
+          summary: null,
+          tail: '',
+          log: { object_id: '0190f000-0000-7000-8000-00000000f002', bytes: 3, stored_bytes: 3, truncated: false },
+        }),
+      ),
+      event(
+        t,
+        'test.run',
+        run({ run_id: 'tr-0123456789ad', state: 'error', summary: null, reason: 'start_failed', exit_code: null }),
+      ),
+      event(
+        t,
+        'test.run',
+        run({
+          run_id: 'tr-0123456789ae',
+          state: 'passed',
+          exit_code: 0,
+          summary: { passed: 2, failed: 0, skipped: null, errors: null },
+        }),
+      ),
+      event(t, 'test.run', 7),
+    );
+    const runs = screen.getAllByTestId('chat.test.run');
+    expect(runs.map((item) => bullet(item))).toEqual([
+      rgb(CLAUDE.error),
+      rgb(CLAUDE.inactive),
+      rgb(CLAUDE.error),
+      rgb(CLAUDE.success),
+    ]);
+    expect(within(runs[0]!).getByTestId('chat.test.run.summary').style.color).toBe(rgb(CLAUDE.error));
+    expect(within(runs[0]!).getByTestId('chat.test.run.state')).toHaveTextContent('Failed');
+    expect(within(runs[0]!).getByTestId('chat.test.run.text')).toHaveTextContent('FAIL a.test.ts');
+    expect(within(runs[0]!).getByTestId('chat.workvm.resources')).toBeInTheDocument();
+    expect(within(runs[1]!).getByTestId('chat.test.run.no-tail')).toBeInTheDocument();
+    expect(within(runs[1]!).queryByTestId('chat.test.run.summary')).toBeNull();
+    expect(within(runs[2]!).getByTestId('chat.test.run.reason')).toBeInTheDocument();
+    expect(within(runs[3]!).getByTestId('chat.test.run.summary').style.color).toBe('');
+    expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+
+  it('draws the dedicated Mac with its box, reservation, runtime and erasure', async () => {
+    const t = await tab();
+    const mac = (overrides: Record<string, unknown> = {}) => ({
+      mac_id: 'mac-0123abcd',
+      state: 'assigned',
+      scope: 'task',
+      purpose: 'Build the iOS app',
+      box: 'mini-01',
+      model: 'Mac mini (M6)',
+      chip: 'Apple M6',
+      position: null,
+      reason: null,
+      until: '2026-11-26T22:00:00.000Z',
+      started_at: '2026-11-26T18:00:00.000Z',
+      ended_at: null,
+      runtime_ms: 0,
+      ...overrides,
+    });
+    put(
+      t,
+      event(t, 'mac.state', mac()),
+      event(
+        t,
+        'mac.state',
+        mac({
+          state: 'released',
+          reason: 'released',
+          until: null,
+          runtime_ms: 3_600_000,
+          ended_at: '2026-11-26T19:00:00.000Z',
+        }),
+      ),
+      event(
+        t,
+        'mac.state',
+        mac({ state: 'waiting', box: null, model: null, chip: null, position: 2, reason: 'erasing', until: null }),
+      ),
+      event(t, 'mac.state', mac({ state: 'assigned', box: 'mini-02', model: null, chip: null, until: null })),
+      event(t, 'mac.state', null),
+    );
+    const macs = screen.getAllByTestId('chat.mac.state');
+    expect(bullet(macs[0]!)).toBe(rgb(CLAUDE.success));
+    expect(macs[0]).toHaveTextContent('mini-01');
+    expect(macs[0]).toHaveTextContent('Build the iOS app');
+    expect(bullet(macs[1]!)).toBe(rgb(CLAUDE.inactive));
+    expect(macs[1]!.textContent).toContain('erased');
+    expect(within(macs[2]!).getByTestId('chat.mac.state.title')).toHaveTextContent('place 2');
+    expect(macs[3]).toHaveTextContent('mini-02');
+    expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+
+  it('draws browser sessions with their page, actions, countdown and "Watch live"', async () => {
+    const t = await tab();
+    put(
+      t,
+      event(t, 'browser.state', browserState({ actions: 3 })),
+      event(
+        t,
+        'browser.state',
+        browserState({
+          browser_id: BROWSER2,
+          state: 'starting',
+          implicit: true,
+          operation_id: null,
+          workvm_id: null,
+          url: null,
+          ready_ms: null,
+          opened_at: null,
+        }),
+        new Date(Date.now() - 1000).toISOString(),
+      ),
+      event(
+        t,
+        'browser.state',
+        browserState({ browser_id: 'br-0000000000c3', state: 'closed', reason: null, url: '' }),
+      ),
+      verified(t, 'browser.state', browserState({ browser_id: 'br-0000000000c4' }), { session: '' }),
+      event(t, 'browser.state', 'odd'),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('chat.browser.state')).toHaveLength(4));
+    const order = [BROWSER, BROWSER2, 'br-0000000000c3', 'br-0000000000c4'];
+    const states = screen
+      .getAllByTestId('chat.browser.state')
+      .sort((a, b) => order.indexOf(a.dataset.browser!) - order.indexOf(b.dataset.browser!));
+    expect(bullet(states[0]!)).toBe(rgb(CLAUDE.success));
+    expect(states[0]).toHaveTextContent('Actions: 3');
+    expect(within(states[0]!).getByTestId('browser.watch')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/s/${MAIN}?tab=browser`,
+    );
+    expect(states[1]).toHaveTextContent('Opened by a browser tool');
+    expect(states[1]).toHaveTextContent('Starting for');
+    expect(within(states[2]!).getByTestId('browser.record.open')).toBeInTheDocument();
+    expect(within(states[3]!).queryByTestId('browser.watch')).toBeNull();
+    expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+});
+
+describe("the waiting card and the model access notice in Claude Code's manner", () => {
+  const OPW = '0193002d-0000-7000-8000-000000000051';
+  const waiting = (overrides: Record<string, unknown> = {}) => ({
+    state: 'waiting',
+    waiting_for: 'github_connection',
+    operation_id: OPW,
+    operation_type: 'github.list_issues',
+    repo: 'example-org/example-repo',
+    until: formatTime(Date.now() + 14 * 60_000),
+    ...overrides,
+  });
+  const meta = (t: TaskWorld, author: string) =>
+    verified(t, 'task.meta', { title: 'T' }, { author, ts: formatTime(Date.now() - 9000) });
+
+  it("asks its addressee to connect GitHub with the controls of the chat's card, and tells everybody else", async () => {
+    const t = await tab();
+    put(
+      t,
+      meta(t, t.me.id),
+      verified(t, 'session.status', waiting(), {
+        session: MAIN,
+        ts: formatTime(Date.now() - 5000),
+        author: t.devices[0]!.id,
+      }),
+    );
+    const card = await screen.findByTestId('waiting.card');
+    expect(card).toHaveAttribute('data-status', 'open');
+    expect(card).toHaveAttribute('data-owner', 'true');
+    expect(bullet(card)).toBe(rgb(CLAUDE.warning));
+    expect(within(card).getByTestId('waiting.repo')).toHaveTextContent('example-org/example-repo');
+    expect(within(card).getByTestId('waiting.until')).toHaveTextContent('14');
+    expect(within(card).getByTestId('github.connect')).toBeInTheDocument();
+  });
+
+  it('names the addressee for everybody else and turns into a dim line once it is over', async () => {
+    const t = await tab({ member: true });
+    put(
+      t,
+      meta(t, t.ada.id),
+      verified(t, 'session.status', waiting({ repo: null, operation_id: OPW }), {
+        session: MAIN,
+        ts: formatTime(Date.now() - 5000),
+        author: t.devices[0]!.id,
+      }),
+      verified(t, 'session.status', waiting({ operation_id: '0193002d-0000-7000-8000-000000000052' }), {
+        session: MAIN,
+        ts: formatTime(Date.now() - 4000),
+        author: t.devices[0]!.id,
+      }),
+    );
+    const card = await screen.findByTestId('waiting.card');
+    expect(card).toHaveAttribute('data-owner', 'false');
+    expect(within(card).getByTestId('waiting.other')).toBeInTheDocument();
+    expect(within(card).queryByTestId('waiting.repo')).not.toBeNull();
+    act(() => {
+      putOperations(t.store, [
+        opRow(t, { operation_id: OPW, type: 'github.list_issues', state: 'succeeded' }),
+        opRow(t, {
+          operation_id: '0193002d-0000-7000-8000-000000000052',
+          type: 'github.list_issues',
+          state: 'succeeded',
+        }),
+      ]);
+    });
+    await waitFor(() => expect(screen.getByTestId('waiting.card')).toHaveAttribute('data-status', 'done'));
+    expect(screen.getByTestId('waiting.card')).toHaveTextContent('✻');
+  });
+
+  it('asks the owner for model access with the link to the settings; others see that the owner was asked', async () => {
+    await tab({ session: { state: 'failed', state_reason: 'model_access_unavailable' } });
+    const notice = await screen.findByTestId('chat.model-access');
+    expect(bullet(notice)).toBe(rgb(CLAUDE.warning));
+    expect(within(notice).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/settings');
+    const other = await tab({
+      session: { state: 'failed', state_reason: 'model_access_unavailable' },
+      task: { owner_id: 'someone' },
+    });
+    expect(other).toBeDefined();
+    expect(
+      within(screen.getAllByTestId('chat.model-access').at(-1)!).queryByTestId('chat.model-access.connect'),
+    ).toBeNull();
+  });
+});
+
+describe('file changes, tool calls and hooks', () => {
+  const patch = (rows: number) =>
+    `--- a/big.ts\n+++ b/big.ts\n@@ -1,${rows} +1,${rows} @@\n${Array.from({ length: rows }, (_, i) => `-old ${i}\n+new ${i}`).join('\n')}\n`;
+
+  it('draws a delete, a change without patch, a removal, folds a long diff and a long new file, and groups a run', async () => {
+    const t = await tab();
+    put(
+      t,
+      event(t, 'session.file', { path: 'gone.ts', op: 'delete' }),
+      event(t, 'session.output', { text: '1' }),
+      event(t, 'session.file', { path: 'blob.bin', op: 'edit' }),
+      event(t, 'session.output', { text: '2' }),
+      event(t, 'session.file', { path: 'a.ts', op: 'edit', patch: '--- a/a.ts\n+++ b/a.ts\n@@ -3,1 +2,0 @@\n-x\n' }),
+      event(t, 'session.output', { text: '3' }),
+      event(t, 'session.file', { path: 'big.ts', op: 'edit', patch: patch(30) }),
+      event(t, 'session.output', { text: '4' }),
+      event(t, 'session.file', {
+        path: 'new.md',
+        op: 'write',
+        patch: `--- /dev/null\n+++ b/new.md\n@@ -0,0 +1,12 @@\n${Array.from({ length: 12 }, (_, i) => `+l${i}`).join('\n')}\n`,
+      }),
+      event(t, 'session.output', { text: '5' }),
+      event(t, 'session.file', { path: 'mode.sh', op: 'edit', patch: '--- a/mode.sh\n+++ b/mode.sh\n' }),
+      event(t, 'session.output', { text: '6' }),
+      event(t, 'session.file', { path: 'x.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }),
+      event(t, 'session.file', { path: 'y.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }),
+      event(t, 'session.file', { op: 7 }),
+    );
+    const files = screen.getAllByTestId('chat.file');
+    expect(files[0]).toHaveTextContent('Delete(gone.ts)');
+    expect(files[0]).toHaveTextContent('Deleted gone.ts');
+    expect(files[1]).toHaveTextContent('Updated blob.bin');
+    expect(within(files[2]!).getByTestId('claude.file.summary')).toHaveTextContent('Removed 1 line');
+    // 60 rows fold after 50 into Claude Code's "… +10 lines (ctrl+o to expand)", which opens them
+    expect(within(files[3]!).getAllByTestId('claude.diff.row')).toHaveLength(50);
+    expect(within(files[3]!).getByTestId('claude.file.more')).toHaveTextContent('… +10 lines (ctrl+o to expand)');
+    fireEvent.click(within(files[3]!).getByTestId('claude.file.more'));
+    expect(within(files[3]!).getAllByTestId('claude.diff.row')).toHaveLength(60);
+    expect(files[4]).toHaveTextContent('Write(new.md)');
+    expect(within(files[4]!).getAllByTestId('claude.diff.row')).toHaveLength(10);
+    expect(files[5]).toHaveTextContent('Updated mode.sh');
+    // a run of file changes is one call over all its files, the files open below it
+    const group = screen.getByTestId('chat.files');
+    expect(group).toHaveTextContent('Update(3 files)');
+    expect(group).toHaveTextContent('Changed 3 files');
+    fireEvent.click(within(group).getByTestId('chat.files.toggle'));
+    expect(within(group).getAllByTestId('chat.file')).toHaveLength(3);
+    expect(within(group).getAllByTestId('chat.file')[2]).toHaveTextContent('Update()');
+    fireEvent.click(within(group).getByTestId('chat.files.toggle'));
+    expect(within(group).queryAllByTestId('chat.file')).toHaveLength(0);
+  });
+
+  it('draws a failed edit on its own, an interrupted one, a standalone denial, long output with "Show more"', async () => {
+    const t = await tab();
+    const tool = (body: Record<string, unknown>) => ({
+      tool_use_id: 'x',
+      input_summary: 'a.ts',
+      duration_ms: 1,
+      is_error: false,
+      ...body,
+    });
+    put(
+      t,
+      event(
+        t,
+        'session.tool',
+        tool({
+          name: 'Edit',
+          input: '{"file_path":"a.ts"',
+          result_summary: 'Error: String to replace not found',
+          is_error: true,
+        }),
+      ),
+      event(t, 'session.output', { text: '1' }),
+      event(t, 'session.tool', tool({ name: 'Write', input: '{}', result_summary: 'interrupted', is_error: true })),
+      event(t, 'session.output', { text: '2' }),
+      event(t, 'session.hook', { event: 'PreToolUse', tool: 'Bash', decision: 'deny' }),
+      event(t, 'session.hook', { decision: 'allow' }),
+      event(t, 'session.output', { text: '3' }),
+      event(t, 'session.tool', tool({ name: 'Read', input: '{"file_path":"/tmp/b"}', result_summary: '' })),
+      event(
+        t,
+        'session.tool',
+        tool({ name: 'Bash', input: '{"command":"cat big"}', result_summary: 'x'.repeat(CLIP_CHARS + 10) }),
+      ),
+      event(t, 'session.tool', tool({ name: 'Grep', input: '{"pattern":"q"}', result_summary: '' })),
+      event(t, 'session.tool', 'odd'),
+    );
+    const tools = screen.getAllByTestId('claude.tool');
+    expect(tools[0]).toHaveTextContent('Update(a.ts)');
+    expect(tools[0]).toHaveTextContent('Error: String to replace not found');
+    expect(bullet(tools[0]!)).toBe(rgb(CLAUDE.error));
+    expect(within(tools[1]!).getByTestId('claude.tool.interrupted')).toHaveTextContent(
+      'Interrupted · What should Claude do instead?',
+    );
+    // a denial outside a run of tool calls, as Claude Code shows it; the allowed decision only in the detailed view
+    expect(protocol().getByTestId('claude.denied')).toHaveTextContent('Reason: PreToolUse:Bash hook error');
+    expect(protocol().getAllByTestId('chat.hook')).toHaveLength(1);
+    const run = items('tool-group')[0]!;
+    expect(run).toHaveTextContent('Read 1 file, searched for 1 pattern, called 1 time, ran 1 shell command');
+    fireEvent.click(within(run).getByTestId('claude.tools.summary'));
+    expect(within(run).getByTestId('claude.tools.summary')).toHaveAttribute('aria-expanded', 'true');
+    expect(run).toHaveTextContent('Read 0 lines');
+    expect(run).toHaveTextContent('(No content)');
+    expect(within(run).getByTestId('claude.tool.result.more')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
+    // the detailed view shows every line: the clip of very long text still offers "Show more" and "Download"
+    expect(within(items('tool-group')[0]!).getByTestId('claude.tool.result.more')).toBeInTheDocument();
+    expect(
+      protocol()
+        .getAllByTestId('chat.hook')
+        .map((hook) => hook.textContent),
+    ).toEqual(['PreToolUse:Bash hook: deny', 'action hook: allow']);
+  });
+});
+
+describe('prompts, sessions and the frame of the tab', () => {
+  it('marks a withdrawn prompt, a cut answer, an unverifiable item, and draws the header without model or version', async () => {
+    const t = await tab({
+      session: { local_session: true, triggered_by: 'someone' },
+      sessions: [{ session_id: EARLIER, state: 'failed', state_reason: 'oom', created_at: '2026-11-21T11:00:00.000Z' }],
+    });
+    const prompt = verified(t, 'prompt', { text: 'Withdrawn one' });
+    act(() => {
+      putQueue(t.store, TASK, {
+        prompts: [],
+        withdrawals: [
+          { eventId: prompt.header!.id as string, state: 'withdrawn', requestedAt: '2026-11-21T12:00:06.000Z' },
+        ],
+      });
+      putEvents(t.store, t.wg, [
+        prompt,
+        event(t, 'session.output', { text: 'cut', truncated: true }),
+        event(t, 'session.status', { state: 'suspended' }),
+        event(t, 'session.status', { state: 'starting' }),
+        event(t, 'session.status', { state: 'failed', details: { local: 'not_adopted', cause: 'timeout' } }),
+        {
+          ...event(t, 'session.output', null),
+          status: 'unverifiable',
+          code: 'signature_invalid',
+          header: null,
+          event: { header: { task: TASK, kind: 'session.output', ts: '2026-11-21T12:00:09.000Z' } },
+        },
+      ]);
+    });
+    expect(screen.getByTestId('chat.prompt.withdrawal')).toHaveTextContent('Withdrawn');
+    expect(screen.getByTestId('chat.output.truncated')).toBeInTheDocument();
+    const states = screen.getAllByTestId('chat.status');
+    expect(states.map((state) => state.dataset.state)).toEqual(['suspended', 'starting', 'failed']);
+    expect(states[0]).toHaveTextContent('✻ Session suspended');
+    expect(states[1]).toHaveTextContent('✻ Session state: starting');
+    expect(states[2]).toHaveTextContent('timeout');
+    expect(items('unverifiable')[0]).toHaveTextContent('signature_invalid');
+    // the header of a local session without model or version; an earlier start that failed says so
+    const headers = screen.getAllByTestId('claude.header');
+    const local = headers.find((header) => header.dataset.session === MAIN)!;
+    expect(local).toHaveTextContent('Claude Code');
+    expect(local).not.toHaveTextContent('v2');
+    expect(within(local).getByTestId('claude.header.directory')).not.toHaveTextContent('/srv/sessions');
+    const earlier = headers.find((header) => header.dataset.session === EARLIER)!;
+    expect(within(earlier).getByTestId('chat.countdown.summary')).toHaveTextContent('could not start');
+    // a local session runs on its starter's Mac: no permission mode in the status line
+    expect(screen.queryByTestId('claude.status')).toBeNull();
+  });
+
+  it('says so when the protocol is empty', async () => {
+    await tab({ noSession: true, task: { main_session_id: null } });
+    expect(screen.getByTestId('chat.empty')).toHaveTextContent('No messages yet.');
+  });
+
+  it('names a model Claude Code does not know by its ID and leaves out an access it does not know', async () => {
+    await tab({ session: { model_id: 'deepseek/x', model_access: 'other', agent_version: '2.1.330' } });
+    const header = await screen.findByTestId('claude.header');
+    expect(within(header).getByTestId('claude.header.model')).toHaveTextContent('deepseek/x');
+    expect(within(header).getByTestId('claude.header.model')).not.toHaveTextContent('·');
+    expect(within(header).getByTestId('claude.header.name')).toHaveTextContent('Claude Code v2.1.330');
+    expect(within(header).getByTestId('claude.header.directory')).toHaveTextContent(`/srv/sessions/${MAIN}/work`);
+  });
+
+  it("withdraws an own waiting prompt, reports a refusal, and offers no withdrawal of another person's", async () => {
+    const t = await tab();
+    const mine = verified(t, 'prompt', { text: 'Mine' });
+    const theirs = verified(t, 'prompt', { text: 'Theirs' }, { author: 'someone' });
+    const queued = (entry: EventEntry, author: string, state = 'waiting') => ({
+      event_id: entry.header!.id,
+      author_id: author,
+      via_agent: author !== t.me.id,
+      scope_seq: entry.scopeSeq,
+      received_at: '2026-11-21T12:00:06.000Z',
+      session_id: MAIN,
+      device_id: null,
+      state,
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/queue`, () => ({
+      prompts: [queued(mine, t.me.id), queued(theirs, 'someone')],
+      withdrawals: [],
+    }));
+    t.client.on(`POST /v1/tasks/${TASK}/prompts/${mine.header!.id as string}/withdraw`, () => {
+      throw new HubError('peer_outdated', 409);
+    });
+    put(t, mine, theirs);
+    const rows = await screen.findAllByTestId('chat.queue.item');
+    expect(rows.map((row) => within(row).getByTestId('chat.queue.text').textContent)).toEqual(['❯ Mine', '❯ Theirs']);
+    expect(protocol().queryByText('Mine')).toBeNull();
+    expect(within(rows[1]!).queryByTestId('chat.queue.withdraw')).toBeNull();
+    fireEvent.click(within(rows[0]!).getByTestId('chat.queue.withdraw'));
+    const error = await screen.findByTestId('chat.queue.error');
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(error.querySelector('[data-code]')).toHaveAttribute('data-code', 'peer_outdated');
+    t.client.on(`POST /v1/tasks/${TASK}/prompts/${mine.header!.id as string}/withdraw`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(within(screen.getAllByTestId('chat.queue.item')[0]!).getByTestId('chat.queue.withdraw'));
+    await waitFor(() =>
+      expect(screen.getByTestId('chat.queue.error').querySelector('[data-code]')).toHaveAttribute(
+        'data-code',
+        'unavailable',
+      ),
+    );
+  });
+
+  it('shows the spinner from 0s while no prompt is known, and follows a session that starts working', async () => {
+    const t = await tab({ session: { state: 'working' }, task: { state: 'working' } });
+    expect(await screen.findByTestId('claude.spinner')).toHaveTextContent('Working… (0s)');
+    act(() => putSession(t.store, sessionRow(t, { state: 'idle' }) as never, [], 0));
+    await waitFor(() => expect(screen.queryByTestId('claude.spinner')).toBeNull());
+  });
+
+  it('draws a prompt without text, an answer of an unknown session and a test run operation with its log line', async () => {
+    const t = await tab();
+    act(() => {
+      putOperations(t.store, [opRow(t, { type: 'test.run', state: 'succeeded' })]);
+      putEvents(t.store, t.wg, [
+        verified(t, 'prompt', { files: [] }),
+        verified(t, 'session.output', 'odd', { session: '' }),
+        ...both(
+          t,
+          OP,
+          'test.run',
+          { kind: 'unit', command: 'npm test' },
+          {
+            run_id: 'tr-0123456789ab',
+            state: 'passed',
+            exit_code: 0,
+            duration_ms: 1000,
+            ready_ms: 0,
+            summary: { passed: 3, failed: 0, skipped: null, errors: null },
+            log: null,
+            tail: '',
+            reason: null,
+          },
+        ),
+      ]);
+    });
+    expect(protocol().getByTestId('chat.prompt.text')).toHaveTextContent('❯');
+    expect(items('session.output')[0]).toHaveTextContent('●');
+    expect(await screen.findByTestId('operation.test-run')).toHaveTextContent('Tests: 3 passed');
+  });
+});
+
+describe('the chat keeps its cards for what the tab draws differently', () => {
+  it('shows failed tool calls with their duration and denials with and without reason or tool', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+      task: taskRow(t, { state: 'idle' }),
+      sessions: [{ session: sessionRow(t, { state: 'idle' }), transitions: [] }],
+    }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, next_after: null, head: 0 }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
+    await screen.findByTestId('chat.timeline');
+    put(
+      t,
+      event(t, 'session.tool', { name: 'Bash', input_summary: 'npm test', is_error: true, duration_ms: 1500 }),
+      event(t, 'session.hook', { event: 'PreToolUse', tool: 'Bash', decision: 'deny', reason: 'outside' }),
+      event(t, 'session.hook', { event: 'PreToolUse', tool: 'Bash', decision: 'deny' }),
+      event(t, 'session.hook', { decision: 'deny' }),
+      event(t, 'session.hook', 'odd'),
+    );
+    expect(screen.getByTestId('chat.tool.error')).toHaveTextContent('Error');
+    expect(screen.getByTestId('chat.tool')).toHaveTextContent(/1[.,]5 s/);
+    expect(screen.getAllByTestId('chat.hook').map((hook) => hook.firstChild!.textContent)).toEqual([
+      'Blocked: Bash (outside)',
+      'Blocked: Bash',
+      'Blocked: action',
+    ]);
+  });
+});
+
+describe('every branch of the renderers, rendered on their own', () => {
+  const renderer = (kind: string) => claudeItems().get(kind)!.Component;
+  const timeline = (kind: string, body: unknown, overrides: Partial<TimelineItem> = {}): TimelineItem => ({
+    key: `k-${kind}`,
+    kind,
+    source: 'event',
+    at: Date.parse('2026-11-21T12:00:05.000Z'),
+    seq: 1,
+    sessionId: MAIN,
+    author: null,
+    eventId: 'ev-1',
+    body,
+    code: null,
+    subagent: null,
+    ...overrides,
+  });
+
+  async function show(nodes: ReactNode, setup: (t: TaskWorld) => void = () => undefined, detailed = false) {
+    const t = await taskWorld();
+    putTasks(t.store, [taskRow(t) as never]);
+    putSession(t.store, sessionRow(t, { state: 'idle' }) as never, [], 0);
+    setup(t);
+    mount(
+      t,
+      [
+        {
+          path: '/o/:org/t/:task',
+          element: <DetailedContext.Provider value={detailed}>{nodes}</DetailedContext.Provider>,
+        },
+      ],
+      `/o/${t.org}/t/${TASK}`,
+    );
+    return t;
+  }
+
+  it('leaves out what the store does not hold and draws malformed bodies as neutral text', async () => {
+    const Countdown = renderer('countdown');
+    const Params = renderer('operation.params');
+    const Result = renderer('operation.result');
+    const Status = renderer('session.status');
+    const GuestError = renderer('session.error');
+    const Output = renderer('session.output');
+    const Hook = renderer('session.hook');
+    await show(
+      <>
+        <Countdown item={timeline('countdown', { task: 'other-task' })} />
+        <Countdown item={timeline('countdown', { task: TASK }, { sessionId: 'gone' })} />
+        <Params item={timeline('operation.params', { operation_id: 'not-in-the-store' })} />
+        <Result item={timeline('operation.result', { operation_id: 'not-in-the-store', status: 'succeeded' })} />
+        <Status item={timeline('session.status', 'odd')} />
+        <Status item={timeline('session.status', { state: 'failed', reason: 7, details: 'x' })} />
+        <GuestError item={timeline('session.error', { code: 'Not A Code' })} />
+        <GuestError item={timeline('session.error', { code: 'brand_new' })} />
+        <Output item={timeline('session.output', { text: 'no session' }, { sessionId: null })} />
+        <Hook item={timeline('session.hook', { event: 'summary', counts: 'x', tools: null }, { at: 0 })} />
+        <Hook item={timeline('session.hook', { event: 'Stop', decision: 'allow' })} />
+        <ClaudeLine>{'plain'}</ClaudeLine>
+      </>,
+      () => undefined,
+      true,
+    );
+    expect(screen.queryByTestId('claude.header')).toBeNull();
+    expect(screen.queryByTestId('chat.operation')).toBeNull();
+    expect(screen.queryByTestId('chat.operation-result')).toBeNull();
+    const states = screen.getAllByTestId('chat.status');
+    expect(states[0]).toHaveTextContent('Session state:');
+    expect(states[1]).toHaveTextContent('Session failed');
+    const errors = screen.getAllByTestId('chat.guest-error');
+    expect(errors.map((error) => error.dataset.code)).toEqual(['unknown', 'brand_new']);
+    expect(screen.getByTestId('chat.output')).toHaveTextContent('no session');
+    const hooks = screen.getAllByTestId('claude.hook');
+    expect(hooks[0]).toHaveTextContent('Hooks: 0 routine calls allowed');
+    expect(hooks[0]).not.toHaveTextContent('·');
+    expect(hooks[1]).toHaveTextContent('Stop hook: allow ·');
+    expect(screen.getByText('plain').style.color).toBe('');
+  });
+
+  it('draws a diff with a gap between its hunks, an earlier start that did start and the end of an unknown operation', async () => {
+    const File = renderer('session.file');
+    const Countdown = renderer('countdown');
+    const Result = renderer('operation.result');
+    const TestRun = renderer('test.run');
+    await show(
+      <>
+        <File
+          item={timeline('session.file', { path: 'g.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n x\n' })}
+        />
+        <Countdown item={timeline('countdown', { task: TASK }, { sessionId: EARLIER })} />
+        <Result item={timeline('operation.result', { operation_id: OP, status: 'denied' }, { seq: 77 })} />
+        <TestRun
+          item={timeline('test.run', {
+            run_id: 'tr-0123456789ab',
+            operation_id: '0190f000-0000-7000-8000-00000000c009',
+            kind: 'unit',
+            command: 'npm test',
+            cwd: '/workspace',
+            size: 'large',
+            state: 'passed',
+            exit_code: 0,
+            started_at: '2026-11-21T12:00:00.000Z',
+            ended_at: '2026-11-21T12:01:00.000Z',
+            duration_ms: 60_000,
+            ready_ms: 0,
+            summary: null,
+            log: null,
+            tail: '',
+            reason: null,
+            resources: {
+              declared: { cpus: 8, memory_mib: 16384, disk_gib: null, sources: ['ci.sh:2'] },
+              size: 'large',
+              reason: 'declared',
+              message: 'm',
+            },
+          })}
+        />
+      </>,
+      (t) => {
+        putSession(t.store, sessionRow(t, { session_id: EARLIER, state: 'stopped' }) as never, [], 0);
+        putEvents(t.store, t.wg, [
+          { ...opEvent(t, 'operation.result', { operation_id: OP, status: 'denied' }), scopeSeq: 77 },
+        ]);
+      },
+    );
+    const rows = screen.getAllByTestId('claude.diff.row');
+    expect(rows.map((row) => row.dataset.kind)).toEqual(['remove', 'add', 'gap', 'context']);
+    expect(rows[2]).toHaveTextContent('...');
+    expect(screen.getAllByTestId('claude.header')[0]).not.toHaveTextContent('could not start');
+    await waitFor(() => expect(screen.getByTestId('chat.operation-result')).toHaveTextContent('finished: Denied'));
+    expect(screen.getByTestId('chat.workvm.resources').style.color).toBe(rgb(CLAUDE.inactive));
+  });
+
+  it('says "Delayed" for a browser past its target, names a failed start without reason and a hook without decision', async () => {
+    const Browser = renderer('browser.state');
+    const Countdown = renderer('countdown');
+    const Hook = renderer('session.hook');
+    const starting = browserState({
+      state: 'starting',
+      implicit: false,
+      operation_id: null,
+      workvm_id: null,
+      url: null,
+      ready_ms: null,
+      opened_at: null,
+    });
+    await show(
+      <>
+        <Browser item={timeline('browser.state', starting, { at: Date.now() - 20_000 })} />
+        <Countdown item={timeline('countdown', { task: TASK }, { sessionId: EARLIER })} />
+        <Hook item={timeline('session.hook', { event: 'Stop' })} />
+      </>,
+      (t) =>
+        putSession(
+          t.store,
+          sessionRow(t, { session_id: EARLIER, state: 'failed', state_reason: null }) as never,
+          [],
+          0,
+        ),
+      true,
+    );
+    expect(await screen.findByTestId('chat.browser.state')).toHaveTextContent('Delayed');
+    expect(screen.getByTestId('chat.countdown.summary')).toHaveTextContent('could not start');
+    expect(screen.getByTestId('chat.hook')).toHaveTextContent('Stop hook: none');
+  });
+
+  it('draws the tab of a task whose chat was not loaded yet', async () => {
+    const t = await taskWorld();
+    putTasks(t.store, [taskRow(t) as never]);
+    mount(t, [{ path: '/', element: <TerminalTab orgId={t.org} taskId={TASK} /> }], '/');
+    expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat.error')).toBeNull();
+  });
+
+  it('waits for the start when the main session is not in the store yet', async () => {
+    await tab({ task: { main_session_id: '0190f000-0000-7000-8000-0000000000ff' } });
+    expect(screen.getByTestId('terminal.start')).toBeInTheDocument();
+    expect(screen.queryByTestId('claude.status.mode')).toBeNull();
+  });
+
+  it('draws the access card of a waiting operation with its one next step, and asks again for a stale connection', async () => {
+    const Status = renderer('session.status');
+    const until = Date.now() + 10 * 60_000;
+    const card = (reason: 'github_access' | 'github_connection') => ({
+      reason,
+      forUser: null,
+      operationType: 'github.push',
+      repo: null,
+      until,
+      operations: ['0193002d-0000-7000-8000-000000000051', '0193002d-0000-7000-8000-000000000052'],
+      next:
+        reason === 'github_access'
+          ? { action: 'install_app', owner: 'example-org', url: 'https://github.com/apps/x' }
+          : null,
+    });
+    await show(
+      <>
+        <Status item={{ ...timeline('session.status', {}), waiting: card('github_access') as never }} />
+        <Status item={{ ...timeline('session.status', {}), key: 'k2', waiting: card('github_connection') as never }} />
+        <Status
+          item={{ ...timeline('session.status', {}, { sessionId: 'gone' }), waiting: card('github_access') as never }}
+        />
+      </>,
+      (t) => {
+        putEvents(t.store, t.wg, [verified(t, 'task.meta', { title: 'T' }, { author: t.me.id })]);
+        setGithub(t.store, { status: 'connected', login: 'octo', createdAt: '2026-11-21T00:00:00.000Z' } as never);
+      },
+    );
+    const cards = await screen.findAllByTestId('waiting.card');
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]!).getByTestId('waiting.step')).toHaveAttribute('data-action', 'install_app');
+    expect(cards[0]).toHaveTextContent('2 operations wait.');
+    expect(within(cards[0]!).queryByTestId('waiting.repo')).toBeNull();
+    expect(within(cards[1]!).getByTestId('waiting.reconnect')).toBeInTheDocument();
+  });
+});

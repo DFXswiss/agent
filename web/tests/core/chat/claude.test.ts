@@ -61,7 +61,9 @@ describe('tool heads', () => {
       args: 'pattern: "secret", path: "src", -n: true',
     });
     expect(toolHead('Glob', JSON.stringify({ pattern: '**/*.py' }), '').name).toBe('Search');
-    expect(toolHead('mcp__platform__get_operation', JSON.stringify({ operation_id: 'op', wait_seconds: 30 }), '')).toEqual({
+    expect(
+      toolHead('mcp__platform__get_operation', JSON.stringify({ operation_id: 'op', wait_seconds: 30 }), ''),
+    ).toEqual({
       name: 'platform - get_operation (MCP)',
       args: 'operation_id: "op", wait_seconds: 30',
     });
@@ -70,7 +72,10 @@ describe('tool heads', () => {
     expect(toolHead('Thing', '{}', '')).toEqual({ name: 'Thing', args: '' });
     // a bare key that is not a string, an input that is cut or no object: the summary stands in
     expect(toolHead('Read', JSON.stringify({ file_path: 3 }), '').args).toBe('file_path: 3');
-    expect(toolHead('Read', '{"file_path": "/srv/sessions/x/wo', `${WORK}/a.py`)).toEqual({ name: 'Read', args: 'a.py' });
+    expect(toolHead('Read', '{"file_path": "/srv/sessions/x/wo', `${WORK}/a.py`)).toEqual({
+      name: 'Read',
+      args: 'a.py',
+    });
     expect(toolHead('Read', '[1]', 'x').args).toBe('x');
     expect(toolHead('Read', 'null', 'x').args).toBe('x');
   });
@@ -95,10 +100,19 @@ describe('tool results', () => {
       error: false,
       interrupted: false,
     });
-    expect(toolResult('Glob', 'a.py\nb.py', false)).toMatchObject({ summary: { key: 'files', count: 2 }, lines: ['a.py', 'b.py'] });
+    expect(toolResult('Glob', 'a.py\nb.py', false)).toMatchObject({
+      summary: { key: 'files', count: 2 },
+      lines: ['a.py', 'b.py'],
+    });
     expect(toolResult('Glob', 'No files found', false)).toMatchObject({ summary: null, lines: ['No files found'] });
-    expect(toolResult('Grep', 'Found 2 files\na\nb', false)).toMatchObject({ summary: null, lines: ['Found 2 files', 'a', 'b'] });
-    expect(toolResult('Grep', 'a.py:1:x', false)).toMatchObject({ summary: { key: 'lines', count: 1 }, lines: ['a.py:1:x'] });
+    expect(toolResult('Grep', 'Found 2 files\na\nb', false)).toMatchObject({
+      summary: null,
+      lines: ['Found 2 files', 'a', 'b'],
+    });
+    expect(toolResult('Grep', 'a.py:1:x', false)).toMatchObject({
+      summary: { key: 'lines', count: 1 },
+      lines: ['a.py:1:x'],
+    });
     expect(toolResult('Grep', '', false)).toMatchObject({ summary: { key: 'empty', count: 0 }, lines: [] });
     expect(toolResult('Bash', 'out\n', false)).toMatchObject({ summary: null, lines: ['out'] });
     expect(toolResult('Bash', '  \n', false)).toMatchObject({ summary: { key: 'empty', count: 0 } });
@@ -149,7 +163,11 @@ describe('diffs', () => {
       added: 3,
       removed: 2,
     });
-    expect(diffRows('@@ -0,0 +1 @@\n+only')).toEqual({ rows: [{ kind: 'add', number: 1, text: 'only' }], added: 1, removed: 0 });
+    expect(diffRows('@@ -0,0 +1 @@\n+only')).toEqual({
+      rows: [{ kind: 'add', number: 1, text: 'only' }],
+      added: 1,
+      removed: 0,
+    });
     expect(diffRows('')).toEqual({ rows: [], added: 0, removed: 0 });
   });
 });
@@ -236,7 +254,12 @@ describe('turns', () => {
       TOOL_GROUP,
       TURN,
     ]);
-    expect(out[4]).toMatchObject({ key: `w${first.key}`, at: answer.at, source: 'turn', body: { ms: answer.at - first.at } });
+    expect(out[4]).toMatchObject({
+      key: `w${first.key}`,
+      at: answer.at,
+      source: 'turn',
+      body: { ms: answer.at - first.at },
+    });
     expect(out[9]).toMatchObject({ key: `w${third.key}`, body: { ms: tool.at - third.at } });
     // the last turn still runs while the main session works
     expect(turns([first, answer], true).map((row) => row.kind)).toEqual(['prompt', 'session.output']);
