@@ -53,15 +53,14 @@ def test_prompts_are_delivered_one_at_a_time_in_event_order(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_a_prompt_for_a_working_session_waits_until_idle(rig: Rig) -> None:
+def test_a_prompt_for_a_starting_session_waits_until_it_takes_prompts(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="working")
+        await pk.set_state(sid, "requested")
         event_id = add_prompt(env, 1, "p")
         await pull(env)
         await pk.route(sid, 1, event_id)
-        await pk.deliverer.advance(sid)
-        assert pk.guest.sent() == []
         for state in ("requested", "vm_ready", "agent_starting"):
             await pk.set_state(sid, state)
             await pk.deliverer.advance(sid)
@@ -69,7 +68,7 @@ def test_a_prompt_for_a_working_session_waits_until_idle(rig: Rig) -> None:
         await pk.set_state(sid, "working")
         pk.deliverer.trigger.clear()
         await pk.journal(sid, state="idle", at=AT)
-        assert pk.deliverer.trigger.is_set()  # the end of the turn wakes the delivery
+        assert pk.deliverer.trigger.is_set()  # a state change wakes the delivery
         await pk.deliverer.run_once()
         assert pk.guest.sent() == [event_id]
         # ended sessions get nothing
@@ -79,6 +78,55 @@ def test_a_prompt_for_a_working_session_waits_until_idle(rig: Rig) -> None:
         await pk.set_state(sid, "stopping")
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+def test_a_prompt_for_a_working_session_goes_to_the_guest_at_once(rig: Rig) -> None:
+    """2026-12-02: a main session worked for hours in one turn while nine instructions waited for its end, a stop among
+    them. The head goes to the guest at once - it holds the prompt until the turn ends and tells the agent meanwhile
+    (`agent_guest.waiting`) -, the next one follows its acceptance, also while the session works on, and an
+    interrupt wakes the delivery at once."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        ids = [add_prompt(env, seq, f"p{seq}") for seq in (1, 2)]
+        await pull(env)
+        await pk.route(sid, 1, ids[0])
+        await pk.route(sid, 2, ids[1])
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [ids[0]]
+        assert await pk.rows(sid) == {ids[0]: "typed", ids[1]: "pending"}
+        # strictly one at a time: the second waits for the acceptance of the first, and a held prompt is not sent again
+        await pk.age(ids[0], int(TYPED_RETRY_S) + 1)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [ids[0]]
+        # the turn ended (or was interrupted) and the guest typed it: the session works on the first, the second goes
+        # over at once and waits at the guest for the end of that turn
+        await pk.journal(sid, state="prompt_accepted", prompt_id=ids[0], at=AT)
+        assert (await pk.session(sid)).state == "working"
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == ids
+        assert await pk.rows(sid) == {ids[0]: "accepted", ids[1]: "typed"}
+        # a hand-over the guest did not answer is repeated while the session works (write-ahead `registered`)
+        third = add_prompt(env, 3, "p3")
+        await pull(env)
+        await pk.route(sid, 3, third)
+        await pk.journal(sid, state="prompt_accepted", prompt_id=ids[1], at=AT)
+        pk.guest.prompt_errors = [GuestUnreachable("prompts")]
+        await pk.deliverer.advance(sid)
+        assert (await pk.row(third)).state == "registered"
+        await pk.advance(sid, later=1.0)
+        assert pk.guest.sent() == [*ids, third, third]
+        assert (await pk.row(third)).state == "typed"
+        # an interrupt: the guest ends the turn, and the delivery is woken at once with its backoff cleared
+        pk.deliverer.trigger.clear()
+        pk.deliverer._backoff(sid)
+        assert await pk.deliverer.control(sid, "interrupt")
+        assert ("control", (sid, "interrupt")) in pk.guest.calls
+        assert pk.deliverer.trigger.is_set()
+        assert sid not in pk.deliverer.not_before
 
     run(rig, body)
 

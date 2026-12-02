@@ -29,8 +29,16 @@
 - **Hand-over by session state**:
   * `idle`, `prompt_delivering` (a start without initial prompt): write-ahead `registered`, decrypt into memory,
     `POST /v1/sessions/{id}/prompts` (hash registered first, the guest then types it), `typed`;
+  * `working` (a main session in a turn, `WORKING`): the same hand-over at once. A turn can last hours (the agent
+    waits for test runs and subagents), and an instruction that waited for its end never arrived, also not a stop
+    (observed 2026-12-02). The guest holds the prompt until the turn ends (`agent_guest.delivery`: a `working`
+    session is waited for) and meanwhile tells the agent in every tool answer that an instruction waits, so it ends
+    its turn (`agent_guest.waiting`); an interrupt ends the turn at once and the guest types the prompt without a
+    round trip through the runner. Only the head goes over: the next prompt still waits for its acceptance, and a
+    prompt held by the guest can no longer be withdrawn (`withdraw`). A row the guest held when its session was
+    suspended with the VM (device restart) is handed over again after the resume (`typed` and `RESUMABLE`);
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
-  * `working` and the start states before `prompt_delivering`: wait (woken by the next `session.state`);
+  * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
 
   The initial prompt of a start goes on the agent's command line (`first.py`, channel `start`); it is never sent
@@ -102,6 +110,9 @@ REFRESH_TIMEOUT_S = 2.0
 UNVERIFIED = "prompt_unverified"
 GUEST_REFUSED = "prompt_guest_refused"
 SENDABLE = frozenset({"idle", "prompt_delivering"})
+WORKING = "working"
+"""A main session in a turn: its next prompt is handed to the guest at once, which holds it until the turn ends and
+tells the agent in its tool answers that an instruction waits (module docstring)."""
 RESUMABLE = frozenset({"suspended", "resuming"})
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
@@ -434,10 +445,13 @@ class Deliverer:
             due = (head.state == "registered" and head.channel == "prompt") or head.age >= TYPED_RETRY_S
             if ready and due:
                 await self._send(session, head)
-            elif state in RESUMABLE and head.channel == "prompt" and head.state == "registered":
+            elif state == WORKING and head.state == "registered" and head.channel == "prompt":
+                await self._send(session, head)
+            elif state in RESUMABLE and head.channel == "prompt" and head.state in ("registered", "typed"):
+                # a prompt the guest held for a working session is gone with the guest's session (device restart)
                 await self._resume_then_send(session, head)
             return False
-        if state in SENDABLE or state in RESUMABLE:
+        if state in SENDABLE or state in RESUMABLE or state == WORKING:
             async with self.env.transaction() as conn:
                 held = (
                     head.task_id is not None
@@ -453,7 +467,7 @@ class Deliverer:
                     opened = await self._checked_prompt(conn, session, head)
                 except PromptRefused:
                     return True
-            if state in SENDABLE:
+            if state in SENDABLE or state == WORKING:
                 await self._send(session, head, opened)
             else:
                 await self._resume_then_send(session, head, opened)
@@ -674,6 +688,9 @@ class Deliverer:
             self.line(f"control_failed session_id={session_id} action={action} code={exc.code}")
             return False
         self.line(f"control session_id={session_id} action={action}")
+        # the turn ended: a waiting prompt goes over now, not with the next round
+        self._settled(session_id)
+        self.wake()
         return True
 
     # -- loop ----------------------------------------------------------------------------------------------------
