@@ -58,7 +58,12 @@ export const chatQuery = (task: string, session?: string): ListQuery => ({
 });
 
 export const SYSTEM_STATES: ReadonlySet<string> = new Set(['suspended', 'stopped', 'failed']);
-export const HIDDEN_KINDS: ReadonlySet<string> = new Set(['task.meta', 'task.agent_name', 'browser.action']);
+export const HIDDEN_KINDS: ReadonlySet<string> = new Set([
+  'task.meta',
+  'task.fields',
+  'task.agent_name',
+  'browser.action',
+]);
 
 /** Rank of items at the same time: events by `scope_seq` first, then system rows. */
 const SYSTEM_SEQ = Number.MAX_SAFE_INTEGER;

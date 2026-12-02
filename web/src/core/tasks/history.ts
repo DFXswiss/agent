@@ -1,0 +1,276 @@
+// The history of a task (ADR-455 section 1, tab "History"): not a store of its own but the join of two verified
+// sources, oldest → newest.
+//
+// 1. The audit rows of the task (`GET /v1/orgs/{org}/audit?task=`; members read the rows of the workgroups they read),
+//    paged back to the start – at most `HISTORY_PAGES` pages of `HISTORY_LIMIT` rows (`loadHistory` says whether it
+//    reached the start). Used: `task.create` (created, captured or imported, with the initial urgency, person and topic
+//    a newer hub records; without them those are "not recorded"), `task.fields` (status, urgency, person, topic: the new
+//    value; the old one is the previous value in the history), `task.close`, `task.link` and `task.unlink`.
+// 2. The task's signed `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=…&task=`), verified and
+//    opened by the event reader like every event. Consecutive bodies are compared field by field: title, description,
+//    GitHub organisation and repository (a body without a field leaves it unchanged, as a device's title does), every
+//    custom value and the labels. An event the reader holds no key for shows as `locked`, never as empty.
+//
+// Who: the audit row's actor or the event's signed author; `byAgent` marks the request of a user's agent, an agent
+// session and an agent principal.
+import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { type AuditActors, type AuditRow, parseAuditPage } from '../monitoring/audit';
+import { isRecord } from '../registry';
+import type { EventEntry } from '../store/slices/events';
+import { memoize } from '../store/selectors';
+import type { ScopeEvents } from '../store/slices/events';
+import type { StoreState } from '../store/store';
+import { TITLE_KIND } from './directory';
+import { type FieldValue, parseSet, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
+import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
+import type { TasksContext } from './pull';
+
+/** Audit pages read at most, and rows per page (the hub's largest page). */
+export const HISTORY_PAGES = 20;
+export const HISTORY_LIMIT = 200;
+/** Event pages of the task read at most. */
+export const EVENT_PAGES = 20;
+
+export type HistoryValue =
+  | { readonly type: 'none' }
+  | { readonly type: 'unrecorded' }
+  | { readonly type: 'locked' }
+  | { readonly type: 'code'; readonly value: string }
+  | { readonly type: 'person'; readonly id: string }
+  | { readonly type: 'topic'; readonly id: string }
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'value'; readonly field: string; readonly value: FieldValue }
+  | { readonly type: 'labels'; readonly ids: readonly string[] }
+  | { readonly type: 'link'; readonly side: LinkChoice; readonly other: string };
+
+const NONE: HistoryValue = { type: 'none' };
+const UNRECORDED: HistoryValue = { type: 'unrecorded' };
+
+/** What changed: an event of the task (`created`, `captured`, `imported`, `closed`, `reopened`, `linked`,
+ * `unlinked`, `sealed` for a locked event), a hub field, a sealed field, `labels`, or `field:<id>`. */
+export type HistoryField = string;
+
+export interface HistoryEntry {
+  readonly key: string;
+  /** Unix ms. */
+  readonly at: number;
+  readonly actor: string | null;
+  /** The audit actor kind (`user`, `device`, `main_agent`, …) or the event author's principal kind. */
+  readonly actorKind: string;
+  readonly byAgent: boolean;
+  readonly field: HistoryField;
+  readonly old: HistoryValue;
+  readonly new: HistoryValue;
+  readonly source: 'audit' | 'event';
+}
+
+/** What the join needs to know of the org: an author's principal kind and whether a principal is an agent. */
+export interface HistoryPeople {
+  readonly kindOf: (id: string) => string;
+  readonly isAgent: (id: string) => boolean;
+}
+
+const HUB_FIELDS = [
+  ['status', 'status'],
+  ['urgency', 'urgency'],
+  ['assignee_id', 'person'],
+  ['topic_id', 'topic'],
+] as const;
+const META_FIELDS = ['title', 'description', 'github_org', 'github_repo'] as const;
+const AGENT_KINDS = new Set(['main_agent', 'subagent']);
+
+const hubValue = (field: string, value: unknown): HistoryValue => {
+  if (typeof value !== 'string') return NONE;
+  if (field === 'person') return { type: 'person', id: value };
+  if (field === 'topic') return { type: 'topic', id: value };
+  return { type: 'code', value };
+};
+
+/** The entries of the audit rows (oldest first). */
+function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): HistoryEntry[] {
+  const previous = new Map<string, HistoryValue>([
+    ['status', UNRECORDED],
+    ['urgency', UNRECORDED],
+    ['person', UNRECORDED],
+    ['topic', UNRECORDED],
+  ]);
+  const out: HistoryEntry[] = [];
+  for (const row of rows) {
+    const { detail } = row;
+    const base = {
+      at: Date.parse(row.at),
+      actor: row.actor_id,
+      actorKind: row.actor_kind,
+      byAgent:
+        row.agent_id !== undefined ||
+        AGENT_KINDS.has(row.actor_kind) ||
+        (row.actor_id !== null && people.isAgent(row.actor_id)),
+      source: 'audit' as const,
+    };
+    const add = (field: string, old: HistoryValue, next: HistoryValue) =>
+      out.push({ ...base, key: `a${row.seq} ${field}`, field, old, new: next });
+    if (row.action === 'task.create') {
+      const captured = detail.captured === true || detail.imported === true;
+      add(detail.imported === true ? 'imported' : captured ? 'captured' : 'created', NONE, NONE);
+      previous.set('status', { type: 'code', value: captured ? 'todo' : 'inProgress' });
+      // a newer hub records the initial codes (the urgency always): absent person or topic is none
+      if (typeof detail.urgency !== 'string') continue;
+      for (const [name, field] of HUB_FIELDS.slice(1)) {
+        const value = hubValue(field, detail[name]);
+        previous.set(field, value);
+        if (value.type !== 'none') add(field, NONE, value);
+      }
+    } else if (row.action === 'task.fields') {
+      for (const [name, field] of HUB_FIELDS) {
+        if (!Object.hasOwn(detail, name)) continue;
+        const value = hubValue(field, detail[name]);
+        const old = previous.get(field)!;
+        add(field, old, value);
+        if (field === 'status' && old.type === 'code' && old.value === 'completed' && detail[name] !== 'completed') {
+          add('reopened', NONE, NONE);
+        }
+        previous.set(field, value);
+      }
+    } else if (row.action === 'task.close') {
+      add('closed', NONE, NONE);
+    } else if (row.action === 'task.link' || row.action === 'task.unlink') {
+      const kind = detail.kind;
+      const other = detail.other_task_id;
+      const direction = detail.direction;
+      if (!(LINK_KINDS as readonly unknown[]).includes(kind) || typeof other !== 'string') continue;
+      if (direction !== 'out' && direction !== 'in') continue;
+      const link: HistoryValue = { type: 'link', side: linkSide({ kind: kind as LinkKind, direction }), other };
+      if (row.action === 'task.link') add('linked', NONE, link);
+      else add('unlinked', link, NONE);
+    }
+  }
+  return out;
+}
+
+const text = (value: string): HistoryValue => (value === '' ? NONE : { type: 'text', text: value });
+const fieldValue = (field: string, value: FieldValue | undefined): HistoryValue =>
+  value === undefined ? NONE : { type: 'value', field, value };
+
+/** The entries of the task's `task.meta` and `task.fields` events in `scope_seq` order. */
+function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): HistoryEntry[] {
+  const meta = new Map<string, string>();
+  let set: TaskFieldSet = { values: {}, labels: [] };
+  const out: HistoryEntry[] = [];
+  for (const entry of entries) {
+    const header = entry.header!;
+    const author = header.author as string;
+    const base = {
+      at: Date.parse(header.ts as string),
+      actor: author,
+      actorKind: people.kindOf(author),
+      byAgent: people.isAgent(author),
+      source: 'event' as const,
+    };
+    const add = (field: string, old: HistoryValue, next: HistoryValue) =>
+      out.push({ ...base, key: `e${entry.scopeSeq} ${field}`, field, old, new: next });
+    if (entry.status === 'locked') {
+      add('sealed', NONE, { type: 'locked' });
+      continue;
+    }
+    if (header.kind === TITLE_KIND) {
+      for (const field of META_FIELDS) {
+        const value = isRecord(entry.body) ? entry.body[field] : undefined;
+        if (typeof value !== 'string' || value === (meta.get(field) ?? '')) continue;
+        add(field, text(meta.get(field) ?? ''), text(value));
+        meta.set(field, value);
+      }
+      continue;
+    }
+    const next = parseSet(entry.body);
+    for (const field of new Set([...Object.keys(set.values), ...Object.keys(next.values)])) {
+      const [old, value] = [set.values[field], next.values[field]];
+      if (JSON.stringify(old) === JSON.stringify(value)) continue;
+      add(`field:${field}`, fieldValue(field, old), fieldValue(field, value));
+    }
+    if (set.labels.join() !== next.labels.join()) {
+      add('labels', { type: 'labels', ids: set.labels }, { type: 'labels', ids: next.labels });
+    }
+    set = next;
+  }
+  return out;
+}
+
+/** The history entries of the task, oldest first (audit rows newest first as the hub sends them). */
+export function historyEntries(
+  auditRows: readonly AuditRow[],
+  events: readonly EventEntry[],
+  people: HistoryPeople,
+): HistoryEntry[] {
+  const audit = auditEntries([...auditRows].reverse(), people);
+  const sealed = eventEntries(events, people);
+  return [...audit, ...sealed].sort((a, b) => a.at - b.at);
+}
+
+const KINDS = [TITLE_KIND, TASK_FIELDS_KIND];
+const NO_EVENTS: readonly EventEntry[] = [];
+
+const taskEventsOf = memoize((scope: ScopeEvents): ReadonlyMap<string, readonly EventEntry[]> => {
+  const found = new Map<string, EventEntry[]>();
+  const entries = [...scope.entries.values()]
+    .filter(
+      (entry) =>
+        (entry.status === 'verified' || entry.status === 'locked') && KINDS.includes(entry.header!.kind as string),
+    )
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const entry of entries) {
+    const task = entry.header!.task as string;
+    const list = found.get(task);
+    if (list === undefined) found.set(task, [entry]);
+    else list.push(entry);
+  }
+  return found;
+});
+
+/** The task's verified or locked `task.meta` and `task.fields` entries in `scope_seq` order. */
+export const selectHistoryEvents =
+  (wg: string, task: string) =>
+  (state: StoreState): readonly EventEntry[] => {
+    const scope = state.events[wg];
+    return scope === undefined ? NO_EVENTS : (taskEventsOf(scope).get(task) ?? NO_EVENTS);
+  };
+
+/** What `loadHistory` read. */
+export interface HistorySource {
+  /** The audit rows of the task, newest first. */
+  readonly rows: readonly AuditRow[];
+  readonly actors: AuditActors;
+  /** Both sources were read to their start. */
+  readonly complete: boolean;
+}
+
+/** `GET /v1/orgs/{org}/audit?task=` for a page. */
+export function historyTarget(org: string, task: string, before: string | null): string {
+  const query = new URLSearchParams({ task, limit: String(HISTORY_LIMIT) });
+  if (before !== null) query.set('before', before);
+  return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
+}
+
+/** Reads both sources of the history of `task` (module comment); the events enter the store. */
+export async function loadHistory(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  task: string,
+): Promise<HistorySource> {
+  const rows: AuditRow[] = [];
+  let actors: AuditActors = {};
+  let next: string | null = null;
+  for (let page = 0; page < HISTORY_PAGES && (page === 0 || next !== null); page += 1) {
+    const read = parseAuditPage(await context.client.request('GET', historyTarget(org, task, next)));
+    rows.push(...read.rows);
+    actors = { ...actors, ...read.actors };
+    next = read.next;
+  }
+  let before: number | null = NEWEST;
+  for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
+    const read = await eventsBefore(context.client, wg, { kinds: KINDS, task }, before, PAGE_MAX);
+    await context.ingest(org, wg, read.events);
+    before = read.nextBefore;
+  }
+  return { rows, actors, complete: next === null && before === null };
+}

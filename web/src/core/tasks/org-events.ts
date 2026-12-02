@@ -1,0 +1,103 @@
+// Sealed org-scope events of the captured tasks (ADR-107 section 3, ADR-455 sections 2, 3 and 6): `topic.profile`,
+// `topic.fields`, `label.profile` and `view.profile` share one rule – any member of the org writes them (right
+// `org_member`), header `ref` = the ID of the thing, `wg` and `task` empty, sealed under the org key – and one reading:
+// the newest verified event of each `ref` describes the thing (`newestByRef`), the older ones are its history.
+//
+// - `writeOrgEvent` seals the body, sends it (`POST /v1/events`) and reads it into the store at once; returns the `ref`.
+// - `newestByRef` is memoized per scope and kind: `ref` → the newest verified entry (ascending `scope_seq`).
+// - `refEntries` lists the verified entries of every `ref` in `scope_seq` order (the views need the first author).
+import { bodyJson } from '../encoding/json';
+import { uuid7 } from '../encoding/ids';
+import { formatTime } from '../encoding/time';
+import { newHeader, sealEvent } from '../crypto/event';
+import { epochKey, ORG } from '../log/state';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { EventEntry, ScopeEvents } from '../store/slices/events';
+import { orgEntry } from '../store/slices/orgs';
+import { memoize } from '../store/selectors';
+import type { TasksContext } from './pull';
+import { SendError } from './send';
+
+function fail(code: string): never {
+  throw new SendError(code);
+}
+
+/**
+ * Seals `body` as an org-scope event of `kind` with `ref` (a new UUIDv7 when absent), sends it and reads it into the
+ * store; returns the `ref`. Refuses without a signed-in identity (`unauthorized`), a usable log (the blocked code,
+ * `log_empty`), membership (`forbidden`) or the org key (`epoch_stale`).
+ */
+export async function writeOrgEvent(
+  context: TasksContext,
+  org: string,
+  kind: string,
+  body: unknown,
+  ref?: string,
+): Promise<string> {
+  const { userId, identity } = context.store.getState().me;
+  const entry = orgEntry(context.store.getState().orgs, org);
+  if (userId === null || identity === null) fail('unauthorized');
+  if (entry.blocked !== null) fail(entry.blocked.code);
+  const log = entry.log ?? fail('log_empty');
+  if (log.state.member(userId) === null) fail('forbidden');
+  const epoch = log.state.epoch(ORG, org);
+  const key = entry.keys.get(epochKey(ORG, org, epoch)) ?? fail('epoch_stale');
+  const now = context.now();
+  const id = ref ?? uuid7(now);
+  const header = newHeader({
+    id: uuid7(now),
+    org,
+    scope: ORG,
+    scope_id: org,
+    epoch,
+    author: userId,
+    kind,
+    ts: formatTime(now),
+    lh: log.head.seq,
+    ref: id,
+  });
+  const event = await sealEvent(key, header, bodyJson(body), identity.sig.privateKey);
+  const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
+  const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
+  if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
+    throw new HubError('unavailable', 200);
+  }
+  await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
+  return id;
+}
+
+type ByRef = ReadonlyMap<string, readonly EventEntry[]>;
+const byScope = new WeakMap<ScopeEvents, Map<string, ByRef>>();
+
+/** `ref` → the verified entries of `kind` in `scope` in ascending `scope_seq` (memoized per scope and kind). */
+export function refEntries(scope: ScopeEvents, kind: string): ByRef {
+  let kinds = byScope.get(scope);
+  if (kinds === undefined) {
+    kinds = new Map();
+    byScope.set(scope, kinds);
+  }
+  const known = kinds.get(kind);
+  if (known !== undefined) return known;
+  const found = new Map<string, EventEntry[]>();
+  const entries = [...scope.entries.values()]
+    .filter((entry) => entry.status === 'verified' && entry.header!.kind === kind)
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const entry of entries) {
+    const ref = entry.header!.ref as string;
+    const list = found.get(ref);
+    if (list === undefined) found.set(ref, [entry]);
+    else list.push(entry);
+  }
+  kinds.set(kind, found);
+  return found;
+}
+
+const newest = memoize(
+  (found: ByRef): ReadonlyMap<string, EventEntry> => new Map([...found].map(([ref, list]) => [ref, list.at(-1)!])),
+);
+
+/** `ref` → the newest verified entry of `kind` in `scope` (the same map while the scope is unchanged). */
+export function newestByRef(scope: ScopeEvents, kind: string): ReadonlyMap<string, EventEntry> {
+  return newest(refEntries(scope, kind));
+}

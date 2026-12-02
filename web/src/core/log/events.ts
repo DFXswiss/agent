@@ -104,6 +104,10 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('member.name', 'org', [USER], ORG_ADMIN, { wg: 'empty', ref: 'subject' }),
   // a topic of captured tasks (ADR-107 section 3): any member writes it, `ref` = the topic ID
   rule('topic.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the custom fields of a topic, labels and saved views of the task dashboard (ADR-455 sections 2, 3 and 6)
+  rule('topic.fields', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  rule('label.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  rule('view.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   ...['whiteboard.entry', 'whiteboard.edit', 'whiteboard.delete'].flatMap((kind) => [
     rule(kind, 'org', [USER], ORG_ADMIN, ORG_ENTRY, ORG_LEVEL),
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),
@@ -127,6 +131,8 @@ export const KIND_RULES: readonly KindRule[] = [
     WG_TASK,
     'only as result of the operation task.set_title or person.request',
   ),
+  // the custom values and labels of a task (ADR-455 section 2)
+  rule('task.fields', 'wg', [USER], WG_WRITE, WG_TASK),
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),

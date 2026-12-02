@@ -20,10 +20,7 @@
 //   like `wg.profile`; any member writes one (`createTopic`). The newest verified event of a `ref` names the topic
 //   (`selectTopics`); `loadTopics` pulls them (`GET /v1/scopes/{org}/events?kinds=topic.profile`).
 import { uuid7 } from '../encoding/ids';
-import { bodyJson } from '../encoding/json';
-import { formatTime } from '../encoding/time';
-import { newHeader, sealEvent } from '../crypto/event';
-import { epochKey, ORG, type OrgState, USER } from '../log/state';
+import { type OrgState, USER } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
@@ -33,6 +30,7 @@ import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { rowStatus } from './filters';
+import { writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
 import { pullOnce } from './pull';
 import { ensureDevice, loadTask, prepareFollowUp, SendError, sealWg, sendFollowUp } from './send';
@@ -174,7 +172,7 @@ export interface PreparedCapture {
 }
 
 /** The user and the verified state of `org` (`forbidden` without `wg:write` in `wg`). */
-function writerState(context: TasksContext, org: string, wg: string): OrgState {
+export function writerState(context: TasksContext, org: string, wg: string): OrgState {
   const { userId } = context.store.getState().me;
   const entry = orgEntry(context.store.getState().orgs, org);
   if (userId === null) throw new SendError('unauthorized');
@@ -358,39 +356,7 @@ export function topicName(input: string): string | null {
 
 /** Creates a topic (`ref` = a new topic ID) or renames `id`; returns the topic ID. Any member of the org. */
 export async function createTopic(context: TasksContext, org: string, input: string, id?: string): Promise<string> {
-  const name = topicName(input) ?? fail('request_invalid');
-  const { userId, identity } = context.store.getState().me;
-  const entry = orgEntry(context.store.getState().orgs, org);
-  if (userId === null || identity === null) fail('unauthorized');
-  if (entry.blocked !== null) fail(entry.blocked.code);
-  const log = entry.log ?? fail('log_empty');
-  if (log.state.member(userId) === null) fail('forbidden');
-  const epoch = log.state.epoch(ORG, org);
-  const key = entry.keys.get(epochKey(ORG, org, epoch)) ?? fail('epoch_stale');
-  const now = context.now();
-  const ref = id ?? uuid7(now);
-  const header = newHeader({
-    id: uuid7(now),
-    org,
-    scope: ORG,
-    scope_id: org,
-    epoch,
-    author: userId,
-    kind: TOPIC_KIND,
-    ts: formatTime(now),
-    lh: log.head.seq,
-    ref,
-  });
-  const event = await sealEvent(key, header, bodyJson({ name }), identity.sig.privateKey);
-  const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
-  const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
-  if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
-    throw new HubError('unavailable', 200);
-  }
-  await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
-  return ref;
-}
-
-function fail(code: string): never {
-  throw new SendError(code);
+  const name = topicName(input);
+  if (name === null) throw new SendError('request_invalid');
+  return writeOrgEvent(context, org, TOPIC_KIND, { name }, id);
 }

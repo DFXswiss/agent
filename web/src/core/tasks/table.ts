@@ -1,0 +1,219 @@
+// The table view of the task dashboard (ADR-455 section 5): the columns, the value of a cell, the filter per column and
+// the order of the loaded rows. No React; the screen (`ui/screens/tasks/TableView.tsx`) names the values.
+//
+// - Columns: the built-ins (`BUILTIN_COLUMNS`) and the custom fields of the chosen topic (`field:<id>`).
+// - A cell's value (`cellValue`) comes from the row (codes and IDs of the hub), the sealed `task.meta` (title, GitHub
+//   organisation, repository) and the sealed `task.fields` (labels, custom values) – opened in the browser.
+// - Filters: status, urgency, person and topic are hub filters (the dashboard's ticket filters, `HUB_COLUMNS`); every
+//   other column filters the opened values in the browser (`matchesColumns`, applied by `overview.ts` with the bounded
+//   scan of ADR-086): a text (part of it, any case), options (any of them), a range (integers and dates) or yes / no /
+//   empty.
+// - Order: a hub order where it exists (`HUB_ORDERS`: activity, created, urgency – newest or most urgent first); every
+//   other order sorts the loaded rows here (`sortRows`, empty values last).
+// - The table's settings (`TableConfig`): the ordered columns, the order, the widths and the column filters; a saved
+//   view keeps them (`views.ts`).
+import type { TaskRow } from '../store/slices/tasks';
+import type { StoreState } from '../store/store';
+import { selectTitle } from './directory';
+import { type FieldValue, selectTaskFields } from './fields';
+import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
+
+export const BUILTIN_COLUMNS = [
+  'number',
+  'title',
+  'status',
+  'urgency',
+  'person',
+  'topic',
+  'github_org',
+  'repository',
+  'labels',
+  'workgroup',
+  'created',
+  'activity',
+] as const;
+export type BuiltinColumn = (typeof BUILTIN_COLUMNS)[number];
+/** The columns of a new table. */
+export const DEFAULT_COLUMNS: readonly string[] = ['number', 'title', 'status', 'urgency', 'person', 'activity'];
+/** Columns filtered by the hub (the dashboard's ticket filters). */
+export const HUB_COLUMNS: ReadonlySet<string> = new Set(['status', 'urgency', 'person', 'topic']);
+/** Columns with a hub order (every order of the hub is descending). */
+export const HUB_ORDERS: Readonly<Record<string, string>> = {
+  activity: 'activity',
+  created: 'created',
+  urgency: 'urgency',
+};
+/** Columns filtered by a text. */
+export const TEXT_COLUMNS: ReadonlySet<string> = new Set(['title', 'github_org', 'repository']);
+export const WIDTH_MIN = 60;
+export const WIDTH_MAX = 800;
+export const WIDTH_DEFAULT = 160;
+
+const FIELD_PREFIX = 'field:';
+export const fieldColumn = (id: string): string => `${FIELD_PREFIX}${id}`;
+/** The field ID of a `field:<id>` column, null for a built-in. */
+export const fieldOf = (column: string): string | null =>
+  column.startsWith(FIELD_PREFIX) ? column.slice(FIELD_PREFIX.length) : null;
+export const isColumn = (column: string): boolean =>
+  (BUILTIN_COLUMNS as readonly string[]).includes(column) || (fieldOf(column) ?? '') !== '';
+
+export type CellValue = FieldValue | null;
+
+/** The value of `column` for `row` (null: empty, or not read yet). */
+export function cellValue(state: StoreState, row: TaskRow, column: string): CellValue {
+  const field = fieldOf(column);
+  if (field !== null) return selectTaskFields(row.wg_id, row.task_id)(state)?.values[field] ?? null;
+  switch (column) {
+    case 'number':
+      return row.number ?? null;
+    case 'title': {
+      const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
+      return title.status === 'verified' ? title.text : null;
+    }
+    case 'status':
+      return taskStatus(row);
+    case 'urgency':
+      return taskUrgency(row);
+    case 'person':
+      return taskAssignee(row);
+    case 'topic':
+      return taskTopic(row);
+    case 'github_org':
+      return selectMeta(row.wg_id, row.task_id)(state)?.github_org || null;
+    case 'repository':
+      return selectMeta(row.wg_id, row.task_id)(state)?.github_repo || null;
+    case 'labels':
+      return selectTaskFields(row.wg_id, row.task_id)(state)?.labels ?? [];
+    case 'workgroup':
+      return row.wg_id;
+    case 'created':
+      return row.created_at;
+    default:
+      return row.last_activity_at;
+  }
+}
+
+// --- filters ---
+
+export type ColumnFilter =
+  | { readonly column: string; readonly kind: 'text'; readonly text: string }
+  | { readonly column: string; readonly kind: 'options'; readonly values: readonly string[] }
+  | { readonly column: string; readonly kind: 'range'; readonly min: string; readonly max: string }
+  | { readonly column: string; readonly kind: 'bool'; readonly value: 'yes' | 'no' | 'empty' };
+
+/** Normalized text for a search (the title search and the text filters). */
+export const searchText = (text: string): string => text.normalize('NFKC').toLocaleLowerCase().trim();
+
+const bound = (text: string, value: number | string): number | string | null => {
+  if (text.trim() === '') return null;
+  return typeof value === 'number' ? Number(text) : text.trim();
+};
+
+/** Whether `value` passes `filter` (an empty filter passes everything). */
+export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
+  switch (filter.kind) {
+    case 'text': {
+      const needle = searchText(filter.text);
+      return needle === '' || (typeof value === 'string' && searchText(value).includes(needle));
+    }
+    case 'options': {
+      if (filter.values.length === 0) return true;
+      const held = Array.isArray(value) ? value : [value];
+      return filter.values.some((wanted) => held.includes(wanted));
+    }
+    case 'range': {
+      if (filter.min.trim() === '' && filter.max.trim() === '') return true;
+      if (typeof value !== 'number' && typeof value !== 'string') return false;
+      const [min, max] = [bound(filter.min, value), bound(filter.max, value)];
+      return (min === null || value >= min) && (max === null || value <= max);
+    }
+    default:
+      return filter.value === 'empty' ? value === null : value === (filter.value === 'yes');
+  }
+}
+
+/** Whether a filter narrows anything. */
+export function filterSet(filter: ColumnFilter): boolean {
+  switch (filter.kind) {
+    case 'text':
+      return filter.text.trim() !== '';
+    case 'options':
+      return filter.values.length > 0;
+    case 'range':
+      return filter.min.trim() !== '' || filter.max.trim() !== '';
+    default:
+      return true;
+  }
+}
+
+/** Whether `row` passes every filter of the browser (module comment). */
+export const matchesColumns = (state: StoreState, row: TaskRow, filters: readonly ColumnFilter[]): boolean =>
+  filters.every((filter) => matchesFilter(filter, cellValue(state, row, filter.column)));
+
+// --- order ---
+
+export type SortDirection = 'asc' | 'desc';
+export interface TableSort {
+  readonly column: string;
+  readonly direction: SortDirection;
+}
+export type SortKey = number | string | null;
+
+/** The rank of a status or an urgency (their order, not their words). */
+export function codeRank(column: string, value: string): number {
+  return (column === 'status' ? (STATUSES as readonly string[]) : (URGENCIES as readonly string[])).indexOf(value);
+}
+
+/** `rows` ordered by `key` (stable; empty keys last in both directions). */
+export function sortRows<T>(rows: readonly T[], key: (row: T) => SortKey, direction: SortDirection): T[] {
+  const sign = direction === 'asc' ? 1 : -1;
+  const keyed = rows.map((row, index) => ({ row, index, key: key(row) }));
+  keyed.sort((a, b) => {
+    if (a.key === null || b.key === null) return a.key === b.key ? a.index - b.index : a.key === null ? 1 : -1;
+    const order =
+      typeof a.key === 'number' && typeof b.key === 'number'
+        ? a.key - b.key
+        : String(a.key).localeCompare(String(b.key));
+    return order === 0 ? a.index - b.index : sign * order;
+  });
+  return keyed.map((item) => item.row);
+}
+
+/** The hub order of a sort (only descending orders exist at the hub), null when the browser sorts. */
+export const hubOrder = (sort: TableSort | null): string | null =>
+  sort !== null && sort.direction === 'desc' ? (HUB_ORDERS[sort.column] ?? null) : null;
+
+// --- settings ---
+
+export interface TableConfig {
+  readonly columns: readonly string[];
+  readonly sort: TableSort | null;
+  readonly widths: Readonly<Record<string, number>>;
+  readonly filters: readonly ColumnFilter[];
+}
+
+export const DEFAULT_CONFIG: TableConfig = { columns: DEFAULT_COLUMNS, sort: null, widths: {}, filters: [] };
+
+/** `columns` with `column` shown or hidden (a new one at the end). */
+export const toggleColumn = (columns: readonly string[], column: string): string[] =>
+  columns.includes(column) ? columns.filter((item) => item !== column) : [...columns, column];
+
+/** `columns` with `column` moved by `delta` places (kept inside the list). */
+export function moveColumn(columns: readonly string[], column: string, delta: number): string[] {
+  const from = columns.indexOf(column);
+  if (from < 0) return [...columns];
+  const to = Math.min(columns.length - 1, Math.max(0, from + delta));
+  const next = columns.filter((item) => item !== column);
+  next.splice(to, 0, column);
+  return next;
+}
+
+/** A column width in pixels, kept between `WIDTH_MIN` and `WIDTH_MAX`. */
+export const clampWidth = (width: number): number =>
+  Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, Number.isFinite(width) ? width : WIDTH_DEFAULT)));
+
+/** The filters with the one of `filter.column` replaced (removed when it narrows nothing). */
+export function withFilter(filters: readonly ColumnFilter[], filter: ColumnFilter): ColumnFilter[] {
+  const others = filters.filter((item) => item.column !== filter.column);
+  return filterSet(filter) ? [...others, filter] : others;
+}

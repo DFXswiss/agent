@@ -1,0 +1,104 @@
+// Links between tasks (ADR-455 section 4): plaintext metadata – two task IDs and a code – kept by the hub, so both tasks
+// show a link without a scan. Kinds `relates`, `blocks`, `duplicates`; "is blocked by" and "is duplicated by" are the
+// other side of `blocks` and `duplicates` (the inverse choices swap the two tasks, `linkRequest`).
+//
+// - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task (`direction` `out` or `in` seen from it); an older
+//   hub without the route answers 404, which is `unsupported` (the page says the hub does not support links yet).
+// - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind}` (`task:write` on `from`); the prepared
+//   request keeps its `link_id`, so a retry is the same link.
+// - `removeLink`: `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task).
+import { uuid7 } from '../encoding/ids';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { TasksContext } from './pull';
+import { SendError } from './send';
+
+export const LINK_KINDS = ['relates', 'blocks', 'duplicates'] as const;
+export type LinkKind = (typeof LINK_KINDS)[number];
+/** What a person chooses: the kinds and the inverse sides. */
+export const LINK_CHOICES = ['relates', 'blocks', 'blocked-by', 'duplicates', 'duplicated-by'] as const;
+export type LinkChoice = (typeof LINK_CHOICES)[number];
+
+export interface TaskLink {
+  readonly link_id: string;
+  readonly from_task_id: string;
+  readonly to_task_id: string;
+  readonly kind: LinkKind;
+  readonly created_by: string | null;
+  readonly created_at: string;
+  readonly direction: 'out' | 'in';
+}
+
+const isKind = (value: unknown): value is LinkKind => (LINK_KINDS as readonly unknown[]).includes(value);
+
+export function isTaskLink(value: unknown): value is TaskLink {
+  return (
+    isRecord(value) &&
+    typeof value.link_id === 'string' &&
+    typeof value.from_task_id === 'string' &&
+    typeof value.to_task_id === 'string' &&
+    isKind(value.kind) &&
+    (value.created_by === null || typeof value.created_by === 'string') &&
+    typeof value.created_at === 'string' &&
+    (value.direction === 'out' || value.direction === 'in')
+  );
+}
+
+/** The other task of a link, seen from the task it was read for. */
+export const otherTask = (link: TaskLink): string => (link.direction === 'out' ? link.to_task_id : link.from_task_id);
+
+/** How a link reads from its task: the choice of the side it is on (`blocks` read from the blocked task: blocked-by). */
+export function linkSide(link: Pick<TaskLink, 'kind' | 'direction'>): LinkChoice {
+  if (link.direction === 'out' || link.kind === 'relates') return link.kind;
+  return link.kind === 'blocks' ? 'blocked-by' : 'duplicated-by';
+}
+
+/** The links of a task, or `unsupported` from an older hub. */
+export type Links = { readonly supported: true; readonly links: readonly TaskLink[] } | { readonly supported: false };
+
+const linksPath = (task: string) => `/v1/tasks/${encodeURIComponent(task)}/links`;
+
+const unsupported = (error: unknown): boolean => error instanceof HubError && error.status === 404;
+
+/** The links of `task` (malformed ones left out), or `{supported: false}` from a hub without the route. */
+export async function loadLinks(context: TasksContext, task: string): Promise<Links> {
+  let body: unknown;
+  try {
+    body = await context.client.request('GET', linksPath(task));
+  } catch (error) {
+    if (unsupported(error)) return { supported: false };
+    throw error;
+  }
+  if (!isRecord(body) || !Array.isArray(body.links)) throw new HubError('unavailable', 200);
+  return { supported: true, links: body.links.filter(isTaskLink) };
+}
+
+/** A link to send: the task it is written on (`from`) and the body. */
+export interface LinkRequest {
+  readonly from: string;
+  readonly body: { readonly link_id: string; readonly to_task_id: string; readonly kind: LinkKind };
+}
+
+/** The request of "`task` <choice> `other`" (the inverse choices swap the two tasks); `request_invalid` for itself. */
+export function linkRequest(now: number, task: string, other: string, choice: LinkChoice): LinkRequest {
+  if (task === other || !(LINK_CHOICES as readonly string[]).includes(choice)) throw new SendError('request_invalid');
+  const inverse = choice === 'blocked-by' || choice === 'duplicated-by';
+  const kind: LinkKind = choice === 'blocked-by' ? 'blocks' : choice === 'duplicated-by' ? 'duplicates' : choice;
+  return {
+    from: inverse ? other : task,
+    body: { link_id: uuid7(now), to_task_id: inverse ? task : other, kind },
+  };
+}
+
+/** Sends a prepared link (send it again unchanged to retry). */
+export async function addLink(context: TasksContext, request: LinkRequest): Promise<void> {
+  const answer = await context.client.request('POST', linksPath(request.from), { body: request.body });
+  if (!isRecord(answer) || !isRecord(answer.link) || answer.link.link_id !== request.body.link_id) {
+    throw new HubError('unavailable', 200);
+  }
+}
+
+/** Removes a link. */
+export async function removeLink(context: TasksContext, task: string, link: string): Promise<void> {
+  await context.client.request('DELETE', `${linksPath(task)}/${encodeURIComponent(link)}`);
+}

@@ -129,7 +129,7 @@ function fail(code: string): never {
 }
 
 /**
- * A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`; the
+ * A sealed task-level event of the user (`task.meta`, `task.fields`, `prompt`, `task.agent_name`) of a task in workgroup `wg`; the
  * text messages to a local session (`session.input`, ADR-308) also name their `session`.
  */
 export async function sealWg(
@@ -137,7 +137,7 @@ export async function sealWg(
   org: string,
   wg: string,
   task: string,
-  kind: 'task.meta' | 'prompt' | 'task.agent_name' | 'session.input',
+  kind: 'task.meta' | 'task.fields' | 'prompt' | 'task.agent_name' | 'session.input',
   body: unknown,
   session = '',
 ): Promise<unknown> {
