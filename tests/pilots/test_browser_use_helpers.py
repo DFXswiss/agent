@@ -1,12 +1,19 @@
 """The helper expressions of the Browser Use pilot in a real Chromium, called as workvm-browser calls them.
 
-`workvm-browser` runs `browser_evaluate` as `page.evaluate(expression)` and returns the JSON of the value; these tests
-do the same with local fixture pages (served by a route, no network). They need the Python package `playwright` with
-its Chromium (`pip install playwright && playwright install chromium`) and are skipped without it.
+`workvm-browser` runs `browser_evaluate` as `page.evaluate(expression)` and returns the JSON of the value (at most
+24000 characters); these tests do the same with local fixture pages (served by a route, no network). They need the
+Python package `playwright` (in the `test` extra) and a Chromium: the one of `playwright install chromium`, else a
+Chrome or Chromium on the PATH (GitHub's Ubuntu runners have Google Chrome). Without either they are skipped.
+
+`test_every_block_of_every_helper_runs` measures V8 block coverage of the helper code (CDP `Profiler`) over the calls
+of `COVERAGE_CALLS` and fails for any block of a helper that never ran.
 """
 
 from __future__ import annotations
 
+import json
+import re
+import shutil
 from collections.abc import Iterator
 from types import ModuleType
 from typing import Any
@@ -17,14 +24,25 @@ pytestmark = pytest.mark.no_pg
 sync_api = pytest.importorskip("playwright.sync_api")
 
 ORIGIN = "http://fixture.test"
+RESULT_LIMIT = 24000
+"""`RESULT_LIMIT` of images/workvm/files/usr/local/bin/workvm-browser."""
+
+LONG = "L" * 300
+MANY_LINKS = "".join(f'<a href="/item/{i}/{"x" * 40}">Item {i} {"y" * 40}</a>' for i in range(500))
+MANY_FILES = f'<a href="/f/long.txt">{LONG}</a>' + "".join(
+    f'<a href="/f/{i}/{"x" * 40}.csv">File {i} {"y" * 40}</a>' for i in range(500)
+)
+MANY_ITEMS = "".join(f'<div class="it"><span>{"z" * 520} {i}</span></div>' for i in range(300))
+BIG_ROWS = "".join(f"<tr><td>{'c' * 250}</td><td>{i}</td></tr>" for i in range(300))
 
 PAGES = {
-    "/article": """<!doctype html><title>Article</title><body>
+    "/article": f"""<!doctype html><title>Article</title><body>
 <nav><a href="/home">Home</a></nav>
 <main>
   <h1>Main   title</h1>
   <p>First <b>paragraph</b>.</p>
   <p>First paragraph.</p>
+  <p> </p>
   <div><div>Nested leaf</div></div>
   <ul><li>one</li><li>two</li></ul>
   <p style="display:none">hidden text</p>
@@ -34,10 +52,13 @@ PAGES = {
   <a href="/a">Alpha</a> <a href="/a">Alpha</a> <a href="https://other.test/x">Other site</a>
   <a href="/hidden" style="display:none">Hidden link</a>
   <a href="/b" aria-label="Bravo label"></a>
+  <a href="/t" title="Tango title"></a>
+  <a href="/long">{LONG}</a>
   <h2>Files</h2>
   <a href="/data/report.csv">Report CSV</a>
   <a href="/data/archive.ZIP">Archive</a>
   <a href="/get?id=1" download>Generated</a>
+  <a href="/data/titled.json" title="Titled JSON"></a>
   <a href="/page.html">Page</a>
   <a href="/data/noext">No extension</a>
 </main></body>""",
@@ -49,21 +70,32 @@ PAGES = {
   <tfoot><tr><td>Total</td><td>2</td></tr></tfoot></table>
 <table><tr><th>K</th><th>V</th></tr><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></table>
 <table><tr><td>x</td><td>y</td></tr></table>
+<table></table>
 <table style="display:none"><tr><td>invisible</td></tr></table>
 </body>""",
+    "/big-table": f"<!doctype html><title>Big</title><body><table><tr><th>C</th><th>N</th></tr>{BIG_ROWS}</table>"
+    f"<table><tr><td>second</td></tr></table></body>",
     "/items": """<!doctype html><title>Items</title><body><div id="list">
 <div class="q"><span class="t">To be</span><a class="by" href="/author/1">Ann</a>
 <a class="tag">x</a><a class="tag">y</a></div>
 <div class="q"><span class="t">Not to be</span><a class="tag">z</a></div>
 <div class="q"><span class="t">Third</span></div>
 </div><img class="pic" src="/p.png"></body>""",
+    "/many": f"<!doctype html><title>Many</title><body>{MANY_LINKS}{MANY_FILES}{MANY_ITEMS}</body>",
+    "/escapes": "<!doctype html><title>Escapes</title><body>"
+    + "".join(f"<p>{i}{chr(34) * 399}</p>" for i in range(60))
+    + "</body>",
     "/pager-rel": """<!doctype html><title>P</title><link rel="prev" href="/p0">
 <body><a rel="next" href="/p2">2</a></body>""",
     "/pager-text": """<!doctype html><title>P</title><body>
 <a href="/hidden-next" style="display:none">Next</a><a href="/p3">Next →</a><a href="/p1">« </a></body>""",
+    "/pager-buttons": """<!doctype html><title>P</title><body>
+<button aria-label="Next"></button><button title="Previous"></button></body>""",
     "/pager-disabled": """<!doctype html><title>P</title><body>
-<button class="next disabled">Next</button><button aria-disabled="true">Previous</button></body>""",
-    "/pager-none": """<!doctype html><title>P</title><body><span>Next</span></body>""",
+<button disabled>Next</button><a href="/p1" aria-disabled="true">Previous</a></body>""",
+    "/pager-class": """<!doctype html><title>P</title><body><a href="/p9" class="next disabled">Next</a></body>""",
+    "/pager-none": """<!doctype html><title>P</title><body><span>Next</span>
+<button>A button whose label is much longer than forty characters</button></body>""",
     "/late": """<!doctype html><title>Late</title><body><div id="ghost" style="display:none">g</div>
 <script>setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = 'here';
 document.body.append(d); }, 300);</script></body>""",
@@ -73,12 +105,22 @@ document.body.append(d); }, 300);</script></body>""",
 }
 
 
+def launch(playwright: Any) -> Any:
+    try:
+        return playwright.chromium.launch()
+    except sync_api.Error:
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+            path = shutil.which(name)
+            if path:
+                return playwright.chromium.launch(executable_path=path)
+    pytest.skip("no Chromium: run `playwright install chromium` or install Chrome")
+
+
 @pytest.fixture(scope="module")
 def page() -> Iterator[Any]:
     with sync_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(viewport={"width": 1280, "height": 800})
-        tab = context.new_page()
+        browser = launch(playwright)
+        tab = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
 
         def serve(route: Any) -> None:
             path = route.request.url.removeprefix(ORIGIN).split("?")[0]
@@ -92,10 +134,16 @@ def page() -> Iterator[Any]:
         browser.close()
 
 
-def run(page: Any, build: ModuleType, path: str, name: str, args: dict[str, Any] | None = None) -> Any:
+def go(page: Any, path: str) -> None:
     if page.url != ORIGIN + path:
         page.goto(ORIGIN + path)
-    return page.evaluate(build.load()[name].expression(args))
+
+
+def run(page: Any, build: ModuleType, path: str, name: str, args: dict[str, Any] | None = None) -> Any:
+    go(page, path)
+    value = page.evaluate(build.load()[name].expression(args))
+    assert len(json.dumps(value, ensure_ascii=False)) < RESULT_LIMIT
+    return value
 
 
 def test_page_info(page: Any, build: ModuleType) -> None:
@@ -110,7 +158,6 @@ def test_page_info(page: Any, build: ModuleType) -> None:
 def test_wait_for(page: Any, build: ModuleType) -> None:
     found = run(page, build, "/late", "wait_for", {"selector": "#late", "timeout_ms": 5000})
     assert found["found"] is True
-    assert found["ms"] >= 0
     assert run(page, build, "/late", "wait_for", {"selector": "#ghost"})["found"] is True
     hidden = run(page, build, "/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 400})
     assert hidden["found"] is False
@@ -138,47 +185,65 @@ def test_text(page: Any, build: ModuleType) -> None:
     assert lines[:5] == ["# Main title", "First paragraph.", "Nested leaf", "- one", "- two"]
     assert "| A | B |" in lines
     assert "| 1 | 2 |" in lines
-    assert "loose span" in result["text"]
+    assert "loose span" in lines
+    assert "Bravo label" not in result["text"]
     assert "hidden text" not in result["text"]
     assert "var x" not in result["text"]
     assert "Home" not in result["text"]
+    assert result["truncated"] is False
     assert result["chars"] == len(result["text"])
     assert result["title"] == "Article"
-    whole = run(page, build, "/article", "text", {"selector": "body"})
-    assert whole["text"].startswith("Home")
+    assert run(page, build, "/article", "text", {"selector": "body"})["text"].startswith("Home")
+    assert run(page, build, "/article", "text", {"selector": "h1"})["text"] == "# Main title"
     long = run(page, build, "/long", "text", {"max_chars": 500})
-    assert long["chars"] == 500
-    assert long["text"].endswith("\n[…truncated]")
-    capped = run(page, build, "/long", "text", {"max_chars": 10**9})
-    assert capped["chars"] == 20000
+    assert (long["chars"], long["truncated"]) == (500, True)
+    assert run(page, build, "/long", "text", {"max_chars": 10**9})["chars"] == 16000
 
 
-def test_text_of_a_missing_selector_fails_in_the_page(page: Any, build: ModuleType) -> None:
+def test_text_keeps_its_json_within_the_limit(page: Any, build: ModuleType) -> None:
+    escaped = run(page, build, "/escapes", "text", {"max_chars": 16000})
+    assert escaped["truncated"] is True
+    assert len(json.dumps(escaped["text"])) <= 20000
+    assert escaped["chars"] > 8000
+
+
+def test_a_missing_selector_fails_in_the_page(page: Any, build: ModuleType) -> None:
     with pytest.raises(sync_api.Error, match="no element matches #nope"):
         run(page, build, "/article", "text", {"selector": "#nope"})
 
 
 def test_links(page: Any, build: ModuleType) -> None:
-    links = run(page, build, "/article", "links")
+    result = run(page, build, "/article", "links")
+    links = result["links"]
     texts = [link["text"] for link in links]
+    assert result["truncated"] is False
     assert texts.count("Alpha") == 1
     assert "Hidden link" not in texts
     assert "Home" not in texts
     assert {"text": "Bravo label", "href": f"{ORIGIN}/b"} in links
-    assert run(page, build, "/article", "links", {"match": "OTHER"}) == [
+    assert {"text": "Tango title", "href": f"{ORIGIN}/t"} in links
+    assert {"text": "L" * 119 + "…", "href": f"{ORIGIN}/long"} in links
+    assert run(page, build, "/article", "links", {"match": "OTHER"})["links"] == [
         {"text": "Other site", "href": "https://other.test/x"}
     ]
-    assert run(page, build, "/article", "links", {"match": "/data/report"})[0]["text"] == "Report CSV"
-    same = run(page, build, "/article", "links", {"same_origin": True})
+    assert run(page, build, "/article", "links", {"match": "/data/report"})["links"][0]["text"] == "Report CSV"
+    same = run(page, build, "/article", "links", {"same_origin": True})["links"]
     assert all(link["href"].startswith(ORIGIN) for link in same)
-    assert len(run(page, build, "/article", "links", {"limit": 2})) == 2
-    assert run(page, build, "/article", "links", {"selector": "nav"}) == [{"text": "Home", "href": f"{ORIGIN}/home"}]
+    assert len(run(page, build, "/article", "links", {"limit": 2})["links"]) == 2
+    assert run(page, build, "/article", "links", {"selector": "nav"})["links"] == [
+        {"text": "Home", "href": f"{ORIGIN}/home"}
+    ]
+    many = run(page, build, "/many", "links", {"limit": 500, "match": "/item/"})
+    assert many["truncated"] is True
+    assert 50 < len(many["links"]) < 500
 
 
 def test_tables(page: Any, build: ModuleType) -> None:
-    tables = run(page, build, "/tables", "tables")
-    assert [t["index"] for t in tables] == [0, 1, 2]
-    people, keys, bare = tables
+    result = run(page, build, "/tables", "tables")
+    assert result["truncated"] is False
+    tables = result["tables"]
+    assert [t["index"] for t in tables] == [0, 1, 2, 3]
+    people, keys, bare, empty = tables
     assert people == {
         "index": 0,
         "id": "t1",
@@ -189,20 +254,32 @@ def test_tables(page: Any, build: ModuleType) -> None:
     }
     assert keys["headers"] == ["K", "V"]
     assert keys["rows"] == [["a", "1"], ["b", "2"]]
-    assert keys["id"] is None
-    assert keys["caption"] is None
-    assert bare["headers"] == []
-    assert bare["rows"] == [["x", "y"]]
-    one = run(page, build, "/tables", "tables", {"index": 1, "max_rows": 1})
+    assert (keys["id"], keys["caption"]) == (None, None)
+    assert (bare["headers"], bare["rows"]) == ([], [["x", "y"]])
+    assert (empty["headers"], empty["rows"], empty["total_rows"]) == ([], [], 0)
+    one = run(page, build, "/tables", "tables", {"index": 1, "max_rows": 1})["tables"]
     assert len(one) == 1
     assert one[0]["rows"] == [["a", "1"]]
     assert one[0]["total_rows"] == 2
-    assert run(page, build, "/tables", "tables", {"index": 9}) == []
+    assert run(page, build, "/tables", "tables", {"index": 9})["tables"] == []
+
+
+def test_tables_keep_their_json_within_the_limit(page: Any, build: ModuleType) -> None:
+    big = run(page, build, "/big-table", "tables", {"max_rows": 1000})
+    assert big["truncated"] is True
+    first, second = big["tables"]
+    assert first["total_rows"] == 300
+    assert 20 < len(first["rows"]) < 300
+    assert first["rows"][0][0].endswith("…")
+    assert second["total_rows"] == 1
+    assert len(json.dumps(big, separators=(",", ":"), ensure_ascii=False)) <= 20000 + 100
 
 
 def test_items(page: Any, build: ModuleType) -> None:
     fields = {"text": ".t", "author": ".by", "link": ".by@href", "tags": ".tag*", "self": "", "all": "*"}
-    items = run(page, build, "/items", "items", {"item": ".q", "fields": fields})
+    result = run(page, build, "/items", "items", {"item": ".q", "fields": fields})
+    items = result["items"]
+    assert result["truncated"] is False
     assert items[0] == {
         "text": "To be",
         "author": "Ann",
@@ -211,33 +288,179 @@ def test_items(page: Any, build: ModuleType) -> None:
         "self": "To beAnn xy",
         "all": ["To beAnn xy"],
     }
-    assert items[1]["author"] is None
-    assert items[1]["link"] is None
-    assert items[1]["tags"] == ["z"]
+    assert (items[1]["author"], items[1]["link"], items[1]["tags"]) == (None, None, ["z"])
     assert items[2]["tags"] == []
-    assert run(page, build, "/items", "items", {"item": ".q", "fields": {"t": ".t"}, "limit": 1}) == [{"t": "To be"}]
-    assert run(page, build, "/items", "items", {"item": ".q"}) == [{}, {}, {}]
-    pics = run(page, build, "/items", "items", {"item": ".pic", "fields": {"src": "@src", "cls": "@class"}})
-    assert pics == [{"src": f"{ORIGIN}/p.png", "cls": "pic"}]
+    one = run(page, build, "/items", "items", {"item": ".q", "fields": {"t": ".t"}, "limit": 1})
+    assert one["items"] == [{"t": "To be"}]
+    assert run(page, build, "/items", "items", {"item": ".q"})["items"] == [{}, {}, {}]
+    fields = {"src": "@src", "cls": "@class", "x": "@alt"}
+    pics = run(page, build, "/items", "items", {"item": ".pic", "fields": fields})
+    assert pics["items"] == [{"src": f"{ORIGIN}/p.png", "cls": "pic", "x": None}]
+    many = run(page, build, "/many", "items", {"item": ".it", "fields": {"t": "span"}, "limit": 1000})
+    assert many["truncated"] is True
+    assert 10 < len(many["items"]) < 300
+    assert many["items"][0]["t"].endswith("…")
 
 
 def test_pager(page: Any, build: ModuleType) -> None:
-    assert run(page, build, "/pager-rel", "pager") == {"next": f"{ORIGIN}/p2", "prev": f"{ORIGIN}/p0"}
-    assert run(page, build, "/pager-text", "pager") == {"next": f"{ORIGIN}/p3", "prev": f"{ORIGIN}/p1"}
-    assert run(page, build, "/pager-disabled", "pager") == {"next": None, "prev": None}
-    assert run(page, build, "/pager-none", "pager") == {"next": None, "prev": None}
+    none = {"next": None, "prev": None, "next_control": False, "prev_control": False}
+    assert run(page, build, "/pager-rel", "pager") == {
+        "next": f"{ORIGIN}/p2",
+        "prev": f"{ORIGIN}/p0",
+        "next_control": True,
+        "prev_control": True,
+    }
+    assert run(page, build, "/pager-text", "pager") == {
+        "next": f"{ORIGIN}/p3",
+        "prev": f"{ORIGIN}/p1",
+        "next_control": True,
+        "prev_control": True,
+    }
+    assert run(page, build, "/pager-buttons", "pager") == {
+        "next": None,
+        "prev": None,
+        "next_control": True,
+        "prev_control": True,
+    }
+    assert run(page, build, "/pager-disabled", "pager") == none
+    assert run(page, build, "/pager-class", "pager") == none
+    assert run(page, build, "/pager-none", "pager") == none
 
 
 def test_downloads(page: Any, build: ModuleType) -> None:
-    found = run(page, build, "/article", "downloads")
-    assert found == [
+    result = run(page, build, "/article", "downloads")
+    assert result["truncated"] is False
+    assert result["downloads"] == [
         {"text": "Report CSV", "href": f"{ORIGIN}/data/report.csv", "ext": "csv"},
         {"text": "Archive", "href": f"{ORIGIN}/data/archive.ZIP", "ext": "zip"},
         {"text": "Generated", "href": f"{ORIGIN}/get?id=1", "ext": None},
+        {"text": "Titled JSON", "href": f"{ORIGIN}/data/titled.json", "ext": "json"},
     ]
-    assert run(page, build, "/article", "downloads", {"ext": ["HTML"]}) == [
+    assert run(page, build, "/article", "downloads", {"ext": ["HTML"]})["downloads"] == [
         {"text": "Generated", "href": f"{ORIGIN}/get?id=1", "ext": None},
         {"text": "Page", "href": f"{ORIGIN}/page.html", "ext": "html"},
     ]
-    assert run(page, build, "/article", "downloads", {"match": "archive"})[0]["ext"] == "zip"
-    assert len(run(page, build, "/article", "downloads", {"limit": 1})) == 1
+    assert run(page, build, "/article", "downloads", {"match": "archive"})["downloads"][0]["ext"] == "zip"
+    assert run(page, build, "/article", "downloads", {"match": "nothing-matches"})["downloads"] == []
+    assert len(run(page, build, "/article", "downloads", {"limit": 1})["downloads"]) == 1
+    many = run(page, build, "/many", "downloads", {"limit": 500})
+    assert many["truncated"] is True
+    assert 50 < len(many["downloads"]) < 500
+
+
+# -- block coverage of the helper code ---------------------------------------------------------------------------
+
+Call = tuple[str, str, dict[str, Any] | None]
+
+COVERAGE_CALLS: list[Call] = [
+    ("/long", "page_info", None),
+    ("/late", "wait_for", {"selector": "#late", "timeout_ms": 5000}),
+    ("/late", "wait_for", {"selector": "#late", "visible": True}),
+    ("/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 300}),
+    ("/late", "wait_for", {"selector": "#never", "timeout_ms": "x"}),
+    ("/article", "text", None),
+    ("/article", "text", {"selector": "#nope"}),
+    ("/tables", "text", None),
+    ("/long", "text", {"max_chars": 500}),
+    ("/escapes", "text", {"max_chars": 16000}),
+    ("/article", "links", None),
+    ("/article", "links", {"match": "other"}),
+    ("/article", "links", {"match": "/data/report"}),
+    ("/article", "links", {"same_origin": True, "limit": 2}),
+    ("/many", "links", {"limit": 500, "match": "/item/"}),
+    ("/article", "links", {"selector": "nav"}),
+    ("/article", "links", {"selector": "#nope"}),
+    ("/tables", "tables", None),
+    ("/tables", "tables", {"selector": "body"}),
+    ("/tables", "tables", {"selector": "#nope"}),
+    ("/tables", "tables", {"index": 1, "max_rows": 1}),
+    ("/big-table", "tables", {"max_rows": 1000}),
+    ("/items", "items", {"item": ".q", "fields": {"t": ".t", "a": ".by", "l": ".by@href", "g": ".tag*", "s": "*"}}),
+    ("/items", "items", {"item": ".pic", "fields": {"src": "@src", "cls": "@class", "x": "@alt", "self": ""}}),
+    ("/items", "items", {"item": ".q", "limit": 1, "selector": "#list"}),
+    ("/items", "items", {"item": ".q", "selector": "#nope"}),
+    ("/many", "items", {"item": ".it", "fields": {"t": "span"}, "limit": 1000}),
+    ("/pager-rel", "pager", None),
+    ("/pager-text", "pager", None),
+    ("/pager-buttons", "pager", None),
+    ("/pager-disabled", "pager", None),
+    ("/pager-class", "pager", None),
+    ("/pager-none", "pager", None),
+    ("/article", "downloads", None),
+    ("/article", "downloads", {"ext": ["html"], "match": "page|generated"}),
+    ("/article", "downloads", {"match": "archive"}),
+    ("/article", "downloads", {"limit": 1, "selector": "main"}),
+    ("/article", "downloads", {"selector": "#nope"}),
+    ("/many", "downloads", {"limit": 500}),
+]
+FALLBACK_CALLS: list[Call] = [
+    ("/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 0}),
+    ("/late", "wait_for", {"selector": "#late", "visible": True}),
+    ("/article", "links", {"limit": 1}),
+    ("/article", "text", None),
+    ("/tables", "tables", None),
+    ("/pager-text", "pager", None),
+]
+IGNORED = re.compile(r"[\s;,(){}\[\]]*")
+"""V8 reports the closing brace after a return or break as a block of its own; such ranges hold no code."""
+
+
+def _uncovered(source: str, functions: list[dict[str, Any]], start: int, end: int) -> set[int]:
+    """Offsets (relative to start) of [start, end) whose innermost coverage range has count 0."""
+    ranges = sorted(
+        ((r["startOffset"], r["endOffset"], r["count"]) for f in functions for r in f["ranges"]),
+        key=lambda item: item[1] - item[0],
+    )
+    out = set()
+    for offset in range(start, end):
+        for low, high, count in ranges:
+            if low <= offset < high:
+                if count == 0:
+                    out.add(offset - start)
+                break
+    return out
+
+
+def _snippets(template: str, offsets: set[int]) -> list[str]:
+    spans: list[list[int]] = []
+    for offset in sorted(offsets):
+        if spans and offset == spans[-1][1]:
+            spans[-1][1] += 1
+        else:
+            spans.append([offset, offset + 1])
+    texts = (template[low:high] for low, high in spans)
+    return [text for text in texts if not IGNORED.fullmatch(text)]
+
+
+def test_every_block_of_every_helper_runs(page: Any, build: ModuleType) -> None:
+    helpers = build.load()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Debugger.enable")
+    cdp.send("Profiler.enable")
+    cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
+    missing: dict[str, set[int]] = {}
+    calls = [(call, False) for call in COVERAGE_CALLS] + [(call, True) for call in FALLBACK_CALLS]
+    for (path, name, args), fallback in calls:
+        page.goto(ORIGIN + path)
+        if fallback:
+            page.evaluate("Element.prototype.checkVisibility = undefined")
+        cdp.send("Profiler.takePreciseCoverage")
+        expression = helpers[name].expression(args)
+        if (args or {}).get("selector") == "#nope":
+            with pytest.raises(sync_api.Error, match="no element matches"):
+                page.evaluate(expression)
+        else:
+            page.evaluate(expression)
+        template = helpers[name].template
+        code_end = template.index(build.PLACEHOLDER)
+        for script in cdp.send("Profiler.takePreciseCoverage")["result"]:
+            source = cdp.send("Debugger.getScriptSource", {"scriptId": script["scriptId"]})["scriptSource"]
+            start = source.find(f"/*dfx-bu:{name}@")
+            if start < 0:
+                continue
+            gaps = _uncovered(source, script["functions"], start, start + code_end)
+            missing[name] = gaps if name not in missing else missing[name] & gaps
+    cdp.send("Profiler.stopPreciseCoverage")
+    assert set(missing) == set(helpers)
+    report = {name: _snippets(helpers[name].template, gaps) for name, gaps in missing.items()}
+    assert report == {name: [] for name in helpers}, json.dumps(report, indent=1)

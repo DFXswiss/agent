@@ -6,12 +6,12 @@ version in the browser.action record.
 
 ## downloads
 
-[{text, href, ext}]: links to files (extensions in `ext`, default csv, tsv, json, xml, txt, pdf, zip, gz, xlsx, xls) under `selector`; `match` filters text or href; at most limit (<= 500, default 100).
+{downloads: [{text, href, ext}], truncated}: links to files (extensions in `ext`, default csv, tsv, json, xml, txt, pdf, zip, gz, xlsx, xls, or a download attribute) under `selector`; `match` filters text or href; at most limit (default 100, at most 500).
 
 ```js
-/*dfx-bu:downloads@ab4782ae*/(async()=>{
+/*dfx-bu:downloads@d9dd4927*/(async()=>{
 const clip = (s, n) => {
-s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const root = (sel) => {
@@ -19,67 +19,98 @@ const r = sel ? document.querySelector(sel) : document.querySelector('main,[role
 if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
+const LIMIT = 20000;
+const fit = (list, room) => {
+let used = 0;
+let kept = 0;
+for (const x of list) {
+used += JSON.stringify(x).length + 1;
+if (used > room) break;
+kept += 1;
+}
+const cut = kept < list.length;
+list.length = kept;
+return cut;
+};
 return(async (a) => {
 const ext = (a.ext || ['csv', 'tsv', 'json', 'xml', 'txt', 'pdf', 'zip', 'gz', 'xlsx', 'xls']).map((x) => String(x).toLowerCase());
 const re = a.match ? new RegExp(a.match, 'i') : null;
+const limit = Math.min(Number(a.limit) || 100, 500);
 const out = [];
 for (const e of root(a.selector).querySelectorAll('a[href]')) {
-const u = new URL(e.href);
-const x = (u.pathname.split('/').pop().split('.').slice(1).pop() || '').toLowerCase();
+const x = (new URL(e.href).pathname.split('/').pop().split('.').slice(1).pop() || '').toLowerCase();
 if (!ext.includes(x) && !e.hasAttribute('download')) continue;
 const text = clip(e.innerText || e.title, 120);
 if (re && !re.test(text) && !re.test(e.href)) continue;
 out.push({ text, href: e.href, ext: x || null });
-if (out.length >= Math.min(Number(a.limit) || 100, 500)) break;
+if (out.length >= limit) break;
 }
-return out;
+return { downloads: out, truncated: fit(out, LIMIT) };
 })(__ARGS__)})()
 ```
 
 ## items
 
-[{field: value}]: one object per element of `item` (CSS) under `selector`; `fields` maps a name to a CSS selector inside the item, "sel@attr" for an attribute, "sel*" for the texts of all matches, "" for the item itself; at most limit (<= 1000, default 200).
+{items: [{field: value}], truncated}: one object per element of `item` (CSS) under `selector`; `fields` maps a name to a CSS selector inside the item, "sel@attr" for an attribute (href and src as absolute URLs), "sel*" for the texts of all matches, "" for the item itself; at most limit (default 200, at most 1000).
 
 ```js
-/*dfx-bu:items@4c829c3b*/(async()=>{
+/*dfx-bu:items@75bf3d9b*/(async()=>{
 const clip = (s, n) => {
-s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const root = (sel) => {
 const r = sel ? document.querySelector(sel) : document.querySelector('main,[role=main],article') || document.body;
 if (!r) throw new Error('no element matches ' + sel);
 return r;
+};
+const LIMIT = 20000;
+const fit = (list, room) => {
+let used = 0;
+let kept = 0;
+for (const x of list) {
+used += JSON.stringify(x).length + 1;
+if (used > room) break;
+kept += 1;
+}
+const cut = kept < list.length;
+list.length = kept;
+return cut;
 };
 return(async (a) => {
 const one = (el, spec) => {
 const all = spec.endsWith('*');
 if (all) spec = spec.slice(0, -1);
 const [sel, attr] = spec.split('@');
-const read = (n) => (attr ? (attr === 'href' || attr === 'src' ? n[attr] || n.getAttribute(attr) : n.getAttribute(attr)) : clip(n.innerText, 500));
+const read = (n) => {
+if (!attr) return clip(n.innerText, 500);
+const v = n.getAttribute(attr);
+return v !== null && (attr === 'href' || attr === 'src') ? new URL(v, location.href).href : v;
+};
 if (all) return [...(sel ? el.querySelectorAll(sel) : [el])].map(read);
 const n = sel ? el.querySelector(sel) : el;
 return n ? read(n) : null;
 };
+const limit = Math.min(Number(a.limit) || 200, 1000);
 const out = [];
 for (const el of root(a.selector).querySelectorAll(a.item)) {
 const o = {};
 for (const [k, spec] of Object.entries(a.fields || {})) o[k] = one(el, String(spec));
 out.push(o);
-if (out.length >= Math.min(Number(a.limit) || 200, 1000)) break;
+if (out.length >= limit) break;
 }
-return out;
+return { items: out, truncated: fit(out, LIMIT) };
 })(__ARGS__)})()
 ```
 
 ## links
 
-[{text, href}]: visible links under `selector`; `match` filters text or href (case-insensitive regular expression), same_origin:true keeps this site only; at most limit (<= 500, default 100).
+{links: [{text, href}], truncated}: visible links under `selector`; `match` filters text or href (case-insensitive regular expression), same_origin:true keeps this site only; at most limit (default 100, at most 500).
 
 ```js
-/*dfx-bu:links@04483a10*/(async()=>{
+/*dfx-bu:links@c2903993*/(async()=>{
 const clip = (s, n) => {
-s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const root = (sel) => {
@@ -88,13 +119,26 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
-if (!e || !e.isConnected) return false;
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
+const LIMIT = 20000;
+const fit = (list, room) => {
+let used = 0;
+let kept = 0;
+for (const x of list) {
+used += JSON.stringify(x).length + 1;
+if (used > room) break;
+kept += 1;
+}
+const cut = kept < list.length;
+list.length = kept;
+return cut;
+};
 return(async (a) => {
 const re = a.match ? new RegExp(a.match, 'i') : null;
+const limit = Math.min(Number(a.limit) || 100, 500);
 const seen = new Set();
 const out = [];
 for (const e of root(a.selector).querySelectorAll('a[href]')) {
@@ -106,9 +150,9 @@ if (a.same_origin && new URL(href).origin !== location.origin) continue;
 if (seen.has(href + text)) continue;
 seen.add(href + text);
 out.push({ text, href });
-if (out.length >= Math.min(Number(a.limit) || 100, 500)) break;
+if (out.length >= limit) break;
 }
-return out;
+return { links: out, truncated: fit(out, LIMIT) };
 })(__ARGS__)})()
 ```
 
@@ -129,16 +173,15 @@ w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: 
 
 ## pager
 
-{next, prev}: the URL of the next and previous page (rel=next/prev, then a visible link or button text such as Next, ›, », Weiter); a disabled control gives null.
+{next, prev, next_control, prev_control}: the URL of the next and previous page (rel=next/prev, then a visible link or button whose text, aria-label or title is Next, ›, », Weiter ...), and whether a usable control exists. A usable button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A disabled control or none gives null and false.
 
 ```js
-/*dfx-bu:pager@6b85e22f*/(async()=>{
+/*dfx-bu:pager@91fa376d*/(async()=>{
 const clip = (s, n) => {
-s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const shown = (e) => {
-if (!e || !e.isConnected) return false;
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -146,28 +189,30 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 return(async (a) => {
 const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
-if (r) return r.href;
+if (r) return [r.href, true];
 const re = new RegExp('^(' + words + ')$', 'i');
 for (const e of document.querySelectorAll('a[href],button,[role=link],[role=button]')) {
-const s = clip(e.innerText || e.getAttribute('aria-label') || e.title, 40).replace(/[\s→←]+/g, ' ').trim();
+const s = clip(e.innerText || e.getAttribute('aria-label') || e.title, 40).replace(/[→←]/g, '').trim();
 if (!re.test(s) || !shown(e)) continue;
-if (e.disabled || e.getAttribute('aria-disabled') === 'true' || /disabled/.test(e.className)) return null;
-return e.href || null;
+if (e.disabled || e.getAttribute('aria-disabled') === 'true' || /\bdisabled\b/.test(e.className)) break;
+return [e.href || null, true];
 }
-return null;
+return [null, false];
 };
-return { next: pick('next', 'next|next page|›|»|>|weiter|nächste|suivant'), prev: pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent') };
+const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächste|suivant');
+const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
+return { next, prev, next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
 ```
 
 ## tables
 
-[{index, id, caption, headers, rows, total_rows}]: the visible tables under `selector` (or table number `index`), header cells from thead or the first row of th, at most max_rows rows each (<= 1000, default 200).
+{tables: [{index, id, caption, headers, rows, total_rows}], truncated}: the visible tables under `selector` (or table number `index`) with their visible rows, header cells from thead or the first row of th, at most max_rows rows each (default 200, at most 1000); total_rows counts all visible body rows.
 
 ```js
-/*dfx-bu:tables@64957ffd*/(async()=>{
+/*dfx-bu:tables@c5eebb1d*/(async()=>{
 const clip = (s, n) => {
-s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const root = (sel) => {
@@ -176,41 +221,60 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
-if (!e || !e.isConnected) return false;
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+};
+const LIMIT = 20000;
+const fit = (list, room) => {
+let used = 0;
+let kept = 0;
+for (const x of list) {
+used += JSON.stringify(x).length + 1;
+if (used > room) break;
+kept += 1;
+}
+const cut = kept < list.length;
+list.length = kept;
+return cut;
 };
 return(async (a) => {
 const max = Math.min(Number(a.max_rows) || 200, 1000);
 const all = [...root(a.selector).querySelectorAll('table')].filter(shown);
 const picked = Number.isInteger(a.index) ? [all[a.index]].filter(Boolean) : all;
-return picked.map((t) => {
+const tables = picked.map((t) => {
 const cells = (r) => [...r.cells].map((c) => clip(c.innerText, 200));
-let rows = [...t.rows].filter(shown);
-let headers = [];
 const head = t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : null;
-if (head) headers = cells(head);
-else if (rows.length && [...rows[0].cells].every((c) => c.tagName === 'TH')) headers = cells(rows[0]);
-rows = rows.filter((r) => r !== head && !(t.tHead && t.tHead.contains(r)) && !(t.tFoot && t.tFoot.contains(r)));
-if (!head && headers.length) rows = rows.slice(1);
+let rows = [...t.rows].filter((r) => shown(r) && !(t.tHead && t.tHead.contains(r)) && !(t.tFoot && t.tFoot.contains(r)));
+let headers = head ? cells(head) : [];
+if (!head && rows.length && [...rows[0].cells].every((c) => c.tagName === 'TH')) {
+headers = cells(rows[0]);
+rows = rows.slice(1);
+}
 const body = rows.map(cells).filter((r) => r.some((c) => c));
 return {
 index: all.indexOf(t), id: t.id || null, caption: t.caption ? clip(t.caption.innerText, 200) : null,
 headers, rows: body.slice(0, max), total_rows: body.length,
 };
 });
+let room = LIMIT - JSON.stringify(tables.map((t) => ({ ...t, rows: [] }))).length;
+let truncated = false;
+for (const t of tables) {
+if (fit(t.rows, room)) truncated = true;
+room -= JSON.stringify(t.rows).length;
+}
+return { tables, truncated };
 })(__ARGS__)})()
 ```
 
 ## text
 
-{url, title, chars, text}: the visible text of `selector` (default main/article/body) as compact markdown lines: headings with #, list items with -, table rows with |; at most max_chars (<= 20000, default 6000).
+{url, title, chars, truncated, text}: the visible text of `selector` (default main/article/body) as compact markdown lines: headings with #, list items with -, table rows with |; at most max_chars (default 6000, at most 16000).
 
 ```js
-/*dfx-bu:text@49b5d644*/(async()=>{
+/*dfx-bu:text@3170c46f*/(async()=>{
 const clip = (s, n) => {
-s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const root = (sel) => {
@@ -219,51 +283,50 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
-if (!e || !e.isConnected) return false;
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
+const LIMIT = 20000;
 return(async (a) => {
-const max = Math.min(Number(a.max_chars) || 6000, 20000);
+const max = Math.min(Number(a.max_chars) || 6000, 16000);
 const out = [];
 const block = /^(P|DIV|SECTION|ARTICLE|LI|TR|H[1-6]|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|CAPTION|HEADER|FOOTER|NAV)$/;
 const inner = 'p,div,section,article,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre,dt,dd,figcaption,caption,header,footer,nav,table,ul,ol';
 const walk = (n) => {
-if (n.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) || !shown(n)) return;
+if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) || !shown(n)) return;
 if (n.tagName === 'TR') {
 out.push('| ' + [...n.cells].map((c) => clip(c.innerText, 80)).join(' | ') + ' |');
 return;
 }
-const leaf = !n.querySelector(inner);
-if (leaf && block.test(n.tagName)) {
-const s = clip(n.innerText, 400);
-if (s) out.push((/^H[1-6]$/.test(n.tagName) ? '#'.repeat(+n.tagName[1]) + ' ' : n.tagName === 'LI' ? '- ' : '') + s);
-return;
-}
-if (leaf) {
-const s = clip(n.innerText, 400);
-if (s) out.push(s);
-return;
-}
+if (n.querySelector(inner)) {
 for (const c of n.children) walk(c);
+return;
+}
+const s = clip(n.innerText, 400);
+if (!s) return;
+const head = /^H[1-6]$/.test(n.tagName) ? '#'.repeat(+n.tagName[1]) + ' ' : n.tagName === 'LI' ? '- ' : '';
+out.push((block.test(n.tagName) ? head : '') + s);
 };
 walk(root(a.selector));
-const lines = out.filter((s, i) => s !== out[i - 1]);
-let text = lines.join('\n');
-if (text.length > max) text = text.slice(0, max - 13) + '\n[…truncated]';
-return { url: location.href, title: document.title, chars: text.length, text };
+let text = out.filter((s, i) => s !== out[i - 1]).join('\n');
+let truncated = text.length > max;
+text = text.slice(0, max);
+while (JSON.stringify(text).length > LIMIT) {
+text = text.slice(0, Math.floor(text.length * 0.9));
+truncated = true;
+}
+return { url: location.href, title: document.title, chars: text.length, truncated, text };
 })(__ARGS__)})()
 ```
 
 ## wait_for
 
-{found, ms}: waits until `selector` exists (and is visible with visible:true), at most timeout_ms (<= 15000).
+{found, ms}: waits until the CSS `selector` matches (and is visible with visible:true), at most timeout_ms (default 10000, at most 15000). browser_wait waits for a text, a URL or a time; this waits for an element, e.g. the rows of a table that an Ajax call renders.
 
 ```js
-/*dfx-bu:wait_for@644a645f*/(async()=>{
+/*dfx-bu:wait_for@ffe95828*/(async()=>{
 const shown = (e) => {
-if (!e || !e.isConnected) return false;
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';

@@ -4,6 +4,11 @@ Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/be
 file holds the session IDs, the `get_usage` rows and each run's answer and trace. One run per scenario and arm, so the
 figures show a direction, not a statistic.
 
+The runs used the prompts and helpers of commit `7cdf730` (`items@4c829c3b`, `tables@64957ffd`, `text@49b5d644`,
+`wait_for@644a645f`, `downloads@ab4782ae`). The first review afterwards changed the helpers (bounded answers, `pager`
+for script buttons, answers wrapped as `{links|tables|items|downloads, truncated}`), so `dist/` and `bench/prompts/`
+now carry newer versions; a new run would use those.
+
 Model of every run: `claude-opus-5-5`.
 
 | Scenario | Arm | Success | Fields | Runtime s | VM start s | Net s | Requests | Input tok | Output tok | Cache read tok | Cache write tok | Cost USD | Browser calls | Evaluate (helper) | Pages recorded | Seq gaps |
@@ -39,11 +44,15 @@ Notes on the columns:
    two platform faults (below): of its 25 browser calls, 7 are refused actions and 8 the coordinate workaround.
 3. **Runtime: no clear direction.** Net time was longer with the helpers in multipage (output tokens) and table
    (platform faults), shorter in download (30 s vs. 69 s, the `downloads` helper found the link in one call).
-4. **Record coverage: better with the helpers.** Every helper call is named in the record by its header
-   (`/*dfx-bu:<name>@<sha8>*/`, 15 of 15 helper calls); the baseline's 13 ad-hoc expressions are recorded too but only
-   as code (first 1024 characters). In the table scenario the baseline read all 57 rows from the page's Ajax data in
-   memory, so 47 of the rows it used never appeared on screen and are in no picture of the record; the helper run
-   filtered with the search box and read the two visible result pages, so the pictures show every row it used.
+4. **Record coverage: better with the helpers** (derived from the traces the runs reported; the encrypted
+   `browser.action` events were not read, the subagent sessions cannot read them, a person with `task:read` can check
+   them in the web or with `agent-platform browser show`). The runs reported 15 helper calls; a helper expression
+   starts with its header (`/*dfx-bu:<name>@<sha8>*/`, built by `build.py`, well within the 1024 characters the
+   record keeps), so each of them is identifiable in its entry. The baseline's 13 ad-hoc expressions are recorded too,
+   but only as code. In the table scenario the baseline read all 57 rows from the page's in-memory Ajax data, so 47 of
+   the rows it used were never rendered; the helper run filtered with the search box and read the two result pages
+   with `tables`, which reads rendered, visible rows only. Whether every one of those rows is also inside the
+   viewport picture of an entry (960 px wide, the viewport only) was not checked.
 
 ## Conclusion for agent.dfx.swiss
 
@@ -54,8 +63,8 @@ Notes on the columns:
   persistent context) or a small runner tool `browser_helper {name, args}` that expands the built expression, so the
   model sends a few tokens and the record still carries the header. That is a change of runner and image (ADR-085
   section 5) and therefore a follow-up with its own review, not part of this pilot.
-- The record-coverage rule ("read what is visible, open every page with `browser_navigate`") is worth adopting in the
-  harness rules independently of the helpers.
+- The record-coverage rule ("read what is rendered, open every page with `browser_navigate`") is worth adopting in
+  the harness rules independently of the helpers.
 
 ## Platform faults found during the runs
 

@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.3.0", "coverage>=7.10.7"]
+test = ["pytest>=8.3.0", "coverage>=7.10.7", "playwright>=1.65"]
 # Platform runner stack (src/agent_runner, docs/platform/spec/00-overview.md section 4); agent_guest and
 # agent_doubles use the standard library only.
 platform = [

@@ -9,8 +9,25 @@ uses the `browser_*` tools alone.
 - Every browser action runs through the existing `browser_*` tools in the temporary browser VM: live picture,
   encryption, isolation and the `browser.action` record stay as they are. The helpers are page-side JavaScript passed
   to `browser_evaluate`; there is no CDP connection from the session, no Browser Use Cloud, no further model access
-  and no change to the runner, the image or production.
+  and no change to the browser image (`workvm-browser`).
+- The pilot itself needs no runner change. The same pull request fixes one runner fault the pilot found
+  (`src/agent_runner/workvm/journal.py`, see "Blockers and platform faults"); like everything here it reaches
+  production only after a human merge and a release.
 - Only public pages, read-only, without sign-in.
+
+## Reused and new
+
+| What | Where | Reused or new |
+|---|---|---|
+| `browser_evaluate` (one expression, JSON answer ≤ 24000 characters) | `images/workvm/files/usr/local/bin/workvm-browser:51`, `:672-679`; ADR-085 section 3 | reused, unchanged |
+| `browser_navigate`, `browser_download`, `browser_click`, `browser_select`, `browser_type`, `browser_wait` | ADR-085 section 3, `src/agent_runner/workvm/browser.py` | reused, unchanged |
+| The record keeps 1024 characters of the expression | `src/agent_runner/workvm/browser.py:94` (`EVENT_TEXT_LIMIT`), `:143-173` (`describe`) | reused; the header `/*dfx-bu:<name>@<sha8>*/` is new and fits into it |
+| `page_info` fields | browser-harness `src/browser_harness/helpers.py:207-231` | adapted (MIT, `THIRD_PARTY.md`) |
+| `wait_for` visibility test and polling | browser-harness `src/browser_harness/helpers.py:603-631` | adapted; new because `browser_wait` waits for a text, a URL or a time, not for a CSS selector |
+| `text`, `links`, `tables`, `items`, `pager`, `downloads`, `fit` | `pilots/browser_use/helpers.js` | new |
+| Expression builder with record header | `pilots/browser_use/build.py` | new |
+| Comparison (scenarios, prompts, truth, scoring, report) | `pilots/browser_use/bench.py`, `bench/` | new |
+| Machine `target` only for work VM tools | `src/agent_runner/workvm/journal.py` (`machine`) | fix of existing code |
 
 ## Contents
 
@@ -73,9 +90,10 @@ Full table, notes and conclusion: [`bench/RESULTS.md`](bench/RESULTS.md). In sho
   repeats as output in every `browser_evaluate` call (output tokens 2.3–3.9× in multipage and table).
 - **Runtime:** no clear direction (download faster with helpers, multipage and table slower; table/helpers was hit by
   two platform faults).
-- **Record coverage:** better with helpers: every helper call is named by its header in the record, and the helper run
-  of the table scenario read only visible rows, while the baseline read 47 rows from page memory that appear in no
-  picture of the record.
+- **Record coverage** (from the traces the runs reported, not from reading the record): better with helpers. Every
+  helper expression starts with its header, so each of the 15 reported helper calls is identifiable in its
+  `browser.action` entry; the helper run of the table scenario read only rendered rows, while the baseline read 47
+  rows from the page's in-memory data that were never rendered.
 - **Next step** (not in this pilot): offer the helpers by name (an init script of `workvm-browser` or a runner tool
   `browser_helper {name, args}`), so the model sends a few tokens instead of the code.
 
@@ -92,6 +110,12 @@ Full table, notes and conclusion: [`bench/RESULTS.md`](bench/RESULTS.md). In sho
 ```sh
 python3 pilots/browser_use/build.py            # regenerate dist/
 python3 pilots/browser_use/build.py --check
-pip install playwright && playwright install chromium   # only for the browser tests
+pip install -e ".[test]"                       # includes playwright
+playwright install chromium                     # or a Chrome/Chromium on the PATH
 pytest tests/pilots -q
 ```
+
+`tests/pilots/test_browser_use_helpers.py` runs every helper in Chromium against local fixture pages, checks that
+every answer stays within the `browser_evaluate` limit, and measures V8 block coverage of the helper code
+(`test_every_block_of_every_helper_runs` fails for any block that never ran). Without a Chromium the browser tests are
+skipped; GitHub's Ubuntu runners have Google Chrome, which the tests use when Playwright's own Chromium is missing.
