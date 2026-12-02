@@ -317,8 +317,8 @@ machine-id at first boot (cloud-init new instance-id).
   new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
   ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
   call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
-  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. Every start of the runner (workgroup and work VMs) waits
-  for its turn: at most three `limactl start` run at once; a failed start counts in
+  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
+  the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
@@ -571,8 +571,9 @@ use. The work VM and its free browser (`workvm_browse`) stay as they are and unw
   cancellation; a failed deletion stays `deleting` for the sweep.
 - **Failure and restart** (idea 44): a call that runs into its time limit answers `ok:false` with `error` "timeout"
   and keeps the VM (a slow page is not a failure). Only when the helper then does not answer a probe (`selftest`, 10 s)
-  or the VM is gone, the VM is deleted (`vm_lost`). A runner restart deletes every VM (`restart`, §7) but keeps the
-  browser sessions open. The next call of an open browser session without a live VM obtains a fresh VM, writes
+  or the VM is gone, the VM is deleted (`vm_lost`). A runner restart deletes the browser VMs (with the run and login
+  VMs: their owner went with the old process; `restart`, §7 - task and session work VMs are adopted, ADR-059
+  addendum 5) but keeps the browser sessions open. The next call of an open browser session without a live VM obtains a fresh VM, writes
   `browser.state` `restarted` (reason `vm_lost` or `restart`) and answers with the `notice` "The browser VM failed and
   was started again; open pages, cookies and sign-ins are gone." – `browser_navigate {url}` runs on the fresh VM, any
   other tool answers `ok:false` with that notice and the blank page. `seq` continues; idle still closes such a

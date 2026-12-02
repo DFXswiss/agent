@@ -203,7 +203,7 @@ def run10(
     token: str = TOKEN,
     extra: Mapping[str, Any] | None = None,
 ) -> None:
-    """The kit around `body`; `extra` adds fields to the acting user's GitHub record (e.g. its `signing_key`)."""
+    """`extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
     guest = guest or FilesGuest(root=root / "guest")
 
     async def main() -> None:

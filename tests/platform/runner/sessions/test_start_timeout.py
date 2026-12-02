@@ -4,18 +4,24 @@ section 6.1; AUD-01 A-05, decisions/KOR-02.md). Store, start, outbox and the fak
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from agent_runner.errors import RunnerError
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions import records
 from agent_runner.sessions.service import ATTRIBUTE, SessionService
 from agent_runner.sessions.start import Starter
-from agent_runner.startguard import reconcile
-from agent_runner.startguard.reconcile import AGENT_START_TIMEOUT_S, STEPS
+from agent_runner.startguard import counts, reconcile
+from agent_runner.startguard.reconcile import AGENT_START_MAX_S, AGENT_START_TIMEOUT_S, STEPS, Watch
+from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import Kit, desired, kit, session_id
+from .kit import Kit, desired, guest_unreachable, kit, session_id
 
 
 def run(rig: Rig, body: Any) -> None:
@@ -37,24 +43,48 @@ async def started(env: Any) -> tuple[Kit, SessionService, list[float]]:
     return found, service, now
 
 
-async def step(env: Any) -> None:
+async def step(env: Any, *, wait: bool = True) -> None:
+    """One run of the step; `wait`: until what it started in the background (a start set up again) has ended."""
     await STEPS[0].run(Run(context=env.context, sync=env.sync, book=book_for(env.context)))
+    service = getattr(env.context, ATTRIBUTE, None)
+    if wait and isinstance(service, SessionService):
+        await service.idle()
     await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
 
 
-def test_a_session_left_agent_starting_fails_after_the_deadline(rig: Rig) -> None:
+def test_the_runner_sets_a_start_without_progress_up_again_on_another_vm(rig: Rig) -> None:
+    """HOT-42: a start whose agent makes no progress (here its guest does not even answer its metrics) is set up again
+    by the runner itself on another VM - the session stays `agent_starting`, its old guest session is stopped -, and
+    is watched there from the start. When it makes no progress there either, the session ends `capacity_exhausted`, so
+    the hub creates the next attempt of the task at once (`agent_hub.sessions.retry`): the task never fails."""
+
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
         sid = session_id()
+        old = (await found.stored(sid)).vm_id
         await step(env)
         now[0] += AGENT_START_TIMEOUT_S - 1
         await step(env)
         assert (await found.stored(sid)).state == "agent_starting"
         now[0] += 1
         await step(env)
-        assert (await found.transitions())[-1] == ("failed", "agent_start_failed")
+        moved = await found.stored(sid)
+        assert (moved.state, moved.vm_id != old) == ("agent_starting", True)
+        assert found.vms.calls[-1] == {"session_id": sid, "prefer": [], "avoid": [old]}
         assert ("control", (sid, "stop")) in found.guest.calls
-        assert f"agent_start_timeout session_id={sid}" in "\n".join(found.lines)
+        assert [name for name, _ in found.guest.calls].count("create_session") == 1
+        assert f"runner.session agent_start_timeout session_id={sid} waited_s=120 next=restart" in found.lines
+        assert f"runner.session start_restarted session_id={sid} from_vm={old} vm_id={moved.vm_id}" in found.lines
+        assert ("failed", "capacity_exhausted") not in await found.transitions()
+        await step(env)  # watched again from now on
+        now[0] += AGENT_START_TIMEOUT_S
+        await step(env)
+        assert (await found.transitions())[-1] == ("failed", "capacity_exhausted")
+        assert ("control", (sid, "stop")) in found.guest.calls
+        assert f"runner.session agent_start_timeout session_id={sid} waited_s=120 reason=capacity_exhausted" in (
+            found.lines
+        )
+        assert counts.timeouts(env.context) == 2
         assert reconcile._seen(env.context) == {}
         await step(env)  # an ended session is forgotten
         for _ in range(2):  # stops in the background share one task set
@@ -74,7 +104,7 @@ def test_progress_a_running_task_or_no_service_reset_the_count(rig: Rig) -> None
         assert sid in reconcile._seen(env.context)
         busy: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         service.tasks[sid] = asyncio.ensure_future(busy)  # its start or stop runs
-        await step(env)
+        await step(env, wait=False)
         assert reconcile._seen(env.context) == {}
         del service.tasks[sid]
         busy.cancel()
@@ -83,7 +113,7 @@ def test_progress_a_running_task_or_no_service_reset_the_count(rig: Rig) -> None
         assert (await found.stored(sid)).state == "agent_starting"
         async with env.pool.connection() as conn:  # ended meanwhile by the journal: nothing more to do
             await conn.execute("UPDATE runner.session SET state = 'failed' WHERE id = %s", (sid,))
-        reconcile._seen(env.context)[sid] = 0.0
+        reconcile._seen(env.context)[sid] = Watch(0.0, 0.0)
         await step(env)
         assert reconcile._seen(env.context) == {}
         setattr(env.context, reconcile.SEEN, {})
@@ -92,10 +122,146 @@ def test_progress_a_running_task_or_no_service_reset_the_count(rig: Rig) -> None
     run(rig, body)
 
 
+def test_an_agent_that_makes_progress_keeps_its_start(rig: Rig) -> None:
+    """HOT-42, one workgroup VM on 1 December: agents there needed 130-1229 s to `tools_ready`; the first session got
+    there only after it had been failed. A start whose sandbox keeps using CPU goes on; one that stops making
+    progress, or that takes longer than `AGENT_START_MAX_S`, gets the next attempt."""
+
+    async def body(env: Any) -> None:
+        found, _service, now = await started(env)
+        sid = session_id()
+        reconcile._restarted(env.context).add(sid)  # set up again once already: the next timeout ends it
+        found.guest.cpu_usec = {sid: 4_000_000}
+        await step(env)
+        for used in (4_000_000, 9_000_000):  # the first look sees CPU time, the second sees it grow
+            now[0] += AGENT_START_TIMEOUT_S
+            found.guest.cpu_usec = {sid: used}
+            await step(env)
+            assert (await found.stored(sid)).state == "agent_starting"
+        assert [line for line in found.lines if "agent_start_slow" in line] == [
+            f"runner.session agent_start_slow session_id={sid} waited_s=120 cpu_ms=4000",
+            f"runner.session agent_start_slow session_id={sid} waited_s=240 cpu_ms=9000",
+        ]
+        now[0] += AGENT_START_TIMEOUT_S  # no more CPU time: stuck
+        await step(env)
+        assert (await found.transitions())[-1] == ("failed", "capacity_exhausted")
+        assert any("waited_s=360 reason=capacity_exhausted" in line for line in found.lines)
+
+    run(rig, body)
+
+
+def test_even_a_progressing_start_ends_after_the_longest_start(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, _service, now = await started(env)
+        sid = session_id()
+        await step(env)
+        reconcile._restarted(env.context).add(sid)
+        reconcile._seen(env.context)[sid] = Watch(now[0] - AGENT_START_MAX_S, now[0] - AGENT_START_TIMEOUT_S, 1)
+        found.guest.cpu_usec = {sid: 10**9}
+        await step(env)
+        assert (await found.transitions())[-1] == ("failed", "capacity_exhausted")
+
+    run(rig, body)
+
+
+def test_a_subagent_that_does_not_start_fails_as_before(rig: Rig) -> None:
+    """A subagent lives in its parent's VM and cannot start elsewhere: `agent_start_failed`, no new attempt."""
+
+    async def body(env: Any) -> None:
+        found, _service, now = await started(env)
+        child = session_id(2)
+        report = await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))
+        assert report.started
+        reconcile._restarted(env.context).add(session_id())  # the main session is not the subject here
+        await step(env)
+        now[0] += AGENT_START_TIMEOUT_S
+        found.guest.cpu_usec = {}  # the guest answers, but does not report the session: no progress
+        await step(env)
+        assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
+
+    run(rig, body)
+
+
+def test_a_start_that_cannot_be_set_up_elsewhere_gets_the_hubs_next_attempt(rig: Rig) -> None:
+    """No other VM can be had: the start ends `capacity_exhausted` (the hub's next attempt), never `failed` for good."""
+
+    async def body(env: Any) -> None:
+        found, _service, now = await started(env)
+        sid = session_id()
+        await step(env)
+        found.vms.error = RunnerError("capacity_exhausted", "slot")
+        now[0] += AGENT_START_TIMEOUT_S
+        await step(env)
+        assert (await found.transitions())[-1] == ("failed", "capacity_exhausted")
+        assert f"runner.session start_restart_failed session_id={sid} code=capacity_exhausted" in found.lines
+        assert f"runner.session agent_start_timeout session_id={sid} reason=capacity_exhausted" in found.lines
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_is_left_alone_when_the_journal_moved_it_on(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+        session = await found.stored(sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'working' WHERE id = %s", (sid,))
+        await reconcile._start_again(env.context, service, session)
+        assert not [name for name, _ in found.guest.calls if name in ("create_session", "control")]
+        assert (await found.stored(sid)).vm_id == session.vm_id
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
+        await reconcile._start_again(env.context, service, session)  # gone: nothing either
+        assert not [name for name, _ in found.guest.calls if name in ("create_session", "control")]
+
+    run(rig, body)
+
+
+def test_what_the_runner_cannot_set_up_again(rig: Rig) -> None:
+    """A subagent (its parent's VM), a session of a test workgroup (its task's own VM), a VM that cannot be had and a
+    guest that is not ready: `Starter.restart` answers False and says why."""
+
+    async def body(env: Any) -> None:
+        found, _service, _now = await started(env)
+        sid = session_id()
+        session = await found.stored(sid)
+        starter = Starter(found.session_env)
+        assert not await starter.restart(replace(session, depth=1), desired())
+        assert not await starter.restart(session, desired(vm_dedicated=True))
+        assert not await starter.restart(replace(session, vm_id=None), desired())
+        assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 3
+        found.guest.fail["health"] = guest_unreachable()
+        assert not await starter.restart(session, desired())
+        assert f"runner.session start_restart_failed session_id={sid} code=guest_unreachable" in found.lines
+
+    run(rig, body)
+
+
+def test_the_cpu_time_of_a_session_that_cannot_be_read() -> None:
+    async def no_row(_db: Any, _vm_id: str) -> None:
+        return None
+
+    session = SimpleNamespace(id="s", vm_id=None)
+    env = SimpleNamespace(db=None, client=None)
+    assert asyncio.run(reconcile.cpu_usec(env, session)) is None  # type: ignore[arg-type]
+    session.vm_id = "vm-gone"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(vm_records, "get", no_row)
+        assert asyncio.run(reconcile.cpu_usec(env, session)) is None  # type: ignore[arg-type]
+
+
+def test_the_counter_ignores_a_foreign_value() -> None:
+    context = SimpleNamespace(**{counts.ATTRIBUTE: "x"})
+    assert counts.timeouts(context) == 0
+    counts.count(context)
+    assert counts.timeouts(context) == 1
+
+
 def test_a_session_the_journal_moved_on_between_the_reads_is_not_failed(rig: Rig, monkeypatch: Any) -> None:
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
         sid = session_id()
+        reconcile._restarted(env.context).add(sid)  # its end, decided under the row lock, is the subject
         await step(env)
         now[0] += AGENT_START_TIMEOUT_S
         listed = records.listed
@@ -116,7 +282,7 @@ def test_a_session_the_journal_moved_on_between_the_reads_is_not_failed(rig: Rig
         assert ("control", (sid, "stop")) not in found.guest.calls
         async with env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
-        reconcile._seen(env.context)[sid] = 0.0
+        reconcile._seen(env.context)[sid] = Watch(0.0, 0.0)
         await step(env)  # a session that vanished is not failed either
         assert "agent_start_timeout" not in "\n".join(found.lines)
 

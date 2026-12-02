@@ -124,6 +124,11 @@ class SessionService:
         elif isinstance(task.result(), StartReport):
             self.reports.append(task.result())
 
+    def schedule(self, session_id: str, work: Coroutine[Any, Any, Any]) -> bool:
+        """Run `work` for the session in the background unless a start or stop of it runs (HOT-42: a start set up
+        again elsewhere); False when one runs (`work` is closed)."""
+        return self._spawn(session_id, work)
+
     def schedule_start(self, desired: Desired) -> bool:
         return self._spawn(desired.session_id, self.starter.start(desired))
 

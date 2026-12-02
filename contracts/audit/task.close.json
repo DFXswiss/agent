@@ -2,15 +2,41 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/task.close.json",
   "title": "audit detail task.close",
-  "description": "detail of audit rows with action task.close: task closed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action task.close: task closed - by a person (by user), by the hub, or booked as completed by the system because the pull requests it opened all ended (by system, reason pulls_done, HOT-53: their number, and the epoch, opaque tag, outcome and GitHub's time of the last one that ended). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "by": {
       "type": "string",
       "enum": [
         "user",
-        "hub"
+        "hub",
+        "system"
       ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "pulls_done"
+      ]
+    },
+    "pulls": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "tag": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "merged",
+        "closed"
+      ]
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time"
     }
   },
   "required": [

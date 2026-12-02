@@ -27,8 +27,9 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # 43 + the work VM slots and their capacity (ADR-059 addendum 4) + the admission per kind (05 section 3.8)
     # + the six work VM start counters (13-work-vm.md section 7) + the session placements and room checks (HOT-32)
     # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
-    # session starts (HOT-42) + the counters added since (HOT-44, HOT-46) + the silent work VMs (HOT-45)
-    assert len(names) == 70
+    # session starts and the start timeouts (HOT-42) + the late platform calls (HOT-46) + the rejected outbox items
+    # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
+    assert len(names) == 72
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
     assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text

@@ -28,6 +28,29 @@ const NUMBER_MAX = 2 ** 31 - 1;
 /** GitHub's `mergeable_state` (display only): a lower-case word. */
 const MERGEABLE_STATE_RE = /^[a-z_]{1,32}$/;
 
+/** Codes of a migration finding (HOT-54, `contracts/requests/objects.json` `migration_check`). */
+export const MIGRATION_CODES = ['changed', 'name', 'taken', 'duplicate', 'gap'] as const;
+export type MigrationCode = (typeof MIGRATION_CODES)[number];
+const SERIES_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Findings, new migrations and overlaps a migration check lists at most each. */
+const MIGRATION_LIST_MAX = 20;
+
+/** The migration numbers of an open pull request against its base (HOT-54); only when the base declares series. */
+export interface MigrationCheck {
+  /** Merging would leave a number twice, a gap or a changed migration on the base. */
+  readonly blocked: boolean;
+  readonly findings: readonly {
+    readonly series: string;
+    readonly code: MigrationCode;
+    readonly file: string;
+    /** The number the file has to take (null for `changed`). */
+    readonly free: number | null;
+  }[];
+  readonly added: readonly { readonly series: string; readonly version: number }[];
+  /** Other pull requests on the same base that take one of these numbers (a hint). */
+  readonly overlaps: readonly { readonly number: number; readonly series: string; readonly version: number }[];
+}
+
 /** A pull request a `github.pull_status` request names. */
 export interface PullTarget {
   readonly repo: string;
@@ -54,6 +77,7 @@ export type PullState =
       readonly base_ref: string;
       readonly url: string;
       readonly updated_at: string;
+      readonly migrations?: MigrationCheck;
     }
   | { readonly repo: string; readonly number: number; readonly found: false; readonly code: PullCode };
 
@@ -98,6 +122,41 @@ function isPullList(value: unknown): value is PullTarget[] {
   return new Set(value.map((item) => `${item.repo.toLowerCase()}#${item.number}`)).size === value.length;
 }
 
+const isSeries = (value: unknown): value is string => matches(value, SERIES_RE);
+const isVersion = (value: unknown): value is number => isInt(value, 0, 9999);
+
+const isList = (value: unknown, item: (entry: unknown) => boolean): boolean =>
+  Array.isArray(value) && value.length <= MIGRATION_LIST_MAX && value.every(item);
+
+const isFinding = (value: unknown): boolean =>
+  isRecord(value) &&
+  keysAre(value, ['series', 'code', 'file', 'free']) &&
+  isSeries(value.series) &&
+  (MIGRATION_CODES as readonly unknown[]).includes(value.code) &&
+  typeof value.file === 'string' &&
+  value.file.length >= 1 &&
+  value.file.length <= 255 &&
+  (value.free === null || isInt(value.free, 1, Number.MAX_SAFE_INTEGER));
+
+const isAdded = (value: unknown): boolean =>
+  isRecord(value) && keysAre(value, ['series', 'version']) && isSeries(value.series) && isVersion(value.version);
+
+const isOverlap = (value: unknown): boolean =>
+  isRecord(value) &&
+  keysAre(value, ['number', 'series', 'version']) &&
+  isPullNumber(value.number) &&
+  isSeries(value.series) &&
+  isVersion(value.version);
+
+/** A `migration_check` exactly as the contract allows it (HOT-54). */
+export const isMigrationCheck = (value: unknown): value is MigrationCheck =>
+  isRecord(value) &&
+  keysAre(value, ['blocked', 'findings', 'added', 'overlaps']) &&
+  typeof value.blocked === 'boolean' &&
+  isList(value.findings, isFinding) &&
+  isList(value.added, isAdded) &&
+  isList(value.overlaps, isOverlap);
+
 /** One `pull_state` exactly as the contract allows it. */
 export function isPullState(value: unknown): value is PullState {
   if (!isRecord(value) || !matches(value.repo, PULL_REPO_RE) || !isPullNumber(value.number)) return false;
@@ -107,7 +166,8 @@ export function isPullState(value: unknown): value is PullState {
     );
   return (
     value.found === true &&
-    keysAre(value, FOUND_KEYS) &&
+    keysAre(value, FOUND_KEYS, ['migrations']) &&
+    (value.migrations === undefined || isMigrationCheck(value.migrations)) &&
     typeof value.title === 'string' &&
     value.title.length <= 1024 &&
     (value.state === 'open' || value.state === 'closed') &&

@@ -162,6 +162,9 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-store-pool-timeouts": "0m",  # HOT-42
+    "agent-runner-vm-start-failed": "0m",  # HOT-42
+    "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -379,6 +382,9 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-session-oom",
         "agent-runner-sync-fatal",
         "agent-runner-vm-broken",
+        "agent-runner-store-pool-timeouts",
+        "agent-runner-vm-start-failed",
+        "agent-runner-agent-start-timeout",
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",
         "agent-runner-workvm-unresponsive",

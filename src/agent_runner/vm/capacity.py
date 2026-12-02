@@ -1,18 +1,29 @@
-"""VM capacity of the runner device (docs/platform/spec/05-runner.md section 3.4, 03-api.md section 4.6.2, ADR-009).
+"""VM capacity of the runner device (docs/platform/spec/05-runner.md section 3.4, 03-api.md section 4.6.2, ADR-009,
+ADR-364: the real host is the only limit).
 
-    budget_mib     = physical RAM - host base need   (4 GiB measured, or MEMORY_RESERVE_MIB when set)
-    vm_slots_total = floor(budget_mib / (VM_MEMORY_MIB + VM_HOST_MIB))   (no fixed number, ADR-075 addendum 2)
-    vm_slots_free  = vm_slots_total - (VMs in pool, assigning, running, stopping) - slots of other areas
+    budget_mib   = physical RAM - host base need   (4 GiB measured, or MEMORY_RESERVE_MIB when set)
+    promised_mib = what the VMs of every kind were given: their memory plus their host share (pool, assigning,
+                   running, stopping workgroup VMs, VMs in flight, the VMs other areas report as `Usage`)
+    real room    = physical RAM - memory the host really uses now (`vm_stat`: active + wired + compressor)
+                   - host base need - VMs in flight      (the hard floor: what is really free beyond the reserve)
+    promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit)
+    room_mib     = min(real room, promise room)       the RAM a new VM of any size may take now
 
-Stopped VMs use no slot (the host gets their RAM back on stop). VMs being cloned for the pool count as well (they
-are not in the store yet), so a refill never overbooks. VMs of other runner areas (e.g. work VMs) are reported by
-their `<area>/capacity.py:USAGE` providers as a `Usage` (VM count and memory); they hold their memory and
-`max(count, ceil(memory / VM_MEMORY_MIB))` slots (ADR-075 section 2, decisions/KOR-41.md) - except the part they
-report as yielding (work VMs, ADR-059 addendum 4): workgroup VMs come first, so `slots_free` does not count it and a
-workgroup VM that needs that room gets it through the areas' `RECLAIM` (`slots_yielding`, `slots_free_now`; the pool
-refill uses only `slots_free_now`). `Capacity.heartbeat()` is
-the base `capacity` object of the device row (02-data-model.md section 2.1, also the enrollment body);
-`capacity_low` is the warning threshold of 03-api.md section 4.6.2.
+A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. When the
+host's memory cannot be measured (`measured_used_mib` None: not macOS, the probe failed for longer than
+`VM_STAT_HOLD_S`) or the reading cannot be true (below 0 or above the RAM, `plausible_used_mib`) the real use is taken
+to be the promise: the room is never larger than without measurement, and a broken probe never refuses every VM.
+Stopped VMs hold nothing (the host gets their RAM
+back on stop). VMs of other runner areas (e.g. work VMs) are reported by their `<area>/capacity.py:USAGE` providers as
+a `Usage`; the part they report as yielding (the work VM pool and the idle work VMs, ADR-059 addendum 4) is given back
+at once through the areas' `RECLAIM` when a VM needs the room, so it counts as room for a workgroup VM (`room_mib`)
+but not for a speculative start (`room_now_mib`: the pool refill).
+
+The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
+`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the default size (`VM_MEMORY_MIB`) the
+RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
+`vm_memory_used_mib` is the measured use. `capacity_low` is the true warning: less than 10 % of the RAM above the
+reserve is really free, or the CPU is over its bound.
 
 `lru_victim(...)` picks the VM to stop when a session needs a slot and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than
@@ -23,15 +34,27 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_runner.metrics.parsers import ProbeError, parse_vm_stat
+
 # VM states that occupy a slot (05 section 3.4).
 SLOT_STATES = frozenset({"pool", "assigning", "running", "stopping"})
 LOW_FRACTION = 0.1
 MIB = 1024 * 1024
+MEMORY_OVERCOMMIT = 2
+"""How far the memory promised to VMs may exceed the RAM above the reserve (ADR-364): guests use far less than they
+are given (2026-12-01: 134 GiB of 512 GiB in use with 54 VMs admitted); the hard floor of really free memory and the
+pressure pass (`WorkVms.pressure_pass`) protect the host."""
+VM_STAT = "/usr/bin/vm_stat"
+VM_STAT_TIMEOUT_S = 2.0
+VM_STAT_HOLD_S = 120.0
+"""How long the last readable `vm_stat` reading stands in for a failed probe (two heartbeats and pressure passes)."""
 
 
 @dataclass(frozen=True)
@@ -67,18 +90,34 @@ class Capacity:
     other_vms: int = 0
     """VMs of other runner areas (`work_vms_running`)."""
     slots_yielding: int = 0
-    """Slots of `slots_free` that VMs of other areas still hold but give back on demand (work VMs, ADR-059 addendum 4):
-    a workgroup VM may take them after `RECLAIM`; a speculative start (the pool) uses `slots_free_now`."""
+    """Of `slots_free`, the VMs of the default size that fit only once other areas gave back what they yield (work VMs,
+    ADR-059 addendum 4): a workgroup VM may take them after `RECLAIM`; a speculative start uses `slots_free_now`."""
+    room_mib: int = 0
+    """RAM a new VM (its memory and host share) may take now, the yielding VMs given back (module docstring)."""
+    room_now_mib: int = 0
+    """The same without asking another area to give room back."""
+    balance_mib: int = 0
+    """`room_now_mib` before it is cut at 0 and without the CPU: negative by as much as the host is under its reserve
+    of really free memory or the promise over its bound (the work VMs' admission and pressure pass)."""
+    promised_mib: int = 0
+    """Memory promised to the VMs of every kind (their memory and host share)."""
+    cpu_short: bool = False
+    """The host's CPU load is over the admission's bound (no VM is admitted now)."""
 
     @property
     def slots_free_now(self) -> int:
-        """Free slots without asking another area to give room back."""
+        """VMs of the default size that fit without asking another area to give room back."""
         return max(self.slots_free - self.slots_yielding, 0)
 
     @property
     def capacity_low(self) -> bool:
-        """True when less than 10 % of the slots are free (UI badge, alert rule)."""
-        return self.slots_total == 0 or self.slots_free / self.slots_total < LOW_FRACTION
+        """True when the host is really short (UI badge, alert rule): less than 10 % of the RAM above the reserve is
+        really free (counting what idle VMs give back), or the CPU is over its bound."""
+        return self.cpu_short or self.budget_mib == 0 or self.room_mib < self.budget_mib * LOW_FRACTION
+
+    def fits(self, need_mib: int, *, now: bool = False) -> bool:
+        """Whether a new VM of `need_mib` (memory plus host share) fits; `now`: without what other areas yield."""
+        return (self.room_now_mib if now else self.room_mib) >= need_mib
 
     def heartbeat(self) -> dict[str, int]:
         return {
@@ -98,32 +137,93 @@ def compute(
     vms: Sequence[tuple[str, int]],
     in_flight: int = 0,
     other: Usage = NO_USAGE,
+    measured_used_mib: int | None = None,
+    cpu_short: bool = False,
 ) -> Capacity:
-    """Capacity from the VM rows `(state, memory_mib)` plus `in_flight` VMs being created for the pool, less the slots
-    of `other` areas; the memory budget alone decides the slots (no fixed number, ADR-075 addendum 2). Every VM costs
-    its memory plus its host share (`VM_HOST_MIB`, its Lima helper on the host); `reserve_mib` None: the host's own
-    base need (`host_reserve_mib`)."""
-    budget = max(physical_mib - host_reserve_mib(reserve_mib), 0)
+    """Capacity from the VM rows `(state, memory_mib)` plus `in_flight` VMs of the default size being created, the
+    VMs of `other` areas and the memory the host really uses (`measured_used_mib`, None: unknown) - module docstring.
+    Every VM costs its memory plus its host share (`VM_HOST_MIB`); `reserve_mib` None: the host's own base need
+    (`host_reserve_mib`). `vm_memory_mib` only converts the room into VMs of the default size for the heartbeat; it
+    never bounds what runs."""
+    reserve = host_reserve_mib(reserve_mib)
+    budget = max(physical_mib - reserve, 0)
+    measured_used_mib = plausible_used_mib(measured_used_mib, physical_mib)
     size = vm_footprint_mib(vm_memory_mib)
-    total = budget // size
     occupying = [memory for state, memory in vms if state in SLOT_STATES]
     pool_ready = sum(1 for state, _ in vms if state == "pool")
-    other_mib = other.memory_mib + other.vms * VM_HOST_MIB
-    firm_mib = other.memory_mib - other.yielding_mib + (other.vms - other.yielding_vms) * VM_HOST_MIB
-    used = sum(vm_footprint_mib(memory) for memory in occupying) + in_flight * size + other_mib
-    other_slots = max(other.vms, -(-other_mib // size))
-    firm = max(other.vms - other.yielding_vms, -(-firm_mib // size))
-    free = max(total - len(occupying) - in_flight - firm, 0)
-    now = max(total - len(occupying) - in_flight - other_slots, 0)
+    flight = in_flight * size
+    promised = sum(vm_footprint_mib(memory) for memory in occupying) + flight + other.memory_mib
+    promised += other.vms * VM_HOST_MIB
+    yielding = other.yielding_mib + other.yielding_vms * VM_HOST_MIB
+    used = promised if measured_used_mib is None else measured_used_mib
+    real = physical_mib - used - reserve - (0 if measured_used_mib is None else flight)
+    promise_room = budget * MEMORY_OVERCOMMIT - promised
+    balance = min(real, promise_room)
+    room_now = max(balance, 0)
+    room = max(min(real + yielding, promise_room + yielding), 0)
+    if cpu_short:
+        room_now = room = 0
+    free, now = room // size, room_now // size
     return Capacity(
         budget_mib=budget,
         used_mib=used,
-        slots_total=total,
+        slots_total=budget // size,
         slots_free=free,
         pool_ready=pool_ready,
         other_vms=other.vms,
         slots_yielding=free - now,
+        room_mib=room,
+        room_now_mib=room_now,
+        balance_mib=balance,
+        promised_mib=promised,
+        cpu_short=cpu_short,
     )
+
+
+def parse_vm_stat_mib(text: str) -> int | None:
+    """The memory the host really uses in MiB from `vm_stat`: active + wired + occupied by the compressor (the same
+    reading as the device sample, `metrics.parsers.parse_vm_stat`), None when the output is not readable."""
+    try:
+        return parse_vm_stat(text) // MIB
+    except ProbeError:
+        return None
+
+
+@dataclass
+class HeldReading:
+    """The last readable `vm_stat` reading: a single failed probe (a timeout on a busy host) does not turn the
+    admission back to the promise (ADR-364 section 3, fail safe)."""
+
+    at: float = 0.0
+    mib: int | None = None
+
+
+HELD = HeldReading()
+
+
+def measured_used_mib(
+    run: Callable[..., Any] = subprocess.run, clock: Callable[[], float] = time.monotonic
+) -> int | None:
+    """The memory the host really uses now in MiB (`vm_stat`). When the probe fails, the last reading of at most
+    `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the promise counts)."""
+    now = clock()
+    try:
+        done = run([VM_STAT], capture_output=True, text=True, check=False, timeout=VM_STAT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        done = None
+    found = parse_vm_stat_mib(done.stdout) if done is not None and done.returncode == 0 else None
+    if found is not None:
+        HELD.at, HELD.mib = now, found
+        return found
+    return HELD.mib if HELD.mib is not None and now - HELD.at <= VM_STAT_HOLD_S else None
+
+
+def plausible_used_mib(measured_mib: int | None, physical_mib: int) -> int | None:
+    """The measurement when it can be true, else None (the promise counts, ADR-364 section 3): a host never uses less
+    than nothing nor more than its RAM, so such a reading is a broken probe and must not refuse every VM."""
+    if measured_mib is None or physical_mib <= 0 or not 0 <= measured_mib <= physical_mib:
+        return None
+    return measured_mib
 
 
 async def own_usage(_context: Any) -> Usage:
@@ -169,7 +269,7 @@ def host_reserve_mib(setting: int | None = None) -> int:
 
 
 def vm_footprint_mib(memory_mib: int) -> int:
-    """What one VM costs the host: its configured memory plus its host share (counted when the VM is admitted)."""
+    """What one VM is promised on the host: its memory plus its host share (counted when the VM is admitted)."""
     return memory_mib + VM_HOST_MIB
 
 

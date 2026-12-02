@@ -219,7 +219,8 @@ def not_started(error: RunnerError) -> str:
     known = error.reason if isinstance(error, LimaError) else None
     if not isinstance(error, LimaError) or known is None:
         return NOT_STARTED
-    return f"The work VM did not start: {START_REASON_TEXT[known]} ({error.attempts} attempts). Try again."
+    tries = "1 attempt" if error.attempts == 1 else f"{error.attempts} attempts"
+    return f"The work VM did not start: {START_REASON_TEXT[known]} ({tries}). Try again."
 
 
 @dataclass(frozen=True)
@@ -635,6 +636,8 @@ class WorkVms:
                     continue
                 if not disk and await self._drop_one_stopped():
                     continue
+                if await self._make_room(memory_mib, free):
+                    continue
                 return None
 
         queued = time.monotonic()
@@ -693,10 +696,14 @@ class WorkVms:
             raise
 
     async def _turn(self, waiter: Waiter) -> bool:
-        """FIFO: the waiter goes when every request before it is a stopped VM whose own slot another VM holds (it
-        cannot start now anyway); a request that got its slot keeps the ones behind it waiting until its VM runs."""
-        before = self.queue[: self.queue.index(waiter)]
-        if any(other.granted or other.slot is None for other in before):
+        """FIFO: the waiter goes when every request before it that has not got its VM yet is a stopped VM whose own
+        slot another VM holds (it cannot start now anyway). A request that got its VM (`granted`) no longer holds the
+        ones behind it while it boots: its row (`starting`) already holds its slot, RAM and disk, so the next start
+        is judged on what is really left (HOT-42: before, every work VM waited for the boot of the one before it -
+        5-6 minutes in the queue with 310 GiB free; owner, 2026-12-01: a wait for a place while the host has
+        reserves is a bug)."""
+        before = [other for other in self.queue[: self.queue.index(waiter)] if not other.granted]
+        if any(other.slot is None for other in before):
             return False
         held = await records.vm_slots(self.deps.db) if before else set()
         return all(other.slot in held for other in before)
@@ -724,6 +731,23 @@ class WorkVms:
         self._wake()
         with contextlib.suppress(Exception):  # the mirror is for display; the queue itself is `queue`
             await records.wait_remove(self.deps.db, waiter.ticket)
+
+    async def _make_room(self, memory_mib: int, free_mib: int) -> bool:
+        """When the RAM is short for a VM of `memory_mib`, idle work VMs give way first (ADR-364: nobody waits or is
+        refused while an idle VM could give the room back): True when one was stopped, so the request looks again."""
+        need = vm_footprint_mib(memory_mib)
+        return free_mib < need and await self.give_way(need - free_mib, pool=False) > 0
+
+    async def pressure_pass(self) -> int:
+        """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
+        (or the promised memory over its bound), idle work VMs give way until it is back; running work is never ended.
+        Returns the MiB given back."""
+        free = await self.deps.free_memory_mib()
+        if free >= 0:
+            return 0
+        released = await self.give_way(-free)
+        self.deps.log(f"runner.workvm pressure short_mib={-free} released_mib={released}")
+        return released
 
     async def _drop_one_stopped(self) -> bool:
         """Give the disk of the oldest stopped VM back to a waiting request (the disk quota is short; a stopped VM
@@ -1252,26 +1276,21 @@ class WorkVms:
         except WorkVmError:
             return True
 
-    async def give_way(self, need_mib: int) -> int:
+    async def give_way(self, need_mib: int, *, pool: bool = True) -> int:
         """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a workgroup VM that
         needs it - ready pool entries, then the idle task and session VMs, least recently used first: stopped, reason
         `idle`, their disks stay and they start again when there is room. Idle means no job and no call in progress
         and, besides, either no use for `WORKVM_IDLE_SECONDS` or no working session that may use it (`_unused`: a
         session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
         is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
-        off. Run and browser VMs belong to their owner. Returns the MiB given back."""
+        off. Run and browser VMs belong to their owner. Returns the MiB given back. Without `pool` the pool entries
+        stay (a work VM request settles them itself, `_drop_one_pooled`)."""
         released = 0
-        for entry in await records.pool(self.deps.db):
+        for entry in await records.pool(self.deps.db) if pool else []:
             if released < need_mib and entry.state == "ready":
                 await self._drop(entry)
                 released += entry.memory_mib
-        idle: list[tuple[datetime, str, WorkVm]] = []
-        for vm in await records.live(self.deps.db, "running"):
-            if vm.scope in OWNED_SCOPES or self.calls[vm.id] or not await self._unused(vm):
-                continue
-            if not await self._busy(vm):
-                idle.append((self._last_use(vm), vm.id, vm))
-        for _last, _id, vm in sorted(idle):
+        for vm in await self.idle():
             if released >= need_mib:
                 break
             if await self.stop(vm, reason="idle", unless_busy=True):
@@ -1279,6 +1298,20 @@ class WorkVms:
         if released:
             self.deps.log(f"runner.workvm gave_way need_mib={need_mib} released_mib={released}")
         return released
+
+    async def idle(self, *, jobs: bool = True) -> list[WorkVm]:
+        """The running task and session VMs that give way on demand (`give_way`), least recently used first: no call
+        in progress, `_unused` and - with `jobs` - no job running (asked in the guest). Run and browser VMs belong to
+        their owner. Without `jobs` (no guest call) they count as yielding in the device's capacity
+        (`workvm.capacity.usage`, ADR-059 addendum 4); `stop(..., unless_busy=True)` still spares a VM whose job
+        runs."""
+        found: list[tuple[datetime, str, WorkVm]] = []
+        for vm in await records.live(self.deps.db, "running"):
+            if vm.scope in OWNED_SCOPES or self.calls[vm.id] or not await self._unused(vm):
+                continue
+            if not jobs or not await self._busy(vm):
+                found.append((self._last_use(vm), vm.id, vm))
+        return [vm for _last, _id, vm in sorted(found)]
 
     def _last_use(self, vm: WorkVm) -> datetime:
         return max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
@@ -1350,6 +1383,8 @@ class WorkVms:
                 if await self._drop_pooled_in(vm.slot) or await self._drop_one_pooled(
                     free_mib=free, need_mib=vm.memory_mib, disk_short=False
                 ):
+                    continue
+                if not enough and await self._make_room(vm.memory_mib, free):
                     continue
                 return None
 

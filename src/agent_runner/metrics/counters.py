@@ -16,6 +16,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
 | `agent_runner_workvm_cold_starts_total` | `WorkVms.start_times.cold` (`metrics.workvm`) |
+| `agent_runner_device_start_timeouts_total` | `startguard.counts.timeouts(context)` (HOT-42) |
 | `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 
@@ -36,6 +37,7 @@ from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
 from agent_runner.sessions import readwatch
+from agent_runner.startguard import counts as start_counts
 from agent_runner.sync import runtime as sync_runtime
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.workvm.manager import START_PHASES
@@ -100,6 +102,10 @@ restarted or replaced stopped VM, a new VM (pool or clone), or refused (`capacit
 ROOM_RESULTS = ("room", "full", "unmeasured", "size")
 """Results of the room check of a VM before a placement: room, full (measured), not measured (its guest did not
 answer, no room), an older size (takes no new session)."""
+
+
+def _start_timeouts(context: Any, _dropped: int) -> int:
+    return start_counts.timeouts(context)
 
 
 def _outbox_rejected(context: Any, _dropped: int) -> int:
@@ -183,6 +189,11 @@ DEVICE_COUNTERS = (
         "agent_runner_workvm_cold_starts_total",
         "Work VMs cloned and booted on demand (not from the warm pool).",
         workvm.cold_starts,
+    ),
+    DeviceCounter(
+        "agent_runner_device_start_timeouts_total",
+        "Session starts ended because the agent made no progress or took too long (agent_start_timeout).",
+        _start_timeouts,
     ),
     DeviceCounter(
         "agent_runner_workvm_start_failures_total",
