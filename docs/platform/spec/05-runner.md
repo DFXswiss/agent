@@ -32,8 +32,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   1 s → 30 s; the log line `runner.supervisor task_failed` names the place of the failure (type, closed code, errno
   name, innermost frames; never the message, `agent_runner.failplace`). More than 10 restarts in 60 s of the same task
   raise the alarm `runner.alert task_failing name=<task>` once and the task stays in its restart (30 s backoff) while
-  the daemon and its other tasks go on; `runner.alert task_recovered` ends it after one window without failure
-  (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
+  the daemon and its other tasks go on; more than 20 failures within one hour of wall clock raise it as well (a task
+  that runs longer than 60 s before each failure); `runner.alert task_recovered` ends it after the window of that
+  rule without failure (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
   the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
   (`exit_watchdog`), so the service manager can always restart it. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass

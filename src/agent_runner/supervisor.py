@@ -10,8 +10,10 @@ More than 10 restarts of the same task within that window raise the alarm once p
 restart with the 30 s backoff; the daemon and its other tasks go on (HOT-59). Before, the limit ended the daemon with
 exit 1 so the service manager would restart it; on 2026-12-01 a task that failed on a leftover of a work VM brought
 down sessions, GitHub operations and the hub link that did not need it, and a restart did not help (the leftover was
-still there). The series ends - and the alarm with it, `runner.alert task_recovered name=<task>` - once the task ran
-one window without failing.
+still there). More than 20 failures within one hour of wall clock raise it as well (`task_failing name=<task>
+failures=21 window_s=3600`): a task that runs longer than the 60 s window before each failure would never reach the
+quick count. The series ends - and the alarm with it, `runner.alert task_recovered name=<task>` - once the task ran
+the window of the rule that raised the alarm (60 s or one hour) without failing.
 
 SIGTERM (and SIGINT): stop accepting work (`context.stopping` is set), await the shutdown hooks of
 `<area>/shutdown.py:HOOKS` (outbox flush), cancel the tasks and return 0, all within 10 s. Running sessions are
@@ -38,6 +40,10 @@ BACKOFF_BASE_S = 1.0
 BACKOFF_CAP_S = 30.0
 RESTART_LIMIT = 10
 RESTART_WINDOW_S = 60.0
+LONG_LIMIT = 20
+LONG_WINDOW_S = 3600.0
+"""More than `LONG_LIMIT` failures within `LONG_WINDOW_S` of wall clock raise the alarm too: a task that runs longer
+than a restart window before each failure resets the quick count every time and would never raise it."""
 STOP_TIMEOUT_S = 10.0
 # Share of the stop budget given to the shutdown hooks; the rest is for cancelling the tasks.
 HOOK_SHARE = 0.8
@@ -51,6 +57,8 @@ class SupervisorPolicy:
     restart_limit: int = RESTART_LIMIT
     restart_window: float = RESTART_WINDOW_S
     stop_timeout: float = STOP_TIMEOUT_S
+    long_limit: int = LONG_LIMIT
+    long_window: float = LONG_WINDOW_S
 
     def backoff(self, failures: int) -> float:
         """Delay before restart number `failures` (1-based) of an uninterrupted failure series."""
@@ -67,6 +75,10 @@ class _TaskState:
     task: asyncio.Task[None] | None = None
     alerted: bool = False
     """The alarm of this series of failures is raised (`task_failing`)."""
+    recent: list[float] = field(default_factory=list)
+    """Failure times on the wall clock within `long_window` (at most `long_limit + 1`)."""
+    alert_window: float = RESTART_WINDOW_S
+    """How long the task must run without failing to end its alarm: the window of the rule that raised it."""
 
 
 class Supervisor:
@@ -150,8 +162,8 @@ class Supervisor:
         loop = asyncio.get_running_loop()
         while True:
             started = self._clock()
-            # a task in alarm that now runs one window without failing has recovered (checked on the loop's clock)
-            watch = loop.call_later(self.policy.restart_window, self._recovered, state) if state.alerted else None
+            # a task in alarm that now runs the window of its alarm without failing has recovered (the loop's clock)
+            watch = loop.call_later(state.alert_window, self._recovered, state) if state.alerted else None
             try:
                 await state.spec.run(self._context)
             except Exception as exc:
@@ -159,10 +171,16 @@ class Supervisor:
                     watch.cancel()
                 if self._stopping.is_set():
                     return
-                ran = self._clock() - started
+                ended = self._clock()
+                ran = ended - started
+                # the long count: failures on the wall clock, also of a task that runs longer than a window each time
+                state.recent = [t for t in state.recent if ended - t < self.policy.long_window]
+                state.recent = [*state.recent, ended][-(self.policy.long_limit + 1) :]
+                steady = len(state.recent) > self.policy.long_limit
                 if ran >= self.policy.restart_window:
                     state.failures = 0
-                    self._recovered(state)
+                    if not steady:
+                        self._recovered(state)
                 state.failures += 1
                 state.active += ran
                 now = state.active
@@ -171,9 +189,13 @@ class Supervisor:
                 state.restarts = [*state.restarts, now][-(self.policy.restart_limit + 1) :]
                 count = len(state.restarts)
                 self._line(f"task_failed name={state.spec.name} {describe(exc)} restarts={count}")
-                if count > self.policy.restart_limit and not state.alerted:
+                quick = count > self.policy.restart_limit
+                if (quick or steady) and not state.alerted:
                     state.alerted = True
-                    self._line(f"task_failing name={state.spec.name} restarts={count}", prefix="runner.alert")
+                    state.alert_window = self.policy.restart_window if quick else self.policy.long_window
+                    steady_detail = f"failures={len(state.recent)} window_s={state.alert_window:g}"
+                    detail = f"restarts={count}" if quick else steady_detail
+                    self._line(f"task_failing name={state.spec.name} {detail}", prefix="runner.alert")
                 await self._sleep(self.policy.backoff(state.failures))
                 if self._stopping.is_set():
                     return

@@ -59,7 +59,9 @@ manager never restarted it and the whole runner stood still until a person resta
   never logged. The supervisor and the work VM passes use it.
 - **A task that keeps failing does not end the daemon.** The owner's proposal is taken: after more than 10 failures
   in 60 s of run time the supervisor raises `runner.alert task_failing name=<task>` once and keeps restarting the task
-  with the 30 s backoff; after one window without failure `runner.alert task_recovered`. Reasons: the tasks are
+  with the 30 s backoff; after one window without failure `runner.alert task_recovered`. A task that runs longer than
+  the 60 s window before each failure resets that count every time, so more than 20 failures within one hour of wall
+  clock raise the alarm too (`failures=21 window_s=3600`); it ends after an hour without failure. Reasons: the tasks are
   independent (sessions, the hub link, operations and GitHub went on without `workvm`); a restart of the daemon
   cannot remove the cause of a deterministic failure (after the manual restart the task failed five times in 80 s
   again), it only cuts off the healthy tasks and every session start in flight; and the restart limit was the one

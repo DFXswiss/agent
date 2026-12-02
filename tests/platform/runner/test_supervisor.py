@@ -195,6 +195,34 @@ def test_no_recovery_is_reported_while_a_failed_task_waits_for_its_restart() -> 
     assert "task_recovered" not in text
 
 
+def test_a_task_that_fails_after_more_than_a_window_each_time_raises_the_alarm_too() -> None:
+    """HOT-59 review: each run of 70 s resets the quick count, so only the hour's count can see the series; the alarm
+    comes once, no recovery is reported while it goes on, and an hour without failure ends it."""
+    clock = Clock()
+    state = {"n": 0}
+    stop: list[Callable[[], None]] = []
+
+    async def task(_ctx: object) -> None:
+        state["n"] += 1
+        if state["n"] <= 25:
+            clock.now += 70.0
+            raise Boom
+        if state["n"] == 26:
+            clock.now += 3600.0  # an hour of work, then one more failure: the hour's count starts again
+            raise Boom
+        stop[0]()
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("t", task)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    text = log.getvalue()
+    assert text.count("runner.alert task_failing name=t failures=21 window_s=3600") == 1
+    assert "task_failing name=t restarts=" not in text
+    assert text.count("runner.alert task_recovered name=t") == 1
+    assert text.index("task_recovered") > text.index("task_failed name=t error=Boom", text.index("task_failing"))
+
+
 def test_the_restarts_kept_stay_bounded_while_a_task_keeps_failing() -> None:
     clock = Clock()
     stop: list[Callable[[], None]] = []
