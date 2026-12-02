@@ -400,7 +400,11 @@ async def act(
         return BEHIND, None, []
     sha = await merge_commit(client, item.repo, pull, found)
     files = merge_base.workspace_view(found.result)
-    known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
+    async with env.transaction() as conn:
+        kept = await checkout.modes_kept(conn, session.id, item.repo)
+    # the merged execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+    executable = merge_base.executables(found.result) if kept else frozenset()
+    known = merge_prep.Known(merge_prep.digest(files.items(), executable), sha, pull.branch)
     return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, []
 
 

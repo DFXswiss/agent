@@ -519,7 +519,11 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        "workspace_digest": merge_prep.digest((path, found.blob) for path, found in snap.files.items()),
+        # with the execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+        "workspace_digest": merge_prep.digest(
+            ((path, item.blob) for path, item in snap.files.items()),
+            {path for path, item in snap.files.items() if item.mode == gitobj.EXEC_MODE} if kept else frozenset(),
+        ),
     }
     if routed is not None:
         data["fork"] = routed

@@ -39,9 +39,12 @@ Decisions:
    imported before this change has every file without its execute bit; taking its modes would remove the execute bit
    of every script on the next commit. There, and with a guest before `FILE_MODES`, an existing file keeps the parent's
    mode as before; checking the repository out again makes the modes count.
-5. **Mode-only changes are changes for the workspace protection, too.** Where the files equal the head's,
-   `github.merge_base` reports a file whose mode differs from the head's as `workspace_dirty`, and the branch keeper
-   does not merge over it; the stored digests stay content-only.
+5. **Mode-only changes are changes for the workspace protection, too.** Where the directory holds git's modes,
+   `github.merge_base` reports a `chmod` not committed yet as `workspace_dirty`: against the head a file whose mode
+   differs from the head's, against the remembered state (the last import or committed snapshot) its digest, which then
+   names the execute bits (`+x` after the blob in `merge_prep.digest`, written by `github.checkout`, `github.merge_base`,
+   `github.commit` and the branch keeper). The branch keeper does not merge over such a change either. Remembered states
+   of a directory without git's modes stay content-only, so no stored digest needs a migration.
 
 Not changed (checked): context checkpoints and restores already kept execute bits (KOR-33); the files a checkpoint
 leaves out because git holds them are files without execute bit only, so they come back `0644` correctly. Subagents

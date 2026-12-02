@@ -116,14 +116,19 @@ async def base_sha(conn: Any, session_id: str, repo: str) -> str | None:
     return None if row is None else str(row[0])
 
 
-def listed(plain: Path) -> dict[str, str]:
-    """`path -> blob` of the files of a plain tar (the workspace digest, `merge_prep`)."""
+def listed(plain: Path) -> tuple[dict[str, str], frozenset[str]]:
+    """`path -> blob` of the files of a plain tar (the workspace digest, `merge_prep`) and the paths of its executable
+    files (owner execute bit, HOT-62)."""
+    files: dict[str, str] = {}
+    executable: set[str] = set()
     with plain.open("rb") as source:
-        return {
-            entry.path: gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
-            for entry in tarsafe.entries(source, limits=CONTENT_LIMITS, links="refuse", compressed=False)
-            if entry.reader is not None
-        }
+        for entry in tarsafe.entries(source, limits=CONTENT_LIMITS, links="refuse", compressed=False):
+            if entry.reader is None:
+                continue
+            files[entry.path] = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
+            if entry.mode & 0o100:
+                executable.add(entry.path)
+    return files, frozenset(executable)
 
 
 async def chunks(path: Path) -> AsyncGenerator[bytes]:
@@ -159,7 +164,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
         async with heavy.slot(ctx.context, "checkout", ctx.env.log):
-            imported, files, found = await _fetch_and_import(ctx, github, repo, sha, scratch)
+            imported, (files, executable), found = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
@@ -172,7 +177,10 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.end(conn, ctx.session.id, repo)
-        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.Known(merge_prep.digest(files.items())))
+        # with the execute bits where the guest keeps them (HOT-62): the directory then holds git's modes
+        kept = executable if ctx.data.get("modes") is True else frozenset()
+        known = merge_prep.Known(merge_prep.digest(files.items(), kept))
+        await merge_prep.remember(conn, ctx.session.id, target, known)
         # what git holds of the directory now: checkpoints leave it out (HOT-37)
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(
@@ -184,9 +192,9 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
 
 async def _fetch_and_import(
     ctx: OperationContext, github: GitHubClient, repo: str, sha: str, scratch: Path
-) -> tuple[dict[str, Any], dict[str, str], archives.Archive]:
-    """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files, the
-    stats."""
+) -> tuple[dict[str, Any], tuple[dict[str, str], frozenset[str]], archives.Archive]:
+    """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files and their
+    executable paths, the stats."""
     found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
     imported = await import_tar(ctx, directory(repo), found.path)
     files = await asyncio.to_thread(listed, found.path)

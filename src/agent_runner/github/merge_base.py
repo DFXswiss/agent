@@ -15,11 +15,11 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`; the regular files must equal the head's tree (regular files without protected names) or the digest
    the runner stored for the directory (`merge_prep.remembered`: the last checkout or preparation, or the snapshot of a
    succeeded commit - then only while the head or the branch it was committed to contains that commit, else
-   `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the files equal the
-   head's and the directory holds git's modes (`checkout.modes_kept`, HOT-62), a file whose mode differs from the head's
-   is a change as well (`workspace_dirty`: a `chmod` not committed yet). The message tells the session to replace
-   changes only after the person agreed. The data notes whether the guest keeps file modes (`modes`, as for
-   `github.checkout`).
+   `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
+   git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
+   file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
+   (`merge_prep.digest`). The message tells the session to replace changes only after the person agreed. The data
+   notes whether the guest keeps file modes (`modes`, as for `github.checkout`).
 
 Executor (HOT-43: in a slot of `heavy`, at most `LIMIT_S` seconds, else `timeout`; one log line per phase,
 `Progress`): the trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET
@@ -288,11 +288,14 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
         if moved:
             raise _dirty(moved)
         return
-    if known is not None and current == known.digest:
+    # the remembered state of a directory that holds git's modes names its execute bits as well (HOT-62)
+    executable = frozenset(path for path, mode in modes.items() if mode == gitobj.EXEC_MODE) if kept else frozenset()
+    if known is not None and merge_prep.digest(files.items(), executable) == known.digest:
         if known.commit is None or await _pushed(github, repo, pull["head_sha"], known):
             return
         raise CheckFailed("workspace_dirty", message=UNPUSHED)
-    differ = (path for path in set(files) | set(view) if files.get(path) != view.get(path))
+    differ = {path for path in set(files) | set(view) if files.get(path) != view.get(path)}
+    differ |= set(mode_changes(modes, head)) if kept else set()
     raise _dirty(sorted(path for path in differ if not artefacts.artefact(path)))
 
 
@@ -662,9 +665,10 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     )
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.save(conn, prep)
-        await merge_prep.remember(
-            conn, ctx.session.id, checkout.directory(repo), merge_prep.Known(merge_prep.digest(files.items()))
-        )
+        # with the merged execute bits where the guest keeps them (HOT-62), as `github.checkout` remembers them
+        executable = executables(outcome.result) if data.get("modes") is True else frozenset()
+        known = merge_prep.Known(merge_prep.digest(files.items(), executable))
+        await merge_prep.remember(conn, ctx.session.id, checkout.directory(repo), known)
     ctx.env.log(
         f"runner.github merge_base operation_id={ctx.operation.id} conflicts={len(outcome.conflicts)}"
         f" changed={len(changed)} elapsed_ms={progress.elapsed_ms()} phases={','.join(progress.phases)}"

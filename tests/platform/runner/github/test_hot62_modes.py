@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_guest import files
-from agent_runner.github import gitobj, merge_base
+from agent_runner.github import gitobj, merge_base, merge_prep
 from agent_runner.workvm import sync
 from agent_runner.workvm.manager import below
 
@@ -298,6 +298,63 @@ def test_merge_base_keeps_the_merged_modes_and_a_chmod_not_committed_is_a_change
         )
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_chmod_on_a_prepared_merge_is_a_change_as_well(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """The workspace equals the remembered preparation, not the head: a `chmod` not committed is still a change (the
+    remembered digest names the execute bits), so a second `github.merge_base` never replaces it silently."""
+    github = start_github(world=pull_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    advance(github, "main", {"other.txt": "other\n"})
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_version(r, NEW_GUEST)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+        first = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert first.state == "succeeded", first.answer
+        root = r.guest.work(sid) / DIR
+        (root / "tool.sh").chmod(0o600)  # not committed
+        advance(github, "main", {"more.txt": "more\n"})
+        dirty = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert refused(dirty) == "workspace_dirty"
+        assert "tool.sh" in dirty.answer["error"]["message"]  # type: ignore[index]
+        assert mode(root / "tool.sh") == 0o600  # nothing replaced
+        (root / "tool.sh").chmod(0o700)
+        again = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert again.state == "succeeded", again.answer
+        assert (mode(root / "tool.sh"), (root / "more.txt").read_text()) == (0o700, "more\n")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_chmod_after_the_branch_moved_is_a_change_as_well(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """The workspace equals the remembered checkout, the head moved on: a `chmod` not committed is still refused."""
+    github = start_github(world=pull_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    advance(github, "main", {"other.txt": "other\n"})
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_version(r, NEW_GUEST)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+        advance(github, "feature", {"pushed.txt": "pushed elsewhere\n"})
+        root = r.guest.work(sid) / DIR
+        (root / "tool.sh").chmod(0o600)  # not committed
+        dirty = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert refused(dirty) == "workspace_dirty"
+        assert "tool.sh" in dirty.answer["error"]["message"]  # type: ignore[index]
+        assert mode(root / "tool.sh") == 0o600
+        (root / "tool.sh").chmod(0o700)  # as checked out: clean against the remembered checkout
+        clean = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert clean.state == "succeeded", clean.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_digest_marks_executable_files() -> None:
+    files = [("run.sh", "a" * 40), ("README.md", "b" * 40)]
+    assert merge_prep.digest(files) == merge_prep.digest(files, frozenset())
+    assert merge_prep.digest(files, {"run.sh"}) != merge_prep.digest(files)
+    assert merge_prep.digest(files, {"run.sh"}) == merge_prep.digest(list(reversed(files)), {"run.sh"})
 
 
 def test_mode_changes_and_executables_of_a_tree() -> None:
