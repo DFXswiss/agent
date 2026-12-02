@@ -7,6 +7,7 @@ import type { ConnectOptions } from '../../../../core/github/connection';
 import type { RequestView } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { type ConnectMethod, ConnectFlow } from './ConnectFlow';
+import '../../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
 

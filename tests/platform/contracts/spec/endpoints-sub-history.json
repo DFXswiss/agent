@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the package SUB-HISTORY: the course of the readings of the own subscriptions and of the granted token files, from which the chart \"net free\" of \"My subscriptions\" is computed (ADR-091 section 3c).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/history",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

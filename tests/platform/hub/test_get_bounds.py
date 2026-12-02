@@ -96,6 +96,10 @@ BOUNDS: dict[str, str] = {
         "structural: one entry per own subscription (at most 40) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
+    "/v1/me/subscriptions/history": (
+        "structural: per own subscription (at most 40) and per granted token file one sample per step, at most 400"
+        " steps plus the newest sample before the span (SUB-HISTORY)"
+    ),
     "/v1/me/mailboxes": "capped:100",
     "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",
     "/v1/monitoring/overview": "capped:2000",
