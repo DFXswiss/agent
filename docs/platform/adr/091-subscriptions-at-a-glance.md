@@ -28,7 +28,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    none ("not logged in") and use – the hub never sees them. A record that does not verify keeps its reading and
    shows "not verifiable (code)" ("nicht prüfbar", §3); one the browser cannot load now (the hub or the own keys do
    not answer, or an unknown author while a log of the user's orgs or the platform log is missing or blocked) is no
-   verdict and keeps the hub's view of it (its state, need and reading). For the holder of the platform role `operator` in the verified platform log only,
+   verdict: it keeps its reading and the hub's need, but the hub's state of it is no signed word of the owner and
+   counts as usable nowhere until the record opens. For the holder of the platform role `operator` in the verified platform log only,
    the token-file subscriptions are read from `GET /v1/orgs/{org}/quotas` of the organizations the log grants them, once
    per label (the newest read wins; an organization whose answer fails is left out); the hub gives only their fullest
    window, shown as such. A token file whose name equals the name of an own record (ignoring case) is that
@@ -86,7 +87,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      "usable now".
    - **Not verifiable** (ADR-082 §9.14, 2026-12-02): a subscription whose record does not verify (`unverifiable` with
      its code, e.g. `author_not_writer`) has no name, no use, no hub state and no need in the browser; one that only
-     cannot be loaded now (§1) keeps the hub's view and is not this. It is listed
+     cannot be loaded now (§1) is not this: it keeps its reading and need and is usable nowhere until it opens. It is listed
      as "Subscription (not verifiable)" with "not verifiable (code)", why it is never usable and offered to no session,
      and the error catalog's text of the code. Like one only to look at, it counts in none of the provider's totals (net
      free, X and N of "usable now", the unreadable ones, the headline, the next release); the line names them apart

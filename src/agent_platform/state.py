@@ -49,6 +49,8 @@ PENDING_KEY_FILE = "pending.key"
 REPLACEMENTS_FILE = "replacements.jsonl"
 PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
 """The journaled reason of a pairing that replaces one stored here meanwhile (`Home.replace_state`)."""
+REVOKED_REASON = "revoked at the hub (key_revoked): its state and keys were deleted on this computer"
+"""The journaled reason of a revoked state deleted without a pending remote pairing (`Home.revoked_state`)."""
 KEYCHAIN_SERVICE = "agent-platform"
 DEFAULT_SECURITY = "/usr/bin/security"
 SECURITY_TIMEOUT_S = 30.0
@@ -263,11 +265,15 @@ class Home:
         private keys deleted, so no failure after it loses the line. A pairing started without `--replace` finds a
         stored pairing here only when another one completed on this computer while it waited (a parallel `pair` or
         `register`): the person has confirmed it in the browser by then and the hub has replaced the stored agent
-        already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`."""
+        already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`. Nothing paired
+        here any more although a replacement was asked for with a reason (a command met `key_revoked` after the person
+        confirmed and `revoked_state` deleted the old state): the reason is journaled all the same, once."""
         try:
             previous = self.load()
         except PlatformError as error:
             if error.code == "not_paired":
+                if reason is not None and agent_id not in self._journaled():
+                    self.note_replacement({}, agent_id, reason)
                 return
             previous = {}  # damaged: its keys cannot be named
         self.note_replacement(previous, agent_id, PARALLEL_REASON if reason is None else reason)
@@ -275,22 +281,30 @@ class Home:
             self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
     def revoked_state(self, previous: Mapping[str, Any]) -> None:
-        """After `key_revoked` (ADR-082 section 9.14): a remote pairing pending on this computer is confirmed by then -
-        the hub revokes the stored agent when the person confirms it, before `pair --wait` stores the new one - so the
-        replacement is journaled with the reason `pending.json` keeps (`PARALLEL_REASON` without one) before the state
-        and its keys go, and `replace_state` finds nothing left to replace later. Without a pending pairing (or with an
-        unsound one) the state just goes."""
+        """After `key_revoked` (ADR-082 section 9.14): the state and its keys go, and every such deletion is journaled
+        first - the keys of the revoked agent are deleted on this computer, as by a replacement here. The hub revokes
+        the stored agent when the person confirms a new pairing, before that pairing stores its state: a remote pairing
+        pending here gives the line its new agent and the reason `pending.json` keeps (`PARALLEL_REASON` without one);
+        otherwise the line names no new agent and `REVOKED_REASON` (a loopback pairing then journals its own reason
+        when it stores its state, `replace_state`). The re-sign still needs the hub's `replaced` (`resign`), so a
+        Disconnect journaled here re-signs nothing."""
         try:
             pending = self.load_pending()
         except PlatformError:
             pending = None
-        if pending is not None:
+        if pending is None:
+            self.note_replacement(previous, None, REVOKED_REASON)
+        else:
             reason = pending.get("reason")
             text = reason if isinstance(reason, str) else PARALLEL_REASON
             self.note_replacement(previous, str(pending.get("pairing_id")), text)
         self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
-    def note_replacement(self, previous: Mapping[str, Any], agent_id: str, reason: str) -> None:
+    def _journaled(self) -> frozenset[str]:
+        """The new agents named in `replacements.jsonl` (a line that does not parse names nobody)."""
+        return self._journal_field("agent_id")
+
+    def note_replacement(self, previous: Mapping[str, Any], agent_id: str | None, reason: str) -> None:
         """One line in `replacements.jsonl` (`0600`; `delete` never removes it): the replaced agent (null for a damaged
         state), the new one and the reason."""
         entry = {"at": format_time(datetime.now(UTC)), "replaced": previous.get("agent_id"), "agent_id": agent_id}
@@ -302,6 +316,11 @@ class Home:
     def replaced_here(self) -> frozenset[str]:
         """The agents a pairing on this computer replaced (the `replaced` of every line of `replacements.jsonl`, whose
         keys the replacement deleted); a line that does not parse names nobody."""
+        return self._journal_field("replaced")
+
+    def _journal_field(self, name: str) -> frozenset[str]:
+        """The string values of `name` over the lines of `replacements.jsonl`; a line that does not parse names
+        nobody."""
         try:
             lines = self.replacements_file.read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
@@ -312,8 +331,8 @@ class Home:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(entry, dict) and isinstance(entry.get("replaced"), str):
-                found.add(entry["replaced"])
+            if isinstance(entry, dict) and isinstance(entry.get(name), str):
+                found.add(entry[name])
         return frozenset(found)
 
     def delete(self, agent_id: str | None, where: object) -> None:

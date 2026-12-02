@@ -334,7 +334,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       (`agent_runner/credentials/identities._author_key`, unchanged), so `github accounts` lists it with `code`
       `author_not_writer` and the reconnect into the same record as `next` (`github connect --org --identity`).
     - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record that does not verify
-      (no state, no need; one it only cannot load now - the hub, its own keys or a log does not answer - keeps the hub's view): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
+      (no state, no need; one it only cannot load now - the hub, its own keys or a log does not answer - is no verdict: it keeps its reading
+      and the hub's need, but what the hub says about its use counts nowhere until it opens): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
       mean, the next release; counted apart), and the tool lists it without name or use. Further mailboxes and GitHub
       accounts that do not open say "nicht prüfbar" with the error catalog's text of the code the same way. The runner refuses such a
       record before it caches it (`credentials/cache.author_key`), so no session is offered it and no device re-seals
@@ -351,9 +352,12 @@ ADR-071 §3; the recovering agent then holds the identity again.
       waited for its confirmation (a parallel `pair` or `register`, or `pair --remote` before `--wait`). By then the
       person has confirmed it and the hub has replaced the stored agent, so refusing would leave only a revoked agent
       here: it is stored, and the line names that it replaced one stored meanwhile (`state.PARALLEL_REASON`). A
-      command that meets `key_revoked` while a remote pairing is pending here (the person confirmed it, `pair --wait`
-      has not stored it yet) journals that replacement with the reason `pending.json` keeps before it deletes the
-      revoked state (`Home.revoked_state`), so the line and the automatic re-sign it allows are never lost.
+      command that meets `key_revoked` (the hub revokes the stored agent when the person confirms a new pairing,
+      before that pairing stores its state) journals the deletion of the revoked state first (`Home.revoked_state`):
+      with the new agent and the reason `pending.json` keeps when a remote pairing is pending, else with a fixed
+      reason; a loopback pairing asked for with a reason that then finds nothing to replace journals its reason when
+      it stores its state, once. So neither the line nor the reason is lost, and the keys this computer deleted name
+      the agent for the automatic re-sign - which still needs the hub's `replaced`, so a Disconnect re-signs nothing.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.

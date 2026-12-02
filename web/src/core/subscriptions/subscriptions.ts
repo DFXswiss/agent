@@ -360,9 +360,10 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   };
 }
 
-/** A record the browser could not load now - the hub refused or did not answer, or the own keys could not be read: no
- *  verdict on the record, so the hub's view of it stays (its state, its need and its reading), as for any record before
- *  it is opened; only a record that does not verify is "not verifiable" (ADR-082 section 9.14). */
+/** A record the browser could not load now - the hub refused or did not answer, the own keys could not be read, or an
+ *  author the logs do not know while a log is missing: no verdict on the record, so it is not "not verifiable" (only a
+ *  record that does not verify is, ADR-082 section 9.14), and its reading and the hub's need stay; but what the hub says
+ *  about its use (`usage`) is no signed word of the owner, so it counts as usable nowhere until it opens. */
 function unloadedRow(item: Listed, code: string): SubscriptionRow {
   return {
     key: item.id,
@@ -377,8 +378,8 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
     use: item.primary ? 'own' : null,
     state: null,
     reading: item.reading,
-    usage: item.usage,
-    fableUsage: item.fableUsage,
+    usage: null,
+    fableUsage: null,
     fableWindows: null,
     changedAt: item.updatedAt,
     need: item.need,

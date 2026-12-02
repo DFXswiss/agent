@@ -127,10 +127,6 @@ export async function credentialKey(
   return null;
 }
 
-/**
- * The signing key of the user's active agent `author` that no verified log revokes (ADR-082 section 9.5: superseded
- * or removed other than with its user in any verified, unblocked log), else null.
- */
 /** The states of the verified, unblocked logs of the user's organizations. */
 export function verifiedStates(store: Store): OrgState[] {
   return Object.values(store.getState().orgs.byId).flatMap((entry) =>
@@ -138,6 +134,10 @@ export function verifiedStates(store: Store): OrgState[] {
   );
 }
 
+/**
+ * The signing key of the user's active agent `author` that no verified log revokes (ADR-082 section 9.5: superseded
+ * or removed other than with its user in any verified, unblocked log), else null.
+ */
 export function activeAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
   const states = verifiedStates(store);
   const revoked = revokedAgents(states);

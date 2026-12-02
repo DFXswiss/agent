@@ -355,10 +355,11 @@ describe('loadSubscriptions', () => {
     );
     // a record the hub refused or did not serve now is no verdict on it: it keeps the hub's view, with the code
     // - and so is an author the logs do not know while the log of an org (here `other`, which did not load) is missing
-    expect([byKey[id(7)], byKey[id(8)], byKey[id(14)]].map((row) => [row?.status, row?.code])).toEqual([
-      ['measured', 'forbidden'],
-      ['measured', 'unavailable'],
-      ['measured', 'author_not_writer'],
+    // (what the hub says about its use is no signed word of the owner: usable nowhere until it opens)
+    expect([byKey[id(7)], byKey[id(8)], byKey[id(14)]].map((row) => [row?.status, row?.code, row?.usage])).toEqual([
+      ['measured', 'forbidden', null],
+      ['measured', 'unavailable', null],
+      ['measured', 'author_not_writer', null],
     ]);
     expect(codes).toEqual({
       [id(9)]: 'header_invalid',
@@ -509,7 +510,10 @@ describe('loadSubscriptions (review KOR-68)', () => {
     const need = { cause: 'token_refused', blocker: 'manual', since: AT };
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [
-        item(1, { reading: measured([win('seven_day', 40)]) }),
+        item(1, {
+          reading: measured([win('seven_day', 40)]),
+          state: { usable: true, binding: 'five_hour', release: null },
+        }),
         item(2, { need }),
         item(3, { primary: true }),
       ],
@@ -528,6 +532,8 @@ describe('loadSubscriptions (review KOR-68)', () => {
       [id(2), 'login_needed', 'epoch_stale', null, 0],
     ]);
     expect(rows[2]!.need).not.toBeNull();
+    // the hub's word on its use is no signed word of the owner: it counts as usable nowhere until it opens
+    expect(rows[1]!.usage).toBeNull();
   });
 
   it('gives no verdict on an author the logs do not know while a log is missing, blocked or the platform log', async () => {

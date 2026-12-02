@@ -14,7 +14,7 @@ import pytest
 
 from agent_platform.errors import PlatformError
 from agent_platform.resign import REPAIR, SKEW, Resigner, left, replaced_agents
-from agent_platform.state import PARALLEL_REASON, Home
+from agent_platform.state import PARALLEL_REASON, REVOKED_REASON, Home
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
@@ -288,34 +288,38 @@ def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go
 
 
 def test_a_revoked_state_is_journaled_when_a_remote_pairing_replaced_it(tmp_path: Path) -> None:
-    """`Home.revoked_state` (ADR-082 section 9.14): the hub revokes the stored agent once the person confirms a remote
-    pairing, and a command may meet `key_revoked` before `pair --wait` stores the new agent - the replacement is then
-    journaled with the reason of `pending.json` before the state goes, so it is never lost; no pending pairing (or an
-    unsound one): the state just goes, without a line."""
+    """`Home.revoked_state` (ADR-082 section 9.14): the hub revokes the stored agent once the person confirms a new
+    pairing, and a command may meet `key_revoked` before that pairing stores its state. Every deletion of a revoked
+    state is journaled before it goes - with the new agent and reason of a pending remote pairing, else with
+    `REVOKED_REASON` - and a loopback pairing asked for with a reason journals that reason when it stores its state,
+    once: neither the line nor the reason is ever lost."""
     home = Home(tmp_path / "state", "security", False)
-    home.save({"agent_id": "a1", "key_store": "file"})
-    home.revoked_state({"agent_id": "a1", "key_store": "file"})  # no pending pairing
-    assert not home.state_file.exists()
-    assert not home.replacements_file.exists()
     home.save({"agent_id": "a1", "key_store": "file"})
     home.save_pending({"pairing_id": "a2", "kind": "pair", "reason": "new key"})
     home.revoked_state({"agent_id": "a1", "key_store": "file"})
     assert not home.state_file.exists()
+    home.replace_state("a2", "new key")  # `pair --wait` stores it later: already journaled, no second line
     home.save({"agent_id": "a2", "key_store": "file"})
     home.save_pending({"pairing_id": "a3", "kind": "pair", "reason": None})  # started before a2 was stored here
     home.revoked_state({"agent_id": "a2", "key_store": "file"})
     home.save({"agent_id": "a3", "key_store": "file"})
     home.pending_file.write_text("{damaged")
-    home.revoked_state({"agent_id": "a3", "key_store": "file"})
+    home.revoked_state({"agent_id": "a3", "key_store": "file"})  # an unsound pending pairing: as without one
+    home.pending_file.unlink()
+    home.replace_state("a4", "new laptop")  # a loopback pairing whose old state went meanwhile journals its reason
+    home.save({"agent_id": "a4", "key_store": "file"})
+    home.revoked_state({"agent_id": "a4", "key_store": "file"})  # no pending pairing (e.g. a Disconnect)
     assert not home.state_file.exists()
+    home.replace_state("a5", None)  # nothing paired and no reason: nothing to journal
     lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
     assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
         ("a1", "a2", "new key"),
         ("a2", "a3", PARALLEL_REASON),
+        ("a3", None, REVOKED_REASON),
+        (None, "a4", "new laptop"),
+        ("a4", None, REVOKED_REASON),
     ]
-    assert home.replaced_here() == frozenset({"a1", "a2"})
-    home.replace_state("a2", "new key")  # `pair --wait` stores it later: nothing left to replace, no second line
-    assert len(home.replacements_file.read_text().splitlines()) == 2
+    assert home.replaced_here() == frozenset({"a1", "a2", "a3", "a4"})
 
 
 def test_a_log_held_back_leaves_nobody_replaced() -> None:
