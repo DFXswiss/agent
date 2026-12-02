@@ -649,7 +649,7 @@ async def ready_with_modes(r: R10) -> tuple[str, Deliverer]:
 
 
 def test_the_merge_into_the_workspace_keeps_the_execute_bits(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
     advance(github, "main", {"base.sh": {"content": "echo base\n", "mode": "100755"}})
     files = guest(tmp_path)
 
@@ -665,7 +665,7 @@ def test_the_merge_into_the_workspace_keeps_the_execute_bits(store_dsn: str, sta
             0o600,
         ]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_chmod_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -720,7 +720,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
 def test_an_import_that_fails_after_the_merge_is_stale(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -736,4 +736,4 @@ def test_an_import_that_fails_after_the_merge_is_stale(
         assert repo(github).refs["refs/heads/feature"] != head  # merged at GitHub, the workspace not refreshed
         assert not (root_of(r, sid) / "docs" / "new.md").exists()
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
