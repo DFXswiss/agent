@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
+from agent_guest import profiler
 from agent_platform.account import Account, unverified
 from agent_platform.credentials import EMAIL_RE, LOGIN_RE, SOURCES, valid_github, valid_scopes
 from agent_platform.errors import PlatformError
@@ -209,6 +210,41 @@ def _mac_restore(body: dict[str, Any]) -> bool:
     )
 
 
+PROFILE_KIND = "process.profile"
+PROFILE_TARGETS = ("control", "server", "runner")
+PROFILE_CHUNKS = profiler.MAX_CHUNKS
+PROFILE_CHUNK_CHARS = 218456
+"""Base64 of at most 160 KiB of the profile's gzip (`contracts/requests/process.profile.response.json`)."""
+PROFILE_VM_RE = re.compile(r"[a-z][a-z0-9-]{0,62}")
+BASE64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _profile(body: dict[str, Any]) -> bool:
+    """`contracts/requests/process.profile.response.json`: a `chunk` of the profile, or the final `done`."""
+    if body.get("step") == "chunk":
+        return (
+            _keys(body, {"step", "index", "data"})
+            and type(body["index"]) is int
+            and 0 <= body["index"] < PROFILE_CHUNKS
+            and _match(body["data"], BASE64_RE, PROFILE_CHUNK_CHARS)
+            and len(body["data"]) >= 4
+        )
+    vm, mode = body.get("vm"), body.get("mode")
+    return (
+        body.get("step") == "done"
+        and _keys(body, {"step", "target", "vm", "mode", "format", "bytes", "sha256", "chunks"})
+        and body["target"] in PROFILE_TARGETS
+        and (vm is None or _match(vm, PROFILE_VM_RE, 63))
+        and mode in profiler.FORMATS
+        and body["format"] == profiler.FORMATS[str(mode)]
+        and type(body["bytes"]) is int
+        and 0 <= body["bytes"] <= profiler.MAX_OUTPUT_BYTES
+        and _match(body["sha256"], SHA256_RE, 64)
+        and _count(body["chunks"], PROFILE_CHUNKS)
+    )
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
@@ -217,6 +253,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.pull_status": valid_response,
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,
+    PROFILE_KIND: _profile,
 }
 
 
