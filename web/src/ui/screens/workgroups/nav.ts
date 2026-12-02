@@ -2,5 +2,5 @@
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
-  { id: 'workgroups', order: 61, group: 'org', to: '/o/:org/workgroups', labelKey: 'workgroups.nav' },
+  { id: 'workgroups', order: 61, group: 'org', to: '/o/:org/workgroups', labelKey: 'workgroupnav.nav' },
 ];
