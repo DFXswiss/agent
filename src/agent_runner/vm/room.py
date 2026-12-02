@@ -5,7 +5,8 @@ ADR-075 addendum 2). Before a **new task** is placed on a running VM, the runner
 its guest (`GET /v1/metrics`, the same answer the monitoring samples, 08-monitoring.md section 2; 2 s). The new task
 fits while one more task as large as the largest task on the VM now - its main session **and its subagents**
 together, measured - still fits; that keeps the room the tasks already there need for their subagents (a new subagent
-prefers the VM of its task and leaves it like any new session when it has no room, `lifecycle`):
+starts on its parent's VM while it has room, else on another VM of the workgroup, ADR-075 addendum 9; no subagent is
+ever refused for room, `subagents.limits`, and none starts on a VM without its reserve, ADR-364 addendum 1):
 
 - RAM: `MemAvailable` of the VM (`mem_total_bytes - mem_used_bytes`) less what the largest task uses now (the sum of
   `memory.current` of its sessions that have not ended; sessions grouped by their task, `tasks`) still leaves the

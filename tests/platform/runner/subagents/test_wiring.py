@@ -246,6 +246,8 @@ def test_the_amender_refuses_a_child_the_platform_did_not_request(rig: Rig) -> N
         # a new child whose parent's VM kept no reserve starts on another VM of the workgroup (ADR-364 addendum 1): the
         # request names no VM, the child's own VM is whatever the placement chose
         found.controller.specs[child.id] = spec
+        # placed on another VM of the workgroup than its parent's (ADR-075 addendum 9): still the requested child
+        await session_request.amend(env.context, dataclasses.replace(child, vm_id="vm-other"), request)
         await session_request.amend(env.context, child, request)
         assert request["limits"]["runtime_max_sec"] == 8 * 3600  # no runtime setting: a main session's
         found.service.env.desired = {"limits": {"api": 1, **dict.fromkeys(subagent_limits.FIELDS, 1800)}}
@@ -284,6 +286,32 @@ def test_the_request_of_a_child_is_kept_until_its_agent_started(rig: Rig) -> Non
         controller.specs[child.id] = spec
         await controller.forget_started(child.id)  # no row: dropped
         assert child.id not in controller.specs
+
+    run(rig, body)
+
+
+def test_a_child_whose_parent_vm_is_full_starts_on_another_vm(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-075 addendum 9: the child's placement leaves its parent's full VM (the placement rule itself is
+    `vm.lifecycle`'s, `tests/platform/runner/vm/test_subagent_placement.py`); the start goes on there with the request
+    the platform asked for - before, the amender refused a child on another VM than its parent's."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.stored(await found.parent())
+        parent_vm = await found.ops.vm()
+
+        async def journal_vm() -> Any:
+            return parent_vm  # the parent's request is journaled by its own VM
+
+        monkeypatch.setattr(found.ops, "vm", journal_vm)
+        found.ops.kit.vms.full.add(parent_vm.id)
+        child = uuid7()
+        assert (await found.subagent(parent.id, child=child)).state == "succeeded"
+        started = await found.stored(child)
+        assert started.vm_id is not None
+        assert started.vm_id != parent.vm_id
+        assert started.state == "agent_starting"
+        assert found.ops.kit.vms.calls[-1] == {"session_id": child, "prefer": []}  # its parent's VM was left
 
     run(rig, body)
 

@@ -5,12 +5,15 @@ A live workgroup VM (`running` or `stopped`) whose golden is not the newest `rea
 retire, row)` says whether it may move (`Verdict.holds` empty) and which paused sessions move with it:
 
 - every session on the VM that is not `stopped` or `failed` is a main session in state `suspended` - else the hold
-  `session_active` (a main session in any other state) or `subagent` (a child session: its conversation exists only on
-  its own VM, so it is never moved). An `idle` main session works no more than a suspended one (HOT-38): once nothing
-  else keeps the VM, the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the
-  session's idle time, never for a session with an open prompt or the main orchestrator's session) and judges again -
-  the paused session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the
-  VM as `session_active`; a working session is never touched;
+  `session_active` (a main session in any other state) or `subagent` (a child session on this VM: it has no context
+  checkpoint, so it is never moved; it ends with its turn, `subagent.stop`, its parent's end, the task's close or the
+  runtime setting). Such a VM still drains: a new subagent is placed by the rules of a new task, so it is not placed on
+  an outdated VM while a VM of the newest golden can be had, also when its parent works there (`vm.lifecycle`, ADR-075
+  addendum 9). An `idle` main session works no more than a suspended one (HOT-38): once nothing else keeps the VM,
+  the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
+  time, never for a session with an open prompt or the main orchestrator's session) and judges again - the paused
+  session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the VM
+  as `session_active`; a working session is never touched;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).

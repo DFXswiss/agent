@@ -1,0 +1,43 @@
+{
+  "description": "Endpoints of the package PWA-PUSH: the hub's push key and the push subscriptions of the installed web app, stored on the hub (03-api.md section 4.9, rule E-50).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/push/key",
+      "rights": [
+        "user"
+      ],
+      "section": "4.9"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/push-subscriptions",
+      "rights": [
+        "user"
+      ],
+      "section": "4.9"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/push-subscriptions",
+      "rights": [
+        "user"
+      ],
+      "section": "4.9"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/push-subscriptions/{id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.9"
+    }
+  ]
+}

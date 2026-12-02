@@ -41,10 +41,10 @@ A repeated resume of a session the guest already resumed is answered by the gues
 
 A **child session** (`depth` > 0, ADR-088 section 1) is resumed the same way by the subagent area with its parent and
 depth (the guest's identity of the session) and the caller's `amend(session, request)`, which adds what a child's
-start had (resource limits, harness line). A child's conversation exists only on its own VM (it has no checkpoint),
-so a resume never moves it: without room there it waits (`vm_full`), and when its VM cannot be made ready again, the
-resume fails `vm_start_failed`. Its own VM need not be its parent's (a new child leaves a parent's VM without room,
-ADR-364 addendum 1).
+start had (resource limits, harness line). A child has no context checkpoint (ADR-072 takes them of main sessions), so
+its conversation and workspace exist only on its own VM - which need not be its parent's (ADR-075 addendum 9) - and a
+resumed child is never moved: without room there it waits (`vm_full`, ADR-364 addendum 1), and when that VM cannot
+be made ready again, the resume fails `vm_start_failed`.
 
 The steps reuse the start's building blocks (`sessions.start.Starter`: VM and guest checks, model choice, harness
 context, guest calls), so a resumed session gets exactly what a started one gets.

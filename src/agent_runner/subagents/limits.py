@@ -11,11 +11,12 @@ no copy: it reads the section of the desired state of the last reconcile (`Sessi
   runner does no local pre-check (the hub decides, check H4) and shows the limits as unknown.
 - `depth_refusal`, `total_refusal`: the sentence of a refusal (`limit_exceeded`) that names the limit, its value and
   the setting; None within the limit, without limits or for a limit of 0.
-- No refusal for room (HOT-32): a child belongs to running work, so it is never refused because the VM of its task
-  is full - but it never starts on a VM without its reserve either (ADR-364 addendum 1): a new child starts on
-  another VM of the workgroup then, a resumed child waits for room on its own VM (`vm.lifecycle`). The room for
-  subagents is kept when a **new** task is placed: it goes to a VM only while one more task as large as the largest
-  one there, subagents included, still fits (`vm.room`, 05-runner.md section 3.3.1).
+- No refusal for room (HOT-32): a child is never refused because its parent's VM is full - that would refuse running
+  work. A new child takes another VM of the workgroup instead (`vm.lifecycle`, ADR-075 addendum 9); a resumed child
+  stays on its own VM, which holds its conversation, and waits there for room - no child starts on a VM without its
+  reserve (ADR-364 addendum 1). The room for subagents is also kept when a **new** task is placed: it goes to a VM
+  only while one more task as large as the largest one there, subagents included, still fits (`vm.room`,
+  05-runner.md section 3.3.1).
 - `denied_message(found)`: the sentence of a hub `denied` `limit_exceeded` of `subagent.request` with the current
   limits (the hub's answer does not name the limit).
 - `values(found)`: `(depth, running, total, runtime)` for the harness line, None each when unknown; `running` is 0
@@ -45,8 +46,8 @@ OLD_GUEST_MAX_TOTAL = 10
 @dataclass(frozen=True)
 class SubagentLimits:
     """The settings of the hub; 0 = no limit. There is no number of subagents running at once (ADR-075 addendum 2): an
-    older hub's `subagent_max_running` is read past, and no subagent is refused for the room of its task's VM (HOT-32:
-    the placement of new tasks keeps the reserve, `vm.room`)."""
+    older hub's `subagent_max_running` is read past, and no subagent is refused for the room of a VM (HOT-32: a new one
+    takes another VM of the workgroup, ADR-075 addendum 9; the placement of new tasks keeps a reserve, `vm.room`)."""
 
     max_depth: int
     max_total: int
