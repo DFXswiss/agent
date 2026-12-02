@@ -5,10 +5,26 @@ is never recorded, piped or copied.
 
 Attached through ``SESSION_EVENTS`` of GST-02 (``sessions.py``), no change to the session manager:
 
-* ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its job on the one
-  scanners' thread of the process (``Capture.scans``, ``ticker.py``): every ``SCAN_SECONDS`` it checks the file hints
-  of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans; while the session waits for a prompt
-  (``QUIET_STATES``) only once, and a long walk stretches the wait (``SCAN_SHARE``)
+* ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its reconciliation
+  job on the one scan worker of the process (``Capture.scans``, ``ticker.py``); a baseline waits for its turn like
+  every full walk (``WalkTurn``)
+
+The workspace of a session changes through the session's own reports (PostToolUse ``capture.file_written`` at once,
+the file hints of ``control_routes/hooks.py:FILE_HINTS``) and through platform imports (``import_guard``); the full
+walk is the control process's own check that misses nothing beyond them, so it is rare:
+
+* hints - one job of all sessions on the hint thread (``Capture.hints``) checks the file hints every
+  ``SCAN_SECONDS`` (``WorkspaceScanner.check_hints``); a scanner that a walk or an import holds keeps its hints for
+  the next tick, so a hint never waits behind a walk of its own or of another session
+* walks - one at a time in the process (``WalkTurn``): the start baseline, a first pass ``SCAN_SECONDS`` after a
+  start from an index file (a restart of the control process, a resumed session), a reconciliation every
+  ``reconcile_seconds`` (``AGENT_GUEST_RECONCILE_SECONDS``, default ``RECONCILE_SECONDS``) and the last pass at
+  ``agent_ended``. The reconciliations of all sessions are jobs of the one scan worker (``scans``), due in the order
+  of their due times, so none is starved; a session that waits for a prompt (``QUIET_STATES``) is reconciled once
+  and then only after its transcript grew or it works again, and a long walk stretches the wait (``SCAN_SHARE``).
+  A last pass or a baseline goes before every reconciliation that waits for its turn: it waits at most for the one
+  walk running at that moment and for the last passes and baselines of sessions that end or start at the same time.
+  The pre-scan of an import (``WorkspaceScanner.materializing``) belongs to the import and does not take a turn.
 * ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts on the
   one followers' thread (``Capture.follows``); the transcript file names the Claude session (``transcript.tui_up``);
   the move to ``prompt_delivering`` is the delivery watcher's alone (``delivery.py``: TUI up and platform tools
@@ -55,7 +71,7 @@ from agent_guest import files, sessions, tmux
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.policy import JS_WHITESPACE, lexical
-from agent_guest.scanner import SCAN_SECONDS, Survey, WorkspaceScanner
+from agent_guest.scanner import RECONCILE_SECONDS, SCAN_SECONDS, Survey, WorkspaceScanner
 from agent_guest.state import Session, StateError
 from agent_guest.ticker import Ticker
 from agent_guest.transcript import POLL_SECONDS, QUIET_STATES, TranscriptFollower
@@ -63,10 +79,12 @@ from agent_guest.transcript import POLL_SECONDS, QUIET_STATES, TranscriptFollowe
 RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 # States in which a session's workspace may change; any other state ends its capture.
 CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
-# QUIET_STATES (transcript.py): the workspace is scanned once after the session entered one, then again only when the
-# transcript grew (a turn between two wakes), the session works again or it ends (HOT-55: idle sessions cost the
+# QUIET_STATES (transcript.py): the workspace is reconciled once after the session entered one, then again only when
+# the transcript grew (a turn between two wakes), the session works again or it ends (HOT-55: idle sessions cost the
 # control process nothing). A background job the agent started may still write files meanwhile; they are reported at
 # the next of these passes.
+HINTS = "hints"
+"""The key of the one hint job of the process on ``Capture.hints``."""
 SCAN_SHARE = 10
 """A walk of the workspace takes at most one tenth of the time: after a walk that cost the scanner thread t seconds of
 CPU the next pass waits at least ``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds). CPU time, not
@@ -87,7 +105,34 @@ class SessionCapture:
     """The last pass was made while the session waited for a prompt (``QUIET_STATES``)."""
     seen: int = -1
     """``TranscriptFollower.lines_read`` at the last pass."""
-    wait: float = SCAN_SECONDS
+    wait: float = RECONCILE_SECONDS
+
+
+class WalkTurn:
+    """One full walk of a workspace at a time in the control process (module docstring). ``turn(urgent=True)`` - a
+    session's last pass or a baseline - goes before every reconciliation that waits; urgent turns among themselves
+    come in the order the lock gives them."""
+
+    def __init__(self) -> None:
+        self._ready = threading.Condition()
+        self._walking = False
+        self._urgent = 0
+
+    @contextmanager
+    def turn(self, urgent: bool = False) -> Iterator[None]:
+        with self._ready:
+            self._urgent += urgent
+            try:
+                self._ready.wait_for(lambda: not self._walking and (urgent or not self._urgent))
+            finally:
+                self._urgent -= urgent
+            self._walking = True
+        try:
+            yield
+        finally:
+            with self._ready:
+                self._walking = False
+                self._ready.notify_all()
 
 
 def purge_recordings(sessions_root: str, directories: tuple[str, ...] = RECORDING_DIRS) -> int:
@@ -115,6 +160,12 @@ def purge_recordings(sessions_root: str, directories: tuple[str, ...] = RECORDIN
     return removed
 
 
+def _relative(session: Session, paths: list[str]) -> list[str]:
+    """File hints (absolute paths, lexically inside the workspace) as workspace-relative paths."""
+    prefix = session.workspace.rstrip("/") + "/"
+    return [path.removeprefix(prefix) for path in paths]
+
+
 def _logged(what: str, action: Callable[[], object]) -> None:
     try:
         action()
@@ -133,21 +184,29 @@ class Capture:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         scan_seconds: float = SCAN_SECONDS,
+        reconcile_seconds: float = RECONCILE_SECONDS,
         poll: float = POLL_SECONDS,
         cpu_time: Callable[[], float] = time.thread_time,
     ) -> None:
+        """``scan_seconds``: the tick of the hint job and the delay of the first pass after a start from an index;
+        ``reconcile_seconds``: the interval of the reconciliation walk (module docstring)."""
         self.context = context
         self.terminal = terminal or tmux.Tmux()
         self.monotonic = monotonic
         self.cpu_time = cpu_time
         self.scan_seconds = scan_seconds
+        self.reconcile_seconds = reconcile_seconds
         self.poll = poll
         self.sessions: dict[str, SessionCapture] = {}
         self.closed = False
         self._lock = threading.RLock()
-        # one thread walks the workspaces of all sessions, one follows all transcripts (HOT-55): a walk of seconds
-        # never delays a transcript line, and no more threads than these two compete with the hook decisions
+        self.walks = WalkTurn()
+        # one thread walks the workspaces of all sessions, one checks the file hints of all sessions, one follows all
+        # transcripts (HOT-55): a walk of seconds never delays a hint or a transcript line, and no more threads than
+        # these three compete with the hook decisions
         self.scans = Ticker("agent-guest-scanner", inotify=False)
+        self.hints = Ticker("agent-guest-hints", inotify=False)
+        self._hinting = False
         self.follows = Ticker("agent-guest-transcript")
 
     def _session(self, session_id: str) -> Session:
@@ -171,10 +230,17 @@ class Capture:
                 raise StateError("not_found")  # the control process stops: nothing is attached any more
             session = self._session(session_id)
             scanner = WorkspaceScanner(self.context.journal, session_id, self.base(session), session.uid)
-            scanner.start()
-            capture = SessionCapture(session, scanner, wait=self.scan_seconds)
+            with self.walks.turn(urgent=True):
+                indexed = scanner.start()
+            capture = SessionCapture(session, scanner, wait=self.reconcile_seconds)
             self.sessions[session_id] = capture
-            self.scans.schedule(capture, partial(self._scan_pass, capture), delay=self.scan_seconds)
+            # From an index the tree may have changed meanwhile (a restart, a resume): a first pass soon reports it. A
+            # new baseline is the tree itself: its first reconciliation is due after the interval.
+            first = self.scan_seconds if indexed else self.reconcile_seconds
+            self.scans.schedule(capture, partial(self._scan_pass, capture), delay=first)
+            if not self._hinting:
+                self._hinting = True
+                self.hints.schedule(HINTS, self._hint_pass, delay=self.scan_seconds)
             return capture
 
     def import_guard(self, session: Session) -> files.Guard:
@@ -207,11 +273,12 @@ class Capture:
         self.ensure_scanner(session_id)
 
     def _scan_pass(self, capture: SessionCapture) -> float | None:
-        """One wake of the session's scan job on the scanners' thread (``scans``): a pass every ``scan_seconds`` while
-        the agent can change files; while it waits (``QUIET_STATES``) one pass after the turn ended and none after it;
-        a long walk stretches the wait so that walking takes at most ``1 / SCAN_SHARE`` of the time (HOT-55). A turn
-        that began and ended between two wakes is seen by the transcript it wrote (``TranscriptFollower.lines_read``
-        moved): the session is scanned again although it looks idle. ``None`` once the session ended."""
+        """One wake of the session's reconciliation job on the scan worker (``scans``): a walk every
+        ``reconcile_seconds`` while the agent can change files; while it waits (``QUIET_STATES``) one walk after the
+        turn ended and none after it; a long walk stretches the wait so that walking takes at most ``1 / SCAN_SHARE``
+        of the time (HOT-55). A turn that began and ended between two wakes is seen by the transcript it wrote
+        (``TranscriptFollower.lines_read`` moved): the session is walked again although it looks idle. ``None`` once
+        the session ended."""
         session = capture.session
         current = self.context.state.session(session.id)
         if current is None or current.state not in CAPTURE_STATES:
@@ -221,14 +288,15 @@ class Capture:
         read = self._lines_read(session.id)
         if current.state in QUIET_STATES and capture.quiet and read == capture.seen:
             return capture.wait
-        if capture.scanner.busy():
-            # an import holds this scanner (``materializing``) for seconds: the thread scans the other sessions
-            # meanwhile and comes back for this one
-            return self.scan_seconds
         started = self.cpu_time()
-        _logged("workspace scan", lambda: self.scan(session, capture.scanner))
+        with self.walks.turn():
+            if capture.scanner.busy():
+                # an import holds this scanner (``materializing``) for seconds: the worker walks the other sessions
+                # meanwhile and comes back for this one
+                return self.scan_seconds
+            _logged("workspace scan", lambda: self.scan(session, capture.scanner))
         capture.quiet, capture.seen = current.state in QUIET_STATES, read
-        capture.wait = max(self.scan_seconds, SCAN_SHARE * (self.cpu_time() - started))
+        capture.wait = max(self.reconcile_seconds, SCAN_SHARE * (self.cpu_time() - started))
         return capture.wait
 
     def _lines_read(self, session_id: str) -> int:
@@ -236,10 +304,27 @@ class Capture:
         follower: TranscriptFollower | None = getattr(self.sessions.get(session_id), "follower", None)
         return 0 if follower is None else follower.lines_read
 
+    def _hint_pass(self) -> float:
+        """One tick of the hint job (``hints``): the file hints of every session are checked now. A scanner that a walk
+        or an import holds is not waited for: its hints stay queued for the next tick."""
+        # One copy of the dict is atomic (``running_capture``): no wait for ``_lock``, which a baseline holds.
+        for capture in list(self.sessions.values()):
+            session = capture.session
+            paths = FILE_HINTS.take(session.id)
+            if not paths:
+                continue
+            checked = False
+            try:
+                checked = capture.scanner.check_hints(_relative(session, paths))
+            finally:
+                if not checked:
+                    for path in paths:
+                        FILE_HINTS.add(session.id, path)
+        return self.scan_seconds
+
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
-        prefix = session.workspace.rstrip("/") + "/"
-        for path in FILE_HINTS.take(session.id):
-            scanner.check(path.removeprefix(prefix))
+        for rel in _relative(session, FILE_HINTS.take(session.id)):
+            scanner.check(rel)
         scanner.scan()
 
     def agent_starting(self, session_id: str) -> None:
@@ -272,7 +357,8 @@ class Capture:
             return
         self.scans.cancel(capture)  # waits for a running pass (not when the pass itself ends the session)
         self._stop_run(capture)
-        _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
+        with self.walks.turn(urgent=True):  # before every waiting reconciliation (module docstring)
+            _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
         capture.scanner.release()
 
     def close(self) -> None:
@@ -286,6 +372,7 @@ class Capture:
             self.scans.cancel(capture)
             self._stop_run(capture)
         self.scans.close()
+        self.hints.close()
         self.follows.close()
 
     def attach_running(self, exclude: str | None = None) -> None:
@@ -334,7 +421,8 @@ def capture(context: ControlContext) -> Capture:
         existing = vars(context).get(_CAPTURE)
         if isinstance(existing, Capture):
             return existing
-        return install(context, Capture(context, sessions.manager(context).tmux))
+        reconcile = float(context.config.reconcile_seconds)
+        return install(context, Capture(context, sessions.manager(context).tmux, reconcile_seconds=reconcile))
 
 
 def running_capture(context: ControlContext, session_id: str) -> SessionCapture | None:

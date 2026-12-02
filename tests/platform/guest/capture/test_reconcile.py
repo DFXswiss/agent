@@ -1,0 +1,404 @@
+"""U-GST-reconcile (ADR-468): the full walk of a workspace is a rare reconciliation, one walk at a time per process.
+
+File hints are checked by their own tick and never wait for a walk; a change without a hint is reported by the next
+reconciliation and by the last pass at the session's end; a start from the index file walks soon; the reconciliations
+of all sessions take turns on the one scan worker, and a last pass goes before every waiting reconciliation.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import tmux
+from agent_guest.apisock import token_sha256
+from agent_guest.control import ControlContext
+from agent_guest.control_routes import capture as capture_routes
+from agent_guest.control_routes.capture import Capture, WalkTurn
+from agent_guest.control_routes.hooks import FILE_HINTS
+from agent_guest.scanner import WorkspaceScanner
+from agent_guest.state import Session
+from agent_guest.ticker import Ticker
+from tests.platform.guest.conftest import SESSION_TOKEN
+
+A = "01a1ee56-5e00-7003-8f1b-340691d99fa1"
+B = "01a1ee56-5e00-7003-8f1b-340691d99fa2"
+C = "01a1ee56-5e00-7003-8f1b-340691d99fa3"
+
+
+def terminal() -> tmux.Tmux:
+    def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    return tmux.Tmux(run=run, scope=False)
+
+
+def workspace(tmp_path: Path, session_id: str) -> Path:
+    base = tmp_path / "srv" / session_id
+    (base / "work").mkdir(parents=True, exist_ok=True)
+    (base / "work" / "kept.txt").write_text("kept\n")
+    return base
+
+
+def save(context: ControlContext, base: Path, session_id: str, state: str = "working") -> Session:
+    session = Session(
+        id=session_id,
+        uid=os.getuid(),
+        token_sha256=token_sha256(SESSION_TOKEN),
+        state=state,
+        workspace=f"{base}/work",
+        claude_session_id=None,
+        created_at="2026-11-21T10:00:00.000Z",
+    )
+    context.state.save_session(session)
+    return session
+
+
+def files(context: ControlContext, session_id: str) -> list[tuple[str, str]]:
+    records, _ = context.journal.read(0, 1000)
+    return [
+        (record["body"]["path"], record["body"]["op"])
+        for record in records
+        if record["kind"] == "session.file" and record["session_id"] == session_id
+    ]
+
+
+def until(condition: Callable[[], object], seconds: float = 5.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def make(context: ControlContext) -> Iterator[Callable[..., Capture]]:
+    made: list[Capture] = []
+
+    def build(**kwargs: Any) -> Capture:
+        created = Capture(context, terminal(), cpu_time=lambda: 0.0, **kwargs)
+        made.append(created)
+        return created
+
+    yield build
+    for created in made:
+        for session_id in list(created.sessions):
+            created.agent_ended(session_id)
+        created.close()
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_the_reconciliation_interval_is_honoured(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    clock = FakeClock()
+    created = make(scan_seconds=3600.0, reconcile_seconds=300.0)
+    created.scans.close()
+    created.scans = Ticker("agent-guest-scanner", inotify=False, monotonic=clock)
+    walks: list[float] = []
+    created.scan = lambda session, scanner: walks.append(clock.now)  # type: ignore[method-assign]
+    save(context, workspace(tmp_path, A), A)
+    created.ensure_scanner(A)  # a baseline: the first reconciliation is due after the interval
+
+    def at(now: float) -> None:
+        """Move the clock and wake the worker (a job of its own makes it look at the due times again)."""
+        clock.now = now
+        done = threading.Event()
+        created.scans.schedule("probe", lambda: done.set())
+        assert done.wait(5)
+        time.sleep(0.05)
+
+    at(1299.0)
+    assert walks == []
+    at(1300.0)
+    until(lambda: walks == [1300.0])
+    at(1599.0)
+    assert walks == [1300.0]
+    at(1600.0)
+    until(lambda: walks == [1300.0, 1600.0])
+
+
+def test_a_hint_is_reported_without_a_full_walk(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=0.02, reconcile_seconds=3600.0)
+    walks: list[str] = []
+    created.scan = lambda session, scanner: walks.append(session.id)  # type: ignore[method-assign]
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    created.ensure_scanner(A)
+    (base / "work" / "hinted.txt").write_text("h\n")
+    FILE_HINTS.add(A, f"{base}/work/hinted.txt")
+    until(lambda: files(context, A) == [("hinted.txt", "write")])
+    assert walks == []
+    assert FILE_HINTS.take(A) == []
+
+
+def test_a_change_without_a_hint_is_reported_by_the_next_reconciliation(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=0.05)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    created.ensure_scanner(A)
+    (base / "work" / "background.txt").write_text("written by a background job\n")
+    until(lambda: files(context, A) == [("background.txt", "write")])
+
+
+def test_the_last_pass_reports_what_no_hint_and_no_reconciliation_reported(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    created.ensure_scanner(A)
+    (base / "work" / "background.txt").write_text("b\n")
+    (base / "work" / "kept.txt").unlink()
+    time.sleep(0.1)
+    assert files(context, A) == []  # no reconciliation is due yet
+    created.agent_ended(A)
+    # the last pass is a complete walk: the new file and the deletion
+    assert files(context, A) == [("background.txt", "write"), ("kept.txt", "delete")]
+    assert created.sessions == {}
+
+
+def test_a_start_from_the_index_reports_what_changed_meanwhile(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    """A restart of the control process: the new process attaches again and walks soon, not after the interval."""
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    before = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    before.ensure_scanner(A)
+    before.close()  # the process ends; the index file stays
+    (base / "work" / "meanwhile.txt").write_text("m\n")
+    after = make(scan_seconds=0.02, reconcile_seconds=3600.0)
+    walks: list[str] = []
+    original = after.scan
+
+    def scan(session: Session, scanner: WorkspaceScanner) -> None:
+        walks.append(session.id)
+        original(session, scanner)
+
+    after.scan = scan  # type: ignore[method-assign]
+    after.ensure_scanner(A)
+    until(lambda: files(context, A) == [("meanwhile.txt", "write")])
+    assert walks == [A]
+
+
+def test_two_sessions_never_walk_at_the_same_time(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=0.01)
+    active, most = [0], [0]
+    walks: list[str] = []
+    lock = threading.Lock()
+
+    def scan(session: Session, scanner: WorkspaceScanner) -> None:
+        with lock:
+            active[0] += 1
+            most[0] = max(most[0], active[0])
+        time.sleep(0.01)
+        with lock:
+            active[0] -= 1
+            walks.append(session.id)
+
+    created.scan = scan  # type: ignore[method-assign]
+    for session_id in (A, B, C):
+        save(context, workspace(tmp_path, session_id), session_id)
+        created.ensure_scanner(session_id)
+    until(lambda: walks.count(A) >= 3 and walks.count(B) >= 3)
+    ender = threading.Thread(target=created.agent_ended, args=(C,))  # a last pass on the thread of its event
+    ender.start()
+    ender.join(5)
+    until(lambda: walks.count(A) >= 6 and walks.count(B) >= 6)
+    assert most[0] == 1
+    assert C in walks
+
+
+def test_the_hints_of_one_session_are_served_while_another_walks(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=0.02, reconcile_seconds=0.01)
+    walking, release = threading.Event(), threading.Event()
+
+    def scan(session: Session, scanner: WorkspaceScanner) -> None:
+        if session.id == A:
+            walking.set()
+            release.wait(5)
+
+    created.scan = scan  # type: ignore[method-assign]
+    save(context, workspace(tmp_path, A), A)
+    base = workspace(tmp_path, B)
+    save(context, base, B)
+    created.ensure_scanner(A)
+    created.ensure_scanner(B)
+    try:
+        assert walking.wait(5)
+        (base / "work" / "hinted.txt").write_text("h\n")
+        FILE_HINTS.add(B, f"{base}/work/hinted.txt")
+        until(lambda: files(context, B) == [("hinted.txt", "write")])
+        assert not release.is_set()  # reported while the walk of A still runs
+    finally:
+        release.set()
+
+
+def test_the_hints_of_a_busy_scanner_wait_for_the_next_tick(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    held = created.ensure_scanner(A)
+    (base / "work" / "hinted.txt").write_text("h\n")
+    FILE_HINTS.add(A, f"{base}/work/hinted.txt")
+    with held.scanner._lock:  # its own walk or an import holds the scanner
+        assert created._hint_pass() == 3600.0
+    assert files(context, A) == []
+    assert created._hint_pass() == 3600.0  # the next tick
+    assert files(context, A) == [("hinted.txt", "write")]
+    assert created._hint_pass() == 3600.0  # nothing queued: nothing to do
+
+
+def test_a_failed_hint_check_keeps_the_hints(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    held = created.ensure_scanner(A)
+
+    def failing(rels: list[str]) -> bool:
+        raise OSError("journal unavailable")
+
+    monkeypatch.setattr(held.scanner, "check_hints", failing)
+    FILE_HINTS.add(A, f"{base}/work/hinted.txt")
+    with pytest.raises(OSError, match="journal unavailable"):
+        created._hint_pass()
+    assert FILE_HINTS.take(A) == [f"{base}/work/hinted.txt"]
+
+
+def test_no_session_is_starved(context: ControlContext, make: Callable[..., Capture], tmp_path: Path) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=0.01)
+    walks: list[str] = []
+    attached = threading.Event()
+
+    def scan(session: Session, scanner: WorkspaceScanner) -> None:
+        if attached.is_set():
+            walks.append(session.id)
+            time.sleep(0.02)  # each walk takes longer than the interval: every job is always due
+
+    created.scan = scan  # type: ignore[method-assign]
+    for session_id in (A, B, C):
+        save(context, workspace(tmp_path, session_id), session_id)
+        created.ensure_scanner(session_id)
+    attached.set()
+    until(lambda: min(walks.count(A), walks.count(B), walks.count(C)) >= 3)
+    # the due order is the order of the sessions: every walk of one session is followed by the others' before its next
+    first = walks[:9]
+    for index in range(len(first) - 2):
+        assert len(set(first[index : index + 3])) == 3, first
+
+
+def test_a_last_pass_goes_before_every_waiting_reconciliation(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=0.01)
+    walks: list[str] = []
+    block, walking, release = threading.Event(), threading.Event(), threading.Event()
+
+    def scan(session: Session, scanner: WorkspaceScanner) -> None:
+        if session.id == A and block.is_set() and not release.is_set():
+            walking.set()
+            release.wait(5)
+            walks.append("A held")
+            return
+        walks.append(session.id)
+
+    created.scan = scan  # type: ignore[method-assign]
+    for session_id in (A, B, C):
+        save(context, workspace(tmp_path, session_id), session_id)
+        created.ensure_scanner(session_id)
+    block.set()
+    ender = threading.Thread(target=created.agent_ended, args=(B,))
+    try:
+        assert walking.wait(5)  # a reconciliation of A runs; those of B and C fall due meanwhile
+        ender.start()
+        until(lambda: created.walks._urgent == 1)  # B's last pass waits for its turn
+        time.sleep(0.05)
+    finally:
+        release.set()
+    ender.join(5)
+    held = walks.index("A held")
+    assert walks[held + 1] == B, walks  # the walk that ran, then at once the last pass, before C's reconciliation
+    assert B not in created.sessions
+
+
+def test_an_urgent_turn_goes_before_a_waiting_one() -> None:
+    turn = WalkTurn()
+    order: list[str] = []
+    holding, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with turn.turn():
+            holding.set()
+            release.wait(5)
+            order.append("running")
+
+    def walk(name: str, urgent: bool) -> None:
+        with turn.turn(urgent=urgent):
+            order.append(name)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert holding.wait(5)
+    waiting = threading.Thread(target=walk, args=("reconciliation", False))
+    waiting.start()
+    time.sleep(0.05)
+    urgent = threading.Thread(target=walk, args=("last pass", True))
+    urgent.start()
+    until(lambda: turn._urgent == 1)
+    release.set()
+    for thread in (holder, waiting, urgent):
+        thread.join(5)
+    assert order == ["running", "last pass", "reconciliation"]
+    assert turn._urgent == 0 and not turn._walking
+
+
+def test_the_scanner_reports_whether_it_started_from_its_index(context: ControlContext, tmp_path: Path) -> None:
+    base = workspace(tmp_path, A)
+    assert WorkspaceScanner(context.journal, A, str(base), os.getuid()).start() is False  # the baseline
+    assert WorkspaceScanner(context.journal, A, str(base), os.getuid()).start() is True  # the index file
+
+
+def test_check_hints_never_waits_and_skips_paths_check_refuses(context: ControlContext, tmp_path: Path) -> None:
+    base = workspace(tmp_path, A)
+    scanner = WorkspaceScanner(context.journal, A, str(base), os.getuid())
+    scanner.start()
+    (base / "work" / "a.txt").write_text("a\n")
+    with scanner._lock:
+        started = time.monotonic()
+        assert scanner.check_hints(["a.txt"]) is False
+        assert time.monotonic() - started < 0.5
+    assert files(context, A) == []
+    assert scanner.check_hints(["../escape.txt", "node_modules/x.js", "a.txt"]) is True
+    assert files(context, A) == [("a.txt", "write")]
+    assert not scanner.busy()
+
+
+def test_the_capture_of_the_process_uses_the_configured_interval(context: ControlContext) -> None:
+    assert capture_routes.RECONCILE_SECONDS == 300.0
+    assert Capture(context, terminal()).reconcile_seconds == 300.0

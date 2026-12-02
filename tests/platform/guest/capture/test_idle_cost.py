@@ -82,7 +82,9 @@ def capture(context: ControlContext) -> Iterator[tuple[Capture, Clock, list[str]
         return subprocess.CompletedProcess([], 0, "", "")
 
     tmux_double = tmux.Tmux(run=run, scope=False)
-    created = Capture(context, tmux_double, monotonic=clock, scan_seconds=0.01, cpu_time=clock.cpu_time)
+    created = Capture(
+        context, tmux_double, monotonic=clock, scan_seconds=0.01, reconcile_seconds=0.01, cpu_time=clock.cpu_time
+    )
     scans: list[str] = []
 
     def scan(session: Session, scanner: WorkspaceScanner) -> None:
@@ -173,7 +175,7 @@ def test_a_long_walk_stretches_the_wait(
     save(context, base, "working")
     created.ensure_scanner(SID)
     until(lambda: len(scans) >= 1)
-    time.sleep(0.3)  # thirty intervals of scan_seconds
+    time.sleep(0.3)  # thirty intervals of reconcile_seconds
     assert len(scans) == 1
     assert capture_routes.SCAN_SHARE == 10
 
@@ -185,7 +187,7 @@ def test_waiting_during_a_walk_does_not_stretch_the_wait(
     clock.step = 100.0  # each walk spends 100 s waiting for the scanner lock or the CPU, but no CPU of its own
     save(context, base, "working")
     created.ensure_scanner(SID)
-    until(lambda: len(scans) >= 5)  # passes every scan_seconds as before
+    until(lambda: len(scans) >= 5)  # passes every reconcile_seconds as before
 
 
 def test_a_busy_scanner_is_skipped_and_scanned_later(
@@ -198,7 +200,7 @@ def test_a_busy_scanner_is_skipped_and_scanned_later(
     held = created.ensure_scanner(SID)
     with held.scanner._lock:
         assert held.scanner.busy()
-        time.sleep(0.1)  # ten intervals of scan_seconds
+        time.sleep(0.1)  # ten intervals of scan_seconds (the retry of a busy scanner)
         assert scans == []
     assert not held.scanner.busy()
     until(lambda: len(scans) >= 1)

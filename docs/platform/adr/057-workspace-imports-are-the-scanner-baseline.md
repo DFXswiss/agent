@@ -62,7 +62,8 @@ Status: Accepted (2026-11-23)
 ## Consequences
 - If the index cannot be written right after the move, the in-memory baseline stays and the import still
   succeeds (a line on stderr); the next record writes the index.
-- Summaries are not counted against the window: at most one per scan pass (5 s), each a few kilobytes.
+- Summaries are not counted against the window: at most one per scan pass (a reconciliation, every 300 s by default
+  since ADR-468, the last pass of a session or the pre-scan of an import), each a few kilobytes.
 - A transient scanner (session without capture) holds the capture lock while it starts; without an index this
   hashes the workspace once and delays other sessions' capture events for that time (rare: an import into a
   suspended or stopping session).
