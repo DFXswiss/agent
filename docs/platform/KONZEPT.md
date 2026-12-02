@@ -1196,19 +1196,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 ### E-50 – Alles liegt zentral auf agent.dfx.swiss und ist auf jedem Gerät ohne Handgriff verfügbar
 
-- **Datum:** 2026-12-02, 12:46, 12:49 und 12:55 Uhr
+- **Datum:** 2026-12-02
 - **Regel:** Alles, was eine Sitzung braucht – Passwörter, Tokens, Schlüssel, verbundene Konten, Abos,
   Einstellungen –, ist zentral auf agent.dfx.swiss gespeichert und von dort auf jedem Gerät der Plattform verfügbar,
   ohne Handgriff eines Benutzers oder Betreibers je Gerät. Nichts davon liegt nur auf einem Gerät, nur in einem
   Browser oder nur bei einem lokalen Agenten. Ein neues Gerät, ein weiterer Browser oder ein neuer Agent ändert
   daran nichts: Was gespeichert ist, bleibt gültig und ist sofort nutzbar.
 - **Wortlaut:** „bist du sicher dass das die richtige vorgehensweise ist? muss das nicht zentral über
-  agent.dfx.swiss gemanaged werden????“ (12:46) – „ich denke du machst das alles komplett falsch und alles viel zu
-  kompliziert“ (12:49) – „also nochmals: agent.dfx.swiss ist das zentrale element und dort muss alles gespeichert
+  agent.dfx.swiss gemanaged werden????“ – „ich denke du machst das alles komplett falsch und alles viel zu
+  kompliziert“ – „also nochmals: agent.dfx.swiss ist das zentrale element und dort muss alles gespeichert
   sein! passwörter oder auth tokens und co, alles muss vollständig zentral gespeichert werden. wenn du das nicht tust
   dann haben unsere kunden eine schlechte benutzererfahrung oder wir haben ein totales durcheinander in der
   architektur. stelle bitte unmissverständlich klar in den agent repo dass alles gespeichert werden muss, sonst
-  können wir nicht effeizient arbeiten“ (12:55)
+  können wir nicht effeizient arbeiten“
 - **Bezug:** dehnt [E-31](#e-31) (Abos zentral) und [E-32](#e-32) (nichts läuft lokal) auf alle Zugangsdaten und
   Einstellungen aus; schärft [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile): Die Verschlüsselung bleibt,
   darf aber keinen Handgriff je Gerät verlangen. Anlass: Am selben Tag kam ein zweites Gerät zur Plattform;
