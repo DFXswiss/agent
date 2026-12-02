@@ -385,9 +385,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
-  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a span of days the
-  user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
-  its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
+  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
+  span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
+  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
   with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
   "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
   the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
