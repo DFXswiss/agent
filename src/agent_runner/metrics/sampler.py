@@ -25,6 +25,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_runner import admission
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
@@ -53,6 +54,13 @@ def github_sample(context: Any) -> Sample | None:
     """GitHub's quota of the daemon (HOT-52); None before its first GitHub request made the settings."""
     found = getattr(context, github_client.ATTRIBUTE, None)
     return found.sample() if isinstance(found, github_client.GitHubSettings) else None
+
+
+def queue_report(context: Any, at: datetime) -> dict[str, Any] | None:
+    """The device's VM start queue (VM-QUEUE, `admission.Admission.report`); None before an area created the
+    admission (the hub then shows the queue as not available)."""
+    found = admission.existing(context)
+    return None if found is None else found.report(at)
 
 
 class Sampler:
@@ -194,6 +202,7 @@ class Sampler:
             store=store,
             starts=start_queue(context),
             github=github_sample(context),
+            vm_queue=queue_report(context, at),
         )
 
     def hub_sessions(self, entries: tuple[SessionEntry, ...]) -> list[SessionEntry]:

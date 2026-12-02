@@ -287,6 +287,30 @@ def test_samples_match_the_outbox_contract() -> None:
     assert outbox.samples_of(fatal, DEVICE_ID, [])[0]["state"] == "sync_fatal"
     unknown = SessionEntry(S1, "vm-0a1b2c3d", "requested", 0, None, None, False, False)
     assert outbox.samples_of(snap, DEVICE_ID, [unknown])[-1]["mem_used_bytes"] is None
+    assert "vm_queue" not in device  # no admission read: no queue reported
+
+
+def test_the_device_sample_carries_the_vm_start_queue() -> None:
+    """VM-QUEUE: the device sample carries the admission's report, and only the device sample."""
+    queue = {
+        "counts": {"session": 0, "work": 1, "ci": 0},
+        "entries": [
+            {
+                "kind": "work",
+                "task_id": "01930000-0000-7000-8000-0000000000a1",
+                "memory_mib": 8192,
+                "cpus": 4,
+                "since": "2026-11-21T11:59:00.000Z",
+                "reason": "turn",
+                "hold": False,
+            }
+        ],
+    }
+    snap = snapshot(vm_queue=queue)
+    samples = outbox.samples_of(snap, DEVICE_ID, snap.sessions)
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    assert samples[0]["vm_queue"] == queue
+    assert all("vm_queue" not in sample for sample in samples[1:])
 
 
 class FakePusher:
