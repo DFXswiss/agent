@@ -270,6 +270,9 @@ class TestAdopt:
             ready = golden.ready_golden(conn)
         assert ready is not None
         assert (ready.version, ready.claude_version, ready.guest_version) == (tag, CLAUDE, GUEST)
+        with psycopg.connect(store_dsn, autocommit=True) as conn:
+            changes = conn.execute("SELECT guest_changes FROM runner.golden WHERE version = %s", (tag,)).fetchone()
+        assert changes == (list(golden.load_source().guest_changes),)  # the changes of the tree (ADR-491)
         # Adopting again refreshes the row; the cache instance is never touched.
         assert run("image", "adopt", cache, extra_env=TEST_MODE)[0] == 0
         assert (tag, cache, "ready") in self.rows(store_dsn)

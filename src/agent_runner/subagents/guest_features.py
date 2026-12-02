@@ -9,11 +9,20 @@ nulls; `get_subagent_result` without a result while `idle`; no `subagent.instruc
 `START_ANSWER` knows neither the `starting` answer of `workvm_exec` and `workvm_browse` nor `started_at` and
 `queue_position` in `workvm_status` (13-work-vm.md section 3, contracts/changes/KOR-29-implicit-start.md). A guest
 before `FILE_MODES` writes every imported file `0600` and names no `mode` in an export (HOT-62). The runner
-reads the guest version from the VM's golden record (`runner.vm.golden_version` -> `runner.golden.guest_version`).
+reads the guest version and the guest's changes from the VM's golden record (`runner.vm.golden_version` ->
+`runner.golden.guest_version`, `runner.golden.guest_changes`).
 
-- `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least `version` - also for no VM
-  yet (`vm_id` None: a new VM is cloned from the current golden). A VM or golden the store does not know, or a version
-  that does not read as `major.minor.patch`, counts as an older guest (its answers stay valid for both).
+**Gates name a change (ADR-491).** Every gate up to 0.31.0 names the first version that has its feature (the tuples
+below). A change of the guest's contracts after that is one file `src/agent_guest/contract_changes/<NAME>.json`
+(`agent_guest.contract_version`), and its gate is `Change("<NAME>")`: a pull request does not pick a version, so two
+pull requests never pick the same one and a gate stays right whichever is merged first. `Change` refuses a name
+without a change file of this tree (`ValueError` at import), and a golden holds exactly the names of its tree
+(`runner.golden.guest_changes`, empty for a golden of the former rule).
+
+- `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least the version `version` or
+  has the change `version` (`supports`) - also for no VM yet (`vm_id` None: a new VM is cloned from the current
+  golden). A VM or golden the store does not know, or a version that does not read as `major.minor.patch`, counts as an
+  older guest (its answers stay valid for both).
 - A guest before `FORKS` knows neither the operation error code `repo_read_only` nor `fork` in the results of the
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
@@ -26,10 +35,13 @@ reads the guest version from the VM's golden record (`runner.vm.golden_version` 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from psycopg import AsyncConnection
+
+from agent_guest import contract_version
 
 CURRENT = (0, 3, 0)
 """The first guest version that knows ADR-088."""
@@ -87,8 +99,28 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     return out
 
 
+@dataclass(frozen=True)
+class Change:
+    """A gate by the name of a guest contract change (module docstring, ADR-491)."""
+
+    name: str
+
+    def __post_init__(self) -> None:
+        if not (contract_version.DIRECTORY / f"{self.name}.json").is_file():
+            raise ValueError(
+                f"guest change {self.name!r}: no {self.name}.json in {contract_version.DIRECTORY}; a gate names the "
+                "change file of its pull request (scripts/guest_version.py --record)"
+            )
+
+
+Feature = tuple[int, int, int] | Change
+"""What a gate asks of a guest: at least a version (up to 0.31.0) or a named change."""
+
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
-_QUERY = "SELECT g.guest_version FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version WHERE v.id = %s"
+_QUERY = (
+    "SELECT g.guest_version, g.guest_changes FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version"
+    " WHERE v.id = %s"
+)
 
 
 def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
@@ -99,18 +131,28 @@ def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) ->
     return (int(match.group(1)), int(match.group(2)), int(match.group(3))) >= version
 
 
-async def _version(conn: AsyncConnection[Any], vm_id: str) -> str | None:
+def supports(guest: tuple[str, Sequence[str]] | None, feature: Feature) -> bool:
+    """Whether a guest `(guest_version, guest_changes)` of a golden record has `feature`; None (no record) has
+    nothing."""
+    if guest is None:
+        return False
+    if isinstance(feature, Change):
+        return feature.name in guest[1]
+    return knows(guest[0], feature)
+
+
+async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]] | None:
     cursor = await conn.execute(_QUERY, (vm_id,))
     row = await cursor.fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else (str(row[0]), [str(name) for name in row[1]])
 
 
-async def current_guest(db_or_conn: Any, vm_id: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
-    """True when the guest of `vm_id` is at least `version` (module docstring); `db_or_conn` is a pool or a
-    connection."""
+async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:
+    """True when the guest of `vm_id` has `version`: at least that version, or that named change (module docstring);
+    `db_or_conn` is a pool or a connection."""
     if vm_id is None:
         return True
     if isinstance(db_or_conn, AsyncConnection):
-        return knows(await _version(db_or_conn, vm_id), version)
+        return supports(await _guest(db_or_conn, vm_id), version)
     async with db_or_conn.connection() as conn:
-        return knows(await _version(conn, vm_id), version)
+        return supports(await _guest(conn, vm_id), version)

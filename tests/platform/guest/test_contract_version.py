@@ -1,26 +1,41 @@
-"""U-GST-contract-version: the contracts a guest validates against belong to its version (HOT-23, HOT-43).
+"""U-GST-contract-version: the contracts a guest validates against belong to its version (HOT-23, HOT-43, ADR-491).
 
 A guest checks the runner's answers and requests against the contracts bundled into its golden and refuses what they
 do not allow (`request_invalid`); the tool call of the session then times out. On 2026-11-26 `get_context` failed
 that way on every VM of the previous golden: KOR-52 added `agent` and `children` to the answer, the guest version
 stayed 0.4.0, and the runner could not tell the old guests from the new ones.
 
-So a change to the guest's contracts raises `agent_guest.__version__`, and the runner gives new fields only to guests
-from that version (`agent_runner.subagents.guest_features`). The digest of the contracts stands next to the version
-in `src/agent_guest/__init__.py` (`CONTRACTS_DIGEST`); `scripts/guest_version.py` computes it and, with `--bump`, sets
-the next version with it. Before HOT-43 the digests stood in a table here, one row per version, and every two pull
-requests that changed guest contracts conflicted in it (8 of 69 merges from 2026-11-20 to 2026-12-01).
+So a change to the guest's contracts gives the guest a new version, and the runner gives new fields only to guests that
+have the change (`agent_runner.subagents.guest_features`). Before HOT-43 the digests stood in a table here, one row
+per version, and every two pull requests that changed guest contracts conflicted in it (8 of 69 merges from
+2026-11-20 to 2026-12-01); after HOT-43 they still conflicted in the two lines `__version__` and `CONTRACTS_DIGEST`
+of `src/agent_guest/__init__.py`, because each pull request picked its version before it was merged. Now each change
+is one file `src/agent_guest/contract_changes/<NAME>.json`, the version is derived from them
+(`agent_guest.contract_version`) and `scripts/guest_version.py` checks a tree against its base (ADR-491).
+`test_two_pull_requests_merge_in_either_order` proves the goal in a git repository of its own.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
+import os
+import re
+import runpy
+import subprocess
+import sys
+import tarfile
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
 import agent_guest
+from agent_guest import contract_version
+from agent_runner.vm import golden
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -35,7 +50,310 @@ def _script() -> ModuleType:
 
 
 SCRIPT = _script()
-INIT = '"""G."""\n\n__version__ = "0.14.0"\nCONTRACTS_DIGEST = "' + "a" * 64 + '"\n"""Doc."""\n'
+GIT_ENV = {
+    **os.environ,
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+OBJECTS: dict[str, Any] = {
+    "$defs": {
+        "first": {"type": "object", "properties": {"x": {"type": "string"}}, "additionalProperties": False},
+        "padding": {"type": "object", "properties": {"p": {"type": "integer"}, "q": {"type": "integer"}}},
+        "second": {"type": "object", "properties": {"x": {"type": "string"}}, "additionalProperties": False},
+    }
+}
+
+
+# -- a tree in the layout of this repository -----------------------------------------------------------------------
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def dump(path: Path, value: Any) -> None:
+    write(path, json.dumps(value, indent=2) + "\n")
+
+
+def tree(root: Path, *, legacy: str | None = None, base: str = "0.31.0") -> Path:
+    """What `golden.load_source` and `guest_contracts` read: the guest's contracts, a reference into `common.json`, and
+    either `contract_changes/base.json` or (`legacy`) the version line of the former rule."""
+    write(root / "images" / "golden.yaml", "vmType: vz\n")
+    write(root / "images" / "provision" / "install.sh", "#!/bin/sh\n")
+    dump(root / "images" / "versions.json", {"claude_code": "2.1.400", "ubuntu_image_digest": "sha256:ab"})
+    if legacy is None:
+        write(root / "src" / "agent_guest" / "__init__.py", '"""G."""\n')
+        dump(root / "src" / "agent_guest" / "contract_changes" / "base.json", {"version": base})
+    else:
+        write(root / "src" / "agent_guest" / "__init__.py", f'"""G."""\n\n__version__ = "{legacy}"\n')
+    dump(root / "contracts" / "common.json", {"$defs": {"uuid": {"type": "string"}, "unused": {"type": "string"}}})
+    dump(root / "contracts" / "guest" / "objects.json", OBJECTS)
+    tool = {"id": {"$ref": "../common.json#/$defs/uuid"}, "example": {"$ref": "../fixtures/example.json"}}
+    dump(root / "contracts" / "mcp" / "tool.json", {"properties": tool})  # fixtures/ is never bundled: not followed
+    dump(root / "contracts" / "fixtures" / "example.json", {"a": 1})
+    return root
+
+
+def edit(root: Path, name: str, change: Callable[[Any], None]) -> None:
+    path = root / "contracts" / name
+    document = json.loads(path.read_text(encoding="utf-8"))
+    change(document)
+    dump(path, document)
+
+
+def add_property(definition: str, key: str) -> Callable[[Any], None]:
+    def change(document: Any) -> None:
+        document["$defs"][definition]["properties"][key] = {"type": "string"}
+
+    return change
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=GIT_ENV, check=False)
+
+
+def commit(repo: Path, message: str) -> str:
+    assert git(repo, "add", "-A").returncode == 0
+    assert git(repo, "commit", "-q", "-m", message).returncode == 0
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def repository(path: Path) -> tuple[Path, str]:
+    """A repository whose `develop` holds `tree()`, with `origin/develop` on it: the base of the pull requests."""
+    tree(path)
+    assert git(path, "init", "-q", "-b", "develop").returncode == 0
+    base = commit(path, "Base.")
+    assert git(path, "update-ref", "refs/remotes/origin/develop", base).returncode == 0
+    return path, base
+
+
+# -- the goal ------------------------------------------------------------------------------------------------------
+
+
+def test_two_pull_requests_merge_in_either_order(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Two branches of one base change the same contract file and a referenced part, each the way a pull request does
+    (the edit, then `--record`); merged in both orders there is no conflict and no step in between, the merged state
+    passes the check against the base and its version is above the base's."""
+    repo, base = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "a").returncode == 0
+    edit(repo, "guest/objects.json", add_property("first", "y"))
+    assert SCRIPT.main(["--record", "HOT-1", "--summary", "first takes y."], root=repo) == 0
+    commit(repo, "First change.")
+    assert git(repo, "checkout", "-q", "-b", "b", base).returncode == 0
+    edit(repo, "guest/objects.json", add_property("second", "z"))
+    edit(repo, "common.json", lambda document: document["$defs"]["uuid"].update(format="uuid"))
+    assert SCRIPT.main(["--record", "HOT-2", "--summary", "second takes z, ids are UUIDs."], root=repo) == 0
+    commit(repo, "Second change.")
+    assert json.loads((repo / SCRIPT.LEDGER / "HOT-2.json").read_text(encoding="utf-8")) == {
+        "summary": "second takes z, ids are UUIDs.",
+        "parts": ["contracts/common.json#/$defs/uuid", "contracts/guest/objects.json"],
+    }
+    capsys.readouterr()
+    merged = set()
+    for first, second in (("a", "b"), ("b", "a")):
+        assert git(repo, "checkout", "-q", "-B", "develop", base).returncode == 0
+        for branch in (first, second):
+            done = git(repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}.", branch)
+            assert done.returncode == 0, done.stdout + done.stderr  # no conflict, nothing to resolve
+            # the next pull request is checked against the moved develop as it stands, without a change of its own
+            assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+        assert SCRIPT.main(["--base", base], root=repo) == 0
+        assert capsys.readouterr().out == "agent_guest 0.33.0\n"
+        assert golden.load_source(root=repo).guest_changes == ("HOT-1", "HOT-2")
+        merged.add(git(repo, "rev-parse", "HEAD^{tree}").stdout)
+    assert len(merged) == 1  # both orders give the same tree
+    with_base = tmp_path / "base"
+    with_base.mkdir()
+    assert golden.load_source(root=SCRIPT.base_tree(repo, base, with_base)).guest_version == "0.31.0"
+
+
+def test_a_contract_change_without_a_change_file_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "c").returncode == 0
+    edit(repo, "common.json", lambda document: document["$defs"]["unused"].update(format="uuid"))
+    commit(repo, "No guest contract uses this definition.")
+    assert SCRIPT.main([], root=repo) == 0
+    assert capsys.readouterr().out == "agent_guest 0.31.0\n"
+    edit(repo, "guest/objects.json", add_property("first", "y"))
+    commit(repo, "A guest contract change without its file.")
+    assert SCRIPT.main([], root=repo) == 1
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "The contracts the guest validates against changed (contracts/guest/objects.json) but no change file was added"
+    )
+    assert "--record <NAME>" in out
+    assert 'guest_features.Change("<NAME>")' in out
+    assert out.count("\n") == 1
+
+
+def test_this_tree_keeps_hot_23(capsys: pytest.CaptureFixture[str]) -> None:
+    """This repository against its merge base with `origin/develop`: every guest contract change has its file."""
+    code = SCRIPT.main([], root=REPO_ROOT)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert out == f"agent_guest {agent_guest.__version__}\n"
+
+
+# -- the check ---------------------------------------------------------------------------------------------------
+
+
+def change(root: Path, name: str, parts: list[str], summary: str = "A change.") -> None:
+    dump(root / SCRIPT.LEDGER / f"{name}.json", {"summary": summary, "parts": parts})
+
+
+def test_the_findings_of_the_check(tmp_path: Path) -> None:
+    old, new = tree(tmp_path / "old"), tree(tmp_path / "new")
+    assert SCRIPT.check(old, new) == []
+    change(old, "HOT-1", [])
+    change(new, "HOT-1", [], "Rewritten.")
+    (new / SCRIPT.LEDGER / "base.json").unlink()
+    assert SCRIPT.check(old, new) == [
+        "HOT-1.json, base.json: a file of src/agent_guest/contract_changes that is on the base is never changed or "
+        "removed; add a new change instead"
+    ]
+    new = tree(tmp_path / "again")
+    change(new, "HOT-1", [])
+    edit(new, "guest/objects.json", add_property("first", "y"))
+    change(new, "HOT-2", ["contracts/mcp/tool.json"])
+    assert SCRIPT.check(old, new) == [
+        "The added change files (HOT-2) list ['contracts/mcp/tool.json'] but the changed parts are "
+        "['contracts/guest/objects.json']: run `python scripts/guest_version.py --record <NAME>` again."
+    ]
+    change(new, "HOT-2", ["contracts/guest/objects.json"], " ")
+    assert SCRIPT.check(old, new) == ["HOT-2.json: the summary is no sentence"]
+    write(new / SCRIPT.LEDGER / "bad name.json", "{}")
+    assert SCRIPT.check(old, new) == [
+        "src/agent_guest/contract_changes: bad name.json: a change file is named <NAME>.json with NAME matching "
+        + contract_version.NAME_RE.pattern
+    ]
+
+
+def test_a_change_without_a_contract_change_and_the_version_order(tmp_path: Path) -> None:
+    """A change of the guest's behaviour alone is a change file with no parts; the version never goes down."""
+    old, new = tree(tmp_path / "old", legacy="0.31.0"), tree(tmp_path / "new")
+    change(new, "GUEST-BEHAVIOUR", [])
+    assert SCRIPT.check(old, new) == []
+    old = tree(tmp_path / "older", legacy="0.32.0")
+    assert SCRIPT.check(old, new) == ["the guest version 0.32.0 is not above the base's 0.32.0"]
+    old = tree(tmp_path / "oldest", legacy="0.40.0")
+    (new / SCRIPT.LEDGER / "GUEST-BEHAVIOUR.json").unlink()
+    assert SCRIPT.check(old, new) == ["the guest version 0.31.0 is not above the base's 0.40.0"]
+    dump(new / SCRIPT.LEDGER / "base.json", {"version": "x"})
+    assert SCRIPT.check(old, new) == [
+        "the guest version cannot be read (golden_source_missing) from src/agent_guest/contract_changes or __init__.py"
+    ]
+
+
+FORM = 'X.json: not {"summary": "<one sentence>", "parts": [...]}'
+NO_SENTENCE = "X.json: the summary is no sentence"
+NO_LIST = "X.json: parts is no list of contract parts"
+
+
+@pytest.mark.parametrize(
+    ("data", "parts", "problems"),
+    [
+        (b'{"summary": "S.", "parts": ["a", "b"]}', ["a", "b"], []),
+        (b"{", [], ["X.json: no JSON"]),
+        (b"[]", [], [FORM]),
+        (b'{"summary": "S.", "parts": [], "more": 1}', [], [FORM]),
+        (b'{"summary": 1, "parts": "a"}', [], [NO_SENTENCE, NO_LIST]),
+        (b'{"summary": "S.", "parts": [1]}', [], [NO_LIST]),
+        (b'{"summary": "S.", "parts": ["b", "a", "a"]}', ["b", "a", "a"], ["X.json: parts are not sorted and unique"]),
+    ],
+)
+def test_the_form_of_a_change_file(data: bytes, parts: list[str], problems: list[str]) -> None:
+    assert SCRIPT.read_change("X", data) == (parts, problems)
+
+
+def test_record_writes_the_change_of_the_pull_request(tmp_path: Path) -> None:
+    old, new = tree(tmp_path / "old"), tree(tmp_path / "new")
+    change(old, "HOT-1", [])
+    change(new, "HOT-1", [])
+    edit(new, "guest/objects.json", add_property("first", "y"))
+    edit(new, "common.json", lambda document: document["$defs"]["uuid"].update(format="uuid"))
+    for name, error in (
+        ("lower", f"lower: a change name matches {contract_version.NAME_RE.pattern}"),
+        ("HOT-1", "HOT-1 is on the base already: a merged change is never rewritten, choose a new name"),
+        ("HOT-2", "HOT-2.json is new: --summary is required"),
+    ):
+        with pytest.raises(ValueError, match=f"^{re.escape(error)}$"):
+            SCRIPT.record(old, new, name, None)
+    change(new, "HOT-3", ["contracts/common.json#/$defs/uuid"], "Ids are UUIDs.")
+    path = SCRIPT.record(old, new, "HOT-2", "first takes y.")
+    assert path == new / SCRIPT.LEDGER / "HOT-2.json"
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written == {"summary": "first takes y.", "parts": ["contracts/guest/objects.json"]}
+    edit(new, "guest/objects.json", add_property("second", "z"))
+    SCRIPT.record(old, new, "HOT-2", None)  # again after a later edit: the summary stays
+    assert json.loads(path.read_text(encoding="utf-8"))["summary"] == "first takes y."
+    assert SCRIPT.check(old, new) == []
+    write(path, "[]")
+    with pytest.raises(ValueError, match=r"^HOT-2\.json has no summary: give --summary$"):
+        SCRIPT.record(old, new, "HOT-2", None)
+
+
+# -- the command and the base ---------------------------------------------------------------------------------------
+
+
+def test_the_command_reports_and_records(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, base = repository(tmp_path / "repo")
+    edit(repo, "guest/objects.json", add_property("first", "y"))
+    assert SCRIPT.main(["--record", "HOT-1"], root=repo) == 2
+    assert capsys.readouterr().out == "guest_version: HOT-1.json is new: --summary is required\n"
+    assert SCRIPT.main(["--record", "HOT-1", "--summary", "first takes y.", "--base", base], root=repo) == 0
+    assert capsys.readouterr().out == "wrote src/agent_guest/contract_changes/HOT-1.json\nagent_guest 0.32.0\n"
+    with pytest.raises(SystemExit) as caught:
+        SCRIPT.main(["--summary", "S."], root=repo)
+    assert caught.value.code == 2
+    assert "--summary needs --record" in capsys.readouterr().err
+    assert SCRIPT.main(["--base", "no-such-revision"], root=repo) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("guest_version: git archive --format=tar no-such-revision")
+    assert out.endswith("(the check compares with the base: fetch origin/develop)\n")
+    plain = tree(tmp_path / "plain")  # no git history at all: nothing to compare with, and it says so
+    assert SCRIPT.main([], root=plain) == 2
+    assert capsys.readouterr().out.startswith("guest_version: git merge-base origin/develop HEAD failed: ")
+
+
+def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["guest_version.py", "--help"])
+    with pytest.raises(SystemExit) as caught:
+        runpy.run_path(str(REPO_ROOT / "scripts" / "guest_version.py"), run_name="__main__")
+    assert caught.value.code == 0
+    assert "--record NAME" in capsys.readouterr().out
+
+
+def test_git_that_cannot_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr(SCRIPT.subprocess, "run", broken)
+    with pytest.raises(SCRIPT.Missing, match=r"^git merge-base: \[Errno 2\] No such file or directory: 'git'$"):
+        SCRIPT.merge_base(tmp_path)
+
+
+def test_the_base_tree_takes_regular_files_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, kind in (("contracts/", tarfile.DIRTYPE), ("contracts/a.json", tarfile.REGTYPE),
+                           ("/abs.json", tarfile.REGTYPE), ("contracts/../up.json", tarfile.REGTYPE),
+                           ("contracts/link.json", tarfile.SYMTYPE)):  # fmt: skip
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            data = b"{}" if kind == tarfile.REGTYPE else b""
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    monkeypatch.setattr(SCRIPT, "git", lambda *_args: buffer.getvalue())
+    target = tmp_path / "base"
+    assert SCRIPT.base_tree(tmp_path, "rev", target) == target
+    assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")) == [
+        "base", "base/contracts", "base/contracts/a.json"
+    ]  # fmt: skip
 
 
 def test_the_guest_contracts_follow_references_into_other_files() -> None:
@@ -53,35 +371,39 @@ def test_a_json_pointer_reads_objects_lists_and_escapes() -> None:
     assert list(SCRIPT.refs({"x": [{"$ref": "a.json"}, {"$ref": 3}]})) == ["a.json"]
 
 
-def test_the_guest_contracts_belong_to_the_guest_version() -> None:
-    found = SCRIPT.contracts_digest()
-    assert found == agent_guest.CONTRACTS_DIGEST, (
-        f"The contracts the guest validates against changed (digest {found}), agent_guest.__version__ is "
-        f"{agent_guest.__version__}. A guest of an older golden refuses what its contracts do not allow, so: run "
-        "`python scripts/guest_version.py --bump` (the next version with the new digest) and give new fields only to "
-        "guests from that version (agent_runner.subagents.guest_features)."
-    )
+# -- the derived version ------------------------------------------------------------------------------------------
 
 
-def test_the_version_and_digest_lines_are_read_and_bumped() -> None:
-    assert SCRIPT.stored(INIT) == ((0, 14, 0), "a" * 64)
-    text = SCRIPT.bumped(INIT, "b" * 64)
-    assert SCRIPT.stored(text) == ((0, 15, 0), "b" * 64)
-    assert text.endswith('"""Doc."""\n')
-    # a file without a digest line gets one after the version
-    assert SCRIPT.stored(SCRIPT.bumped('__version__ = "1.2.3"\n', "c" * 64)) == ((1, 3, 0), "c" * 64)
-    assert SCRIPT.stored('__version__ = "1.2.3"\n') == ((1, 2, 3), None)
-    with pytest.raises(ValueError, match="no __version__ line"):
-        SCRIPT.stored("nothing\n")
+def test_the_version_is_derived_from_the_change_files(tmp_path: Path) -> None:
+    assert agent_guest.__version__ == contract_version.version()
+    assert contract_version.base() == (0, 31, 0)
+    directory = tmp_path / "contract_changes"
+    dump(directory / "base.json", {"version": "1.4.2"})
+    assert (contract_version.changes(directory), contract_version.version(directory)) == ((), "1.4.2")
+    for name in ("HOT-2.json", "ADR-491.json", "README.md", ".DS_Store", "._HOT-3.json"):
+        write(directory / name, "{}")
+    assert contract_version.changes(directory) == ("ADR-491", "HOT-2")
+    assert contract_version.version(directory) == "1.6.2"
+    write(directory / "lower.json", "{}")
+    with pytest.raises(ValueError, match=r"^lower\.json: a change file is named <NAME>\.json"):
+        contract_version.version(directory)
 
 
-def test_the_command_checks_and_bumps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    init = tmp_path / "__init__.py"
-    init.write_text(INIT, encoding="utf-8")
-    assert SCRIPT.main([], init=init) == 1  # the stored digest is not the computed one
-    assert "--bump" in capsys.readouterr().out
-    assert SCRIPT.main(["--bump"], init=init) == 0
-    computed = SCRIPT.contracts_digest()
-    assert SCRIPT.stored(init.read_text(encoding="utf-8")) == ((0, 15, 0), computed)
-    assert computed in capsys.readouterr().out
-    assert SCRIPT.main([], init=init) == 0
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (None, "is missing or no JSON"),
+        ("{", "is missing or no JSON"),
+        ("[]", 'not {"version": "<major>.<minor>.<patch>"}'),
+        ('{"version": 31}', 'not {"version": "<major>.<minor>.<patch>"}'),
+        ('{"version": "0.31"}', 'not {"version": "<major>.<minor>.<patch>"}'),
+    ],
+)
+def test_a_base_that_cannot_be_read(tmp_path: Path, content: str | None, error: str) -> None:
+    tmp_path.joinpath("contract_changes").mkdir()
+    if content is not None:
+        write(tmp_path / "contract_changes" / "base.json", content)
+    with pytest.raises(ValueError, match=re.escape(error)):
+        contract_version.version(tmp_path / "contract_changes")
+    with pytest.raises(FileNotFoundError):
+        contract_version.changes(tmp_path / "missing")
