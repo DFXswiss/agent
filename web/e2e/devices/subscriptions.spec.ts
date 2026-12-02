@@ -7,7 +7,9 @@
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
 // kept in the test output. "Who used how much" (KOR-75, ADR-103): the
 // device reports a session's tokens on that subscription; the page shows the person, the tokens and the estimated share
-// of the measured 5-hour window, then the week and a chosen span.
+// of the measured 5-hour window, then the week and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
+// the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
+// "Fable" – checked as text only (E-46).
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -86,6 +88,86 @@ test('who used how much: the person, the tokens and the estimated share per peri
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+test('"net free" over time stands at the top: a line per provider, its exact values, ranges and "Fable"', async ({
+  page,
+  baseURL,
+}, info) => {
+  const user = await freshUser(page, baseURL!);
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto('/settings');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('claude.connect').click();
+  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.start').click();
+  await expect(page.getByTestId('claude.waiting')).toBeVisible();
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
+  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
+  await page.getByTestId('claude.code').fill('the-code#state');
+  await page.getByTestId('claude.code.send').click();
+  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
+  await answer(user.device, [
+    {
+      body: { step: 'done', email: 'seat-3@example.com' },
+      final: true,
+      store: { kind: 'claude_subscription', email: 'seat-3@example.com' },
+    },
+  ]);
+  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  // the measurement the hub keeps as a sample of the course: 5 hours 59 % × week 18 % left = net 10.6 %; for Fable
+  // 5 hours 59 % × week of Fable 50 % = 29.5 %
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 },
+    { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 50, resets_in_s: 6 * 86400 },
+  ]);
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  const history = page.getByTestId('subscriptions.history');
+  await expect(history).toBeVisible();
+  await expect(history.getByTestId('monitoring.chart')).toContainText('Net free over time');
+  // at the very top, above the categories, which follow unchanged
+  const above = await history.evaluate(
+    (chart) =>
+      chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.sections"]')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(above).toBeTruthy();
+  // the own subscription is in "DFX Workspace": its line is that category's total
+  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
+  const phone = info.project.name.startsWith('mobile');
+  if (phone) {
+    // a sparkline of every line, labelled with its newest value
+    await expect(history.getByTestId('monitoring.chart.sparkline')).toHaveText('DFX Workspace · Claude: 10.6%');
+  } else {
+    // the uPlot chart: legend and the tooltip with the exact value and time under the cursor
+    const canvas = history.getByTestId('monitoring.chart.canvas');
+    await expect(canvas).toBeVisible();
+    const over = canvas.locator('.u-over');
+    const box = (await over.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
+    await expect(history.getByTestId('monitoring.chart.tooltip')).toContainText('DFX Workspace · Claude: 10.6%');
+  }
+  // the exact values in the data table, newest step first; the steps before the measurement are gaps
+  await history.getByTestId('monitoring.chart.table-toggle').click();
+  const rows = history.getByTestId('monitoring.chart.table.row');
+  await expect(rows).toHaveCount(288);
+  await expect(rows.first()).toContainText('10.6%');
+  await expect(rows.nth(20)).toContainText('–');
+  expect(await layoutProblems(page)).toEqual([]);
+  // the range switch: the week in half-hour steps
+  await history.getByTestId('subscriptions.history.range.7d').click();
+  await expect(history).toHaveAttribute('data-range', '7d');
+  // the chart of the new range opens with its table closed
+  await history.getByTestId('monitoring.chart.table-toggle').click();
+  await expect(rows).toHaveCount(336);
+  await expect(rows.first()).toContainText('10.6%');
+  // the switch "Fable" of the page: the course of what is left for Fable
+  await page.getByTestId('subscriptions.fable').check();
+  await expect(history.getByTestId('monitoring.chart')).toContainText('Net free for Fable over time');
+  await expect(history.getByTestId('monitoring.chart.table.row').first()).toContainText('29.5%');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 test('"Fable": on all three levels only what is left for Fable, off no Fable information', async ({
   page,
   baseURL,
@@ -141,18 +223,19 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await expect(account).toHaveAttribute('data-usable', 'no');
   await expect(account.getByTestId('subscriptions.account.free')).toHaveText('net 0% free');
   await expect(account.getByTestId('subscriptions.account.when')).toContainText('usable again');
-  // level 3: the 5 hours and the week of Fable instead of the week
-  await expect(windows).toHaveCount(2);
+  // level 3: every window Fable use counts in – the 5 hours, the week and the week of Fable
+  await expect(windows).toHaveCount(3);
   await expect(windows.nth(0)).toHaveAttribute('data-window', 'five_hour');
-  await expect(windows.nth(1)).toHaveAttribute('data-window', 'weekly:Fable');
-  await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('0% free');
+  await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
+  await expect(windows.nth(2)).toHaveAttribute('data-window', 'weekly:Fable');
+  await expect(windows.nth(2).getByTestId('subscriptions.account.window.free')).toHaveText('0% free');
   await page.screenshot({ path: info.outputPath('page-fable.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // off again: the figures without Fable
   await fable.uncheck();
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 48% free');
   await expect(providers).not.toContainText('Fable');
-  // half of the week of Fable left: on, 5 hours 90 % × week of Fable 50 % = 45 % – the week (70 %) is no factor
+  // half of the week of Fable left, the week 70 % free: on, 5 hours 90 % × the fuller week (Fable, 50 %) = 45 %
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 10, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 30, resets_in_s: 6 * 86400 },
@@ -164,6 +247,23 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await fable.check();
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 45% free');
   await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
+  // the general week fuller than the week of Fable (90 % against 20 % used): before the fix the switch showed 5 hours
+  // 90 % × week of Fable 80 % = 72 % beside the general 9 %; now the week binds Fable too – 90 % × 10 % = 9 % both ways
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 10, resets_in_s: 3 * 3600 },
+    { window: 'seven_day', used_percent: 90, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 20, resets_in_s: 6 * 86400 },
+  ]);
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
+  await fable.check();
+  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
+  await page.getByTestId('subscriptions.section.why').click();
+  await expect(page.getByTestId('subscriptions.why.mode')).toContainText(
+    'the fuller of the week and the week of Fable',
+  );
+  await page.keyboard.press('Escape');
 });
 
 test('the readings show once, in their category on three levels, sorted, with an (i) at every figure', async ({

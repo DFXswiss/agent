@@ -16,6 +16,7 @@ import { useAppEnv } from '../../shell/context';
 import { IdentityName, useIdentities } from '../../settings/sections/github/identities';
 import { ChangeFailed } from '../github-accounts/Outdated';
 import { useOrgView } from '../tasks/hooks';
+import '../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
 

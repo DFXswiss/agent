@@ -74,7 +74,7 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     wg, device, task, session, place = setup(tool, hub, account)
     assert tool.run("test", "list", "--session", session)[1]["runs"] == []
     first = body("tr-000000000001", started_at=at(60))
-    second = body("tr-000000000002", started_at=at(20), kind="lint")
+    second = body("tr-000000000002", started_at=at(20), kind="lint", resources=RESOURCES)
     same = body("tr-000000000003", started_at=at(20))
     log = add_log(hub, account, device, ref="tr-000000000001", output=b"collected 4 items\n", place=place)
     for item in (first, second, same, final("tr-000000000001", log, started_at=at(60))):
@@ -95,6 +95,10 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
         session,
     )
     assert "tail" not in done
+    # the size a run got and why is shown when its event names it (ADR-390)
+    assert listed["runs"][1]["resources"] == RESOURCES
+    assert "resources" not in done
+    assert tool.run("test", "show", "tr-000000000002", "--session", session)[1]["run"]["resources"] == RESOURCES
     whole = tool.run("test", "list", "--task", task)[1]
     assert len(whole["runs"]) == 4
     assert whole["session_id"] is None
@@ -259,3 +263,30 @@ def test_contract_check_of_the_body() -> None:
     assert workvm.parse_run({**run_body(), "log": log}) is not None
     assert workvm.parse_run({**run_body(), "log": None}) is not None
     assert workvm.parse_run({**run_body(), "log": {**log, "bytes": 1}}) is None
+
+
+RESOURCES: dict[str, Any] = {
+    "declared": {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]},
+    "size": "large",
+    "reason": "declared",
+    "message": "Resource declaration ci.sh:2: cpus=8 memory=16GiB - large 8 CPU / 16 GiB.",
+}
+
+
+def test_the_size_a_job_and_a_run_got_is_part_of_the_body() -> None:
+    """ADR-390: `resources` is optional in `workvm.run` and `test.run` and checked against `workvm_resources`."""
+    for value in (RESOURCES, {**RESOURCES, "declared": None, "size": "standard", "reason": "not_declared"}):
+        assert testruns.parse_run({**body(), "resources": value}) is not None
+        assert workvm.parse_run({**run_body(), "resources": value}) is not None
+    for bad in (
+        {**RESOURCES, "reason": "default"},
+        {**RESOURCES, "size": "huge"},
+        {**RESOURCES, "message": "Prüfung"},
+        {**RESOURCES, "gpus": 1},
+        {**RESOURCES, "declared": {**RESOURCES["declared"], "sources": ["ci.sh"]}},
+        {**RESOURCES, "declared": {**RESOURCES["declared"], "sources": []}},
+        {**RESOURCES, "declared": {**RESOURCES["declared"], "cpus": 0}},
+        None,
+    ):
+        assert testruns.parse_run({**body(), "resources": bad}) is None, bad
+        assert workvm.parse_run({**run_body(), "resources": bad}) is None, bad

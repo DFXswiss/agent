@@ -4,11 +4,12 @@
 // subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to the
 // settings; the clicks replace the former switch "detailed"). Every figure has its (i): how it is computed, with the
 // numbers of its line (`Why`). "Fable" at the top (off by default; on, every figure on all three levels is computed only
-// on what is left for Fable – 5 hours and week of Fable –, off no Fable information anywhere: `forFable`, ADR-091
-// section 3a); "least free first" puts the provider and the subscription with the least left first. The table that
-// showed the same subscriptions a second time is gone: what only it showed is on the third level. A time chart of the
-// total, when one comes, stands at the top, above the categories. Only the user reads it (the data are the user's own,
-// `loadSubscriptions`).
+// on what is left for Fable – 5 hours × the fuller of the week and the week of Fable –, off no Fable information
+// anywhere: `forFable`, ADR-091 section 3a); "least free first" puts the provider and the subscription with the least
+// left first. The table that showed the same subscriptions a second time is gone: what only it showed is on the third
+// level. At the very top, above the categories, the course of "net x% free" over time (`FreeChart`, ADR-091 section
+// 3c, 2026-12-02): one line per category and provider, each the total the categories below show, following the switch
+// "Fable". Only the user reads it (the data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):
 // one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens
@@ -26,6 +27,7 @@ import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { AddSeveral } from '../../subscriptions/AddSeveral';
 import { AddSubscription } from '../../subscriptions/AddSubscription';
+import { FreeChart } from '../../subscriptions/FreeChart';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
@@ -109,6 +111,10 @@ export function SubscriptionsScreen() {
           {t('subscriptions.empty')}
         </p>
       )}
+      {rows !== null && rows.length > 0 && (
+        // at the very top, above the list: "net free" of every provider over time (ADR-091 section 3c, 2026-12-02)
+        <FreeChart rows={rows} fable={fable} />
+      )}
       {shown !== null && shown.length > 0 && (
         <>
           <div className="flex flex-wrap gap-x-6">
@@ -157,7 +163,7 @@ export function SubscriptionsScreen() {
               />
             </section>
           )}
-          <SectionList sections={sections(shown, now, sorted)} now={now} onLogin={onLogin} />
+          <SectionList sections={sections(shown, now, sorted)} now={now} fable={fable} onLogin={onLogin} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}

@@ -11,6 +11,7 @@ import { useIdentities, useIdentityText } from '../../settings/sections/github/i
 import { ChangeFailed } from '../github-accounts/Outdated';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/wg-settings';
+import '../../../core/i18n/lazy/identities';
 
 const NONE = '';
 
