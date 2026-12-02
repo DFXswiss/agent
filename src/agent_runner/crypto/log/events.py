@@ -16,8 +16,9 @@ implementation; the first failing check gives the code):
 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
 7. hub only: E5 again at receipt (`author_not_writer`), E6 epoch (`epoch_stale`), E7 the session runs on the
-   author device (`author_not_writer`). Readers accept any epoch they hold a key for. E9 (`event_conflict`) is
-   `check_replay`, run by the hub against the stored event with the same `id`.
+   author device - for the text log of a local session: the author (an agent: its user) started that local session
+   (ADR-308, second revision) - (`author_not_writer`). Readers accept any epoch they hold a key for. E9
+   (`event_conflict`) is `check_replay`, run by the hub against the stored event with the same `id`.
 
 An agent (ADR-082) writes with its user's rights: E3 treats it as a user, E5 resolves its rights through
 `OrgState.acting`, and the `ref` of its `member.profile` is its user.
@@ -234,16 +235,14 @@ def has_right(rule: KindRule, state: OrgState, header: Mapping[str, object], sup
         return state.member(author) is not None
     if rule.right == ORG_MEMBER_SELF:
         return state.member(author) is not None and header["ref"] == state.acting(author)
-    if rule.right == WG_WRITE:
-        # the member right first, then the support release (a member that is also support, ADR-096)
+    if rule.right in (WG_WRITE, LOCAL_SESSION_STARTER):
+        # the member right first, then the support release (a member that is also support, ADR-096); the text log of a
+        # local session needs the write right, that its author started the session is the hub's binding (E7)
         return state.can_write_wg(author, scope_id) or (
             header["kind"] in SUPPORT_KINDS and state.support_writes(support or {}, author, scope_id)
         )
     if rule.right == WG_RELEASE:
         return state.writable(scope_id) and state.can_release(author, scope_id)
-    if rule.right == LOCAL_SESSION_STARTER:
-        # readers: the write right; that the author started the session is the hub's binding (E7, `session_starter`)
-        return state.can_write_wg(author, scope_id)
     return state.assigned(author, scope_id) and state.writable(scope_id)
 
 
@@ -338,7 +337,9 @@ def check_event_hub(
 ) -> dict[str, object]:
     """The hub's checks: reader checks, E5 at receipt, E6, E7. `rotated_at` is the receipt time of the entry that
     created the scope's current epoch; `session_device` the device the header's session runs on (None if the kind
-    has no session or the session is unknown, which fails E7 for session kinds); `support` the current support roster
+    has no session or the session is unknown, which fails E7 for session kinds); `session_starter` the person who
+    started the header's session when it is a local session (ADR-308, second revision: its starter's agent writes its
+    text log; None for every other session, which fails E7 for such an author); `support` the current support roster
     (ADR-096: a person that left support writes nothing new)."""
     skip, people = set(excluded), support or {}
     header, rule = check_event(event, log, excluded=skip, support=people)

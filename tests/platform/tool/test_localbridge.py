@@ -111,7 +111,9 @@ class Hub:
     user_id: str = USER
     forgotten: list[str] = field(default_factory=list)
 
-    def add(self, session: str = SESSION, state: str = "requested", task: str = TASK, local_session: bool = True) -> None:
+    def add(
+        self, session: str = SESSION, state: str = "requested", task: str = TASK, *, local_session: bool = True
+    ) -> None:
         self.sessions[session] = {
             "session_id": session,
             "task_id": task,
@@ -282,12 +284,8 @@ def test_a_session_that_does_not_take_says_so_in_the_task_and_the_status_line(tm
     found = bridge(tmp_path, hub, fake)
     found.tick()
     found.tick()  # not asked again while its tmux session lives
-    assert hub.events == [
-        (
-            "session.status",
-            {"state": "failed", "reason": "agent_start_failed", "details": {"local": "not_adopted", "cause": "options_mismatch"}},
-        )
-    ]
+    details = {"local": "not_adopted", "cause": "options_mismatch"}
+    assert hub.events == [("session.status", {"state": "failed", "reason": "agent_start_failed", "details": details})]
     assert hub.local == [(SESSION, {"state": "failed", "reason": "agent_start_failed"})]
     assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="options_mismatch")
     assert lines(found) == [f"not_adopted session_id={SESSION} cause=options_mismatch"]
@@ -332,7 +330,7 @@ def test_an_unreachable_hub_is_asked_again_and_a_session_without_path_has_no_log
     assert any(line.startswith("report_failed") for line in lines(found))
 
 
-def test_the_first_report_unreachable_is_followed_and_reported_with_the_next_heartbeat(tmp_path: Path, hub: Hub) -> None:
+def test_an_unreachable_first_report_is_made_with_the_next_heartbeat(tmp_path: Path, hub: Hub) -> None:
     fake = FakeTmux()
     fake.add()
     hub.add()
@@ -409,8 +407,8 @@ def test_an_ended_session_sends_the_rest_and_closes_an_open_tool_call(tmp_path: 
 
 
 def test_a_bridge_restart_leaves_an_open_tool_call_open(tmp_path: Path, hub: Hub) -> None:
-    """The bridge ends while a tool runs (review of #353): nothing is closed as `interrupted`; the restarted bridge sends
-    the real result."""
+    """The bridge ends while a tool runs (review of #353): nothing is closed as `interrupted`; the restarted bridge
+    sends the real result."""
     fake = FakeTmux()
     fake.add()
     hub.add()
@@ -582,7 +580,7 @@ def test_only_fresh_text_messages_of_the_person_reach_the_session(tmp_path: Path
     assert again._input_after(SESSION) == 0
 
 
-# --- localhost ---------------------------------------------------------------------------------------------------------
+# --- localhost -------------------------------------------------------------------------------------------------------
 
 
 def test_the_socket_directory_is_private(tmp_path: Path) -> None:
@@ -625,7 +623,7 @@ def test_the_tmux_binary_and_the_config_directory(tmp_path: Path) -> None:
             localhost.type_text(terminal, NAME, "x")
 
 
-# --- a real tmux -------------------------------------------------------------------------------------------------------
+# --- a real tmux -----------------------------------------------------------------------------------------------------
 
 
 def _binaries() -> list[str]:
@@ -694,7 +692,7 @@ def test_with_a_real_tmux_start_adopt_type_and_stop(
         socket_root=short_root,
         spawn=lambda _argv, _log: None,
     )
-    assert local.local_start(account, made, WG, attach=False)["session_id"] == SESSION  # type: ignore[arg-type]
+    assert local.local_start(account, made, WG, attach=False)["session_id"] == SESSION
     socket = localhost.socket_path(os.getuid(), short_root)
     terminal = localhost.terminal(socket, binary)
     assert localhost.sessions(terminal) == [(SESSION, local_task(terminal), USER)]

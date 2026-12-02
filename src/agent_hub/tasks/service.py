@@ -279,9 +279,9 @@ def _check_local(
     *,
     orchestrator: bool,
 ) -> None:
-    """A local task (ADR-308, second revision) names only its `task.meta` and no placement - it runs on its starter's own
-    computer, which is no device -, and is no analysis and never the user's hosted orchestrator (ADR-320), which runs
-    on a VM."""
+    """A local task (ADR-308, second revision) names only its `task.meta` and no placement - it runs on its starter's
+    own computer, which is no device -, and is no analysis and never the user's hosted orchestrator (ADR-320), which
+    runs on a VM."""
     if local and orchestrator:
         raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
     if local and (len(events) != 1 or requested is not None or analysis is not None):

@@ -9,9 +9,9 @@ its transcript is `<config dir>/projects/<cwd key>/<session_id>.jsonl` (`localho
 `localhost.config_dir`). `LocalTranscript.step()` reads the complete lines written since the last call through the
 guest's `LineReader` (`scanner.open_dir`/`open_file`: no symlinks, a regular file of the person) and turns them into
 records with the guest's `TranscriptParser`; an open message is written after the guest's `QUIET_SECONDS` without new
-lines. Work per call is bounded like the guest's: one `LineReader.read` (at most `MAX_READ` bytes) per `step()`, the rest
-of a long transcript - after a restart of the bridge the reader begins at its start - comes with the next steps. Only
-`finish()` reads to the end and writes what is still open (a tool call without result as `interrupted`): the bridge
+lines. Work per call is bounded like the guest's: one `LineReader.read` (at most `MAX_READ` bytes) per `step()`, the
+rest of a long transcript - after a restart of the bridge the reader begins at its start - comes with the next steps.
+Only `finish()` reads to the end and writes what is still open (a tool call without result as `interrupted`): the bridge
 calls it when the session really ended (its tmux session is gone), never when only the bridge ends.
 
 The keys of the records the hub stored (`confirm`, `<kind>:<message_id|tool_use_id>`) are kept in

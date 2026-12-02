@@ -697,7 +697,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]+$"
+          "pattern": "^[^\u0000-\u0008\u000b-\u001f\u007f-\u009f]+$"
         }
       },
       "required": [

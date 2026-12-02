@@ -45,6 +45,6 @@ def test_the_migration_adds_the_row_of_a_device_enrolled_before(fleet: Fleet, wo
     fleet.execute(text)
     fleet.execute(text)  # a second run changes nothing
     assert _rows(fleet, device) == [(invite, "org", "linux", True, founder)]
-    assert fleet.rows(
-        "SELECT created_at = certified_at FROM hub.device_enrollment WHERE device_id = %s", device
-    ) == [(True,)]
+    assert fleet.rows("SELECT created_at = certified_at FROM hub.device_enrollment WHERE device_id = %s", device) == [
+        (True,)
+    ]

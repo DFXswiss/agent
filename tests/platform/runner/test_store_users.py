@@ -15,9 +15,10 @@ from typing import Any
 
 import pytest
 
+from agent_cli import pg
 from agent_runner import registry
 from agent_runner.errors import RunnerError
-from agent_runner.store import cluster, tasks
+from agent_runner.store import tasks
 from agent_runner.store.cluster import ClusterTools, device_tools, lock_path, stop_if_unused, store_user
 from agent_runner.store.migrate import migrate
 from agent_runner.vm import cli as vm_cli
@@ -137,7 +138,12 @@ def test_the_watch_runs_until_the_daemon_stops_and_tools_without_a_probe_watch_n
 ) -> None:
     monkeypatch.setattr(tasks, "WATCH_S", 0.01)
     rounds: list[int] = []
-    context = Context(tmp_path, _tools([], running=lambda _path: rounds.append(1) or True))
+
+    def alive(_path: Path) -> bool:
+        rounds.append(1)
+        return True
+
+    context = Context(tmp_path, _tools([], running=alive))
 
     async def run() -> None:
         asyncio.get_running_loop().call_later(0.1, context.stopping.set)
@@ -149,5 +155,5 @@ def test_the_watch_runs_until_the_daemon_stops_and_tools_without_a_probe_watch_n
     asyncio.run(tasks.run_watch(quiet))  # returns at once
     assert asyncio.run(tasks.check_once(quiet)) == "unwatched"
     assert "store-watch" in [spec.name for spec in registry.tasks()]
-    assert device_tools().running is cluster.pg.cluster_running
+    assert device_tools().running is pg.cluster_running
     assert device_tools().own_server is True

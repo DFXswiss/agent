@@ -81,6 +81,9 @@ class Followed:
     pending: list[Record] = field(default_factory=list)
     """Records read but not stored yet (the hub refused or was away): sent first at the next tick."""
 
+    def place(self) -> tuple[str, str, str, str]:
+        return self.org_id, self.wg_id, self.task_id, self.session_id
+
 
 @dataclass
 class Bridge:
@@ -171,7 +174,7 @@ class Bridge:
             wg, task = str(row["wg_id"]), str(row["task_id"])
             org = find_org(self.account, wg)
             status = {"state": "failed", "reason": NOT_ADOPTED, "details": {"local": "not_adopted", "cause": cause}}
-            self._post(org, wg, task, session_id, "session.status", status)
+            self._post((org, wg, task, session_id), "session.status", status)
             self.account.call(
                 "POST", f"/v1/sessions/{segment(session_id)}/local", {"state": "failed", "reason": NOT_ADOPTED}
             )
@@ -207,7 +210,7 @@ class Bridge:
         try:
             for record in records:
                 body = dict(clip(record.kind, record.body))
-                self._post(followed.org_id, followed.wg_id, followed.task_id, followed.session_id, record.kind, body)
+                self._post(followed.place(), record.kind, body)
                 done.append(record)
         except PlatformError as error:
             self.line(f"send_failed session_id={followed.session_id} code={error.code}")
@@ -215,7 +218,9 @@ class Bridge:
             followed.pending = records[len(done) :]
             transcript.confirm(done)
 
-    def _post(self, org: str, wg: str, task: str, session: str, kind: str, body: dict[str, Any]) -> None:
+    def _post(self, place: tuple[str, str, str, str], kind: str, body: dict[str, Any]) -> None:
+        """One event of the session's text log at `place` = `(org, workgroup, task, session)`."""
+        org, wg, task, session = place
         event = seal(self.account, org, (WG, wg), kind, body, wg=wg, task=task, session=session)
         try:
             post_event(self.account, event)

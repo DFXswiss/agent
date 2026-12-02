@@ -207,21 +207,19 @@ def test_the_text_log_is_written_by_the_starter_or_the_starters_agent_only(desk:
     own = own_agent(desk.hub, writer, [desk.scene.draft])
     status = _log(desk, own.actor, task, session, "session.status")
     assert _post_events(own.actor, status).status_code == 200
-    stored = desk.rows(
-        "SELECT kind, author_id::text FROM hub.event WHERE session_id = %s ORDER BY scope_seq", session
-    )
+    stored = desk.rows("SELECT kind, author_id::text FROM hub.event WHERE session_id = %s ORDER BY scope_seq", session)
     assert stored == [("session.output", writer.id), ("session.status", own.actor.id)]
     # another writer of the workgroup, and anybody on a session that is not local: E7
     admin = desk.scene.admin
     response = _post_events(admin, _log(desk, admin, task, session))
-    assert (response.status_code, response.json()["error"]) == (403, "author_not_writer")
+    assert (response.status_code, response.json()["error"]) == (400, "author_not_writer")
     desk.online(desk.scene.device)
     other_task, platform_session = desk.started()
     response = _post_events(writer, _log(desk, writer, other_task, platform_session))
-    assert (response.status_code, response.json()["error"]) == (403, "author_not_writer")
+    assert (response.status_code, response.json()["error"]) == (400, "author_not_writer")
     # a person writes no hook or file records, not even of the own local session
     response = _post_events(writer, _log(desk, writer, task, session, "session.hook"))
-    assert (response.status_code, response.json()["error"]) == (403, "kind_not_allowed")
+    assert (response.status_code, response.json()["error"]) == (400, "kind_not_allowed")
 
 
 def test_a_silent_local_session_fails_unreachable(desk: Desk) -> None:

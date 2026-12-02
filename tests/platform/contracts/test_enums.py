@@ -271,6 +271,10 @@ SPEC_EVENT_MATRIX = [
     ("session.file", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
+    # the text log of a local session, by its starter (ADR-308 second revision, contracts/changes/E-47-setup.md)
+    ("session.output", "wg", "user", "local_session_starter"),
+    ("session.tool", "wg", "user", "local_session_starter"),
+    ("session.status", "wg", "user", "local_session_starter"),
     ("operation.params", "wg", "device", "device_assigned_wg"),
     ("operation.result", "wg", "device", "device_assigned_wg"),
     ("platform.read", "wg", "device", "device_assigned_wg"),

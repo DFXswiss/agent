@@ -7,8 +7,9 @@ sessions run: the bridge (`localbridge`, `local bridge`).
 - `local install [--org ORG] [--wg WG]`: puts `DFX Agent.command` on the desktop - a double click opens Terminal, which
   runs `agent-platform local start --attach --wg <wg>`. The workgroup is chosen here once: `--wg`, else the default
   workgroup of `--org`, else of the account's only organization; with several, in a terminal, of the one the person
-  picks from a numbered list, otherwise `org_ambiguous` naming them (`orgs`). Without tmux it runs `brew install tmux` (no Homebrew: `tmux_missing`). It sets up nothing
-  else - no device, no service: removing the icon leaves nothing of the platform on the computer. Idempotent.
+  picks from a numbered list, otherwise `org_ambiguous` naming them (`orgs`). Without tmux it runs `brew install tmux`
+  (no Homebrew: `tmux_missing`). It sets up nothing else - no device, no service: removing the icon leaves nothing of
+  the platform on the computer. Idempotent.
 - `local start [--wg WG] [--attach]`: a new task with a local main session (`POST /v1/tasks` with the sealed
   `task.meta` and `local_session: true`, no placement), then one tmux call on the private server (`localhost`) creates
   the detached session `s-<session>` running Claude Code (the `claude` on `PATH`) with `--session-id <session>` in the
@@ -74,7 +75,7 @@ def _spawn(argv: list[str], log: Path) -> object:
     """The bridge, detached from this terminal (its own session), its output appended to `log` (0600)."""
     descriptor = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     try:
-        return subprocess.Popen(  # noqa: S603 - the agent tool's own program
+        return subprocess.Popen(  # the agent tool's own program
             argv, stdin=subprocess.DEVNULL, stdout=descriptor, stderr=descriptor, start_new_session=True
         )
     finally:
@@ -192,11 +193,14 @@ def _await_working(account: Account, local: Local, session_id: str) -> str:
         local.sleep(START_POLL_S)
 
 
-def _fail_start(account: Account, org: str, wg: str, task: str, session_id: str, cause: str) -> None:
-    """A local session whose tmux session did not start: the task says so at once (decision 6)."""
+def _fail_start(account: Account, place: tuple[str, str, str], session_id: str, cause: str) -> None:
+    """A local session whose tmux session did not start: the task says so at once (decision 6); `place` is
+    `(org, workgroup, task)`."""
+    org, wg, task = place
     status = {"state": "failed", "reason": NOT_ADOPTED, "details": {"local": "not_adopted", "cause": cause}}
     try:
-        post_event(account, seal(account, org, (WG, wg), "session.status", status, wg=wg, task=task, session=session_id))
+        event = seal(account, org, (WG, wg), "session.status", status, wg=wg, task=task, session=session_id)
+        post_event(account, event)
         account.call("POST", f"/v1/sessions/{segment(session_id)}/local", {"state": "failed", "reason": NOT_ADOPTED})
     except PlatformError:
         pass  # the hub ends it after its silence (`local_unreachable`)
@@ -228,7 +232,7 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     argv += [";", "set-option", "-t", target, localhost.STATE_OPTION, localhost.STATE_STARTING]
     done = local.run(argv, capture_output=True, text=True, check=False, env=dict(local.environ))
     if done.returncode != 0:
-        _fail_start(account, org, chosen, task, session_id, "tmux_failed")
+        _fail_start(account, (org, chosen, task), session_id, "tmux_failed")
         raise PlatformError("local_unavailable", reason="tmux_failed")
     ensure_bridge(local, socket)
     state = _await_working(account, local, session_id)

@@ -328,7 +328,12 @@ def test_input_is_a_text_message_without_keys(sealed: list[Any]) -> None:
 def test_the_bridge_command_runs_once_per_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mac = Mac(tmp_path)
     ran: list[Any] = []
-    monkeypatch.setattr(localbridge, "run", lambda bridge, sleep: ran.append(bridge) or 3)
+
+    def run(bridge: Any, _sleep: Any) -> int:
+        ran.append(bridge)
+        return 3
+
+    monkeypatch.setattr(localbridge, "run", run)
     assert local.local_bridge(Account(), mac.make()) == {"bridge": "ended", "ticks": 3}  # type: ignore[arg-type]
     assert ran[0].uid == os.getuid()
     socket = localhost.socket_path(os.getuid(), tmp_path)

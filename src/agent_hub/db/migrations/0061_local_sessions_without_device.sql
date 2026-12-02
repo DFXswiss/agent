@@ -2,9 +2,9 @@
 -- section 2.4).
 --
 -- The starter's computer is no device any more: the starter's paired agent (the agent tool's `local bridge`) reports
--- the session (`POST /v1/sessions/{session}/local`) and writes its text log. `local_seen_at` is the hub's time of its
+-- the session (`POST /v1/sessions/<session>/local`) and writes its text log. `local_seen_at` is the hub's time of its
 -- last call (a live local session without one for 10 minutes fails with `local_unreachable`, job
--- `localsessions.unreachable`); `local_control` keeps a `stop` or `interrupt` of `POST /v1/sessions/{session}/control`
+-- `localsessions.unreachable`); `local_control` keeps a `stop` or `interrupt` of `POST /v1/sessions/<session>/control`
 -- until the next call, which answers and clears it.
 --
 -- The local sessions of the first version ran on a device (the owner's Mac enrolled as an org device, its runner
