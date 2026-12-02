@@ -445,6 +445,62 @@ def test_two_concurrent_first_jobs_take_the_mark_once(world: World) -> None:
     assert (marks, claimed) == ({}, set())
 
 
+def test_the_replacing_call_records_enlarged_only_through_the_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #452: the call that replaced the own VM joins its start like a concurrent call; when that one claims
+    the mark first, the replacing call's job is not the first one either (no second `enlarged`, no second mirror)."""
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+        vms.deps.base_for = gate.base_for
+        vms.deps.sleep = poll
+        ensure = vms.ensure_running
+
+        async def slow(vm: Any) -> Any:  # the replacing call "A" reaches its job after the other call
+            task = asyncio.current_task()
+            if task is not None and task.get_name() == "A":
+                await asyncio.sleep(0.3)
+            return await ensure(vm)
+
+        monkeypatch.setattr(vms, "ensure_running", slow)
+        replacing = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")), name="A")
+        while not vms.starting:
+            await asyncio.sleep(0.01)
+        other = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("jest")), name="B")
+        await asyncio.sleep(0.2)
+        gate.event.set()
+        return list(await asyncio.gather(replacing, other))
+
+    replacing, other = world.run(body)
+    assert (replacing["resources"]["reason"], other["resources"]["reason"]) == ("declared", "enlarged")
+    assert ("synced" in replacing, "synced" in other) == (False, True)
+    assert world.exports == ["."]
+
+
+def test_releasing_the_own_vm_ends_the_own_scope(world: World) -> None:
+    """Review 1 of #452: a main session that releases its replaced own VM works in the task VM again."""
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], set[str]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+        await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        own_scope = set(vms.own_scope)
+        await vms.release(session(), {"scope": "session"})
+        status = await vms.call(None, session(), "workvm_status", {})
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        return status, own_scope
+
+    status, own_scope = world.run(body)
+    assert own_scope == {session().id}
+    assert status["workvm"]["scope"] == "task"
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+
+
 def test_a_smaller_vm_already_deleted_by_another_call_lets_the_replacement_go_on(world: World) -> None:
     """`delete` answers False because another call removed the VM first: nothing holds the scope, so `_replace`
     does not refuse."""

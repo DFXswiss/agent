@@ -487,8 +487,8 @@ class WorkVms:
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
-        replacement failed, and never fall back to the task VM; forgotten when the session ends or requests the task
-        VM (`request`)."""
+        replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
+        (`request`) or releases its own VM (`release`)."""
         self.left: list[WorkVm] | None = None
         """The live VMs when this daemon started (`left_over`, taken once)."""
         self.alarm = PassAlarm(self._alarm_line, "workvm")
@@ -1224,6 +1224,10 @@ class WorkVms:
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
         own = session.id if params.get("scope", "task") == "session" else None
+        if own is not None and session.parent_id is None:
+            # a main session that gives its own VM back works in the task VM again (`_own_scope`, ADR-390)
+            self.own_scope.discard(session.id)
+            self.start_failed.pop(("session", session.id), None)
         vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if vm is None:
             return {"released": False}
@@ -2104,7 +2108,9 @@ class WorkVms:
             # the job started (a failed mirror or start keeps it for the next job). One call claims it at a time: a
             # concurrent job is not the first one
             marked = self._claim(vm.id) if tool == "workvm_exec" else None
-            ran = self._ran(need, vm, marked or previous)
+            # a job records `enlarged` only through the mark it claimed - also the job of the call that replaced the
+            # smaller VM (`_implicit` and `request` put the mark on its replacement): a concurrent job may claim it first
+            ran = self._ran(need, vm, marked if tool == "workvm_exec" else previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:
@@ -2276,8 +2282,8 @@ class WorkVms:
             if failed is not None:
                 raise CallFailed("unavailable", str(failed.failure))
             start = self._begin(session, size, key)
-            if previous is not None:  # it replaces a smaller VM: its first job records `enlarged` (`call`)
-                self.enlarged[start.vm.id] = previous
+        if previous is not None:  # it replaces a smaller VM, begun here or joined: its first job records `enlarged`
+            self.enlarged.setdefault(start.vm.id, previous)
         done, _ = await asyncio.wait({start.task}, timeout=wait)
         if not done:
             if not await current_guest(self.deps.db, session.vm_id, START_ANSWER):
