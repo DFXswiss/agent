@@ -2,7 +2,8 @@
 // itself and only then reads it (`GET /v1/monitoring/job`, like the log viewer reads a log on demand). It shows the
 // peak of the job's bytes, a clear marker when the OOM killer ended the job, and the monitoring chart of the job's
 // bytes with the VM's available bytes (a missed point is a gap), then the VM's memory pressure (PSI `some`/`full` avg10
-// with its highest value); a job without a timeline (`404`) gets a short note.
+// with its highest value); a job without a timeline (`404`) gets a short note and a button that looks again (the
+// runner hands the timeline to the hub a few seconds after the job's end; reopening looks again too).
 // Below it the job's CPU use (CPU-HEALTH): its peak and the chart of the cores it used between neighbouring points (a
 // pair with a missed point is a gap, never 0).
 import { useEffect, useState } from 'react';
@@ -90,9 +91,19 @@ function MemoryPanel({ id }: { readonly id: string }) {
     <div id={`job-memory-${id}`} className="flex flex-col gap-2" data-testid="job.memory" data-status={entry.status}>
       {entry.status === 'loading' && <p className="text-sm text-gray-600">{t('testrun.memory.loading')}</p>}
       {entry.status === 'missing' && (
-        <p className="text-sm text-gray-600" data-testid="job.memory.none">
-          {t('testrun.memory.none')}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-gray-600" data-testid="job.memory.none">
+            {t('testrun.memory.none')}
+          </p>
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+            onClick={() => void loadJob(app.tasks, id)}
+            data-testid="job.memory.retry"
+          >
+            {t('testrun.memory.retry')}
+          </button>
+        </div>
       )}
       {entry.status === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="job.memory.failed" data-code={entry.code}>

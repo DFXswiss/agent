@@ -174,8 +174,9 @@ const NO_JOB: JobEntry = { status: 'loading', code: null, timeline: null };
 export const jobEntry = (state: MonitoringState, id: string): JobEntry => state.jobs[id] ?? NO_JOB;
 
 /**
- * Reads the memory timeline of job `id` (`GET /v1/monitoring/job`) into the slice, once: a loaded or missing timeline
- * is not read again (the job has ended), a failed read is tried again on the next call.
+ * Reads the memory timeline of job `id` (`GET /v1/monitoring/job`) into the slice: a loaded timeline is not read again
+ * (the job has ended), a missing one and a failed read are read again on the next call - the runner hands a timeline
+ * to the hub a few seconds after the job's end, so "none yet" right after the end is no final answer.
  */
 export async function loadJob(context: MonitoringContext, id: string): Promise<void> {
   const { store } = context;
@@ -183,7 +184,7 @@ export async function loadJob(context: MonitoringContext, id: string): Promise<v
   const put = (entry: JobEntry) =>
     store.update('monitoring', (state) => ({ ...state, jobs: { ...state.jobs, [id]: entry } }));
   const previous = store.getState().monitoring.jobs[id];
-  if (previous !== undefined && previous.status !== 'error') return;
+  if (previous?.status === 'ready' || previous?.status === 'loading') return;
   put(NO_JOB);
   try {
     const timeline = parseJobTimeline(await context.client.request('GET', jobTarget(id)));

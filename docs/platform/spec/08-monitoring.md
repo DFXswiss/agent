@@ -151,7 +151,8 @@ samples, from the start of the command to its end, every `MEMORY_INTERVAL` = 5 s
 CPU time so far (`cpu.stat usage_usec` of that cgroup, CPU-HEALTH: two points give the cores the job used between
 them). 5 s
 shows the steps of a test run (a worker that starts, a build step that links) while one sample - four small files -
-costs the job nothing measurable; peaks between two samples are kept by the cgroup's `memory.peak`. A slot the sampler
+costs the job nothing measurable; peaks between two samples are kept by the cgroup's `memory.peak`. The supervisor runs in
+the job's unit, so the job's bytes include its own few MiB (Python and the sampler thread). A slot the sampler
 could not take in time (the VM too busy to wake it) is written as missing, never filled in; at the exit it writes a
 last point and the cgroup's `memory.peak` and `memory.events oom_kill` (a job the OOM killer hit shows a count above 0).
 A timeline longer than 6 hours is folded to at most 4320 points (two neighbours into the larger job bytes, the smaller
@@ -167,8 +168,10 @@ teardown does not ask it, HOT-45). Read it with `GET /v1/monitoring/job?id=<tr-�
 and of an ended work VM job (`workvm.run`), with charts of the job's memory, the VM's memory pressure and the job's
 CPU. A CI check's job (`j-…`) is named by its audit row `ci.job` (stage `ended`, detail `job_id`), whose row in the
 web's audit view opens the same timeline; `agent-platform test show <j-…> --task <task>` gives it with `job` null (a
-CI job has no `workvm.run` event). The runner's window of a CI job is its start and end, taken before the log
-capture.
+CI job has no `workvm.run` event). The runner's window of a test run's or CI check's job is the job's own start (when
+the helper started it, not when the run was requested) and its end, taken before the log capture; the timeline's
+times are the VM's own when they lie within that window (60 s slack). A timeline reaches the hub a few seconds after
+the job's end: the web reads a missing one again ("look again", or when it is opened again).
 
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 

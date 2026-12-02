@@ -533,7 +533,21 @@ describe('memory timeline of a test run', () => {
     });
     mountItem(w, testItem, 'test.run', testRun({ state: 'passed', exit_code: 0 }));
     fireEvent.click(screen.getByTestId('job.memory.open'));
-    expect(await screen.findByTestId('job.memory.none')).toHaveTextContent('No memory timeline for this run.');
+    expect(await screen.findByTestId('job.memory.none')).toHaveTextContent('No memory timeline for this run (yet');
+    // the timeline reaches the hub a few seconds after the end: "look again" and reopening read it again
+    let answers = 0;
+    w.t.client.on('GET /v1/monitoring/job', () => {
+      answers += 1;
+      if (answers === 1) throw new HubError('not_found', 404);
+      return timeline();
+    });
+    fireEvent.click(screen.getByTestId('job.memory.retry'));
+    await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
+    expect(answers).toBe(1);
+    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(screen.getByTestId('job.memory.open'));
+    await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
+    expect(answers).toBe(2);
     cleanup();
     w.t.client.on('GET /v1/monitoring/job', () => {
       throw new HubError('unavailable', 503);

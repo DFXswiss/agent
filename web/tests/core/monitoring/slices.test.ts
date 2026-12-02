@@ -232,7 +232,7 @@ describe('monitoring slice', () => {
     expect(t.store.getState().monitoring.series).toEqual({});
   });
 
-  it('reads a job memory timeline once, notes a missing one and retries after a failure', async () => {
+  it('reads a job memory timeline once, notes a missing one and reads it and a failed one again', async () => {
     const t = setup();
     const job = () => jobEntry(t.store.getState().monitoring, 'tr-0123456789ab');
     expect(job()).toEqual({ status: 'loading', code: null, timeline: null });
@@ -247,18 +247,20 @@ describe('monitoring slice', () => {
     expect(job()).toMatchObject({ status: 'ready', code: null, timeline: { job_id: 'tr-0123456789ab' } });
     await loadJob(t.context, 'tr-0123456789ab');
     expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(2);
-    // no timeline (404): noted once, not read again
+    // no timeline (404): noted, and read again on the next call - the runner hands it over seconds after the end
     t.client.on('GET /v1/monitoring/job', () => {
       throw new HubError('not_found', 404);
     });
-    await loadJob(t.context, 'j-0123456789ab');
     await loadJob(t.context, 'j-0123456789ab');
     expect(jobEntry(t.store.getState().monitoring, 'j-0123456789ab')).toEqual({
       status: 'missing',
       code: null,
       timeline: null,
     });
-    expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(3);
+    t.client.on('GET /v1/monitoring/job', () => jobBody({ job_id: 'j-0123456789ab', run_id: null }));
+    await loadJob(t.context, 'j-0123456789ab');
+    expect(jobEntry(t.store.getState().monitoring, 'j-0123456789ab')).toMatchObject({ status: 'ready' });
+    expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(4);
   });
 
   it('does not read a job timeline twice at once and drops answers after a reset', async () => {
