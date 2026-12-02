@@ -87,6 +87,33 @@ every other end must say why.
    it done or joins it (`push` runs the mirrors of a VM and session one after the other). For a call the runner does
    not answer at all, the guest's `timeout` now says: do not repeat yet, look with `workvm_status` whether the command
    started, repeat only when it did not (guest 0.21.0).
-6. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+6. **`workvm_sync from_vm` times out by the size of the target directory (finding, not changed here).** Another task
+   (2026-12-02, 01:19 and 01:20 MEZ) brought one new file back into a workspace directory of 7,380 files: twice
+   `timeout`, the workspace unchanged; a small new directory came back at once. The return path copies the whole
+   target directory four times, whatever changed:
+   - `workvm-job pack ROOT` (`images/workvm/files/usr/local/sbin/workvm-job`, `pack`) packs every file of
+     `/workspace/ROOT` - after a `to_vm` mirror the VM holds all 7,380 - and the runner reads it into a tar
+     (`WorkVms._sync`, `src/agent_runner/workvm/manager.py`, `pack`, `SYNC_TIMEOUT` 600 s);
+   - the guest exports the whole directory again, without `known` (`_export(env, session, root, workspace,
+     missing_ok=True)` in `_sync`), unlike `to_vm`, which sends only changed files (FIX-02);
+   - `sync.merge_from_vm` writes the whole merged directory as one tar (`src/agent_runner/workvm/sync.py`);
+   - `_import` gives it to the guest with `replace=True`, which installs the directory as a whole
+     (`src/agent_guest/files.py`, module docstring: `replace=true` swaps the directory, `replace=false` needs it
+     absent or empty).
+   `workvm_sync` has no `wait_seconds`; the guest waits at most 33 s (`MAX_WAIT_SECONDS`,
+   `src/agent_guest/mcp_tools/_forward/__init__.py`). The runner does not stop the call when the guest gives up
+   (`Calls._answer`, `src/agent_runner/workvm/journal.py`): it goes on and answers a pending call nobody waits for -
+   a failure on the way (each of the four steps is bound by `MAX_BYTES` 512 MiB and `MAX_ENTRIES`; a directory of
+   screenshot baselines can pass that) is never seen, and a successful import lands after the session looked. A
+   repetition runs a second `from_vm` of the same directory at the same time (no lock for `from_vm`; `push` has
+   one), both importing with `replace=true`.
+   Fix (a change of its own: it needs a new guest import mode, so a guest version and contract change): (1) `pack`
+   with the last mirror manifest (`runner.workvm_mirror`) on stdin packs only files whose SHA-256 differs and lists
+   the rest; (2) the workspace export with `known`, as `to_vm`; (3) a guest import that writes the changed files and
+   deletes the named ones below the directory instead of swapping it, then updates the mirror manifest so the next
+   `to_vm` does not send them back; (4) `from_vm` under the mirror lock of the VM and session, waited for within the
+   guest's budget like `workvm_exec`'s mirror here (answer in time that it goes on, the next call joins it).
+   Until then: bring back a small directory (`path` of the new files only), not a large tree.
+7. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).
