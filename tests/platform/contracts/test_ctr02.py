@@ -67,13 +67,14 @@ SPEC_GUEST = {
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md
-        "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile",
+        "agent_kind session_id task_id parent_session_id depth harness model resume_claude_session_id restore"
+        " initial_prompt limits profile",
         "state",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
         # access, models_allowed, budget: contracts/changes/GST-04.md
-        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget",
+        "wire_api upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed"
+        " budget",
         "",
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
@@ -1084,16 +1085,32 @@ def test_credential_provisioning_is_strict(contracts: Contracts) -> None:
     assert {"authorization", "x-api-key", "host"} <= set(reserved)
 
 
+def test_openai_responses_credential_is_pinned_to_the_public_origin(contracts: Contracts) -> None:
+    rel = "guest/session-credential.request.json"
+    base = load_json(CONTRACTS / "fixtures/guest/session-credential.request/valid/openai-api-key.json")
+    assert contracts.errors(rel, base) == []
+    for change in (
+        {"upstream_base_url": "https://api.openai.com/v1"},
+        {"upstream_base_url": "https://example.com"},
+        {"auth_header": "x-api-key"},
+        {"auth_value": "test-openai-key-without-bearer"},
+        {"access": "platform"},
+        {"extra_headers": [{"name": "x-title", "value": "agent.dfx.swiss"}]},
+    ):
+        assert contracts.errors(rel, {**base, **change}), change
+
+
 # ---------------------------------------------------------------------------------------------- model catalog
 SPEC_CATALOG_DEFAULT = "deepseek/deepseek-v4.1-flash-1017"
 SPEC_ACCESS = ["platform", "api_key", "subscription"]
+SPEC_CATALOG_ACCESS = ["platform", "api_key", "openai_api_key", "subscription"]
 
 
 def test_model_catalog_example(contracts: Contracts) -> None:
     example = load_json(CONTRACTS / "model-catalog.example.json")
     assert "$schema" not in example
     contracts.validate("model-catalog.json", example)
-    assert list(example["access"]) == SPEC_ACCESS
+    assert list(example["access"]) == SPEC_CATALOG_ACCESS
     assert example["access"]["platform"]["default"] == SPEC_CATALOG_DEFAULT
     model_id = ecma_pattern(contracts.schemas["common.json"]["$defs"]["model_id"]["pattern"])
     for model in example["models"]:
@@ -1103,7 +1120,7 @@ def test_model_catalog_example(contracts: Contracts) -> None:
         assert access["default"] is None or access["default"] in access["allowed"]
     assert set(contracts.schemas["common.json"]["$defs"]["model_access"]["enum"]) == set(SPEC_ACCESS)
     config = contracts.schemas["api/config.response.json"]["properties"]["models"]["properties"]
-    assert list(config) == SPEC_ACCESS
+    assert list(config) == SPEC_CATALOG_ACCESS
 
 
 # ---------------------------------------------------------------------------------------------- strictness

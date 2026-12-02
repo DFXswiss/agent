@@ -74,6 +74,8 @@ export interface SessionRow {
   readonly github_identity?: string | null;
   /** A local session on its starter's own Mac (ADR-308): the starter types text into it; absent: false. */
   readonly local_session?: boolean;
+  /** The runtime of this session; absent from older hubs and sessions created before runtime selection. */
+  readonly agent_kind?: string;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

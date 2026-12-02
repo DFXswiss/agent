@@ -67,10 +67,11 @@ from agent_runner.billing import state as billing
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.model import dfxkey, exhaustion, limits, operator, pauses, policy, provision, selection, uncounted
+from agent_runner.model.catalog import OPENAI_CATALOG_ACCESS
 from agent_runner.model.limits import Limits
 from agent_runner.model.selection import Choice
 from agent_runner.orgs.db import session as store_session
-from agent_runner.sessions import records
+from agent_runner.sessions import profiles, records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import time_text
 
@@ -82,6 +83,7 @@ BUDGET = "budget_exceeded"
 DEFAULT_UPSTREAM_ANTHROPIC = "https://api.anthropic.com"
 ATTRIBUTE = "model_provisions"
 OPERATOR = "operator"
+CODEX_AGENT = "codex-app-server"
 """The step of the operator's pool in the order of `resolve` (reported as `subscription`)."""
 
 
@@ -432,6 +434,58 @@ async def _offered(env: Any, desired: Desired, step: str) -> bool:
     return _key_held(env, desired.org_id) and _active(await _limits(env), _dfx_key(env)) is None
 
 
+async def task_agent(env: Any, desired: Desired) -> str:
+    """The runtime selected in the starter-signed metadata; Codex never trusts the hub field alone."""
+    if env.context is None:
+        return profiles.ROUTE_MISSING
+
+    async def read() -> str:
+        async with env.transaction() as conn:
+            return await profiles.task_agent_kind(
+                conn,
+                env.storage_key,
+                org_id=desired.org_id,
+                wg_id=desired.wg_id,
+                task_id=desired.task_id,
+                owner_id=desired.owner_id,
+            )
+
+    found = await read()
+    if found == profiles.ROUTE_MISSING and desired.agent_kind == CODEX_AGENT:
+        try:
+            await env.refresh_profiles()
+        except Exception:
+            return profiles.ROUTE_INVALID
+        found = await read()
+    return found
+
+
+async def _codex_walk(env: Any, desired: Desired, selected: str, *, probe: bool) -> Walk:
+    found = Walk(fitting=["api_key"])
+    if selected != CODEX_AGENT or desired.agent_kind != CODEX_AGENT:
+        raise AccessRefused(UNAVAILABLE)
+    status = await owner_status(env, desired.owner_id, provision.OPENAI_API_KEY)
+    if isinstance(status, str):
+        if status == MISSING:
+            found.missing.add("api_key")
+        else:
+            found.unusable = True
+        return found
+    secret, version = status
+    model_id = env.catalog.enabled_default(OPENAI_CATALOG_ACCESS)
+    if model_id is None:
+        return found
+    choice = selection.Choice(access="api_key", model_id=model_id)
+    body = provision.openai_credential(secret=secret, catalog=env.catalog, model_id=model_id)
+    found.found = Resolved(
+        choice=choice,
+        credential=body,
+        stamp=Stamp(access="api_key", owner_id=desired.owner_id, version=version),
+        label="api_key",
+    )
+    return found
+
+
 def serves(env: Any, desired: Desired, step: str) -> bool:
     """The access of `step` may run the session's model: always, unless the model is required
     (`Desired.model_required`) and the catalog does not allow it for the step's access kind."""
@@ -476,6 +530,11 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
     used-up pool only with `operator_to_platform` (module docstring of `model.fallback`). `probe` changes nothing
     (no binding, no budget refusal)."""
+    selected = await task_agent(env, desired)
+    if selected == profiles.ROUTE_INVALID or selected not in {profiles.ROUTE_MISSING, desired.agent_kind}:
+        raise AccessRefused(UNAVAILABLE)
+    if CODEX_AGENT in {desired.agent_kind, selected}:
+        return await _codex_walk(env, desired, selected, probe=probe)
     try:
         kinds = selection.order(desired.model_access_pref)
     except RunnerError:
@@ -496,36 +555,87 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     found = Walk()
     own = pool_used_up = False
     for step in plan(kinds):
-        fits = serves(env, desired, step)
-        if step not in DFX_STEPS:
-            if step == "subscription" and duplicate(env.desired, desired.owner_id):
-                continue  # the account is an organization's subscription already (HOT-39): it serves from the pool
-            status = await owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[step])
-            if status == MISSING:
-                found.missing.add(step)
-                continue
-            own = True  # the owner belongs to `own` even when the required model needs another access
-            if fits:
-                found.fitting.append(step)
-                await _own_step(env, desired, base, step, status, walk=found)
-        elif not fits:
-            continue
-        elif own and not settings.crossing:
-            found.fitting.append(step)
-            found.barred = True
-            found.choice = found.choice or await _offered(env, desired, step)
-            continue
-        elif step == OPERATOR:
-            found.fitting.append(step)
-            pool_used_up = await _operator_step(env, desired, base, found, probe=probe)
-        else:
-            if pool_used_up and not settings.operator_to_platform:
-                continue
-            found.fitting.append(step)
-            await _platform_step(env, desired, base, found, probe=probe)
+        own, pool_used_up = await _walk_step(
+            env,
+            desired,
+            base,
+            step,
+            found,
+            settings=settings,
+            own=own,
+            pool_used_up=pool_used_up,
+            probe=probe,
+        )
         if found.found is not None:
             break
     return found
+
+
+async def _walk_own_access_step(
+    env: Any,
+    desired: Desired,
+    base: selection.Request,
+    step: str,
+    found: Walk,
+    *,
+    fits: bool,
+    own: bool,
+    pool_used_up: bool,
+) -> tuple[bool, bool]:
+    if step == "subscription" and duplicate(env.desired, desired.owner_id):
+        return own, pool_used_up
+    status = await owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[step])
+    if status == MISSING:
+        found.missing.add(step)
+        return own, pool_used_up
+    own = True
+    if fits:
+        found.fitting.append(step)
+        await _own_step(env, desired, base, step, status, walk=found)
+    return own, pool_used_up
+
+
+async def _walk_step(
+    env: Any,
+    desired: Desired,
+    base: selection.Request,
+    step: str,
+    found: Walk,
+    *,
+    settings: policy.Settings,
+    own: bool,
+    pool_used_up: bool,
+    probe: bool,
+) -> tuple[bool, bool]:
+    """Apply one preference step and return the updated class state."""
+    fits = serves(env, desired, step)
+    if step not in DFX_STEPS:
+        return await _walk_own_access_step(
+            env,
+            desired,
+            base,
+            step,
+            found,
+            fits=fits,
+            own=own,
+            pool_used_up=pool_used_up,
+        )
+    if not fits:
+        return own, pool_used_up
+    if own and not settings.crossing:
+        found.fitting.append(step)
+        found.barred = True
+        found.choice = found.choice or await _offered(env, desired, step)
+        return own, pool_used_up
+    if step == OPERATOR:
+        found.fitting.append(step)
+        pool_used_up = await _operator_step(env, desired, base, found, probe=probe)
+        return own, pool_used_up
+    if pool_used_up and not settings.operator_to_platform:
+        return own, pool_used_up
+    found.fitting.append(step)
+    await _platform_step(env, desired, base, found, probe=probe)
+    return own, pool_used_up
 
 
 async def decide(env: Any, desired: Desired) -> Resolved | Wait | None:

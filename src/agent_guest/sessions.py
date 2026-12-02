@@ -27,6 +27,11 @@ The initial prompt never goes on the command line (HOT-09: Claude Code would sta
 connect): it waits in ``deferred_prompt`` until the TUI is up and the agent listed the platform tools, and is then
 typed or pasted like every prompt (``delivery.py``).
 
+An explicit Codex selection is accepted only when the root-owned build manifest attests the pinned capability. It
+uses the same transient systemd/Landlock unit in pipe mode, a fixed root-owned provider configuration and only the
+peer-bound session token. Its worker serializes registered prompts into one app-server thread and journals protocol
+records directly; it does not use tmux delivery, Claude hooks/transcripts, resume state or provider credentials.
+
 ``restart`` (HOT-09) starts the agent of a session that is still ``agent_starting`` again: the run is stopped like
 ``stop`` does (unit, tmux session), the session gets a new token (so the tools mark of the old run no longer counts,
 ``toolsready.py``) and the same command line runs in a new tmux session; the registered, undelivered initial prompt
@@ -102,6 +107,7 @@ import hashlib
 import json
 import os
 import pwd
+import queue
 import secrets
 import shutil
 import stat
@@ -114,14 +120,15 @@ import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
-from agent_guest import contexts, harness, profiles, registry, tmux, toolsready
+from agent_guest import codex_runtime, contexts, harness, profiles, registry, tmux, toolsready
 from agent_guest.clock import iso_ms
+from agent_guest.codex_stdio import CodexStdioSession, FailureCode, ThreadConfig
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
 from agent_guest.journal import canonical
-from agent_guest.prompts import PromptRegistry
+from agent_guest.prompts import PromptRegistry, normalise
 from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
 
@@ -155,6 +162,10 @@ RESUMED_SENTENCE = (
 CONTINUED_SENTENCE = "Your conversation continues in a new sandbox of the platform."
 """The sentence of a restore without the runner's ``restore.note`` and of a resume into a new sandbox."""
 
+AgentRuntime = Literal["claude", "codex"]
+SessionKind = Literal["main", "subagent"]
+UnitMode = Literal["pty", "pipe"]
+
 
 class SessionError(Exception):
     """A request the manager refuses; ``code`` is a guest error code (``guest/error.response.json``)."""
@@ -174,6 +185,7 @@ class Paths:
     launch_dir: str = LAUNCH_DIR
     meta_dir: str = META_DIR
     claude: str = unit.CLAUDE_BINARY
+    codex: str = codex_runtime.BINARY
     launcher: str = unit.LAUNCHER
     mcp_config: str = "/opt/agent-guest/mcp.json"
     exec_paths_file: str = unit.EXEC_PATHS_FILE
@@ -328,7 +340,8 @@ class _Start:
     """What the start needs from the request; the token and prompt never leave memory."""
 
     token: str
-    kind: str
+    agent: AgentRuntime
+    kind: SessionKind
     model_id: str | None
     model_env: dict[str, str]
     access: str
@@ -358,6 +371,22 @@ class _Running:
 
 
 @dataclass
+class _CodexRunning:
+    """One trusted pipe-mode unit and its serialized protocol worker."""
+
+    start: _Start
+    command: list[str]
+    env: dict[str, str]
+    prompts: queue.Queue[tuple[str, str] | None] = field(default_factory=queue.Queue)
+    queued: set[str] = field(default_factory=set)
+    begin: threading.Event = field(default_factory=threading.Event)
+    stop: threading.Event = field(default_factory=threading.Event)
+    unit_process: codex_runtime.RunningProcess | None = None
+    protocol: CodexStdioSession | None = None
+    thread: threading.Thread | None = None
+
+
+@dataclass
 class SessionManager:
     """Sessions of one control process; thread-safe (one lock for transitions, OS calls of ``stop`` outside it)."""
 
@@ -368,6 +397,8 @@ class SessionManager:
     paths: Paths = field(default_factory=Paths)
     interpreter: tuple[str, str] | None = None
     exec_paths: tuple[str, ...] | None = None
+    codex_capability: codex_runtime.Capability | None = None
+    codex_launcher: codex_runtime.Launcher = codex_runtime.launch
     monotonic: Callable[[], float] = time.monotonic
     watch_interval: float = WATCH_INTERVAL_SECONDS
     tmux_check: float = TMUX_CHECK_SECONDS
@@ -376,6 +407,7 @@ class SessionManager:
     _cleanup: threading.Thread | None = field(default=None, init=False)
     _starts: dict[str, _Start] = field(default_factory=dict, init=False)
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
+    _codex: dict[str, _CodexRunning] = field(default_factory=dict, init=False)
     _stopping: set[str] = field(default_factory=set, init=False)
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
 
@@ -395,6 +427,8 @@ class SessionManager:
                 raise SessionError("state_conflict")
             meta = self._meta(session_id)
             if meta.get("identity") != _identity(data):
+                raise SessionError("id_conflict")
+            if self.agent_kind(session_id) != _agent(data):
                 raise SessionError("id_conflict")
             if existing.state == "suspended":
                 self._resume(existing, data, digest, restarted=True, staged=self._staged(session_id, data))
@@ -420,11 +454,25 @@ class SessionManager:
             raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
+        if data.get("agent_kind", "claude-code") not in ("claude-code", "codex-app-server"):
+            raise SessionError("request_invalid")
         model = data["model"]
-        try:
-            self.driver.model_env(model["access"], model["env"])
-        except DriverError:
-            raise SessionError("request_invalid") from None
+        agent = _agent(data)
+        if agent == "codex":
+            if (
+                data["depth"] != 0
+                or data.get("resume_claude_session_id") is not None
+                or data.get("restore") is not None
+                or not isinstance(model["model_id"], str)
+                or model["env"]
+                or data.get("profile") is not None
+            ):
+                raise SessionError("request_invalid")
+        else:
+            try:
+                self.driver.model_env(model["access"], model["env"])
+            except DriverError:
+                raise SessionError("request_invalid") from None
         context = data["harness"]["context_markdown"]
         rules = data["harness"].get("personal_rules")
         prompt = data.get("initial_prompt")
@@ -468,8 +516,12 @@ class SessionManager:
             data["harness"].get("personal_rules"),
         )
         model, prompt = data["model"], data.get("initial_prompt")
+        agent = _agent(data)
+        if agent == "codex" and self.codex_capability is None:
+            raise SessionError("sandbox_failed")
         start = _Start(
             token=new_token(),
+            agent=agent,
             kind="main" if data["depth"] == 0 else "subagent",
             model_id=model["model_id"],
             model_env=dict(model["env"]),
@@ -507,43 +559,19 @@ class SessionManager:
         base = self.paths.session_dir(session_id)
         undo: list[Callable[[], object]] = []
         try:
-            if self.system.user_uid(name) is not None:
-                raise SessionError("sandbox_failed")
-            uid = free_uid(self.system.used_ids())
-            self.system.add_user(name, uid, f"{base}/home")
-            undo.append(lambda: self.system.remove_user(name))
-            os.makedirs(self.paths.sessions_root, mode=0o755, exist_ok=True)
-            # The base stays root's (0711): a session cannot replace work/ or home/ by links that root code follows.
-            os.mkdir(base, BASE_MODE)
-            undo.append(lambda: shutil.rmtree(base, ignore_errors=True))
-            os.chmod(base, BASE_MODE)
-            for sub in ("work", "home", "home/.claude"):
-                os.mkdir(f"{base}/{sub}", 0o700)
-            seeded = f"{base}/home/.claude/.claude.json"
-            Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
-            os.chmod(seeded, 0o600)
-            for path in (f"{base}/work", f"{base}/home", f"{base}/home/.claude", seeded):
-                self.system.chown(path, uid)
-            if staged is not None:
-                contexts.restore(staged, base, lambda path: self.system.chown(path, uid))
-            forget_logins(base)
-            harness.write(self.paths.harness_file(session_id), text)
-            undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
-            keys = notice_keys(
-                {},
-                self._fact_lines(data),
-                start="fresh" if resume is None else "replaced",
-                sentence=_note(data),
+            uid = self._create_layout(name, base, start, undo)
+            self._populate_new_session(
+                session_id,
+                base,
+                uid=uid,
+                start=start,
+                text=text,
+                data=data,
+                digest=digest,
+                resume=resume,
+                staged=staged,
+                undo=undo,
             )
-            meta = {
-                "request_sha256": digest,
-                "identity": _identity(data),
-                "access": data["model"]["access"],
-                "profile": data.get("profile"),
-                "stopped_at": None,
-                **keys,
-            }
-            self._write_meta(session_id, meta)
         except (OSError, SessionError):
             for step in reversed(undo):
                 step()
@@ -563,6 +591,82 @@ class SessionManager:
             created_at=iso_ms(now),
         )
         self._ready(session, start)
+
+    def _create_layout(self, name: str, base: str, start: _Start, undo: list[Callable[[], object]]) -> int:
+        """Create and seed the root-owned layout, returning its session UID."""
+        if self.system.user_uid(name) is not None:
+            raise SessionError("sandbox_failed")
+        uid = free_uid(self.system.used_ids())
+        self.system.add_user(name, uid, f"{base}/home")
+        undo.append(lambda: self.system.remove_user(name))
+        os.makedirs(self.paths.sessions_root, mode=0o755, exist_ok=True)
+        os.mkdir(base, BASE_MODE)
+        undo.append(lambda: shutil.rmtree(base, ignore_errors=True))
+        os.chmod(base, BASE_MODE)
+        runtime = "home/.claude" if start.agent == "claude" else unit.CODEX_STATE_DIR
+        for subdirectory in ("work", "home", runtime):
+            os.mkdir(f"{base}/{subdirectory}", 0o700)
+        owned = [f"{base}/work", f"{base}/home"]
+        self._seed_runtime(base, start.agent, owned)
+        for path in owned:
+            self.system.chown(path, uid)
+        return uid
+
+    @staticmethod
+    def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str]) -> None:
+        if agent == "claude":
+            seeded = f"{base}/home/.claude/.claude.json"
+            Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
+            os.chmod(seeded, 0o600)
+            owned.extend((f"{base}/home/.claude", seeded))
+            return
+        state = f"{base}/{unit.CODEX_STATE_DIR}"
+        source = f"{base}/{unit.CODEX_CONFIG_SOURCE}"
+        target = f"{state}/{unit.CODEX_CONFIG_TARGET}"
+        # State is session-owned; the root-owned source is mounted read-only over this ordinary root-owned target.
+        Path(source).write_text(codex_runtime.config_text(), encoding="utf-8")
+        Path(target).touch(mode=0o444, exist_ok=False)
+        os.chmod(state, 0o700)
+        os.chmod(source, 0o444)
+        os.chmod(target, 0o444)
+        owned.append(state)
+
+    def _populate_new_session(
+        self,
+        session_id: str,
+        base: str,
+        *,
+        uid: int,
+        start: _Start,
+        text: str,
+        data: Mapping[str, Any],
+        digest: str,
+        resume: str | None,
+        staged: contexts.Staged | None,
+        undo: list[Callable[[], object]],
+    ) -> None:
+        if staged is not None:
+            contexts.restore(staged, base, lambda path: self.system.chown(path, uid))
+        if start.agent == "claude":
+            forget_logins(base)
+        harness_file = self.paths.harness_file(session_id)
+        harness.write(harness_file, text)
+        undo.append(lambda: Path(harness_file).unlink(missing_ok=True))
+        keys = notice_keys(
+            {}, self._fact_lines(data), start="fresh" if resume is None else "replaced", sentence=_note(data)
+        )
+        self._write_meta(
+            session_id,
+            {
+                "request_sha256": digest,
+                "identity": _identity(data),
+                "access": data["model"]["access"],
+                "agent_kind": data.get("agent_kind", "claude-code"),
+                "profile": data.get("profile"),
+                "stopped_at": None,
+                **keys,
+            },
+        )
 
     def _fail_new(self, session_id: str) -> None:
         """A session whose sandbox could not be created: recorded as ``failed`` so the ID is not reused."""
@@ -624,12 +728,14 @@ class SessionManager:
             base = self.paths.session_dir(existing.id)
             if staged is not None:
                 contexts.restore(staged, base, lambda path: self.system.chown(path, existing.uid))
-            forget_logins(base)
+            if start.agent == "claude":
+                forget_logins(base)
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
                 "request_sha256": digest,
                 "identity": _identity(data),
                 "access": data["model"]["access"],
+                "agent_kind": data.get("agent_kind", "claude-code"),
                 "profile": data.get("profile"),
                 "stopped_at": None,
                 **keys,
@@ -672,7 +778,9 @@ class SessionManager:
             exec_paths=self.exec_paths,
             kind="main" if start.kind == "main" else "subagent",
             model_env=start.model_env,
+            agent=start.agent,
             claude=self.paths.claude,
+            codex=self.paths.codex,
             launcher=self.paths.launcher,
         )
 
@@ -681,15 +789,6 @@ class SessionManager:
         the environment that carries the token: ``--setenv=NAME`` without value takes it from ``systemd-run``'s own
         environment, so the token never appears on a command line (``/proc/<pid>/cmdline`` is world-readable)."""
         spec = self._spec(session_id, start)
-        launch = Launch(
-            session_id=session_id,
-            harness_file=self.paths.harness_file(session_id),
-            resume_claude_session_id=start.resume,
-            model_id=start.model_id,
-            access=start.access,
-            mcp_configs=start.mcp_configs,
-            disallowed=profiles.disallowed_tools(start.profile),
-        )
         limits = start.limits
         extra = [
             f"MemoryMax={limits['memory_max']}",
@@ -698,9 +797,27 @@ class SessionManager:
             f"RuntimeMaxSec={limits['runtime_max_sec']}",
             f"TimeoutStopSec={STOP_TIMEOUT}",
         ]
-        command = unit.launcher_command(spec, self.driver.argv(launch))
+        mode: UnitMode
+        if start.agent == "codex":
+            capability = self.codex_capability
+            if capability != codex_runtime.Capability() or capability.binary != self.paths.codex:
+                raise unit.UnitError("Codex capability is not available")
+            command = unit.launcher_command(spec, [capability.binary, "app-server"])
+            mode = "pipe"
+        else:
+            launch = Launch(
+                session_id=session_id,
+                harness_file=self.paths.harness_file(session_id),
+                resume_claude_session_id=start.resume,
+                model_id=start.model_id,
+                access=start.access,
+                mcp_configs=start.mcp_configs,
+                disallowed=profiles.disallowed_tools(start.profile),
+            )
+            command = unit.launcher_command(spec, self.driver.argv(launch))
+            mode = "pty"
         argv = unit.systemd_run(
-            spec, command, unit_name=unit.UNIT_PREFIX + session_id, mode="pty", extra_properties=extra
+            spec, command, unit_name=unit.UNIT_PREFIX + session_id, mode=mode, extra_properties=extra
         )
         env: dict[str, str] = {}
         for index, arg in enumerate(argv[: argv.index("--")]):
@@ -721,10 +838,183 @@ class SessionManager:
                 return False
             del self._starts[session_id]
             self._register_prompt(session_id, start)
-            if not self._launch(session, start, first=True):
+            if start.agent == "codex":
+                if not self._launch_codex(session, start):
+                    return False
+                emit = True
+            else:
+                emit = self._launch(session, start, first=True)
+            if not emit:
                 return False
         self._emit("agent_starting", session_id)
+        if start.agent == "codex":
+            with self._lock:
+                running = self._codex.get(session_id)
+                if running is not None:
+                    running.begin.set()
         return True
+
+    def _launch_codex(self, session: Session, start: _Start) -> bool:
+        """Start a pipe-mode unit; the worker owns initialization and every turn."""
+        try:
+            command, env = self._command(session.id, start)
+        except (unit.UnitError, OSError, ValueError):
+            self._fail(session, "sandbox_failed")
+            return False
+        self._starting(session, start)
+        running = _CodexRunning(replace(start, token=""), command, env)
+        if start.prompt is not None:
+            running.queued.add(start.prompt[0])
+        self._codex[session.id] = running
+        running.thread = threading.Thread(
+            target=self._codex_worker, args=(session.id, running), name="agent-guest-codex", daemon=True
+        )
+        running.thread.start()
+        return True
+
+    def _codex_worker(self, session_id: str, running: _CodexRunning) -> None:
+        failed = False
+        try:
+            failed = self._run_codex_worker(session_id, running)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            failed = True
+        finally:
+            self._finish_codex_worker(session_id, running, failed)
+
+    def _run_codex_worker(self, session_id: str, running: _CodexRunning) -> bool:
+        """Run initialization and the prompt loop; return whether the process failed."""
+        running.begin.wait()
+        if running.stop.is_set():
+            return False
+        process = self.codex_launcher(running.command, running.env)
+        running.unit_process = process
+        session = self.context.state.session(session_id)
+        if session is None or running.stop.is_set():
+            return False
+        model_id = running.start.model_id
+        if not isinstance(model_id, str):
+            raise OSError("Codex model is missing")
+        instructions = Path(self.paths.harness_file(session_id)).read_text(encoding="utf-8")
+        protocol = CodexStdioSession(
+            process.transport,
+            ThreadConfig(model_id, session.workspace, instructions),
+            turn_timeout=float(running.start.limits["runtime_max_sec"]),
+        )
+        running.protocol = protocol
+        if protocol.start().failure is not None:
+            return True
+        initial = self.deferred_prompt(session_id)
+        if initial is None:
+            self._codex_ready(session_id)
+        else:
+            running.prompts.put(initial)
+        return self._codex_prompt_loop(session_id, running, process, protocol)
+
+    def _codex_prompt_loop(
+        self,
+        session_id: str,
+        running: _CodexRunning,
+        process: codex_runtime.RunningProcess,
+        protocol: CodexStdioSession,
+    ) -> bool:
+        while not running.stop.is_set():
+            try:
+                prompt = running.prompts.get(timeout=self.watch_interval)
+            except queue.Empty:
+                if process.poll() is not None:
+                    return True
+                continue
+            if prompt is None or running.stop.is_set():
+                return False
+            try:
+                self._codex_turn(session_id, protocol, prompt)
+            finally:
+                with self._lock:
+                    running.queued.discard(prompt[0])
+            current_session = self.context.state.session(session_id)
+            if current_session is None or current_session.state in ENDED_STATES:
+                return False
+            if process.poll() is not None:
+                return True
+        return False
+
+    def _finish_codex_worker(self, session_id: str, running: _CodexRunning, failed: bool) -> None:
+        if running.protocol is not None:
+            running.protocol.teardown()
+        ended = False
+        with self._lock:
+            current_running = self._codex.get(session_id)
+            stopped = running.stop.is_set() or session_id in self._stopping
+            if current_running is running:
+                del self._codex[session_id]
+                ended = True
+            session = self.context.state.session(session_id)
+            if failed and not stopped and session is not None and session.state not in ENDED_STATES:
+                reason = "agent_start_failed" if session.state == "agent_starting" else "agent_exited"
+                self._fail(session, reason)
+        if failed:
+            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+        if ended:
+            self._emit("agent_ended", session_id)
+
+    def _codex_ready(self, session_id: str) -> None:
+        """Initialization without an initial prompt leaves the app-server idle."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            if session is not None and session.state == "agent_starting":
+                self._transition(session, "idle")
+
+    def _codex_turn(self, session_id: str, protocol: CodexStdioSession, prompt: tuple[str, str]) -> None:
+        prompt_id, text = prompt
+        try:
+            accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
+        except StateError:
+            return
+        if not accepted:
+            return
+        submitted = normalise(text)
+        if speaker is not None:
+            submitted = f"{submitted}\n\n{speaker}"
+        result = protocol.turn(prompt_id, submitted)
+        if result.record is not None:
+            self.context.journal.append(result.record.kind, result.record.body, session_id)
+        if result.failure is not None and result.failure.code != FailureCode.INTERRUPTED:
+            session = self.context.state.session(session_id)
+            if session is not None and session.state not in ENDED_STATES:
+                self._fail(session, "agent_exited")
+            raise OSError("Codex turn failed")
+        self._codex_idle(session_id)
+
+    def _codex_idle(self, session_id: str) -> None:
+        at = self._at()
+        with self.context.journal.transaction() as db:
+            session = self.context.state.session(session_id)
+            if session is None or session.state != "working":
+                return
+            self.context.state.save_session(_with_state(session, "idle"), db)
+            self.context.journal.insert(db, "session.state", {"state": "idle", "at": at}, session_id)
+
+    def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
+        """Queue one already-registered prompt for the selected Codex session."""
+        with self._lock:
+            if self.agent_kind(session_id) != "codex":
+                return False
+            running = self._codex.get(session_id)
+            session = self.context.state.session(session_id)
+            if running is None or session is None or session.state in ENDED_STATES:
+                raise SessionError("state_conflict")
+            if prompt_id in running.queued:
+                return True
+            running.queued.add(prompt_id)
+            running.prompts.put((prompt_id, text))
+            return True
+
+    def interrupt_codex(self, session_id: str) -> None:
+        with self._lock:
+            running = self._codex.get(session_id)
+            protocol = None if running is None else running.protocol
+        if protocol is None or protocol.interrupt().failure is not None:
+            raise SessionError("state_conflict")
 
     def _launch(self, session: Session, start: _Start, *, first: bool) -> bool:
         """Write the launch file, open the tmux session and watch the run (under the lock); the first launch of a start
@@ -932,9 +1222,17 @@ class SessionManager:
             running = self._running.get(session_id)
             if running is not None:
                 running.stopped = True  # the watcher must not report the end it sees as an exit of the agent
+            codex = self._codex.get(session_id)
+            if codex is not None:
+                codex.stop.set()
+                codex.begin.set()
+                codex.prompts.put(None)
+                if codex.protocol is not None:
+                    codex.protocol.teardown()
             self._fail(session, reason)
         self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-        self.tmux.kill_session(tmux.session_name(session_id))
+        if self.agent_kind(session_id) == "claude":
+            self.tmux.kill_session(tmux.session_name(session_id))
         return True
 
     def _fail(self, session: Session, reason: str) -> None:
@@ -953,18 +1251,47 @@ class SessionManager:
         """Stop the unit and close the tmux session; the session ends ``stopped`` (or ``suspended``, GST-06)."""
         if final not in ("stopped", "suspended"):
             raise ValueError(final)
+        prepared = self._prepare_stop(session_id, final)
+        if prepared is None:
+            return
+        session, codex = prepared
+        try:
+            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+            if self.agent_kind(session_id) == "claude":
+                self.tmux.kill_session(tmux.session_name(session_id))
+            # A unit registered by systemd-run between the first stop and the closed window is stopped as well.
+            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+        finally:
+            if codex is not None and codex.thread is not None and codex.thread is not threading.current_thread():
+                codex.thread.join(5)
+            with self._lock:
+                self._transition(self.context.state.session(session_id) or session, final)
+                self._mark_stopped(session_id)
+                if final == "suspended":
+                    self._set_suspending(session_id, False)
+                self._stopping.discard(session_id)
+
+    def _prepare_stop(self, session_id: str, final: str) -> tuple[Session, _CodexRunning | None] | None:
+        """Close the manager-owned stop window and signal its known run."""
         with self._lock:
             session = self.context.state.session(session_id)
             if session is None:
                 raise SessionError("not_found")
             if session.state in FINAL_STATES or session.state == final or session_id in self._stopping:
-                return
+                return None
             if final == "suspended" and session.state == "sandbox_ready":
                 raise SessionError("state_conflict")
             self._stopping.add(session_id)
             running = self._running.get(session_id)
             if running is not None:
                 running.stopped = True
+            codex = self._codex.get(session_id)
+            if codex is not None:
+                codex.stop.set()
+                codex.begin.set()
+                codex.prompts.put(None)
+                if codex.protocol is not None:
+                    codex.protocol.teardown()
             self._starts.pop(session_id, None)
             self._deferred.pop(session_id, None)
             Path(self._deferred_file(session_id)).unlink(missing_ok=True)
@@ -972,18 +1299,7 @@ class SessionManager:
                 self._transition(session, "stopping")
             else:
                 self._set_suspending(session_id, True)
-        try:
-            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-            self.tmux.kill_session(tmux.session_name(session_id))
-            # A unit registered by systemd-run between the first stop and the closed window is stopped as well.
-            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-        finally:
-            with self._lock:
-                self._transition(self.context.state.session(session_id) or session, final)
-                self._mark_stopped(session_id)
-                if final == "suspended":
-                    self._set_suspending(session_id, False)
-                self._stopping.discard(session_id)
+            return session, codex
 
     def _set_suspending(self, session_id: str, value: bool) -> None:
         """Record (or clear) a running suspend in the meta file: the session's state says nothing until it ended."""
@@ -1065,8 +1381,12 @@ class SessionManager:
                 # A recorded suspend is finished below, outside the lock (``stop`` takes it).
                 suspending = session.state in RUNNING_STATES and self._meta(session.id).get("suspending") is True
                 if session.state in RUNNING_STATES and not suspending:
-                    self._watch_again(session)
-                    actions[session.id] = "watched"
+                    if self.agent_kind(session.id) == "codex":
+                        self._fail(session, "agent_exited")
+                        actions[session.id] = "failed"
+                    else:
+                        self._watch_again(session)
+                        actions[session.id] = "watched"
                 elif session.state == "sandbox_ready":
                     self._fail(session, "agent_start_failed")
                     actions[session.id] = "failed"
@@ -1076,6 +1396,8 @@ class SessionManager:
             elif session.state == "stopping":
                 self.stop(session.id)
                 actions[session.id] = "stopped"
+            elif actions.get(session.id) == "failed":
+                self.system.stop_unit(unit.UNIT_PREFIX + session.id)
         return actions
 
     def _watch_again(self, session: Session) -> None:
@@ -1136,6 +1458,14 @@ class SessionManager:
         self._closed.set()
         with self._lock:
             threads = [running.thread for running in self._running.values() if running.thread is not None]
+            for running in self._codex.values():
+                running.stop.set()
+                running.begin.set()
+                running.prompts.put(None)
+                if running.protocol is not None:
+                    running.protocol.teardown()
+                if running.thread is not None:
+                    threads.append(running.thread)
         if self._cleanup is not None:
             threads.append(self._cleanup)
         for thread in threads:
@@ -1160,6 +1490,17 @@ class SessionManager:
         every create or resume, it may change between resumes), None when unknown."""
         access = self._meta(session_id).get("access")
         return access if isinstance(access, str) else None
+
+    def agent_kind(self, session_id: str) -> AgentRuntime:
+        """The closed process selection recorded at create time (legacy metadata is Claude)."""
+        meta = self._meta(session_id)
+        selected = meta.get("agent_kind")
+        legacy = meta.get("agent")
+        legacy_codex = legacy == {
+            "kind": "codex",
+            "capability": codex_runtime.CAPABILITY,
+        }
+        return "codex" if selected == "codex-app-server" or legacy_codex else "claude"
 
     def profile(self, session_id: str) -> dict[str, Any] | None:
         """The rights profile of the session's current start (ADR-094 section 3), None without one."""
@@ -1198,6 +1539,10 @@ class SessionManager:
 def _identity(data: Mapping[str, Any]) -> dict[str, Any]:
     """What a session is and stays: a resume or retry with other values is ``id_conflict``."""
     return {key: data[key] for key in ("task_id", "parent_session_id", "depth")}
+
+
+def _agent(data: Mapping[str, Any]) -> AgentRuntime:
+    return "codex" if data.get("agent_kind") == "codex-app-server" else "claude"
 
 
 def _lines(value: object) -> list[str] | None:
@@ -1329,6 +1674,7 @@ def manager(context: ControlContext) -> SessionManager:
             system=LinuxSystem(),
             tmux=tmux.Tmux(),
             driver=ClaudeCodeDriver(context.info.claude_version),
+            codex_capability=codex_runtime.load_capability(context.config.build_file),
         )
         created._cleanup = threading.Thread(target=created.cleanup_loop, name="agent-guest-cleanup", daemon=True)
         created._cleanup.start()

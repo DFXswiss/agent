@@ -7,7 +7,7 @@ from typing import Any
 
 from agent_core.signing import b64url_encode
 from agent_hub import __version__
-from agent_hub.config import ACCESS_KINDS, LIMITS
+from agent_hub.config import CATALOG_ACCESS_KINDS, LIMITS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 
@@ -25,7 +25,7 @@ def client_config(context: HubContext) -> dict[str, Any]:
         "hub_key": {"id": context.signer.key_id, "public_key": context.signer.public_key_text},
         "version": __version__,
         "limits": {**LIMITS, **config.subagent_limits.published()},
-        "models": {kind: list(catalog.allowed[kind]) for kind in ACCESS_KINDS},
+        "models": {kind: list(catalog.allowed[kind]) for kind in CATALOG_ACCESS_KINDS},
         "defaults": {"platform": catalog.platform_default},
     }
 

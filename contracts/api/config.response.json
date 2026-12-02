@@ -124,6 +124,15 @@
           "minItems": 0,
           "maxItems": 64
         },
+        "openai_api_key": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/model_id"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "description": "optional installed Codex route; an empty list keeps it disabled"
+        },
         "subscription": {
           "type": "array",
           "items": {
@@ -136,6 +145,7 @@
       "required": [
         "platform",
         "api_key",
+        "openai_api_key",
         "subscription"
       ],
       "additionalProperties": false

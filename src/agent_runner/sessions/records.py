@@ -24,10 +24,10 @@ lock (`sync.outbox.LOCK_ID`, which every outbox writer holds until its commit) *
 waits for the lock while holding a row another writer needs. A transaction of the session area writes its items at
 its end (`sync.outbox.deferred`, HOT-40) and takes the lock last, after all its row locks (`sync.outbox.order_lock`).
 
-The transition carries the device time (`at`), the reason, and - once known - `model_access`, `model_id`, the agent
-version (the Claude Code version of the VM's golden image, ADR-021: `agent_kind` is always `claude-code`, the hub's
-default), `claude_session_id_present` and `vm_id` (ADR-075: the VM the session runs on, from `vm_ready` on - the VM
-manager names it on the row when it chose the VM, so `vm_assigning` never carries one).
+The transition carries the device time (`at`), the reason, and - once known - `model_access`, `model_id`, the golden
+image's existing `agent_version`, `claude_session_id_present` and `vm_id` (ADR-075: the VM the session runs on, from
+`vm_ready` on - the VM manager names it on the row when it chose the VM, so `vm_assigning` never carries one). The
+runtime selection itself is the session's separately pinned `agent_kind`; this transition does not overwrite it.
 """
 
 from __future__ import annotations

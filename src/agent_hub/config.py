@@ -192,6 +192,8 @@ _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_HOST_NAME = 253
 ACCESS_KINDS = ("platform", "api_key", "subscription")
+OPENAI_CATALOG_ACCESS = "openai_api_key"
+CATALOG_ACCESS_KINDS = ("platform", "api_key", OPENAI_CATALOG_ACCESS, "subscription")
 MAX_LIST = 64
 MAX_TOKENS = 100_000_000
 PRICE_KEYS = frozenset({"input", "output", "cache_read", "cache_write"})
@@ -498,21 +500,34 @@ def _price(value: object, where: str) -> None:
 
 def parse_model_catalog(document: object) -> ModelCatalog:
     """Validate a decoded catalog against `contracts/model-catalog.json` and the catalog rules (every default and
-    allowed model is listed under `models`; the platform default is allowed for platform access)."""
+    allowed model is listed under `models`; every non-null default is allowed for its access kind)."""
     top = _object(document, "the catalog", frozenset({"version", "access", "models"}))
     if type(top["version"]) is not int or top["version"] != 1:
         raise CatalogInvalid("version must be the integer 1")
-    access = _object(top["access"], "access", frozenset(ACCESS_KINDS))
+    access = top["access"]
+    required_access = frozenset(ACCESS_KINDS)
+    catalog_access = frozenset(CATALOG_ACCESS_KINDS)
+    if not isinstance(access, dict) or not required_access <= set(access) <= catalog_access:
+        raise CatalogInvalid(
+            "access must be an object with exactly the keys api_key, platform, subscription and optional key "
+            f"{OPENAI_CATALOG_ACCESS}"
+        )
     platform = _object(access["platform"], "access.platform", frozenset({"default", "allowed", "providers_allowed"}))
     platform_default = _model_id(platform["default"], "access.platform.default")
     _string_list(platform["providers_allowed"], "access.platform.providers_allowed", _LABEL_TEXT_RE)
     allowed = {"platform": _string_list(platform["allowed"], "access.platform.allowed", _MODEL_ID_RE)}
     defaults = [platform_default]
-    for kind in ACCESS_KINDS[1:]:
+    for kind in CATALOG_ACCESS_KINDS[1:]:
+        if kind == OPENAI_CATALOG_ACCESS and kind not in access:
+            allowed[kind] = ()
+            continue
         entry = _object(access[kind], f"access.{kind}", frozenset({"default", "allowed"}))
-        if entry["default"] is not None:
-            defaults.append(_model_id(entry["default"], f"access.{kind}.default"))
         allowed[kind] = _string_list(entry["allowed"], f"access.{kind}.allowed", _MODEL_ID_RE)
+        if entry["default"] is not None:
+            default = _model_id(entry["default"], f"access.{kind}.default")
+            if default not in allowed[kind]:
+                raise CatalogInvalid(f"access.{kind}.default must be an allowed {kind} model")
+            defaults.append(default)
     models = top["models"]
     if not isinstance(models, dict):
         raise CatalogInvalid("models must be an object")

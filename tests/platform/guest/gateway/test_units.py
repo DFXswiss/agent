@@ -19,9 +19,11 @@ from agent_guest.catalog import Budget, ModelPolicy, policy_from
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.credential import Handoff, handoff
-from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, session_token
+from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, openai_error, session_token
 from agent_guest.gateway_credentials import (
     OAUTH_BETA,
+    OPENAI_ORIGIN,
+    OPENAI_RESPONSES,
     RESERVED_HEADERS,
     CredentialInvalid,
     CredentialStore,
@@ -125,6 +127,104 @@ def test_meter_json_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
     assert large.tokens == {}
 
 
+def test_openai_meter_counts_only_a_completed_response() -> None:
+    meter = UsageMeter(streaming=True, wire_api=OPENAI_RESPONSES)
+    meter.feed(
+        sse("response.failed", {"type": "response.failed", "response": {"usage": {"input_tokens": 99}}})
+        + sse(
+            "response.completed",
+            {
+                "type": "response.completed",
+                "response": {
+                    "usage": {
+                        "input_tokens": 12,
+                        "input_tokens_details": {"cached_tokens": 5},
+                        "output_tokens": 7,
+                        "output_tokens_details": {"reasoning_tokens": 3},
+                    }
+                },
+            },
+        )
+    )
+    meter.finish()
+    assert meter.tokens == {"input_tokens": 7, "cache_read_input_tokens": 5, "output_tokens": 7}
+    assert (meter.thinking, meter.cost, meter.provider) == (3, None, None)
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        b"event: response.completed\ndata: {not json\n\n",
+        b'event: response.completed\ndata: ["response.completed"]\n\n',
+        sse("other", {"type": "other", "detail": "response.completed"}),
+        sse("response.failed", {"type": "response.failed", "response": {"usage": {"input_tokens": 9}}}),
+        sse("response.completed", {"type": "response.completed", "response": []}),
+        sse("response.completed", {"type": "response.completed", "response": {"usage": []}}),
+        sse(
+            "response.completed",
+            {
+                "type": "response.completed",
+                "response": {
+                    "usage": {
+                        "input_tokens": -1,
+                        "output_tokens": True,
+                        "input_tokens_details": {"cached_tokens": 4},
+                        "output_tokens_details": [],
+                    }
+                },
+            },
+        ),
+    ],
+)
+def test_openai_meter_ignores_invalid_terminal_usage(event: bytes) -> None:
+    meter = UsageMeter(streaming=True, wire_api=OPENAI_RESPONSES)
+    meter.feed(event)
+    meter.finish()
+    assert (meter.tokens, meter.thinking, meter.cost) == ({}, 0, None)
+
+
+def test_openai_meter_keeps_input_whole_when_cached_count_is_impossible() -> None:
+    meter = UsageMeter(streaming=True, wire_api=OPENAI_RESPONSES)
+    meter.feed(
+        sse(
+            "response.completed",
+            {
+                "type": "response.completed",
+                "response": {"usage": {"input_tokens": 2, "input_tokens_details": {"cached_tokens": 3}}},
+            },
+        )
+    )
+    assert meter.tokens == {"input_tokens": 2}
+
+
+def test_openai_meter_records_uncached_tokens_without_optional_details() -> None:
+    meter = UsageMeter(streaming=True, wire_api=OPENAI_RESPONSES)
+    meter.feed(
+        sse(
+            "response.completed",
+            {
+                "type": "response.completed",
+                "response": {"usage": {"input_tokens": 2, "output_tokens": 3}},
+            },
+        )
+    )
+    assert (meter.tokens, meter.thinking) == ({"input_tokens": 2, "output_tokens": 3}, 0)
+
+
+def test_openai_meter_does_not_infer_usage_when_stream_ends_before_completion() -> None:
+    meter = UsageMeter(streaming=True, wire_api=OPENAI_RESPONSES)
+    meter.feed(sse("response.in_progress", {"type": "response.in_progress", "response": {}}))
+    meter.finish()
+    assert (meter.tokens, meter.thinking, meter.cost) == ({}, 0, None)
+
+
+def test_openai_meter_ignores_nonstream_usage() -> None:
+    meter = UsageMeter(streaming=False, wire_api=OPENAI_RESPONSES)
+    meter.feed(b'{"usage":{"input_tokens":99,"output_tokens":88,"cost":7}}')
+    meter.finish()
+    assert (meter.tokens, meter.cost, meter.refusal) == ({}, None, None)
+
+
 # ---------------------------------------------------------------------------------------------- session token
 
 
@@ -216,6 +316,67 @@ def test_api_key_provisioning_needs_x_api_key() -> None:
     body = {**credential_body("api_key", "https://a.example"), "auth_header": "authorization", "auth_value": "Bearer k"}
     with pytest.raises(CredentialInvalid):
         parse_credential(body)
+
+
+@pytest.mark.parametrize("kind", ["api_key", "subscription"])
+def test_openai_credential_modes_use_only_the_injected_bearer(kind: str) -> None:
+    credential = parse_credential(
+        credential_body(kind, OPENAI_ORIGIN, models={"gpt-5.2-codex": 400_000}, wire_api=OPENAI_RESPONSES)
+    )
+    assert credential.wire_api == OPENAI_RESPONSES
+    assert credential.upstream_headers(
+        [
+            ("Authorization", "Bearer session-secret"),
+            ("OpenAI-Organization", "session-tenant"),
+            ("OpenAI-Project", "session-project"),
+            ("Cookie", "session=cookie"),
+            ("Connection", "x-hop"),
+            ("X-Hop", "secret"),
+        ]
+    ) == [("authorization", credential.auth_value)]
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        ({"upstream_base_url": "https://api.openai.com/v1"}, "/upstream_base_url"),
+        ({"access": "platform"}, "/access"),
+        ({"auth_header": "x-api-key"}, "/auth_header"),
+        ({"auth_value": "not-bearer"}, "/auth_header"),
+        ({"extra_headers": [{"name": "x-title", "value": "x"}]}, "/extra_headers"),
+    ],
+)
+def test_openai_credential_rejects_noncanonical_provisioning(change: dict[str, Any], pointer: str) -> None:
+    body = credential_body("api_key", OPENAI_ORIGIN, wire_api=OPENAI_RESPONSES)
+    with pytest.raises(CredentialInvalid) as caught:
+        parse_credential({**body, **change})
+    assert caught.value.pointer == pointer
+
+
+def test_unknown_wire_is_rejected_by_the_parser() -> None:
+    body = credential_body("api_key", "https://api.anthropic.example")
+    with pytest.raises(CredentialInvalid) as caught:
+        parse_credential({**body, "wire_api": "unknown"})
+    assert caught.value.pointer == "/wire_api"
+
+
+@pytest.mark.parametrize(
+    ("status", "error_type"),
+    [
+        (400, "invalid_request_error"),
+        (401, "authentication_error"),
+        (403, "permission_error"),
+        (429, "rate_limit_error"),
+        (502, "api_error"),
+    ],
+)
+def test_openai_error_shape(status: int, error_type: str) -> None:
+    response = openai_error(status, "reason_code", "safe message")
+    assert response.status == status
+    assert isinstance(response.body, bytes)
+    assert json.loads(response.body) == {
+        "error": {"message": "safe message", "type": error_type, "param": None, "code": "reason_code"}
+    }
 
 
 def test_store_charges_the_session_and_a_renewal_without_budget_starts_at_zero() -> None:
@@ -472,6 +633,7 @@ def test_control_unreachable(guest_config: GuestConfig, short_tmp: Path) -> None
         for method, target, expected in (
             ("POST", "/model/v1/messages", 503),
             ("POST", "/model/v1/messages/count_tokens", 503),
+            ("POST", "/model/v1/responses", 503),
             ("GET", "/model/v1/models", 503),
             ("POST", "/mcp", 503),
         ):
@@ -483,6 +645,8 @@ def test_control_unreachable(guest_config: GuestConfig, short_tmp: Path) -> None
             connection.close()
             assert response.status == expected
             assert data == {"error": "unavailable"} if target == "/mcp" else data["error"]["type"] == "api_error"
+            if target == "/model/v1/responses":
+                assert data["error"]["code"] == "api_error"
     finally:
         server.shutdown()
         server.server_close()

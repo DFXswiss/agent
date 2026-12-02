@@ -60,6 +60,8 @@ from agent_hub.subscriptions import accounts
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
+# A complete account can have one primary record for every closed credential kind.
+MAX_PRIMARY_CREDENTIALS = len(records.KINDS)
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 
 
@@ -89,7 +91,7 @@ class RotateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(max_length=5)
+    records: list[dict[str, Any]] = Field(max_length=MAX_PRIMARY_CREDENTIALS)
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:

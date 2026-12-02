@@ -195,6 +195,9 @@ def test_config_models_are_the_allow_lists_of_the_catalog(
     catalog = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
     catalog["access"]["platform"]["allowed"] = ["deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1017"]
     catalog["access"]["api_key"]["allowed"] = ["claude-haiku-5-5"]
+    openai_model = "gpt-5.3-codex"
+    catalog["models"][openai_model] = catalog["models"]["claude-haiku-5-5"]
+    catalog["access"]["openai_api_key"] = {"default": openai_model, "allowed": [openai_model]}
     catalog["access"]["subscription"]["allowed"] = ["claude-fable-5-2", "claude-opus-5-5"]
     path = tmp_path / "catalog.json"
     path.write_text(json.dumps(catalog), encoding="utf-8")

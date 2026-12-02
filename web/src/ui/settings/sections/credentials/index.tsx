@@ -1,7 +1,8 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
-// and "Delete"), the Anthropic API key, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`) and the
-// mailbox of the automation. All records are encrypted and opened in the browser under the user's `CK`
-// (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own section (WEB-09).
+// and "Delete"), the Anthropic and OpenAI API keys, the Claude subscription (relay or mailbox automation,
+// `LoginFlow.tsx`) and the mailbox of the automation. All records are encrypted and opened in the browser under the
+// user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own section
+// (WEB-09).
 import { useCallback, useEffect, useState } from 'react';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -56,7 +57,8 @@ export function CredentialsSection() {
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       <CredentialList entries={entries} onChanged={load} />
-      <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
+      <ApiKey provider="anthropic" stored={stored('anthropic_api_key')} onSaved={load} />
+      <ApiKey provider="openai" stored={stored('openai_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>
         <p className="text-sm text-gray-600">{t('credentials.claude.intro')}</p>

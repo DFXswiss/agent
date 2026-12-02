@@ -138,7 +138,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false), d.features"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -165,6 +165,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
             catching_up=not row[10],
+            features=frozenset(row[11] or ()),
         )
         for row in found
     ]
@@ -251,9 +252,12 @@ def decide(
     *,
     pin: Pin | None = None,
     owner: UUID | str | None = None,
+    required_feature: str | None = None,
 ) -> Decision:
     """The scheduler's decision for a new session of the workgroup (module docstring)."""
     found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner)
+    if required_feature is not None:
+        found = Inputs([item for item in found.candidates if required_feature in item.features], found.pinned)
     if not found.candidates:
         return without_device(connection, wg_id)
     return choose(found.candidates, pinned=found.pinned)

@@ -75,7 +75,8 @@ Small decisions taken while writing the device side of `contracts/` from `03-api
 19. Credentials: tokens and keys are printable ASCII without spaces (≤ 4096); `claude_subscription.email` is required
     and nullable (05 section 11.2: only when the CLI reports it); `mailbox.imap_password` any text ≤ 1024.
 20. Device requests: `github.connect {}`, `claude.login {mode}` (`manual` = setup-token relay, `automatic` =
-    mailbox automation) or the follow-up `{code}`, `credential.check {kind}` (`anthropic_api_key` | `claude_subscription`),
+    mailbox automation) or the follow-up `{code}`, `credential.check {kind}` (`anthropic_api_key` | `openai_api_key` |
+    `claude_subscription`),
     `mailbox.check {}`. The request `mode` decides: `automatic` runs the mailbox automation only on a device with
     `LOGIN_AUTOMATION=on` and an owner `mailbox` credential; otherwise the runner falls back to the relay and says so
     with `authorize {url, automation:"failed"}` – the only automation-failure signal (`login_automation_failed` is a

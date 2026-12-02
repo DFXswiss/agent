@@ -37,7 +37,8 @@ Interface:
   the other ``STRIPPED_HEADERS`` (hop-by-hop, cookie), nor a name twice
 * ``parse_credential(body) -> Credential`` - raises ``CredentialInvalid(pointer)`` for what the schema cannot state:
   reserved or repeated extra header names, user information, query or fragment in the upstream URL, a bad port, an
-  ``auth_header`` that does not fit the access kind (``x-api-key`` only for ``api_key``, else ``Bearer``)
+  ``auth_header`` that does not fit the access kind (``x-api-key`` only for legacy ``api_key``, else ``Bearer``),
+  or a Responses credential outside the fixed OpenAI origin and bearer-only ``api_key``/``subscription`` modes
 * ``Credential.upstream_headers(incoming) -> list`` - the request headers for the upstream with the injection of the
   access kind (``x-api-key`` / ``Authorization: Bearer``; the subscription also appends ``oauth-2025-04-20`` to
   ``anthropic-beta``) after removing the session's credential, hop-by-hop and transport headers
@@ -56,6 +57,9 @@ from urllib.parse import urlsplit
 from agent_guest.catalog import ModelPolicy, policy_from
 
 OAUTH_BETA = "oauth-2025-04-20"
+ANTHROPIC_MESSAGES = "anthropic_messages"
+OPENAI_RESPONSES = "openai_responses"
+OPENAI_ORIGIN = "https://api.openai.com"
 RESERVED_HEADERS = frozenset(
     {
         "authorization",
@@ -90,11 +94,14 @@ class Credential:
     auth_value: str
     extra_headers: tuple[tuple[str, str], ...]
     policy: ModelPolicy
+    wire_api: str = ANTHROPIC_MESSAGES
 
     def __repr__(self) -> str:
         return f"Credential(access={self.policy.access!r}, upstream={self.scheme}://{self.host}, auth=<redacted>)"
 
     def upstream_headers(self, incoming: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+        if self.wire_api == OPENAI_RESPONSES:
+            return [(self.auth_header, self.auth_value)]
         pairs = list(incoming)
         extra = {name for name, _ in self.extra_headers}
         # Headers listed in Connection are hop-by-hop too (RFC 9110 section 7.6.1).
@@ -130,9 +137,21 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
     if target.username is not None or target.query or target.fragment or not target.hostname:
         raise CredentialInvalid("/upstream_base_url")
     access, auth_header, auth_value = str(body["access"]), str(body["auth_header"]), str(body["auth_value"])
-    if (auth_header == "x-api-key") != (access == "api_key") or (
-        auth_header == "authorization" and not auth_value.startswith("Bearer ")
-    ):
+    wire_api = str(body.get("wire_api", ANTHROPIC_MESSAGES))
+    scheme, separator, token = auth_value.partition(" ")
+    bearer = scheme == "Bearer" and bool(separator) and bool(token) and " " not in token
+    if wire_api == OPENAI_RESPONSES:
+        if str(body["upstream_base_url"]) != OPENAI_ORIGIN:
+            raise CredentialInvalid("/upstream_base_url")
+        if access not in {"api_key", "subscription"}:
+            raise CredentialInvalid("/access")
+        if auth_header != "authorization" or not bearer:
+            raise CredentialInvalid("/auth_header")
+        if body["extra_headers"]:
+            raise CredentialInvalid("/extra_headers")
+    elif wire_api != ANTHROPIC_MESSAGES:
+        raise CredentialInvalid("/wire_api")
+    elif (auth_header == "x-api-key") != (access == "api_key") or (auth_header == "authorization" and not bearer):
         raise CredentialInvalid("/auth_header")
     seen: set[str] = set()
     extra: list[tuple[str, str]] = []
@@ -151,6 +170,7 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
         auth_value=auth_value,
         extra_headers=tuple(extra),
         policy=policy_from(body),
+        wire_api=wire_api,
     )
 
 

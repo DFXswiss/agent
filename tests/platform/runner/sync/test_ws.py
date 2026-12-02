@@ -5,8 +5,11 @@ loopback WebSocket server."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,7 +19,17 @@ from websockets.frames import Close
 from agent_runner.sync import outbox
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
-from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, NAME_HEADER, WsClient, name_headers
+from agent_runner.sync.ws import (
+    CODEX_APP_SERVER,
+    EARLY_BEAT_S,
+    FEATURES,
+    HEARTBEAT_S,
+    NAME_HEADER,
+    WsClient,
+    connection_features,
+    name_headers,
+)
+from agent_runner.vm import golden
 
 from .conftest import Harness, run
 from .test_outbox import fixture_body
@@ -66,6 +79,7 @@ SECTIONS = [HeartbeatSection("vms", vms), HeartbeatSection("sessions", sessions)
 """
 
 SCOPE = "0190f000-0000-7000-8000-000000000001"
+CODEX_MODEL = "openai/gpt-codex"
 
 
 async def until(condition: Callable[[], bool], seconds: float = 10.0) -> None:
@@ -79,6 +93,58 @@ def probe_package(area_package: Callable[[dict[str, str]], str]) -> str:
     return area_package(
         {"probe/connect.py": PROBE_CONNECT, "probe/hints.py": PROBE_HINTS, "probe/heartbeat.py": PROBE_HEARTBEAT}
     )
+
+
+def configured_catalog(root: Path, *, route: object) -> Path:
+    default_root = golden.default_root()
+    assert default_root is not None
+    source = default_root / "src" / "agent_runner" / "model" / "model-catalog.json"
+    data = json.loads(source.read_text(encoding="utf-8"))
+    data["models"][CODEX_MODEL] = {"context_window": 200_000, "max_output": 100_000}
+    data["access"]["openai_api_key"] = route
+    path = root / "model-catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def configure_codex(env: Any, root: Path, catalog: Path | None) -> None:
+    env.context.config = SimpleNamespace(
+        home=root,
+        model_catalog=catalog,
+        golden_template=None,
+        github_oauth_client_id=None,
+        github_client_id=None,
+        operator_github_token_file=None,
+    )
+
+
+async def add_ready_golden(env: Any, version: str, lima_name: str) -> None:
+    async with env.pool.connection() as conn, conn.transaction():
+        await conn.execute("UPDATE runner.golden SET state = 'retired' WHERE state = 'ready'")
+        await conn.execute(
+            "INSERT INTO runner.golden"
+            " (version, lima_name, claude_version, guest_version, image_digest, built_at, state)"
+            " VALUES (%s, %s, 'test', 'test', 'sha256:test', now(), 'ready')",
+            (version, lima_name),
+        )
+
+
+def write_codex_receipt(root: Path, version: str, lima_name: str, *, attestation: object | None = None) -> Path:
+    source = golden.load_source()
+    capability = attestation
+    if capability is None:
+        capability = {
+            "capability": f"codex-app-server-{source.codex_version}",
+            "sha256": source.codex_archive_sha256,
+        }
+    records = root / "golden"
+    records.mkdir(parents=True, exist_ok=True)
+    path = records / f"{version}.json"
+    path.write_text(
+        json.dumps({"version": version, "lima_name": lima_name, "build": {"codex_app_server": capability}}),
+        encoding="utf-8",
+    )
+    return path
 
 
 def test_session_order_heartbeat_and_hint_dispatch(
@@ -122,7 +188,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert env.hub.ws_features == [
                 "log.admit,log.org_assign,log.policy,log.support,vm.choice,github.ways,github.identities,"
                 "github.enablement,prompt.withdraw,subscriptions,agent.profiles,platform.analysis,subscriptions.parallel,"
-                "vnc"
+                "vnc,credential.openai"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -133,6 +199,141 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert "secret detail" not in log
             async with env.pool.connection() as conn:
                 assert await outbox.get_state(conn, outbox.WS_LAST_CONNECT) is not None
+
+    run(body)
+
+
+def test_codex_feature_tracks_the_attested_current_ready_golden_on_reconnect(harness: Harness, tmp_path: Path) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
+            configure_codex(env, tmp_path, catalog)
+            await add_ready_golden(env, "ready-codex", "golden-ready-codex")
+            write_codex_receipt(tmp_path, "ready-codex", "golden-ready-codex")
+
+            task = asyncio.ensure_future(env.sync.ws.run(env.context.stopping))
+            await until(lambda: len(env.hub.ws_features) == 1)
+            first_features = env.hub.ws_features[0]
+            assert first_features is not None
+            assert first_features.split(",") == [*FEATURES, CODEX_APP_SERVER]
+
+            await add_ready_golden(env, "ready-older", "golden-ready-older")
+            write_codex_receipt(tmp_path, "ready-older", "golden-ready-older", attestation={"capability": "old"})
+            env.hub.to_send.put_nowait(None)
+            await until(lambda: len(env.hub.ws_features) == 2)
+            second_features = env.hub.ws_features[1]
+            assert second_features is not None
+            assert second_features.split(",") == list(FEATURES)
+            env.context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing",
+        "malformed",
+        "not_object",
+        "missing_build",
+        "manual_flag",
+        "old_release",
+        "wrong_archive",
+        "wrong_version",
+        "wrong_record",
+        "unsafe_version",
+    ],
+)
+def test_codex_feature_omits_unattested_ready_records(harness: Harness, tmp_path: Path, case: str) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
+            configure_codex(env, tmp_path, catalog)
+            version = ".." if case == "unsafe_version" else f"ready-{case}"
+            lima_name = f"golden-ready-{case}"
+            await add_ready_golden(env, version, lima_name)
+            if case not in {"missing", "unsafe_version"}:
+                path = write_codex_receipt(tmp_path, version, lima_name)
+                if case == "malformed":
+                    path.write_text("{", encoding="utf-8")
+                elif case == "not_object":
+                    path.write_text("[]", encoding="utf-8")
+                elif case == "missing_build":
+                    path.write_text(json.dumps({"version": version, "lima_name": lima_name}), encoding="utf-8")
+                elif case == "manual_flag":
+                    write_codex_receipt(tmp_path, version, lima_name, attestation=True)
+                elif case == "old_release":
+                    source = golden.load_source()
+                    write_codex_receipt(
+                        tmp_path,
+                        version,
+                        lima_name,
+                        attestation={
+                            "capability": "codex-app-server-0.0.0",
+                            "sha256": source.codex_archive_sha256,
+                        },
+                    )
+                elif case == "wrong_archive":
+                    source = golden.load_source()
+                    write_codex_receipt(
+                        tmp_path,
+                        version,
+                        lima_name,
+                        attestation={
+                            "capability": f"codex-app-server-{source.codex_version}",
+                            "sha256": "0" * 64,
+                        },
+                    )
+                elif case == "wrong_version":
+                    document = json.loads(path.read_text(encoding="utf-8"))
+                    document["version"] = "another-ready-version"
+                    path.write_text(json.dumps(document), encoding="utf-8")
+                elif case == "wrong_record":
+                    document = json.loads(path.read_text(encoding="utf-8"))
+                    document["lima_name"] = "another-golden"
+                    path.write_text(json.dumps(document), encoding="utf-8")
+            assert await connection_features(env.context) == FEATURES
+
+    run(body)
+
+
+def test_codex_feature_without_a_store_keeps_ordinary_features() -> None:
+    config = SimpleNamespace(
+        github_oauth_client_id=None,
+        github_client_id=None,
+        operator_github_token_file=None,
+    )
+    context = SimpleNamespace(config=config, pool=None)
+    assert run(lambda: connection_features(context)) == FEATURES
+
+
+def test_codex_feature_without_a_ready_golden_keeps_ordinary_features(harness: Harness, tmp_path: Path) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
+            configure_codex(env, tmp_path, catalog)
+            assert await connection_features(env.context) == FEATURES
+
+    run(body)
+
+
+@pytest.mark.parametrize("route", [None, {"default": None, "allowed": []}, [], "invalid_json"])
+def test_codex_feature_requires_an_explicit_valid_catalog_route(
+    harness: Harness, tmp_path: Path, route: object
+) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            if route == "invalid_json":
+                malformed_catalog = tmp_path / "model-catalog.json"
+                malformed_catalog.write_text("{", encoding="utf-8")
+                catalog: Path | None = malformed_catalog
+            else:
+                catalog = None if route is None else configured_catalog(tmp_path, route=route)
+            configure_codex(env, tmp_path, catalog)
+            await add_ready_golden(env, "ready-route", "golden-ready-route")
+            write_codex_receipt(tmp_path, "ready-route", "golden-ready-route")
+            assert await connection_features(env.context) == FEATURES
 
     run(body)
 

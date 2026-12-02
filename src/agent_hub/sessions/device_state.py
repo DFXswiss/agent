@@ -67,11 +67,12 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The four fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'), u.model_id,"
+        " CASE WHEN s.agent_kind = 'codex-app-server' THEN 'api_key' ELSE COALESCE(u.model_access, 'auto') END,"
+        " CASE WHEN s.agent_kind = 'codex-app-server' THEN NULL ELSE u.model_id END,"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false)"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), s.agent_kind"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -99,6 +100,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
             "model_consent": row[16],
         }
+        if row[19] != "claude-code":
+            item["agent_kind"] = row[19]
         if row[18]:
             # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
             item["vm_dedicated"] = True

@@ -255,11 +255,15 @@ def _home(account: Account) -> str | None:
     return str(orgs[0]["default_wg"]) if orgs else None
 
 
-def eligible(account: Account) -> list[tuple[dict[str, Any], Keys]]:
-    """The devices of `GET /v1/me/devices` whose keys the verified logs confirm, online first."""
+def eligible(account: Account, *, feature: str | None = None) -> list[tuple[dict[str, Any], Keys]]:
+    """The devices of `GET /v1/me/devices` whose keys the verified logs confirm, online first; with `feature`,
+    only devices that positively advertised it."""
     found: dict[str, tuple[dict[str, Any], Keys]] = {}
     for row in rows_of(account.call("GET", "/v1/me/devices"), "devices"):
         device = row.get("device_id")
+        features = row.get("features")
+        if feature is not None and (not isinstance(features, list) or feature not in features):
+            continue
         keys = device_keys(account, device) if isinstance(device, str) else None
         if keys is None:
             continue
@@ -269,13 +273,19 @@ def eligible(account: Account) -> list[tuple[dict[str, Any], Keys]]:
     return sorted(found.values(), key=lambda item: (not item[0]["online"], item[0]["device_id"]))
 
 
-def choose_device(account: Account, device: str | None) -> tuple[str, Keys]:
-    """The named device, else the first eligible one; without any, one is assigned to the default workgroup."""
+def choose_device(account: Account, device: str | None, *, feature: str | None = None) -> tuple[str, Keys]:
+    """The named device, else the first eligible one; without any, one is assigned to the default workgroup.
+    With `feature`, the chosen device must have positively advertised it."""
     if device is not None:
-        keys = device_keys(account, uuid_argument(device))
+        wanted = uuid_argument(device)
+        keys = device_keys(account, wanted)
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
-        return device, keys
+        if feature is not None and not any(
+            row["device_id"] == wanted for row, _keys in eligible(account, feature=feature)
+        ):
+            raise PlatformError("no_device", reason="device_outdated")
+        return wanted, keys
     devices = eligible(account)
     home = _home(account)
     if not devices and home is not None:
@@ -284,6 +294,10 @@ def choose_device(account: Account, device: str | None) -> tuple[str, Keys]:
         devices = eligible(account)
     if not devices:
         raise PlatformError("no_device")
+    if feature is not None:
+        devices = eligible(account, feature=feature)
+        if not devices:
+            raise PlatformError("no_device", reason="device_outdated")
     row, keys = devices[0]
     return str(row["device_id"]), keys
 

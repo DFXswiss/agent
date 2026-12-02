@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.model import access
 from agent_runner.model.access import AccessRefused, Stamp, provisions, resolve
+from agent_runner.model.catalog import parse_catalog
 from agent_runner.model.selection import BUILTIN
 from agent_runner.sessions.start import Starter
 
@@ -156,6 +158,87 @@ def test_the_owner_model_is_used_when_the_catalog_allows_it(store_dsn: str) -> N
         assert [(m["access"], m["model_id"]) for m in creates] == [("subscription", OPUS), ("subscription", None)]
 
     run(store_dsn, body)
+
+
+def test_codex_uses_only_the_starter_route_openai_key_and_openai_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = parse_catalog(
+        {
+            "version": 1,
+            "access": {
+                "platform": {"default": "platform/model", "allowed": ["platform/model"]},
+                "api_key": {"default": "claude/model", "allowed": ["claude/model"]},
+                "openai_api_key": {"default": "gpt/codex", "allowed": ["gpt/codex"]},
+                "subscription": {"default": None, "allowed": []},
+            },
+            "models": {
+                "platform/model": {"context_window": 10, "max_output": 2},
+                "claude/model": {"context_window": 20, "max_output": 4},
+                "gpt/codex": {"context_window": 30, "max_output": 6},
+            },
+        }
+    )
+
+    async def selected(*_args: object) -> str:
+        return access.CODEX_AGENT
+
+    async def own_key(*_args: object) -> tuple[str, int]:
+        return ("openai-key-not-real", 7)
+
+    monkeypatch.setattr(access, "task_agent", selected)
+    monkeypatch.setattr(access, "owner_status", own_key)
+    env = SimpleNamespace(catalog=catalog)
+    request = desired(agent_kind=access.CODEX_AGENT, model_access_pref="api_key", model_id_pref=None)
+    found = asyncio.run(access.walk(env, request))
+    assert found.found is not None
+    assert (found.found.choice.access, found.found.choice.model_id) == ("api_key", "gpt/codex")
+    assert found.found.credential == {
+        "wire_api": "openai_responses",
+        "upstream_base_url": "https://api.openai.com",
+        "auth_header": "authorization",
+        "auth_value": "Bearer openai-key-not-real",
+        "extra_headers": [],
+        "access": "api_key",
+        "models_allowed": [{"model_id": "gpt/codex", "context_window": 30}],
+    }
+
+    async def missing(*_args: object) -> str:
+        return access.MISSING
+
+    monkeypatch.setattr(access, "owner_status", missing)
+    absent = asyncio.run(access.walk(env, request))
+    assert (absent.found, absent.missing) == (None, {"api_key"})
+
+    async def unusable(*_args: object) -> str:
+        return access.UNUSABLE
+
+    monkeypatch.setattr(access, "owner_status", unusable)
+    invalid_key = asyncio.run(access.walk(env, request))
+    assert (invalid_key.found, invalid_key.unusable, invalid_key.missing) == (None, True, set())
+
+    disabled_data = {
+        "version": 1,
+        "access": {
+            "platform": {"default": "platform/model", "allowed": ["platform/model"]},
+            "api_key": {"default": "claude/model", "allowed": ["claude/model"]},
+            "openai_api_key": {"default": None, "allowed": []},
+            "subscription": {"default": None, "allowed": []},
+        },
+        "models": {
+            "platform/model": {"context_window": 10, "max_output": 2},
+            "claude/model": {"context_window": 20, "max_output": 4},
+        },
+    }
+    env.catalog = parse_catalog(disabled_data)
+    monkeypatch.setattr(access, "owner_status", own_key)
+    disabled = asyncio.run(access.walk(env, request))
+    assert disabled.found is None
+
+    async def default_route(*_args: object) -> str:
+        return "claude-code"
+
+    monkeypatch.setattr(access, "task_agent", default_route)
+    with pytest.raises(AccessRefused, match="model_access_unavailable"):
+        asyncio.run(access.walk(env, request))
 
 
 def test_a_record_this_device_cannot_use_makes_the_kind_unavailable(store_dsn: str) -> None:

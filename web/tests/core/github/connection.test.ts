@@ -335,6 +335,30 @@ describe('connectDevices', () => {
     expect(found.preselected).toBeNull();
   });
 
+  it('keeps shared ordering but requires a positively announced feature when requested', async () => {
+    const t = await world();
+    const capable = await actor('gh-capable');
+    const legacy = await actor('gh-legacy');
+    await t.world.admitDevice(t.me, capable, [t.wg]);
+    await t.world.admitDevice(t.me, legacy, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const item = (device: string, features?: string[]) => ({
+      device_id: device,
+      kind: 'org',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online: true,
+      last_seen_at: null,
+      ...(features === undefined ? {} : { features }),
+    });
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [item(legacy.id), item(t.device.id, ['log.admit']), item(capable.id, ['credential.openai'])],
+    }));
+    const found = await connectDevices(t.context, undefined, 'credential.openai');
+    expect(found.devices.map((device) => device.device)).toEqual([capable.id]);
+    expect(found.preselected).toBe(capable.id);
+  });
+
   it('assigns a platform device first when the user has none', async () => {
     const t = await taskWorld();
     setProfile(t.store, meProfile(t));

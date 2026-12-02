@@ -54,3 +54,41 @@ def test_0003_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_
             )
         writer.execute("DELETE FROM hub.credential_notice")
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
+
+
+def test_0062_keeps_existing_notices_and_accepts_openai_api_keys(hub_db: HubDatabase, tmp_path: Path) -> None:
+    previous = tmp_path / "previous-0062"
+    previous.mkdir()
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < "0062"]
+    for path in files:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(
+            "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
+            " VALUES (%s, %s, 'anthropic_api_key', %s)",
+            (DEVICE, OWNER, AT),
+        )
+        writer.execute(
+            "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, 'kas', %s)",
+            (DEVICE, OWNER, AT),
+        )
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        assert writer.execute("SELECT kind FROM hub.credential_notice ORDER BY kind").fetchall() == [
+            ("anthropic_api_key",),
+            ("kas",),
+        ]
+        writer.execute(
+            "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
+            " VALUES (%s, %s, 'openai_api_key', %s)",
+            (DEVICE, OWNER, AT),
+        )
+        writer.execute("UPDATE hub.credential_notice SET changed_at = %s WHERE kind = 'openai_api_key'", (AT,))
+        writer.execute("DELETE FROM hub.credential_notice WHERE kind = 'openai_api_key'")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            writer.execute(
+                "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
+                " VALUES (%s, %s, 'openai', %s)",
+                (DEVICE, OWNER, AT),
+            )

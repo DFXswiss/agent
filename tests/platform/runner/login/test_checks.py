@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_cli.account_login import Mailbox
@@ -21,7 +22,9 @@ from agent_runner.login import requests as login_requests
 from .conftest import Login, Run, mailbox_body, run_request
 
 API_KEY = "test-api-key-run13"  # not a secret: the model double only compares it
+OPENAI_KEY = "test-openai-key-run13"
 SUB_TOKEN = "test-subscription-token-run13"
+UPSTREAM_DETAIL = "upstream-detail-must-not-leak"
 SCENARIO = {"name": "run13-check", "steps": [{"reply": {"content": [{"type": "text", "text": "ok"}]}}]}
 
 
@@ -49,7 +52,7 @@ def _check(dsn: str, tmp_path: Path, body: dict[str, Any], expected: dict[str, A
         await run.settle()
         assert run.bodies() == [expected]
         assert run.finals(run.root) == [True]
-        run.secrets_absent(API_KEY, SUB_TOKEN, "mailbox-password")
+        run.secrets_absent(API_KEY, OPENAI_KEY, SUB_TOKEN, "mailbox-password", UPSTREAM_DETAIL)
 
     run_request(dsn, tmp_path, kw.pop("kind", "credential.check"), body, check, **kw)
 
@@ -154,12 +157,132 @@ def test_an_unreadable_catalog_falls_back_to_the_probe_model(
     )
 
 
+def _openai(monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]) -> None:
+    monkeypatch.setattr(login_requests, "openai_transport", httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("data", [[], [{"id": "model-not-real", "object": "model"}]])
+def test_an_openai_key_is_checked_only_by_a_complete_model_list(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: list[dict[str, str]]
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.method == "GET"
+        assert str(request.url) == login_requests.OPENAI_MODELS_URL
+        assert request.headers["authorization"] == f"Bearer {OPENAI_KEY}"
+        assert request.content == b""
+        return httpx.Response(200, json={"object": "list", "data": data})
+
+    _openai(monkeypatch, answer)
+    _check(
+        store_dsn,
+        tmp_path,
+        {"kind": "openai_api_key"},
+        {"step": "done", "valid": True},
+        records={"openai_api_key": {"key": OPENAI_KEY}},
+    )
+    assert len(seen) == 1
+
+
+def test_a_rejected_openai_key_is_not_valid(store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _openai(monkeypatch, lambda _request: httpx.Response(401, json={"error": UPSTREAM_DETAIL}))
+    _check(
+        store_dsn,
+        tmp_path,
+        {"kind": "openai_api_key"},
+        {"step": "done", "valid": False},
+        records={"openai_api_key": {"key": OPENAI_KEY}},
+    )
+
+
+def test_an_openai_key_without_model_list_permission_is_inconclusive(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _openai(monkeypatch, lambda _request: httpx.Response(403, json={"error": UPSTREAM_DETAIL}))
+    _check(
+        store_dsn,
+        tmp_path,
+        {"kind": "openai_api_key"},
+        {"step": "failed", "code": "upstream_error"},
+        records={"openai_api_key": {"key": OPENAI_KEY}},
+    )
+
+
+@pytest.mark.parametrize("status", [302, 429, 500])
+def test_other_openai_statuses_are_an_upstream_error_without_following_redirects(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    _openai(
+        monkeypatch,
+        lambda _request: httpx.Response(
+            status, headers={"location": "https://elsewhere.invalid/models"}, json={"error": UPSTREAM_DETAIL}
+        ),
+    )
+    _check(
+        store_dsn,
+        tmp_path,
+        {"kind": "openai_api_key"},
+        {"step": "failed", "code": "upstream_error"},
+        records={"openai_api_key": {"key": OPENAI_KEY}},
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[]",
+        b'{"object":"page","data":[]}',
+        b'{"object":"list","data":{}}',
+        b'{"object":"list","data":[null]}',
+        b'{"object":"list","data":[{"id":"model-not-real","object":"item"}]}',
+        b'{"object":"list","data":[{"id":1,"object":"model"}]}',
+        b'{"object":"list","data":[{"id":"","object":"model"}]}',
+    ],
+)
+def test_a_bad_or_partial_openai_model_list_is_an_upstream_error(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    _openai(monkeypatch, lambda _request: httpx.Response(200, content=body))
+    _check(
+        store_dsn,
+        tmp_path,
+        {"kind": "openai_api_key"},
+        {"step": "failed", "code": "upstream_error"},
+        records={"openai_api_key": {"key": OPENAI_KEY}},
+    )
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ReadTimeout])
+def test_openai_transport_failures_and_timeouts_are_unreachable(
+    store_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[httpx.RequestError],
+) -> None:
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise failure("provider unavailable", request=request)
+
+    _openai(monkeypatch, broken)
+    _check(
+        store_dsn,
+        tmp_path,
+        {"kind": "openai_api_key"},
+        {"step": "failed", "code": "upstream_unreachable"},
+        records={"openai_api_key": {"key": OPENAI_KEY}},
+    )
+
+
 @pytest.mark.parametrize(
     "case",
     [
         ({"kind": "github"}, {}, None, "upstream_error"),
         ({"kind": "anthropic_api_key", "x": 1}, {}, None, "upstream_error"),
         ({"kind": "anthropic_api_key"}, {}, None, "credential_missing"),
+        ({"kind": "openai_api_key"}, {}, None, "credential_missing"),
+        ({"kind": "openai_api_key"}, {"openai_api_key": {"other": "x"}}, None, "credential_missing"),
         ({"kind": "anthropic_api_key"}, {"anthropic_api_key": {"other": "x"}}, None, "credential_missing"),
         ({"kind": "anthropic_api_key"}, {"anthropic_api_key": {"key": API_KEY}}, None, "upstream_unreachable"),
         ({"kind": "anthropic_api_key"}, {"anthropic_api_key": {"key": API_KEY}}, "/elsewhere", "upstream_error"),

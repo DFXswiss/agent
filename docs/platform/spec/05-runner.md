@@ -300,6 +300,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+- Feature negotiation: the current runner announces `credential.openai`; an older runner or a downgraded runner that
+  does not positively announce it receives no OpenAI-only credential notice or hint. A supporting runner can still
+  fetch an older centrally stored key on demand through the authenticated credential endpoint.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
   `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
   word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables
@@ -352,6 +355,8 @@ point 9).
   0); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
   **2.1.330** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
   `/opt/claude/claude` (real binary path recorded), auto-updater disabled (managed settings env + `DISABLE_AUTOUPDATER`);
+  Codex **0.166.0** from its pinned official aarch64 musl archive (sha256 verified, sole exact regular member)
+  installed to `/opt/codex/codex` with archive provenance and binary digest recorded;
   copy `agent_guest` to `/opt/agent-guest/` (root, 0755, files 0644); `/etc/claude-code/managed-settings.json`
   (§4.2); `/opt/agent-guest/mcp.json`; harness static text `/opt/agent-guest/harness/RULES.md`; nftables
   `/etc/nftables.d/agent-sessions.nft` (§4.3); users and groups (§5.1); `/srv/sessions` own bind mount
@@ -362,8 +367,10 @@ point 9).
 - Build: `agent-runner image build` → `limactl create --name=golden-build-<hex>` + `start` → provisioning →
   `exec_libs` computation (`ldd` of `/opt/claude/claude` and of the Python interpreter + `_ctypes`; realpaths,
   sorted, unique) stored in `/opt/agent-guest/exec-paths.json` → Landlock ABI probe stored in
-  `/opt/agent-guest/build.json` (`{claude_version, guest_version, landlock_abi, exec_paths_sha256, built_at}`) →
-  smoke tests inside (guest services healthy, `claude --version`, sandbox self-test §4.5, Claude TUI start time
+  `/opt/agent-guest/build.json` (`{claude_version, codex_app_server, guest_version, landlock_abi,
+  exec_paths_sha256, built_at}`; the Codex field exists only after its installed provenance, digest, ownership,
+  version and `app-server --help` probe pass) → smoke tests inside (guest services healthy, `claude --version`,
+  sandbox self-test §4.5, Claude TUI start time
   under Landlock measured and stored in `build.json`) → `limactl stop` →
   `limactl rename` to `golden-<claude>-<guest>-<yyyymmdd>` → `golden` row `ready`. Build time target < 2 min.
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
@@ -1371,7 +1378,9 @@ settings and the task's consent (§10.7, ADR-081).
   `Authorization: Bearer <key>`; `claude_subscription` → `Authorization: Bearer <token>` and appends
   `oauth-2025-04-20` to `anthropic-beta`. Upstream base from the credential provisioning (§1.3 upstream URLs).
 - Routes: `POST /model/v1/messages`, `POST /model/v1/messages/count_tokens`, `HEAD|GET /model/api/hello` (local
-  200). Anything else → 404 + `guest.error gateway_route`.
+  200), and `POST /model/v1/responses` for a credential explicitly provisioned with the OpenAI Responses wire.
+  Messages and Responses credentials cannot cross wires even when a model name overlaps. Anything else → 404 +
+  `guest.error gateway_route` in the selected wire's public error shape.
 - Operator subscription (ADR-052): the session is bound to its token file (`runner.operator_binding`), not to a value.
   The gateway runs in the guest and cannot read the file, so the runner provisions the file's current content again
   whenever the file's identity (device, inode, mtime, size) changes (daemon task `operator_subscriptions`, every 2 s,
@@ -1393,10 +1402,18 @@ settings and the task's consent (§10.7, ADR-081).
   `last_origin_seq`, never lower within a hub day; `journal_through` = the VM's journal cursor, read after those items.
   A renewal carries `max(own charges journaled above journal_through, old spent + observed − new spent)`; a new day or
   no budget clears it (KOR-03, KOR-10).
+- Responses additionally requires a confirmed turn for every request, `store:false`, `stream:true`, a non-empty local
+  `input` array, no `previous_response_id`, `background`, routing override or query. Its credential is a bearer-only
+  `api_key` or `subscription` credential at the exact origin `https://api.openai.com`; tenant/project, incoming
+  authorization and hop-by-hop metadata are not forwarded, redirects are returned rather than followed, and only
+  JSON/SSE transport headers accompany the injected bearer token.
 - Streams responses unchanged (`read1` 64 KiB); parses SSE `message_start`/`message_delta` for usage and, for
   OpenRouter, `usage.cost` and `provider`; non-stream JSON `usage`. Writes journal `usage` per request. An error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
   required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7).
+- On the Responses wire, only terminal `response.completed` contributes usage. Valid cached input is journaled as
+  cache-read and subtracted from ordinary input; malformed, negative, failed or incomplete usage contributes no
+  invented tokens or cost. A Responses relay never completes the Codex turn itself.
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
@@ -1410,6 +1427,9 @@ settings and the task's consent (§10.7, ADR-081).
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
 `CLAUDE_CODE_MAX_OUTPUT_TOKENS` from the catalog when the model's max output < 32 000.
+
+The Responses route is transport capability only. A Codex launcher, catalogue selection and credential onboarding
+must provision and select that wire separately; this section does not enable a Codex process or expose a credential.
 
 ### 10.4 Usage, cost, context
 
@@ -1430,7 +1450,12 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 ### 10.5 Model catalog (`model-catalog.json`, schema `contracts/model-catalog.json`)
 
-`{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+`{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"openai_api_key":{"default":null,"allowed":[]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+
+`openai_api_key` is the optional installed Codex route, separate from the Anthropic `api_key` policy. A missing,
+disabled or malformed entry disables both runtime selection and reconnect-time capability advertisement without
+affecting the required Claude catalog. An enabled route has a non-empty allow-list and an explicit default in that
+list; no model is inferred as a fallback. The task or hub cannot supply another provider or model.
 
 ### 10.6 Quotas
 
@@ -1661,6 +1686,16 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 (`seq` 1..n). Expiry 15 min; at most one active request of each kind and slot per user per device (KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; at most 40 slots per user and kind, a further root is `busy`).
+
+`credential.check` accepts the owner's `anthropic_api_key`, `openai_api_key` and `claude_subscription`. The first and
+last use the existing Anthropic `count_tokens` probe. `openai_api_key` uses exactly
+`GET https://api.openai.com/v1/models` with `Authorization: Bearer`, a 30 s timeout and redirects disabled; there is
+no configured URL or fallback and no completion request, and the OpenAI client ignores HTTP environment overrides.
+A complete `{object:"list",data:[…]}` whose entries have a non-empty model `id` is valid. A 401 is not valid; a 403
+is inconclusive because the key may lack model-list permission and is therefore `upstream_error`, as is another status
+or a malformed/partial model list. Transport and timeout failures are `upstream_unreachable`, and a missing record is
+`credential_missing`. Anthropic keeps its existing 401/403 not-valid treatment. Upstream bodies and credentials are
+never logged or returned.
 
 ### 11.2 `claude.login` – setup-token relay (default)
 

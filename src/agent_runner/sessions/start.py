@@ -9,7 +9,8 @@ queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
    room -> a stopped one with room, or its golden replacement -> pool -> clone); the session row names its VM from
    then on and every later transition carries it;
 2. `vm_ready`: guest health assigned to this workgroup; the journal task starts reading the VM;
-3. model access and its credential (`model.access`: the owner's subscription or API key, or the platform key);
+3. model access and its credential (`model.access`: for the default runtime the owner's subscription or API key, or
+   the platform key; for an explicitly signed Codex route only that owner's OpenAI API key);
 4. `sandbox_ready`: `POST /v1/sessions` (harness context, model, initial prompt with its sender line, limits; then
    changed by the request amenders of `sessions.extensions`; an older guest that refuses the sender line with
    `400 request_invalid` gets the same request once more without it, logged and reported once per VM,
@@ -26,8 +27,8 @@ device time. Failures end the session `failed` with the reason of `session-failu
   failed restart and no replacement could be made (HOT-34): `vm_set_aside`;
 - no slot free and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
 - guest not reachable, not healthy or not assigned to the workgroup: `guest_unreachable`;
-- no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
-  an org device for the platform access): `model_access_unavailable`;
+- no model access for the owner's preference on this device (or no usable owner OpenAI key / authorized catalog route
+  for Codex): `model_access_unavailable`;
 - platform access while the organization's daily platform budget is spent: `budget_exceeded`;
 - guest refused the sandbox or the credential: `sandbox_failed`;
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
@@ -443,6 +444,8 @@ class Starter:
             "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
             "limits": harness.MAIN_LIMITS.body(),
         }
+        if desired.agent_kind == access.CODEX_AGENT:
+            request["agent_kind"] = access.CODEX_AGENT
         if prompt is not None:
             request["initial_prompt"] = prompt.body()
         for amender in env.amenders:

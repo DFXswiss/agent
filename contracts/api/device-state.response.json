@@ -124,6 +124,14 @@
                   }
                 ]
               },
+              "agent_kind": {
+                "type": "string",
+                "enum": [
+                  "claude-code",
+                  "codex-app-server"
+                ],
+                "description": "pinned runtime of the task; absent from older hubs means claude-code"
+              },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"
               },

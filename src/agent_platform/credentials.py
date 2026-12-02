@@ -24,7 +24,16 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
-KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
+KINDS = (
+    "github",
+    "anthropic_api_key",
+    "openai_api_key",
+    "claude_subscription",
+    "mailbox",
+    "dfx_debug",
+    "personal_rules",
+    "kas",
+)
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -210,6 +219,7 @@ def _personal_rules(body: dict[str, Any]) -> bool:
 
 BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "anthropic_api_key": _api_key,
+    "openai_api_key": _api_key,
     "github": valid_github,
     "mailbox": valid_mailbox,
     "dfx_debug": valid_dfx_debug,

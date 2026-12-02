@@ -7,7 +7,7 @@ its input.
 | Path | Content |
 |---|---|
 | `golden.yaml` | Lima template: Lima ≥ 2.3.0, `vz`, aarch64, Ubuntu 24.04 arm64 pinned by URL and digest, no mounts, no containerd, only the control-socket forward, parameter `AGENT_GUEST_CONTROL_TOKEN`, Lima provisioning (slim step, token hand-over) |
-| `versions.json` | Pins: Claude Code version and the sha256 of its npm wrapper and native linux-arm64 tarballs, Node LTS version and tarball sha256, Ubuntu image URL and digest, URL and sha256 of every wheel of the main orchestrator's agent tool (`tool_wheel_<name>_url`, `tool_wheel_<name>_sha256`) |
+| `versions.json` | Pins: Claude Code version and the sha256 of its npm wrapper and native linux-arm64 tarballs, Codex version and exact linux-arm64 musl archive member name/size/URL/sha256, Node LTS version and tarball sha256, Ubuntu image URL and digest, URL and sha256 of every wheel of the main orchestrator's agent tool (`tool_wheel_<name>_url`, `tool_wheel_<name>_sha256`) |
 | `provision/10-slim.sh` | Lima system provisioning: slim steps of Spike A, guarded by `/var/lib/agent-golden/slim.done` |
 | `provision/install.sh` | Stage-2 installer (below), guarded by `/var/lib/agent-golden.done` |
 | `files/etc/…`, `files/usr/…` | Installed verbatim (root, 0644, scripts 0755): nftables, systemd units, tmpfiles, the harden script and its sudoers template |
@@ -30,7 +30,10 @@ limactl shell --workdir / <vm> sudo bash /tmp/agent-golden/images/provision/inst
 The installer installs `tmux nftables acl` (+ `libatomic1` for Node), Node from the pinned tarball to `/opt/node`,
 Claude Code from both pinned npm tarballs (offline `npm install --global` into a scratch prefix) to
 `/opt/claude/claude` (`/opt/claude/install.json` records path, source package and sha256), copies `src/agent_guest`
-to `/opt/agent-guest/agent_guest` (root, directories 0755, files 0644), generates
+and Codex from the checksum-verified official archive by copying its sole exact regular member to
+`/opt/codex/codex` (`/opt/codex/install.json` records the archive provenance and binary digest; no symlink or extra
+archive member is accepted). It copies `src/agent_guest` to `/opt/agent-guest/agent_guest` (root, directories 0755,
+files 0644), generates
 `/etc/claude-code/managed-settings.json` with `agent_guest.sandbox.settings`, creates the `platform` user and the
 `agent-ctl` group (Lima default user only), mounts `/srv/sessions` (`noexec,nosuid,nodev`, fstab), loads the
 nftables rules (`nft -c` first) and enables `agent-guest-harden`, `agent-guest-control` and `agent-guest-api`.
@@ -48,8 +51,16 @@ step finished and deletes AppleDouble files (`._*`) a macOS `tar` may add to the
 
 `agent-runner image build` (VM-01) follows this contract with a bundle that also carries the JSON contracts the
 guest validates against (copied to `/opt/agent-guest/contracts` after the installer), writes `exec-paths.json` and
-`build.json`, runs the smoke tests, and removes the empty `sock/` directory Lima leaves in the stopped instance
+`build.json`, probes the installed Codex version and `app-server` subcommand, runs the smoke tests, and removes the
+empty `sock/` directory Lima leaves in the stopped instance
 (`limactl clone` cannot copy it); docs/platform/decisions/VM-01.md.
+
+Only that successful Codex probe adds `codex_app_server` to `build.json`, with capability
+`codex-app-server-0.166.0` and the full verified archive digest. On every WebSocket connection the runner announces
+`agent.codex-app-server` only when the current `ready` row still names the same image as its host-side build
+record, that record has this exact attestation for the checkout's current Codex pins, and the configured model
+catalog has an enabled `access.openai_api_key` route. Missing, stale or malformed optional metadata omits the feature,
+so older or unattested devices stay unavailable.
 
 Clones: `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <clone>`; the runner then removes the
 parameter from the instance configuration on the host (05-runner.md section 3.2).

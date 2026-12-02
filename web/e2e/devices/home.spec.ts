@@ -2,7 +2,9 @@
 // task assigns a platform device, chips fill and never send, the workgroup choice lists only writable workgroups. The
 // composer stays at the top of the situation view (KOR-39); the view itself has its own spec (`attention.spec.ts`).
 import { expect, test } from '../fixtures/test.ts';
-import { mainSession, walk } from '../helpers/director.ts';
+import { mainSession, TASK_PATH, walk } from '../helpers/director.ts';
+import { navigateInApp } from '../helpers/onboard.ts';
+import { outputEvent, sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -53,6 +55,54 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await page.keyboard.press('Control+Enter');
   await expect(page.getByTestId('task.title')).toHaveText('And 3+3?');
   expect(posts).toEqual(['/v1/tasks']);
+});
+
+test('a Codex task opens the shared Chat and keeps common task tabs', async ({ page, baseURL }) => {
+  const user = await freshUser(page, baseURL!, { codex: true });
+  await sendPrompt(page, 'Assign the first device');
+  await page.getByTestId('shell.nav.home').click();
+  await expect(page.getByTestId('composer.agent-kind')).toBeVisible();
+  await page.getByTestId('composer.agent-kind').selectOption('codex-app-server');
+  await page.getByTestId('composer.prompt').fill('Use Codex for this task');
+  await page.getByTestId('composer.send').click();
+  await expect(page).toHaveURL(TASK_PATH);
+  const task = TASK_PATH.exec(page.url())![1]!;
+
+  await expect(page.getByTestId('task.tabs.terminal')).toHaveCount(0);
+  await expect(page.getByTestId('task.tabs.chat')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('chat')).toBeVisible();
+  await expect(page.getByTestId('chat.composer')).toBeVisible();
+
+  const session = await mainSession(task);
+  const api = await PageUser.open(page, user.recoveryCode);
+  await expect
+    .poll(() => api.request('GET', `/v1/tasks/${task}`))
+    .toMatchObject({
+      sessions: expect.arrayContaining([
+        expect.objectContaining({ session: expect.objectContaining({ depth: 0, agent_kind: 'codex-app-server' }) }),
+      ]),
+    });
+  await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 50 });
+  await expect(page.getByTestId('chat.control.stop')).toBeVisible();
+  await sessionEvents(session.session_id, [outputEvent('Streaming from Codex')]);
+  await expect(page.getByTestId('chat.output')).toContainText('Streaming from Codex');
+
+  await page.getByTestId('chat.composer.prompt').fill('Continue in the same chat');
+  await page.getByTestId('chat.composer.send').click();
+  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Continue in the same chat');
+  const interrupted = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith(`/v1/sessions/${session.session_id}/control`),
+  );
+  await page.getByTestId('chat.control.stop').click();
+  expect((await interrupted).postDataJSON()).toEqual({ action: 'interrupt' });
+
+  await page.getByTestId('task.tabs.sessions').click();
+  await expect(page.getByTestId('sessions')).toBeVisible();
+  await expect(page.getByTestId('task.tabs.sessions')).toHaveAttribute('aria-current', 'page');
+  await navigateInApp(page, `/o/${user.org}/t/${task}?tab=terminal`);
+  await expect(page.getByTestId('task.tabs.chat')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('chat')).toBeVisible();
+  await expect(page.getByTestId('task.tabs.terminal')).toHaveCount(0);
 });
 
 test('suggestion chips fill the composer and never send; the GitHub chip offers "Connect GitHub"', async ({

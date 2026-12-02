@@ -138,7 +138,7 @@ def test_install_reads_every_pin_from_versions_json() -> None:
 
 def test_every_download_is_verified_before_use() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    assert text.count("$(fetch ") == 4  # Claude Code (2), Node, every wheel of the agent tool
+    assert text.count("$(fetch ") == 5  # Claude Code (2), Codex, Node, every wheel of the agent tool
     assert 'sha256sum -c --status || die "sha256 mismatch for $url"' in text
     assert len(re.findall(r"^\s*curl ", text, re.MULTILINE)) == 1  # only inside fetch()
 
@@ -150,6 +150,11 @@ def test_install_places_the_specified_artefacts() -> None:
         "npm install --global --prefix",
         "--offline",
         'install -m 0755 -o root -g root "$binary" /opt/claude/claude',
+        "rm -f /opt/codex/codex /opt/codex/install.json",
+        'install -m 0755 -o root -g root "$codex_stage/codex" /opt/codex/codex',
+        '[ "$(/opt/codex/codex --version)" = "codex-cli $codex_version" ]',
+        "/opt/codex/codex app-server --help",
+        "chmod 0644 /opt/codex/install.json",
         'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest',
         "find /opt/agent-guest/agent_guest -type d -exec chmod 0755 {} +",
         "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +",
@@ -173,6 +178,28 @@ def test_install_places_the_specified_artefacts() -> None:
         "runuser -u agent-orch -- /usr/bin/python3 -I -c",
     ):
         assert fragment in text, fragment
+
+
+def test_codex_archive_extraction_accepts_only_the_exact_regular_member() -> None:
+    text = INSTALL.read_text(encoding="utf-8")
+    for fragment in (
+        "codex_member_size=$(version codex_tarball_member_size)",
+        'python3 -I - "$codex_archive" "$codex_member" "$codex_member_size" "$codex_stage/codex"',
+        "expected_size = int(expected_size_text)",
+        "members = archive.getmembers()",
+        "len(members) != 1",
+        "members[0].name != expected_name",
+        "not members[0].isreg()",
+        "member.size != expected_size",
+        "source = archive.extractfile(member)",
+        'open(target, "xb")',
+        "output.tell() != expected_size",
+    ):
+        assert fragment in text, fragment
+    assert "256 * 1024 * 1024" not in text
+    codex_block = text.split("codex_version=$(version codex)", 1)[1].split('log "users and groups"', 1)[0]
+    assert "tar -x" not in codex_block
+    assert "extractall" not in codex_block
 
 
 def test_install_never_starts_the_guest_services() -> None:

@@ -25,12 +25,14 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    ``mcp_servers``) only while the session's turn is confirmed (op ``turn.check``: the ``UserPromptSubmit`` hook
    accepted a registered prompt): else ``403 permission_error`` and ``guest.error turn_unconfirmed`` (ADR-064 section
    1; a failing op refuses as well). Suppressed only by the fault switch ``open`` of a TEST_MODE golden.
-   **Model** - must be in the session's allow-list: else ``400 model_not_allowed`` in the Anthropic error shape.
+   Every ``/v1/responses`` request requires a confirmed turn, including a text-only request. **Model** - must be in
+   the session's allow-list: else ``400 model_not_allowed`` in the selected wire API's error shape.
 5. **Budget** - daily platform budget of the provisioning plus the cost observed since: else ``429 budget_exceeded``.
 6. **Forward** - to ``<upstream base><path>`` plus the query parameters of ``FORWARDED_QUERY`` (Claude Code's
    ``beta=true``; any other parameter is dropped, so a session cannot add provider options, ATK-39) with the
    injected credential (``Credential.upstream_headers``),
-   ``Accept-Encoding: identity``; a provider that cannot be reached is ``502 api_error``.
+   ``Accept-Encoding: identity``; Responses requests instead use the fixed OpenAI origin, no query and only the
+   injected bearer credential plus JSON/SSE transport headers. A provider that cannot be reached is ``502 api_error``.
 7. **Stream back unchanged** - status, body and the end-to-end headers; chunks of at most 64 KiB (``read1``), so
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
 8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
@@ -68,7 +70,13 @@ from urllib.parse import urlencode
 
 from agent_guest import capacity, peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway_credentials import Credential, CredentialStore, parse_credential
+from agent_guest.gateway_credentials import (
+    ANTHROPIC_MESSAGES,
+    OPENAI_RESPONSES,
+    Credential,
+    CredentialStore,
+    parse_credential,
+)
 from agent_guest.routing import Request, Response, json_response, parse_json
 
 CHUNK = 64 * 1024
@@ -120,6 +128,24 @@ def anthropic_error(status: int, error_type: str, message: str, headers: dict[st
     return response
 
 
+def openai_error(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> Response:
+    """An error in the public OpenAI API shape, without request or credential data."""
+    error_type = {
+        401: "authentication_error",
+        403: "permission_error",
+        429: "rate_limit_error",
+    }.get(status, "api_error" if status >= 500 else "invalid_request_error")
+    response = json_response({"error": {"message": message, "type": error_type, "param": None, "code": code}}, status)
+    response.headers.update(headers or {})
+    return response
+
+
+def model_error(wire_api: str, status: int, code: str, message: str, headers: dict[str, str] | None = None) -> Response:
+    if wire_api == OPENAI_RESPONSES:
+        return openai_error(status, code, message, headers)
+    return anthropic_error(status, code, message, headers)
+
+
 def session_token(headers: Message, *, api_key: bool) -> str | None:
     """The bearer token (and, for the gateway, ``x-api-key``); ``None`` if absent or ambiguous."""
     found: set[str] = set()
@@ -163,14 +189,14 @@ class _Slot:
             self.held = False
 
 
-def _overloaded() -> Response:
-    return anthropic_error(529, "overloaded_error", "Too many model requests in this VM; retry shortly.")
+def _overloaded(wire_api: str = ANTHROPIC_MESSAGES) -> Response:
+    return model_error(wire_api, 529, "overloaded_error", "Too many model requests in this VM; retry shortly.")
 
 
-def rate_limited(error: AuthLimited) -> Response:
-    """The gateway's answer while the failure limit holds (Anthropic error shape)."""
+def rate_limited(error: AuthLimited, wire_api: str = ANTHROPIC_MESSAGES) -> Response:
+    """The gateway's answer while the failure limit holds, in the selected wire's error shape."""
     message = "Too many failed session-token checks; retry later."
-    return anthropic_error(429, "rate_limit_error", message, {"Retry-After": str(error.retry_after)})
+    return model_error(wire_api, 429, "rate_limit_error", message, {"Retry-After": str(error.retry_after)})
 
 
 def _count(value: object) -> int | None:
@@ -209,9 +235,10 @@ def refusal_of(answer: object) -> str | None:
 
 @dataclass
 class UsageMeter:
-    """Reads the usage of a Messages response: server-sent events (``message_start``/``message_delta``) or JSON."""
+    """Reads terminal usage from the selected wire: Messages SSE/JSON or Responses ``response.completed`` SSE."""
 
     streaming: bool
+    wire_api: str = ANTHROPIC_MESSAGES
     tokens: dict[str, int] = field(default_factory=dict)
     thinking: int = 0
     cost: float | None = None
@@ -245,7 +272,7 @@ class UsageMeter:
             start = end + size
 
     def finish(self) -> None:
-        if not self.streaming and not self._overflow:
+        if not self.streaming and not self._overflow and self.wire_api != OPENAI_RESPONSES:
             with contextlib.suppress(ValueError):
                 found = parse_json(bytes(self._buffer))
                 self._message(found)
@@ -253,7 +280,10 @@ class UsageMeter:
         self._buffer.clear()
 
     def _event(self, raw: bytes) -> None:
-        if b"message_start" not in raw and b"message_delta" not in raw:
+        markers = (
+            (b"response.completed",) if self.wire_api == OPENAI_RESPONSES else (b"message_start", b"message_delta")
+        )
+        if not any(marker in raw for marker in markers):
             return
         data = b"\n".join(line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:"))
         try:
@@ -262,10 +292,33 @@ class UsageMeter:
             return
         if not isinstance(event, dict):
             return
-        if event.get("type") == "message_start":
+        if self.wire_api == OPENAI_RESPONSES:
+            if event.get("type") == "response.completed":
+                response = event.get("response")
+                if isinstance(response, dict):
+                    self._openai_usage(response.get("usage"))
+        elif event.get("type") == "message_start":
             self._message(event.get("message"))
         elif event.get("type") == "message_delta":
             self._usage(event.get("usage"))
+
+    def _openai_usage(self, usage: object) -> None:
+        if not isinstance(usage, dict):
+            return
+        input_tokens, output_tokens = _count(usage.get("input_tokens")), _count(usage.get("output_tokens"))
+        if input_tokens is not None:
+            self.tokens["input_tokens"] = input_tokens
+            details = usage.get("input_tokens_details")
+            cached = _count(details.get("cached_tokens")) if isinstance(details, dict) else None
+            if cached is not None and cached <= input_tokens:
+                self.tokens["input_tokens"] = input_tokens - cached
+                self.tokens["cache_read_input_tokens"] = cached
+        if output_tokens is not None:
+            self.tokens["output_tokens"] = output_tokens
+        details = usage.get("output_tokens_details")
+        thinking = _count(details.get("reasoning_tokens")) if isinstance(details, dict) else None
+        if thinking is not None:
+            self.thinking = thinking
 
     def _message(self, message: object) -> None:
         if not isinstance(message, dict):
@@ -300,6 +353,7 @@ class _Refusal(Exception):
 
 
 MESSAGES_PATH = "/v1/messages"
+RESPONSES_PATH = "/v1/responses"
 
 
 def can_act(data: dict[str, Any]) -> bool:
@@ -317,6 +371,7 @@ class _Call:
     body: bytes
     record_usage: bool
     acts: bool = False
+    wire_api: str = ANTHROPIC_MESSAGES
     request_id: str = ""
     context_window: int = 0
 
@@ -358,13 +413,16 @@ class Gateway:
 
     # ---------------------------------------------------------------------------------------------------- routes
 
-    def forward(self, request: Request, path: str, *, record_usage: bool) -> Response:
+    def forward(
+        self, request: Request, path: str, *, record_usage: bool, wire_api: str = ANTHROPIC_MESSAGES
+    ) -> Response:
         slot = _Slot(self._slots)
         if not slot.take():
-            return _overloaded()
+            return _overloaded(wire_api)
         try:
-            call = self._call(request, record_usage)
-            if path == MESSAGES_PATH and call.acts and not self._confirmed(call.session_id):
+            call = self._call(request, record_usage, wire_api)
+            needs_turn = wire_api == OPENAI_RESPONSES or (path == MESSAGES_PATH and call.acts)
+            if needs_turn and not self._confirmed(call.session_id):
                 self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
                 self._refuse(call, 403, "permission_error", "The platform did not confirm a prompt for this turn.")
             found = self._credential(call.session_id)
@@ -373,7 +431,7 @@ class Gateway:
                 slot.give_back()
                 found = self._await_credential(call.session_id)
                 if not slot.take():
-                    return _overloaded()
+                    return _overloaded(wire_api)
             credential = self._admit(call, found)
             connection, upstream = self._send(call, credential, request, path)
         except _Refusal as refusal:
@@ -393,29 +451,31 @@ class Gateway:
         for name, value in upstream.getheaders():
             if name.lower() not in RESPONSE_DROPPED:
                 headers[name] = f"{headers[name]}, {value}" if name in headers else value
-        meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
+        meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"), wire_api=call.wire_api)
         stream = self._relay(connection, upstream, call, credential, meter)
         return Response(status=upstream.status, body=stream, content_type=content_type, headers=headers)
 
-    def unknown(self, request: Request) -> Response:
+    def unknown(self, request: Request, wire_api: str = ANTHROPIC_MESSAGES) -> Response:
         try:
             session_id = authenticate(self.control, request, api_key=True, table=self.peer_table)
         except AuthLimited as error:
-            return rate_limited(error)
+            return rate_limited(error, wire_api)
         if session_id is None:
-            return anthropic_error(401, "authentication_error", "The session token is missing or not valid.")
+            return model_error(wire_api, 401, "authentication_error", "The session token is missing or not valid.")
         self._append("guest.error", {"code": "gateway_route"}, session_id)
-        return anthropic_error(404, "not_found_error", "The gateway does not serve this route.")
+        return model_error(wire_api, 404, "not_found_error", "The gateway does not serve this route.")
 
     # --------------------------------------------------------------------------------------------------- helpers
 
-    def _call(self, request: Request, record_usage: bool) -> _Call:
+    def _call(self, request: Request, record_usage: bool, wire_api: str = ANTHROPIC_MESSAGES) -> _Call:
         try:
             session_id = authenticate(self.control, request, api_key=True, table=self.peer_table)
         except AuthLimited as error:
-            raise _Refusal(rate_limited(error)) from None
+            raise _Refusal(rate_limited(error, wire_api)) from None
         if session_id is None:
-            raise _Refusal(anthropic_error(401, "authentication_error", "The session token is missing or not valid."))
+            raise _Refusal(
+                model_error(wire_api, 401, "authentication_error", "The session token is missing or not valid.")
+            )
         assert request.stream is not None
         body = request.stream.read()
         try:
@@ -425,12 +485,22 @@ class Gateway:
         model = data.get("model") if isinstance(data, dict) else None
         if not isinstance(model, str):
             message = "The request body must be a JSON object with a model."
-            raise _Refusal(anthropic_error(400, "invalid_request_error", message))
+            raise _Refusal(model_error(wire_api, 400, "invalid_request_error", message))
         assert isinstance(data, dict)
         if ROUTING_FIELDS & set(data):
             message = "Model or provider routing fields are not allowed."
-            raise _Refusal(anthropic_error(400, "invalid_request_error", message))
-        return _Call(session_id, model, body, record_usage, acts=can_act(data))
+            raise _Refusal(model_error(wire_api, 400, "invalid_request_error", message))
+        if wire_api == OPENAI_RESPONSES:
+            if request.query or "previous_response_id" in data or "background" in data:
+                message = "Responses routing, background execution and query parameters are not allowed."
+                raise _Refusal(model_error(wire_api, 400, "invalid_request_error", message))
+            if data.get("store") is not False or data.get("stream") is not True:
+                message = "Responses requests require store=false and stream=true."
+                raise _Refusal(model_error(wire_api, 400, "invalid_request_error", message))
+            if type(data.get("input")) is not list or not data["input"]:
+                message = "Responses requests require a non-empty local input array."
+                raise _Refusal(model_error(wire_api, 400, "invalid_request_error", message))
+        return _Call(session_id, model, body, record_usage, acts=can_act(data), wire_api=wire_api)
 
     def _confirmed(self, session_id: str) -> bool:
         """The session's turn is confirmed (op ``turn.check``); a failing op confirms nothing."""
@@ -448,6 +518,8 @@ class Gateway:
         if found is None:
             self._refuse(call, 503, "api_error", "Model access is not available for this session right now.")
         credential, observed = found
+        if credential.wire_api != call.wire_api:
+            self._refuse(call, 400, "wire_api_mismatch", "The credential does not allow this model wire API.")
         window = credential.policy.context_window(call.model)
         if window is None:
             self._refuse(call, 400, "model_not_allowed", "The model is not allowed for this session.")
@@ -459,7 +531,11 @@ class Gateway:
     def _send(
         self, call: _Call, credential: Credential, request: Request, path: str
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        query = {name: value for name, value in request.query.items() if name in FORWARDED_QUERY}
+        query = (
+            {}
+            if call.wire_api == OPENAI_RESPONSES
+            else {name: value for name, value in request.query.items() if name in FORWARDED_QUERY}
+        )
         target = credential.base_path + path + (f"?{urlencode(query)}" if query else "")
         connection: http.client.HTTPConnection | None = None
         try:
@@ -467,6 +543,9 @@ class Gateway:
             connection.putrequest("POST", target, skip_accept_encoding=True)
             for name, value in credential.upstream_headers(request.headers.items()):
                 connection.putheader(name, value)
+            if call.wire_api == OPENAI_RESPONSES:
+                connection.putheader("Content-Type", "application/json")
+                connection.putheader("Accept", "text/event-stream")
             connection.putheader("Accept-Encoding", "identity")
             connection.putheader("Content-Length", str(len(call.body)))
             connection.endheaders(call.body)
@@ -477,10 +556,11 @@ class Gateway:
             self._refuse(call, 502, "api_error", "The model provider could not be reached.")
 
     def _refuse(self, call: _Call, status: int, error_type: str, message: str) -> NoReturn:
-        response = anthropic_error(status, error_type, message)
+        response = model_error(call.wire_api, status, error_type, message)
         if call.record_usage:
             assert isinstance(response.body, bytes)
-            self._usage(call, status, len(response.body), UsageMeter(streaming=False), outside=False)
+            meter = UsageMeter(streaming=False, wire_api=call.wire_api)
+            self._usage(call, status, len(response.body), meter, outside=False)
         raise _Refusal(response)
 
     def _await_credential(self, session_id: str) -> tuple[Credential, float] | None:

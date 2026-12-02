@@ -166,8 +166,9 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
-Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+`kind` ∈ {`github`, `anthropic_api_key`, `openai_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`,
+`personal_rules`, `kas`}. Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`,
+`anthropic_api_key {key}`, `openai_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text}` (the user's

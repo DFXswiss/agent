@@ -207,19 +207,94 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_credential_checks(tool: Tool, hub: HubFake, account: User) -> None:
-    assign_device(tool, hub, account)
+    _org, _wg, device = assign_device(tool, hub, account)
+    hub.devices[account.id] = [
+        {"device_id": device, "online": True, "features": ["credential.openai"]},
+    ]
     tool.run("credentials", "set-api-key", stdin="sk-ant-x\n")
-    relay(hub).script["credential.check"] = [[({"step": "done", "valid": True}, True)]]
+    relay(hub).script["credential.check"] = [
+        [({"step": "done", "valid": True}, True)],
+        [({"step": "done", "valid": False}, True)],
+    ]
     code, checked = tool.run("credentials", "check", "--kind", "anthropic_api_key", "--wait", "5")
     assert code == 0, checked
     assert (checked["step"], checked["valid"]) == ("done", True)
     assert opened(hub, checked["request_id"]) == {"kind": "anthropic_api_key"}
+    code, checked = tool.run("credentials", "check", "--kind", "openai_api_key", "--wait", "5")
+    assert code == 0, checked
+    assert (checked["step"], checked["valid"]) == ("done", False)
+    assert opened(hub, checked["request_id"]) == {"kind": "openai_api_key"}
     started = tool.run("credentials", "check", "--kind", "mailbox", "--wait", "0")[1]
     assert opened(hub, started["request_id"]) == {}
     respond(hub, started["request_id"], {"step": "done", "valid": False}, final=True)
     resumed = tool.run("credentials", "check", "--request", started["request_id"], "--wait", "0")[1]
     assert resumed["valid"] is False
     assert tool.run("credentials", "check")[1]["error"] == "invalid_argument"
+
+
+def test_openai_check_selects_only_a_device_that_advertised_support(tool: Tool, hub: HubFake, account: User) -> None:
+    _org, wg, old = assign_device(tool, hub, account)
+    current, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": current, "platform_seq": seq}]
+    tool.run("device", "assign", "--wg", wg)
+    hub.devices[account.id] = [
+        {"device_id": old, "online": True},
+        {"device_id": current, "online": False, "features": ["credential.openai"]},
+    ]
+    relay(hub).script["credential.check"] = [
+        [({"step": "done", "valid": True}, True)],
+        [({"step": "done", "valid": True}, True)],
+    ]
+
+    automatic = tool.run("credentials", "check", "--kind", "openai_api_key", "--wait", "5")[1]
+    assert automatic["device_id"] == current
+    named = tool.run("credentials", "check", "--kind", "openai_api_key", "--device", current, "--wait", "5")[1]
+    assert named["device_id"] == current
+    before = len(relay(hub).requests)
+    refused = tool.run("credentials", "check", "--kind", "openai_api_key", "--device", old)[1]
+    assert (refused["error"], refused["reason"]) == ("no_device", "device_outdated")
+    assert len(relay(hub).requests) == before
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("features", [None, ["other.feature"]])
+def test_openai_check_refuses_an_old_hub_without_posting(
+    tool: Tool, hub: HubFake, account: User, named: bool, features: list[str] | None
+) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
+    row: dict[str, Any] = {"device_id": device, "online": True}
+    if features is not None:
+        row["features"] = features
+    hub.devices[account.id] = [row]
+    before = len(relay(hub).requests)
+    argv = ("--device", device) if named else ()
+
+    refused = tool.run("credentials", "check", "--kind", "openai_api_key", *argv)[1]
+
+    assert (refused["error"], refused["reason"]) == ("no_device", "device_outdated")
+    assert len(relay(hub).requests) == before
+
+
+def test_openai_check_keeps_empty_set_auto_assignment(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    device, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": device, "platform_seq": seq}]
+
+    def devices(body: Any, request: Any) -> tuple[int, Any]:
+        rows = (
+            [{"device_id": device, "online": True, "features": ["credential.openai"]}]
+            if hub.orgs[private_org(hub, account)].log.state.assigned(device, wg)
+            else []
+        )
+        return 200, {"devices": rows}
+
+    hub.hooks[("GET", "/v1/me/devices")] = devices
+    relay(hub).script["credential.check"] = [[({"step": "done", "valid": True}, True)]]
+
+    checked = tool.run("credentials", "check", "--kind", "openai_api_key", "--wait", "5")[1]
+
+    assert checked["device_id"] == device
+    assert hub.orgs[private_org(hub, account)].log.state.assigned(device, wg)
 
 
 def test_device_choice(tool: Tool, hub: HubFake, account: User) -> None:
@@ -330,12 +405,14 @@ def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -
     subscription = {"token": "t", "email": None, "kind": "login_token", "expires_at": now_ms_text()}
     device_record(hub, account, device, "claude_subscription", subscription)
     device_record(hub, account, device, "github", GITHUB_BODY)
+    device_record(hub, account, device, "openai_api_key", {"key": "openai-key-not-real"})
     code, listed = tool.run("credentials", "list")
     assert code == 0, listed
     rows = {row["kind"]: row for row in listed["credentials"]}
     assert [row["kind"] for row in listed["credentials"]] == [
         "github",
         "anthropic_api_key",
+        "openai_api_key",
         "claude_subscription",
         "mailbox",
     ]
@@ -343,7 +420,7 @@ def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -
     assert rows["claude_subscription"]["origin"] == "login_token"
     assert {row["status"] for row in rows.values()} == {"verified"}
     text = json.dumps(listed)
-    assert all(secret not in text for secret in ("pass word", "sk-ant-x", "gho_x"))
+    assert all(secret not in text for secret in ("pass word", "sk-ant-x", "openai-key-not-real", "gho_x"))
     # records that do not open
     for body, epoch, expected in (
         ({**GITHUB_BODY, "login": "bad login"}, 1, "params_invalid"),

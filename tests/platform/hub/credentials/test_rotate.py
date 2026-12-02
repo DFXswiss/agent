@@ -109,6 +109,41 @@ def test_a_rotation_without_records(desk: Desk) -> None:
     assert desk.audit("credential.rotate")[0][5] == {"epoch": 2, "records": 0}
 
 
+def test_a_rotation_accepts_all_eight_primary_records_and_refuses_nine(desk: Desk) -> None:
+    writer = desk.scene.writer
+    kinds = [
+        "github",
+        "anthropic_api_key",
+        "openai_api_key",
+        "claude_subscription",
+        "mailbox",
+        "dfx_debug",
+        "personal_rules",
+        "kas",
+    ]
+    stored = {}
+    for kind in kinds:
+        record = desk.record(writer, kind)
+        assert desk.put(writer, record, 0).status_code == 200
+        stored[kind] = record
+    listed = writer.browser.get("/v1/me/credentials").json()["credentials"]
+    assert sorted((item["kind"], item["version"], item["epoch"]) for item in listed) == [
+        (kind, 1, 1) for kind in sorted(kinds)
+    ]
+
+    response = _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, stored))
+    assert (response.status_code, response.json()) == (200, {})
+    listed = writer.browser.get("/v1/me/credentials").json()["credentials"]
+    assert sorted((item["kind"], item["version"], item["epoch"]) for item in listed) == [
+        (kind, 2, 2) for kind in sorted(kinds)
+    ]
+
+    reader = desk.scene.reader
+    nine = [desk.record(reader, kind) for kind in [*kinds, "github"]]
+    refused = _rotate(reader, 2, _wraps(desk, reader), nine, extensions=NO_CONTRACT)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
 @pytest.mark.parametrize(
     ("case", "status", "body"),
     [

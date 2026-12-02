@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from agent_runner.sync.ws import DEVICE_FLOW, FEATURES, OAUTH_APP, OPERATOR_GITHUB
 from tests.platform.hub.credentials.support import CANARY, Desk, database_dump
 
 
@@ -27,7 +28,7 @@ def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
         # the GitHub ways the device announced on its live channel (KOR-65)
         connection.execute(
             "UPDATE hub.device SET features = %s WHERE id = %s",
-            (["log.admit", "github.ways", "github.device_flow"], scene.device.id),
+            (["log.admit", "github.ways", "github.device_flow", "agent.codex-app-server"], scene.device.id),
         )
         connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (scene.other_device.id,))
     body = scene.writer.browser.get("/v1/me/devices").json()
@@ -40,7 +41,7 @@ def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
         "wg_ids": [scene.wg],
         "online": True,
         "last_seen_at": "2026-11-21T11:59:55.123Z",
-        "features": ["github.device_flow", "github.ways", "log.admit"],
+        "features": ["agent.codex-app-server", "github.device_flow", "github.ways", "log.admit"],
     }
     assert by_id[scene.other_device.id]["features"] == []
     assert by_id[scene.other_device.id]["online"] is False
@@ -52,6 +53,17 @@ def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
 def test_a_device_without_presence_is_offline(desk: Desk) -> None:
     body = desk.scene.reader.browser.get("/v1/me/devices").json()
     assert {(item["online"], item["last_seen_at"]) for item in body["devices"]} == {(False, None)}
+
+
+def test_my_devices_contract_accepts_every_feature_of_the_latest_runner(desk: Desk) -> None:
+    device = desk.scene.device
+    latest = [*FEATURES, DEVICE_FLOW, OAUTH_APP, OPERATOR_GITHUB]
+    assert len(latest) == 18
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (latest, device.id))
+    items = desk.scene.writer.browser.get("/v1/me/devices").json()["devices"]
+    found = next(item for item in items if item["device_id"] == device.id)
+    assert found["features"] == sorted(latest)
 
 
 def test_canaries_never_reach_hub_storage(desk: Desk) -> None:

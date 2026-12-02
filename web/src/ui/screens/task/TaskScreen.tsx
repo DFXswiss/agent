@@ -1,7 +1,8 @@
 // The task page (06-web.md sections 2.4 and 5, route `/o/:org/t/:task`, right `task:read`): title and state, the task
 // menu with "Close task" for writers, "Renamed by session" after a `task.set_title` (WEB-09), and the tab frame. Tabs are discovered at `ui/task-tabs/<area>/index.tsx`
-// (ADR-027 section 4): Claude Code (default, KONZEPT E-43, ADR-105), Chat and Sessions here; Operations, Whiteboard and
-// Audit join from their packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
+// (ADR-027 section 4): Claude Code (default except for Codex, KONZEPT E-43, ADR-105), Chat and Sessions here;
+// Operations, Whiteboard and Audit join from their packages. While "Claude Code" is open the page is the text
+// protocol in Claude Code's look over
 // the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
 // every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
@@ -23,7 +24,7 @@ import { formatDuration } from '../../../core/monitoring/units';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
 import { runtimeSeconds } from '../../../core/sessions/runtime';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { loadTask, sendErrorCode } from '../../../core/tasks/send';
+import { CODEX_AGENT_KIND, loadTask, sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -156,9 +157,17 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   // the task's attention record for its one state in the head (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
+  const mainAgentKind = useStore(
+    (store) =>
+      row.main_session_id === null ? null : (store.tasks.sessions[row.main_session_id]?.row.agent_kind ?? null),
+    app.store,
+  );
   const now = useNow(false);
-  const tabs = TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
-  const active = TABS.find((tab) => tab.id === activeTab(location.search, tabs))!;
+  // Codex already speaks through the shared Chat. Hiding the Claude-specific terminal also makes an old
+  // `?tab=terminal` link fall back to Chat, while every explicitly named common tab keeps working.
+  const availableTabs = mainAgentKind === CODEX_AGENT_KIND ? TABS.filter((tab) => tab.id !== 'terminal') : TABS;
+  const tabs = availableTabs.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
+  const active = availableTabs.find((tab) => tab.id === activeTab(location.search, tabs))!;
   const heading = (
     <>
       {title.status === 'verified' && title.text}

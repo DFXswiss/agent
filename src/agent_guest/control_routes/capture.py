@@ -237,6 +237,8 @@ class Capture:
         with self._lock:
             capture = self.ensure_scanner(session_id)
             self._stop_run(capture)
+            if sessions.manager(self.context).agent_kind(session_id) == "codex":
+                return
             session = self._session(session_id)
             journal, state = self.context.journal, self.context.state
             capture.follower = TranscriptFollower(

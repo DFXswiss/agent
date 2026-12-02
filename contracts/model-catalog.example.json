@@ -18,6 +18,10 @@
         "claude-fable-5-2"
       ]
     },
+    "openai_api_key": {
+      "default": null,
+      "allowed": []
+    },
     "subscription": {
       "default": null,
       "allowed": [

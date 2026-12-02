@@ -280,18 +280,24 @@ export function defaultWorkgroup(store: Store): { readonly org: string; readonly
 
 /**
  * The devices for a request and the preselected one (module comment); with `org` (a company account, KOR-47) only the
- * devices of that organization, without the automatic assignment.
+ * devices of that organization, without the automatic assignment. `requiredFeature` keeps only devices that
+ * positively advertised it; an omitted feature is incompatible.
  */
 export async function connectDevices(
   context: TasksContext,
   org?: string,
+  requiredFeature?: string,
 ): Promise<{ readonly devices: readonly DeviceChoice[]; readonly preselected: string | null }> {
-  let listedDevices = (await eligibleDevices(context)).filter((item) => org === undefined || item.org_id === org);
+  let eligible = (await eligibleDevices(context)).filter((item) => org === undefined || item.org_id === org);
   const home = defaultWorkgroup(context.store);
-  if (listedDevices.length === 0 && home !== null && org === undefined) {
+  if (eligible.length === 0 && home !== null && org === undefined) {
     await ensureDevice(context, home.org, home.wg);
-    listedDevices = await eligibleDevices(context);
+    eligible = await eligibleDevices(context);
   }
+  const listedDevices =
+    requiredFeature === undefined
+      ? eligible
+      : eligible.filter((item) => (item.features ?? []).includes(requiredFeature));
   const byDevice = new Map<string, DeviceChoice>();
   for (const item of listedDevices) {
     if (deviceKeys(context.store, item.device_id) === null) continue;

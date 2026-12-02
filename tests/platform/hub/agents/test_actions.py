@@ -12,6 +12,7 @@ from dataclasses import replace
 from agent_core.signing import b64url_encode
 from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.crypto.bundle import RECOVERY_SLOT, passkey_slot, seal_bundle
+from agent_hub.crypto.credential import KINDS as CREDENTIAL_KINDS
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
 from agent_hub.stream.publish import MemoryPublisher
@@ -24,7 +25,7 @@ from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.platform.conftest import Platform
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-KINDS = ("anthropic_api_key", "claude_subscription", "github", "mailbox", "personal_rules")
+KINDS = tuple(sorted(CREDENTIAL_KINDS))
 
 
 def account_agent(browser: FakeBrowser) -> tuple[Account, TestAgent]:

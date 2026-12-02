@@ -30,6 +30,7 @@
     "api_key": [
       "claude-sonnet-4-5"
     ],
+    "openai_api_key": [],
     "subscription": [
       "claude-sonnet-4-5"
     ]

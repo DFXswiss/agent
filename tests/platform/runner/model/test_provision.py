@@ -11,8 +11,10 @@ from pathlib import Path
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.model.catalog import parse_catalog
 from agent_runner.model.provision import (
     budget_exhausted,
+    openai_credential,
     owner_credential,
     owner_secret,
     platform_budget,
@@ -129,6 +131,42 @@ def test_owner_credential_bodies_match_the_contract(kind: str, header: str, valu
     assert [item["model_id"] for item in body["models_allowed"]] == list(catalog.policy(kind).allowed)
 
 
+def test_codex_credential_is_fixed_to_responses_openai_and_one_catalog_model() -> None:
+    catalog = parse_catalog(
+        {
+            "version": 1,
+            "access": {
+                "platform": {"default": "platform/model", "allowed": ["platform/model"]},
+                "api_key": {"default": "platform/model", "allowed": ["platform/model"]},
+                "openai_api_key": {"default": "gpt-test-codex", "allowed": ["gpt-test-codex"]},
+                "subscription": {"default": None, "allowed": []},
+            },
+            "models": {
+                "platform/model": {"context_window": 10, "max_output": 2},
+                "gpt-test-codex": {"context_window": 20, "max_output": 4},
+            },
+        }
+    )
+    body = openai_credential(secret=KEY, catalog=catalog, model_id="gpt-test-codex")
+    assert SchemaSet(REPO / "contracts").errors("guest/session-credential.request.json", body) == []
+    assert body == {
+        "wire_api": "openai_responses",
+        "upstream_base_url": "https://api.openai.com",
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {KEY}",
+        "extra_headers": [],
+        "access": "api_key",
+        "models_allowed": [{"model_id": "gpt-test-codex", "context_window": 20}],
+    }
+    with pytest.raises(ValueError, match="model is not authorized for OpenAI API-key access"):
+        openai_credential(secret=KEY, catalog=catalog, model_id="platform/model")
+
+    withdrawn = withdrawn_credential(kind="api_key", upstream="https://api.openai.com", wire_api="openai_responses")
+    assert SchemaSet(REPO / "contracts").errors("guest/session-credential.request.json", withdrawn) == []
+    assert withdrawn["auth_header"] == "authorization"
+    assert withdrawn["auth_value"] == "Bearer withdrawn"
+
+
 @pytest.mark.parametrize("kind", ["api_key", "subscription", "platform"])
 def test_withdrawn_credentials_carry_no_secret_and_allow_no_model(kind: str) -> None:
     body = withdrawn_credential(kind=kind, upstream="http://127.0.0.1:9/")
@@ -140,6 +178,7 @@ def test_withdrawn_credentials_carry_no_secret_and_allow_no_model(kind: str) -> 
 
 def test_owner_secrets_are_taken_from_the_credential_bodies() -> None:
     assert owner_secret("anthropic_api_key", {"key": KEY}) == KEY
+    assert owner_secret("openai_api_key", {"key": KEY}) == KEY
     assert owner_secret("claude_subscription", {"token": KEY, "email": None, "kind": "setup_token"}) == KEY
     # a further subscription's body served as the primary record is not used for the owner's sessions (KOR-69)
     further = {"token": KEY, "email": None, "kind": "setup_token", "name": "Spare"}
