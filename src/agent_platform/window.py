@@ -442,12 +442,12 @@ def window_input(account: Account, local: localcmd.Local, task: str) -> dict[str
             if pending is None:
                 continue
             text = pending
-        elif pending is not None and pending != text:
-            local.say("The text that was not sent is replaced by this one.\n")
         prompt = _prompt_text(text)
         if prompt is None:
             local.say(HELP.format(task=task))
             continue
+        if pending is not None and pending != text:
+            local.say("The text that was not sent is replaced by this one.\n")
         try:
             done = tasks.task_prompt(account, task, prompt)
         except PlatformError as error:
@@ -456,7 +456,7 @@ def window_input(account: Account, local: localcmd.Local, task: str) -> dict[str
             continue
         pending = None
         sent += 1
-        local.say(f"Sent (position {done.get('scope_seq')}). {QUEUED.format(task=task)}\n")
+        local.say(f"Sent. {QUEUED.format(task=task)} (event {done.get('scope_seq')} of the workgroup's log)\n")
 
 
 # --- command line ---

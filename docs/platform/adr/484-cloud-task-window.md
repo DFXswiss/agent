@@ -15,8 +15,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   cloud, locally only a tmux window to read and prompt; the session goes on when the MacBook is down; every other rule
   as for a normally created task. Before: "ich will meinen mac freihalten [...] aber eben genau nicht auf meinem gerät".
 - The local session of [E-47](../KONZEPT.md#e-47) ([ADR-308](308-local-agent-desktop-launcher.md)) is the opposite:
-  the person's own Claude Code works on the person's computer. The task that asked for this ADR states that the owner
-  tried it on 2026-12-02 and that it is the opposite of what he asks for here.
+  the person's own Claude Code works on the person's computer, which is what the owner's words above exclude ("genau
+  nicht auf meinem gerät").
 - Everything the window needs exists already in the agent tool, with the same hub routes, permissions and checks as the
   web client ([agent-parity.md](../agent-parity.md), rows `task-create`, `task-prompt`, `session-follow`):
   `tasks.task_create` (`POST /v1/tasks` with the sealed `task.meta` and `prompt`), `tasks.task_prompt`
@@ -65,9 +65,9 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    step, a prompt starts it again), closed (a prompt opens it again). A failed read says that agent.dfx.swiss is not
    reachable (or what it refused, with the next step of `PlatformError` for the code and its reason), that the session
    goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes on with
-   the log once the hub answers again. The prompt line says "Sent" with the prompt's position (queued behind waiting
-   prompts as every prompt is; `task queue` lists them) or "NOT sent" with the reason; the text is kept, Enter on an
-   empty line sends it again, and a new text that replaces it says so.
+   the log once the hub answers again. The prompt line says "Sent" (queued behind waiting prompts as every prompt is;
+   `task queue` lists them) or "NOT sent" with the reason; the text is kept, Enter on an empty line sends it again,
+   and a new text that is sent instead of it says that it replaces it.
 7. **Nothing stops the task from here.** The window has no stop, interrupt or close; closing it sends nothing. Ending
    the task is done as for every task (browser, `task close`, `session stop`).
 
