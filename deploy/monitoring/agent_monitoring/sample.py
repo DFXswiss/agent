@@ -26,6 +26,7 @@ from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.quota.need import Need
+from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
@@ -74,6 +75,12 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_workvm_start_clone_seconds_total": 12.25 + 12.0 * step,
             "agent_runner_workvm_start_boot_seconds_total": 30.0 + 25.0 * step,
             "agent_runner_workvm_start_ready_seconds_total": 4.125 + 4.0 * step,
+            "agent_runner_workvm_step_failures_total": 0,
+            # every reason of the daemon's check of itself, none refused
+            **{
+                f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
+                for reason in SELF_CHECK_REASONS
+            },
             # every placement reason and room check result (HOT-32): sessions in a VM with room, one full VM
             **{
                 f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7 + step, "new_vm": 2}.get(reason, 0)

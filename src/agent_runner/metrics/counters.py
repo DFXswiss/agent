@@ -19,6 +19,8 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_device_start_timeouts_total` | `startguard.counts.timeouts(context)` (HOT-42) |
 | `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
+| `agent_runner_workvm_step_failures_total` | `WorkVms.step_failures` (`metrics.workvm`) |
+| `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
 
 Session counters come from the guest's `GET /v1/metrics` (cgroup and journal counts of the guest, contracts/changes/
 RUN-15.md); a counter the guest does not send is left out for that session.
@@ -36,6 +38,7 @@ from typing import Any
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
+from agent_runner.selfcheck import check as selfcheck
 from agent_runner.sessions import readwatch
 from agent_runner.startguard import counts as start_counts
 from agent_runner.sync import runtime as sync_runtime
@@ -127,6 +130,15 @@ def _operator_failures(context: Any, _dropped: int) -> int:
     return operator_github.state_for(context).failures
 
 
+def _self_check(reason: str) -> Callable[[Any, int], int]:
+    """The refused probes of one reason of the daemon's check of itself (`selfcheck.check`), 0 before it ran."""
+
+    def read(context: Any, _dropped: int) -> int:
+        return selfcheck.failures(context, reason)
+
+    return read
+
+
 DEVICE_COUNTERS = (
     DeviceCounter(
         "agent_runner_device_verify_failures_total",
@@ -208,6 +220,20 @@ DEVICE_COUNTERS = (
             workvm.start_seconds(phase),
         )
         for phase in START_PHASES
+    ),
+    DeviceCounter(
+        "agent_runner_workvm_step_failures_total",
+        "Steps of the work VM passes (health, idle, reconcile, ...) that failed unexpectedly.",
+        workvm.step_failures,
+    ),
+    *(
+        DeviceCounter(
+            "agent_runner_device_self_check_failures_total",
+            "Checks of the runner process the system refused by reason (threads, open_files, processes).",
+            _self_check(reason),
+            (("reason", reason),),
+        )
+        for reason in selfcheck.REASONS
     ),
 )
 

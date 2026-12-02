@@ -19,6 +19,7 @@ from agent_runner.registry import ShutdownHook, TaskSpec
 from agent_runner.supervisor import (
     BACKOFF_BASE_S,
     BACKOFF_CAP_S,
+    EXIT_RESTART,
     RESTART_LIMIT,
     RESTART_WINDOW_S,
     STOP_TIMEOUT_S,
@@ -722,3 +723,46 @@ def test_default_log_is_stderr(capsys: pytest.CaptureFixture[str]) -> None:
     sup = Supervisor([TaskSpec("t", task)], clock=time.monotonic, sleep=asyncio.sleep, install_signals=False)
     assert asyncio.run(sup.run(Ctx())) == 0
     assert "runner.supervisor started tasks=1" in capsys.readouterr().err
+
+
+def test_restart_stops_gracefully_and_returns_75() -> None:
+    """The daemon's check of itself found that the process can no longer start threads: the stop runs its hooks and
+    cancels the tasks like SIGTERM, and the exit code asks the service manager for a new process. A second request,
+    or one before the run, changes nothing."""
+    assert EXIT_RESTART == 75
+    clock = Clock()
+    ctx = Ctx()
+
+    async def hook(c: Ctx) -> None:
+        c.events.append("hook")
+
+    async def task(_c: Ctx) -> None:
+        sup.restart("threads")
+        sup.restart("open_files")
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("self-check", task)], clock, hooks=[ShutdownHook("flush", hook)])
+    sup.restart("threads")  # not running yet: ignored
+    assert asyncio.run(sup.run(ctx)) == EXIT_RESTART
+    assert ctx.events == ["hook"]
+    lines = log.getvalue().splitlines()
+    assert lines[1:4] == [
+        "runner.supervisor restart_requested reason=threads",
+        "runner.supervisor stop_requested",
+        "runner.supervisor stopped",
+    ]
+    assert "open_files" not in log.getvalue()
+
+
+def test_sigterm_after_a_restart_request_keeps_its_code() -> None:
+    """A stop that began with SIGTERM is not turned into a restart; one that began as a restart stays one."""
+    clock = Clock()
+
+    async def task(_c: Ctx) -> None:
+        sup.request_stop()
+        sup.restart("threads")
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("t", task)], clock)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    assert "restart_requested" not in log.getvalue()

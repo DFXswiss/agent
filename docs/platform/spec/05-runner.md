@@ -65,8 +65,17 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   that runs longer than 60 s before each failure); `runner.alert task_recovered` ends it after the window of that
   rule without failure (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
   the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
-  (`exit_watchdog`), so the service manager can always restart it: normally within the 10 s below, at the latest
-  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s. The passes of the tasks `workvm`, `workvm_health`,
+  (`ExitWatchdog`, its thread started before the event loop, so it needs no new thread when it is armed), so the
+  service manager can always restart it: normally within the 10 s below, at the latest
+  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s.
+  Task `self-check` (`agent_runner.selfcheck`): every 15 s the daemon starts a thread, opens a pipe and starts
+  `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread`;
+  `open_files`: `EMFILE`/`ENFILE`; `processes`: `EAGAIN`) writes `runner.alert self_check_failed reason=<reason>` once
+  per series and counts `agent_runner_device_self_check_failures_total{reason}`; still refused one minute after the
+  first refusal, the daemon writes `runner.alert self_restart reason= failed_s=` and stops like on SIGTERM but exits
+  75 (`Supervisor.restart`, `runner.supervisor restart_requested`), and launchd's `KeepAlive` starts a new process.
+  On 2026-12-02 the daemon reached the per-process thread limit and every work VM step failed for 27 minutes until a
+  person restarted it. A failure outside the process never restarts the daemon (HOT-59). The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a

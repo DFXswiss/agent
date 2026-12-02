@@ -19,6 +19,7 @@ import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -683,13 +684,91 @@ def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
     ended: list[int] = []
     order: list[str] = []
     log = io.StringIO()
-    timer = lifecycle.exit_watchdog(0.01, 1, lambda: order.append("store"), log, hard_exit=ended.append)
-    timer.join(5)
-    assert (ended, order) == ([1], ["store"])
-    assert "runner.exit_forced code=1" in log.getvalue()
-    cancelled = lifecycle.exit_watchdog(60, 0, lambda: order.append("never"), log, hard_exit=ended.append)
+    watchdog = lifecycle.ExitWatchdog(0.01, lambda: order.append("store"), log, hard_exit=ended.append)
+    watchdog.arm(75)
+    watchdog.thread.join(5)
+    assert (ended, order) == ([75], ["store"])
+    assert "runner.exit_forced code=75 after_s=0.01" in log.getvalue()
+    cancelled = lifecycle.ExitWatchdog(60, lambda: order.append("never"), log, hard_exit=ended.append)
+    cancelled.arm(0)
     cancelled.cancel()
+    cancelled.thread.join(5)
+    never_armed = lifecycle.ExitWatchdog(0.0, lambda: order.append("never"), log, hard_exit=ended.append)
+    never_armed.cancel()
+    never_armed.thread.join(5)
+    assert not cancelled.thread.is_alive()
+    assert not never_armed.thread.is_alive()
+    assert (ended, order) == ([75], ["store"])
+
+
+def test_the_exit_watchdog_is_armed_without_starting_a_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-02: the daemon that had to end itself could start no thread any more. The watchdog's thread exists
+    before; arming it starts none (a refused start here would fail the test)."""
+    ended: list[int] = []
+    log = io.StringIO()
+    watchdog = lifecycle.ExitWatchdog(0.01, lambda: None, log, hard_exit=ended.append)
+
+    def refused(_self: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    watchdog.arm(75)
+    watchdog.thread.join(5)
+    assert ended == [75]
+
+
+def test_the_exit_watchdog_survives_a_broken_log_and_store_stop() -> None:
+    """The log and the stop of the store are best effort: the process still ends with its code."""
+
+    class Broken(io.StringIO):
+        def write(self, _text: str) -> int:
+            raise OSError("closed")
+
+    def stop() -> None:
+        raise RuntimeError("store")
+
+    ended: list[int] = []
+    watchdog = lifecycle.ExitWatchdog(0.0, stop, Broken(), hard_exit=ended.append)
+    watchdog.arm(1)
+    watchdog.thread.join(5)
     assert ended == [1]
+
+
+RESTART_TASK = """
+import itertools
+from agent_runner.registry import TaskSpec
+from agent_runner.selfcheck import tasks
+
+async def run(context):
+    ticks = itertools.count(0, 30)
+    # the system refuses every probe (threads); the clock moves 30 s per round: the third round restarts the daemon
+    await tasks.watch(context, probe_s=0.0, clock=lambda: float(next(ticks)), look_once=lambda: "threads")
+
+TASKS = [TaskSpec("self-check", run)]
+"""
+
+
+def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    area_package: Callable[[dict[str, str]], str],
+    store_tools: tuple[ClusterTools, list[str]],
+) -> None:
+    """2026-12-02: every work VM step failed for 27 minutes with `can't start new thread` until a person restarted the
+    daemon. Now its check of itself ends it after a minute of refusals with exit 75, through the graceful stop (pool
+    closed, store stopped), so launchd's `KeepAlive` starts a new process."""
+    tools, calls = store_tools
+    pkg = area_package({"selfcheck/tasks.py": RESTART_TASK})
+    captured = make_host(env_for(runner_home), cluster=tools, package=pkg)
+    assert run_cli(["run"], captured.host) == 75
+    text = captured.stderr.getvalue()
+    assert "runner.alert self_check_failed reason=threads" in text
+    assert "runner.alert self_restart reason=threads failed_s=60" in text
+    assert "runner.supervisor restart_requested reason=threads" in text
+    assert text.index("restart_requested") < text.index("runner.supervisor stopped")
+    assert "exit_forced" not in text
+    assert calls[-1] == "stop pg"
 
 
 def test_run_org_device_refuses_openrouter_key(

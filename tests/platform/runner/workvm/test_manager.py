@@ -1849,12 +1849,18 @@ def test_too_many_open_files_raises_the_alarm_once_and_names_the_errno(world: Wo
         for _ in range(3):
             assert not await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert not await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        counted.append(vms.step_failures)  # every failed step counts (alert agent-runner-workvm-steps-failing)
         vms.deps.lima_for, vms.deps.shell_for = plain_lima, plain_shell
         for _ in range(vms.alarm.CLEAN_PASSES):  # the alarm ends after clean passes in a row
             assert await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        counted.append(vms.step_failures)
 
+    counted: list[int] = []
     world.run(body)
+    steps = sum("step_failed" in line for line in world.logs)
+    assert counted == [steps, steps]
+    assert steps >= 3
     alerts = [line for line in world.logs if line.startswith("runner.alert pass_")]
     assert [line.split(" at=")[0] for line in alerts] == [
         "runner.alert pass_failing area=workvm pass=slot_pass error=OSError errno=EMFILE",

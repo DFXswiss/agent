@@ -164,6 +164,8 @@ SPEC_RULES = {
     "agent-runner-vm-broken": "0m",  # HOT-34
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
+    "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
+    "agent-runner-self-check-failed": "0m",  # the runner restarts itself after one minute of refused probes
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
@@ -321,6 +323,14 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-steps-failing") == (
+        "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
+    )
+    assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [20]}
+    assert expr("agent-runner-self-check-failed") == (
+        "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
+    )
+    assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
@@ -393,6 +403,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-vm-broken",
         "agent-runner-store-pool-timeouts",
         "agent-runner-vm-start-failed",
+        "agent-runner-workvm-steps-failing",
+        "agent-runner-self-check-failed",
         "agent-runner-agent-start-timeout",
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",

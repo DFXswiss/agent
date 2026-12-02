@@ -18,8 +18,9 @@ Start phases (device counters of 08-monitoring.md section 3, read from `WorkVms.
 (`agent_runner_workvm_starts_total`), of those cloned on demand (`agent_runner_workvm_cold_starts_total`), and the
 summed seconds of each phase (`agent_runner_workvm_start_<phase>_seconds_total`, phases `queue`, `clone`, `boot`,
 `ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean), and the
-starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs). Without the
-daemon's work VMs every value is 0.
+starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs) and the steps of
+the work VM passes that failed unexpectedly (`agent_runner_workvm_step_failures_total`, `WorkVms.step_failures`).
+Without the daemon's work VMs every value is 0.
 """
 
 from __future__ import annotations
@@ -82,6 +83,12 @@ def cold_starts(context: Any, _dropped: int) -> int:
 def start_failures(context: Any, _dropped: int) -> int:
     """`agent_runner_workvm_start_failures_total` (module docstring)."""
     return _start_times(context).failures
+
+
+def step_failures(context: Any, _dropped: int) -> int:
+    """`agent_runner_workvm_step_failures_total`: steps of the work VM passes that failed (`WorkVms.step_failures`)."""
+    workvms = existing(context)
+    return 0 if workvms is None else workvms.step_failures
 
 
 def start_seconds(phase: str) -> Callable[[Any, int], float]:
