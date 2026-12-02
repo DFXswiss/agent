@@ -10,6 +10,7 @@ import {
   type AccountFree,
   factors,
   type Factor,
+  FULLEST,
   headlineParts,
   type HeadlinePart,
   isFable,
@@ -126,10 +127,13 @@ function useFactorText() {
 export function WhyAccount({
   row,
   figure,
+  fable,
   now,
 }: {
   readonly row: SubscriptionRow;
   readonly figure: AccountFree;
+  /** The switch "Fable": which windows the figure combines. */
+  readonly fable: boolean;
   readonly now: number;
 }) {
   const { t, rowName, netText, windowName, release } = useTexts();
@@ -183,13 +187,18 @@ export function WhyAccount({
           })}
         </p>
       )}
-      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a) */}
-      {row.source === 'operator' ? (
-        <p data-testid="subscriptions.why.file">{t('subscriptions.why.file')}</p>
+      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also the one a
+          record of its name is measured by – names its one fullest window */}
+      {counted.some((factor) => factor.window === FULLEST) ? (
+        <p data-testid="subscriptions.why.file">
+          {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
+        </p>
+      ) : !fable ? (
+        <p data-testid="subscriptions.why.general">{t('subscriptions.why.general')}</p>
       ) : counted.some((factor) => isFable(factor.window)) ? (
         <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable')}</p>
       ) : (
-        <p data-testid="subscriptions.why.general">{t('subscriptions.why.general')}</p>
+        <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable.none')}</p>
       )}
       {uncounted.length > 0 && (
         <p data-testid="subscriptions.why.uncounted">

@@ -1701,6 +1701,45 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
       'This subscription is measured by the token file of its name',
     );
     expect(why).not.toHaveTextContent('null');
+    // its one window is the file's fullest: the (i) says so, never "5 hours × week"
+    expect(within(why).getByTestId('subscriptions.why.file')).toHaveTextContent('fullest window');
+    expect(within(why).queryByTestId('subscriptions.why.general')).toBeNull();
+  });
+
+  it('names with "Fable only" the windows of a token file and of a reading without a week of Fable', async () => {
+    const t = await world();
+    const later = NOW + 86400_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('five_hour', 10, later), win('seven_day', 20, later)]),
+          state: state(true, 'seven_day'),
+          fable_state: state(true, 'seven_day'),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
+    await operator(t, [
+      { ...operatorSub('team-x', 40, FRESH), fable: { used_percent: 60, resets_at: iso(later), release: null } },
+    ]);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const text = (key: string) => {
+      const why = explain(within(account(key)).getByTestId('subscriptions.account.why'));
+      const found = why.textContent;
+      fireEvent.click(within(why).getByTestId('subscriptions.account.why.close'));
+      return found;
+    };
+    // off: the file's fullest window, the record's 5 hours × week
+    expect(text('operator:team-x')).toContain('A token file names only its fullest window');
+    expect(text(id(1))).toContain('Counted: 5 hours × week.');
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    // on: the file's fullest of the three windows (60 % used: 40 % free), the record without a week of Fable
+    expect(within(account('operator:team-x')).getByTestId('subscriptions.account.free')).toHaveTextContent(
+      'net 40% free',
+    );
+    expect(text('operator:team-x')).toContain('the fullest of its 5 hours, week and week of Fable');
+    expect(text(id(1))).toContain('this reading has no week of Fable: 5 hours × week');
   });
 
   it('explains a used-up subscription whose release is unknown', async () => {

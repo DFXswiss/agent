@@ -259,11 +259,14 @@ function Account({
   now,
   onLogin,
   full,
+  fable,
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
   readonly onLogin?: OnLogin;
   readonly full: boolean;
+  /** The switch "Fable" (its (i) names the windows the figure combines). */
+  readonly fable: boolean;
 }) {
   const { t, age, rowName, netText } = useTexts();
   const when = useWhen();
@@ -366,7 +369,7 @@ function Account({
               <Bar free={figure!.freePercent} label={name} testId="subscriptions.account.bar" />
               <span className={`${FREE} font-semibold`}>
                 <span data-testid="subscriptions.account.free">{netText(figure!.freePercent)}</span>
-                <WhyAccount row={row} figure={figure!} now={now} />
+                <WhyAccount row={row} figure={figure!} fable={fable} now={now} />
               </span>
             </>
           )}
@@ -428,6 +431,7 @@ function Accounts({
   now,
   onLogin,
   full,
+  fable,
   id,
   testId,
 }: {
@@ -435,13 +439,21 @@ function Accounts({
   readonly now: number;
   readonly onLogin?: OnLogin;
   readonly full: boolean;
+  readonly fable: boolean;
   readonly id: string;
   readonly testId: string;
 }) {
   return (
     <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
       {rows.map((row) => (
-        <Account key={row.key} row={row} now={now} full={full} {...(onLogin !== undefined && { onLogin })} />
+        <Account
+          key={row.key}
+          row={row}
+          now={now}
+          full={full}
+          fable={fable}
+          {...(onLogin !== undefined && { onLogin })}
+        />
       ))}
     </ul>
   );
@@ -603,6 +615,7 @@ function Provider({
           rows={group.rows}
           now={now}
           full={full}
+          fable={fable}
           id={id}
           testId="subscriptions.provider.details"
           {...(onLogin !== undefined && { onLogin })}
@@ -674,6 +687,7 @@ function SectionBlock({
               rows={single.rows}
               now={now}
               full
+              fable={fable}
               id={id}
               testId="subscriptions.section.details"
               onLogin={onLogin}

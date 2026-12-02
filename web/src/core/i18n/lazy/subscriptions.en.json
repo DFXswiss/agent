@@ -96,6 +96,8 @@
   "why.exhausted": "The hub reports this subscription as used up: while it is, it counts 0 %, whatever its other windows have left.",
   "why.windows": "Measured windows:",
   "why.other": "The hub counts this token file as neither usable nor used up (“{state}”): it counts 0 %.",
+  "why.file.fable": "“Fable only” is on: the token file names the fullest of its 5 hours, week and week of Fable – it is the one factor.",
+  "why.fable.none": "“Fable only” is on, but this reading has no week of Fable: 5 hours × week, as without the switch.",
   "why.other.record": "This subscription is measured by the token file of its name, which the hub counts as neither usable nor used up: it counts 0 %.",
   "why.fable": "“Fable only” is on: Fable use counts in the 5 hours, the week of all models and the week of Fable. The week and the week of Fable are the same 7 days, the week of Fable a cap inside the week, so the fuller of the two counts: 5 hours × the fuller week. Never more free than without the switch.",
   "why.general": "Counted: 5 hours × week. A week per model is not counted.",

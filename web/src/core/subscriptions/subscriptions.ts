@@ -18,7 +18,8 @@
 //   `fable_state`) of each record in `GET /v1/me/subscriptions`, the state and release (`until`, `fable.release`) of a
 //   token file (`usage`, ADR-091 sections 3 and 3a).
 // - Every subscription has ONE figure (`accountFree`, ADR-091 section 3): the product of the shares left of its counted
-//   windows (5 hours × week; with "Fable" 5 hours × week of Fable, `forFable`), 0 % while the hub counts it as not
+//   windows (5 hours × week; with "Fable" 5 hours × the fuller of the week and the week of Fable, `forFable`,
+//   `factors`), 0 % while the hub counts it as not
 //   usable, and when it is usable again (the hub's release) or its tightest counted window resets (`tightestReset`).
 // - `providerGroups` groups the rows by provider (`PROVIDERS`; an unknown provider ID shows itself, so a further
 //   provider needs no change here); its total – the first level of the page – is the mean of those figures over the
@@ -343,10 +344,10 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
 }
 
 /**
- * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its factors – 5 hours and week of Fable,
- * never the week of all models – as its one window, and its state – exhausted when the file is (a limit binds every
- * model) or one of its 5 hours, week or week of Fable is used up (`fable.release`: a used-up week blocks Fable),
- * released when the later of both ends; a state that counts as neither stays so. Nothing for Fable from an older hub.
+ * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its 5 hours, week and week of Fable
+ * (2026-12-02: the week of Fable is a cap inside the week) as its one window, and its state – exhausted when the
+ * file is (a limit binds every model) or one of its 5 hours, week or week of Fable is used up (`fable.release`: a
+ * used-up week blocks Fable), released when the later of both ends; a state that counts as neither stays so. Nothing for Fable from an older hub.
  */
 export function fileFable(sub: OperatorSubscription): Pick<SubscriptionRow, 'fableUsage' | 'fableWindows'> {
   const fable = sub.fable;
