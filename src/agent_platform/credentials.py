@@ -185,21 +185,29 @@ def valid_rules(value: object) -> bool:
     return isinstance(value, str) and 1 <= len(value) <= RULES_MAX_CHARS and value.strip() != "" and "\x00" not in value
 
 
+def _api_key(body: dict[str, Any]) -> bool:
+    return set(body) == {"key"} and _text(body["key"], PRINTABLE_RE)
+
+
+def _personal_rules(body: dict[str, Any]) -> bool:
+    return set(body) == {"text"} and valid_rules(body["text"])
+
+
+BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "anthropic_api_key": _api_key,
+    "github": valid_github,
+    "mailbox": valid_mailbox,
+    "dfx_debug": valid_dfx_debug,
+    "personal_rules": _personal_rules,
+}
+"""The body check of each kind; every other kind is a subscription record."""
+
+
 def valid_body(kind: str, body: object) -> bool:
     """Whether `body` is exactly what `contracts/credentials/<kind>.json` allows for a record of `kind`."""
     if not isinstance(body, dict):
         return False
-    if kind == "anthropic_api_key":
-        return set(body) == {"key"} and _text(body["key"], PRINTABLE_RE)
-    if kind == "github":
-        return valid_github(body)
-    if kind == "mailbox":
-        return valid_mailbox(body)
-    if kind == "dfx_debug":
-        return valid_dfx_debug(body)
-    if kind == "personal_rules":
-        return set(body) == {"text"} and valid_rules(body["text"])
-    return _subscription(body)
+    return BODY_CHECKS.get(kind, _subscription)(body)
 
 
 # --- records ---

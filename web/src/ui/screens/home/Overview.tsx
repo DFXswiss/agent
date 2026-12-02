@@ -30,7 +30,7 @@ export const OTHER_ORGS_MS = 30_000;
 export type GroupBy = 'situation' | 'person';
 
 /** Every org of the user, the shown one first. */
-function useOrgs(org: string): readonly string[] {
+export function useOrgs(org: string): readonly string[] {
   const { app } = useAppEnv();
   const profile = useStore((state) => state.me.profile, app.store);
   return useMemo(

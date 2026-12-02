@@ -11,6 +11,7 @@ import os
 import plistlib
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -1013,8 +1014,12 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
     assert result(here, "UUID=OTHER /var/agent-workvm apfs rw\n") == ("warn", "fstab_missing", "/var/agent-workvm")
     assert result(here, None) == ("warn", "fstab_unreadable", "/etc/fstab")
     options = checks.DoctorOptions()
-    found = options.volume()
-    assert found is None or isinstance(found, Volume)
+    if sys.platform == "darwin":
+        found = options.volume()
+        assert found is None or isinstance(found, Volume)
+    else:  # no diskutil outside macOS (the runner device is a Mac): the volume is unreadable, never guessed
+        with pytest.raises(RunnerError, match="workvm_volume"):
+            options.volume()
     assert isinstance(options.fstab(), str | None)
 
 

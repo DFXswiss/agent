@@ -6,7 +6,7 @@ section 3): every session start carries the session's effective rights profile.
   contract is closed); the runner and the hub still check every request.
 - one line of the harness context for every guest: the profile, its types and reach, and the rule to ask instead of
   looking for another way. Without a profile nothing is added.
-- the amender runs for every start of the agent, also for a resume on the session's own VM (`on_resume`, E-48):
+- the amender runs for every start of the agent, also for a resume on the session's own VM (`on_resume`, ADR-320 §3):
   before, such a resume sent no profile and the guest forgot it - the hosted orchestrator, kept across every pause
   (ADR-320 section 4), then wrote files again after its first pause.
 """

@@ -182,7 +182,7 @@ export function StatusBadge({ row, testId }: { readonly row: TaskRow; readonly t
       data-testid={testId}
       data-status={status}
     >
-      {t(`tickets.status.${status}`)}
+      {t('tickets.row.status', { status: t(`tickets.status.${status}`) })}
     </span>
   );
 }

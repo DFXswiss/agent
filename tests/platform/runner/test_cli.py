@@ -9,6 +9,7 @@ stops it with SIGTERM.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import plistlib
@@ -528,25 +529,153 @@ def test_run_enrolled_json(
     assert "enrolled=True" in marker.read_text(encoding="utf-8")
 
 
-def test_run_restart_limit_exits_1(
+ALIVE_TASK = """
+import asyncio, os, signal
+from agent_runner.registry import TaskSpec
+
+async def poll(context):
+    while True:  # outside the supervisor: it must never reach the closed pool (HOT-59)
+        async with context.pool.connection() as conn:
+            await conn.execute("SELECT 1")
+        await asyncio.sleep(0)
+
+async def run(context):
+    asyncio.ensure_future(poll(context))
+    while "runner.alert task_failing name=failing" not in context.host.stderr.getvalue():
+        await asyncio.sleep(0.01)
+    async with context.pool.connection() as conn:  # the daemon still serves
+        await conn.execute("SELECT 1")
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.Event().wait()
+
+TASKS = [TaskSpec("alive", run)]
+"""
+
+
+def test_run_a_task_that_keeps_failing_raises_the_alarm_and_the_daemon_goes_on(
     make_host: Callable[..., Any],
     env_for: Callable[..., dict[str, str]],
     runner_home: Path,
     area_package: Callable[[dict[str, str]], str],
     store_tools: tuple[ClusterTools, list[str]],
 ) -> None:
+    """HOT-59: the restart limit ended the daemon with exit 1, its process lived on with a closed pool. Now the task
+    stays in its restart with the alarm, the other tasks serve, and the stop ends cleanly."""
     tools, calls = store_tools
-    pkg = area_package({"bad/tasks.py": FAILING_TASK})
+    pkg = area_package({"bad/tasks.py": FAILING_TASK, "alive/tasks.py": ALIVE_TASK})
 
     async def no_wait(_seconds: float) -> None:
         await asyncio.sleep(0)
 
     # A clock that stands still puts every restart into the same 60 s window.
-    captured = make_host(env_for(runner_home), cluster=tools, package=pkg, clock=lambda: 0.0, sleep=no_wait)
-    assert run_cli(["run"], captured.host) == 1
-    assert "runner.supervisor restart_limit name=failing" in captured.stderr.getvalue()
-    assert "boom" not in captured.stderr.getvalue()
+    captured = make_host(
+        env_for(runner_home), cluster=tools, package=pkg, clock=lambda: 0.0, sleep=no_wait, install_signals=True
+    )
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert run_cli(["run"], captured.host) == 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    text = captured.stderr.getvalue()
+    assert "runner.alert task_failing name=failing restarts=11" in text
+    assert "task_failed name=failing error=RuntimeError at=" in text
+    assert "restart_limit" not in text
+    assert "runner.stray_tasks cancelled=1" in text
+    assert "PoolClosed" not in text
+    assert "boom" not in text
     assert calls[-1] == "stop pg"
+
+
+def test_teardowns_get_their_time_before_the_remaining_tasks_are_cancelled() -> None:
+    """Review of HOT-59: the shielded deletion of a VM was cancelled with every other task at the stop."""
+    from agent_runner.registry import TEARDOWN  # noqa: PLC0415
+
+    async def scenario() -> tuple[list[str], int]:
+        done: list[str] = []
+
+        async def teardown() -> None:
+            await asyncio.sleep(0.05)
+            done.append("teardown")
+
+        async def other() -> None:
+            await asyncio.Event().wait()
+
+        before = asyncio.all_tasks()
+        torn = asyncio.create_task(teardown(), name=f"{TEARDOWN}wvm-1")
+        stray = asyncio.create_task(other())
+        count = await lifecycle._finish_stray_tasks(1.0, before, teardown=1.0)
+        done.append("cancelled" if stray.cancelled() else "running")
+        assert torn.done()
+        return done, count
+
+    assert asyncio.run(scenario()) == (["teardown", "cancelled"], 2)
+
+
+def test_a_teardown_begun_by_the_cancel_gets_its_time_too() -> None:
+    """Review of HOT-59: a cancelled implicit start begins its teardown only then; it was not waited for."""
+    from agent_runner.registry import TEARDOWN  # noqa: PLC0415
+
+    async def scenario() -> tuple[list[str], int]:
+        done: list[str] = []
+
+        async def clean_up() -> None:
+            await asyncio.sleep(0.05)
+            done.append("teardown")
+
+        async def start() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                torn = asyncio.create_task(clean_up(), name=f"{TEARDOWN}wvm-2")
+                await asyncio.shield(torn)
+                raise
+
+        before = asyncio.all_tasks()
+        starting = asyncio.create_task(start())
+        await asyncio.sleep(0)
+        count = await lifecycle._finish_stray_tasks(0.5, before, teardown=1.0)
+        done.append("cancelled" if starting.cancelled() else "running")
+        return done, count
+
+    assert asyncio.run(scenario()) == (["teardown", "cancelled"], 2)
+
+
+def test_a_teardown_that_overruns_its_time_is_cancelled_with_the_rest() -> None:
+    """A teardown gets its time, not more: one that is still running then is cancelled before the pool closes."""
+    from agent_runner.registry import TEARDOWN  # noqa: PLC0415
+
+    async def scenario() -> tuple[bool, int]:
+        async def endless() -> None:
+            await asyncio.Event().wait()
+
+        before = asyncio.all_tasks()
+        torn = asyncio.create_task(endless(), name=f"{TEARDOWN}wvm-3")
+        count = await lifecycle._finish_stray_tasks(0.5, before, teardown=0.01)
+        return torn.cancelled(), count
+
+    assert asyncio.run(scenario()) == (True, 1)
+
+
+def test_the_store_is_stopped_once_by_whichever_path_comes_first() -> None:
+    calls: list[str] = []
+    stop = lifecycle._once(lambda: calls.append("stop"))
+    stop()
+    stop()
+    assert calls == ["stop"]
+
+
+def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
+    """HOT-59: whatever still runs after the supervisor returned, the process ends with its code."""
+    ended: list[int] = []
+    order: list[str] = []
+    log = io.StringIO()
+    timer = lifecycle.exit_watchdog(0.01, 1, lambda: order.append("store"), log, hard_exit=ended.append)
+    timer.join(5)
+    assert (ended, order) == ([1], ["store"])
+    assert "runner.exit_forced code=1" in log.getvalue()
+    cancelled = lifecycle.exit_watchdog(60, 0, lambda: order.append("never"), log, hard_exit=ended.append)
+    cancelled.cancel()
+    assert ended == [1]
 
 
 def test_run_org_device_refuses_openrouter_key(
