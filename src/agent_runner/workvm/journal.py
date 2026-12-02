@@ -322,8 +322,12 @@ class Calls:
             elif self.running[session.id] > MAX_CALLS_PER_SESSION:
                 answer = _error("unavailable", "Too many work VM calls of this session run at once. Try again.")
             else:
-                rest = {key: value for key, value in arguments.items() if key != "target"}
-                on_mac = arguments.get("target") == "mac"
+                on_mac = machine(tool, arguments) == "mac"
+                rest = (
+                    dict(arguments)
+                    if tool in BROWSER_RULES
+                    else {key: value for key, value in arguments.items() if key != "target"}
+                )
                 answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
         finally:
             self.running[session.id] -= 1
@@ -366,6 +370,15 @@ class Calls:
             return _error("unavailable", "The call on the dedicated Mac failed. Try again.")
 
 
+def machine(tool: str, arguments: Mapping[str, Any]) -> str | None:
+    """The machine `target` of a work VM tool (`vm` or `mac`, ADR-325 section 3); None for a browser tool, whose
+    `target` names an element of the page (ADR-085 section 3) and stays in its arguments."""
+    if tool in BROWSER_RULES:
+        return None
+    value = arguments.get("target")
+    return value if isinstance(value, str) else None
+
+
 def _error(code: str, message: str) -> dict[str, Any]:
     return {"status": "error", "error": {"error": code, "message": message}}
 
@@ -388,7 +401,7 @@ async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalR
     if session is None:
         return
     pending_id, tool, arguments = parse(record.body)
-    refused = await profile_check.tool(conn, session, tool, arguments.get("target"))
+    refused = await profile_check.tool(conn, session, tool, machine(tool, arguments))
     calls_for(journal.env.context).spawn(
         journal.env, journal.vm, session, pending_id=pending_id, tool=tool, arguments=arguments, refused=refused
     )
