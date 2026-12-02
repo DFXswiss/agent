@@ -156,6 +156,8 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   // the range switch: the week in half-hour steps
   await history.getByTestId('subscriptions.history.range.7d').click();
   await expect(history).toHaveAttribute('data-range', '7d');
+  // the chart of the new range opens with its table closed
+  await history.getByTestId('monitoring.chart.table-toggle').click();
   await expect(rows).toHaveCount(336);
   await expect(rows.first()).toContainText('10.6%');
   // the switch "Fable" of the page: the course of what is left for Fable

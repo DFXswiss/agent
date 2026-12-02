@@ -1,11 +1,12 @@
 """`subscriptions history` against the hub double (SUB-HISTORY, ADR-091 section 3c): per step the mean of the one
 figure of the listed subscriptions as the chart of "My subscriptions" computes it - the 5 hours and the week (with
-`--fable` the 5 hours and the week of Fable), 0 % while not usable, nothing for one only to look at, an unreadable one or
-a step without a measurement (a gap) -, with the token files of the granted organizations for the holder of the role
-`operator`."""
+`--fable` the 5 hours and the week of Fable), 0 % while not usable, nothing for one only to look at, an unreadable
+one or a step without a measurement (a gap) -, with the token files of the granted organizations for the holder of
+the role `operator`."""
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,6 +22,13 @@ from .test_subscriptions import body, sealed
 
 NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 SINCE = datetime(2026, 12, 1, 12, 10, tzinfo=UTC)
+ORG = "01930001-0000-7000-8000-0000000000aa"
+OTHER = "01930001-0000-7000-8000-0000000000bb"
+REAL_NOW = subhistory.now_ms
+
+
+def test_the_clock_is_the_system_clock_in_milliseconds() -> None:
+    assert abs(REAL_NOW() - time.time() * 1000) < 5000
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +46,7 @@ def at(minutes: float) -> datetime:
     return datetime(2026, 12, 2, 12, 0, tzinfo=UTC) + timedelta(minutes=minutes)
 
 
-def win(name: str, used: float, resets: datetime | None = None) -> Json:
+def win(name: str, used: object, resets: datetime | None = None) -> Json:
     return {"window": name, "used_percent": used, "resets_at": None if resets is None else text(resets)}
 
 
@@ -64,6 +72,11 @@ def entry(label: str, state: str = "usable", used: float | None = 20, **fields: 
     }
 
 
+def file(label: str, *entries: tuple[float, Json]) -> Json:
+    """A token file of the answer with its samples `(minutes, entry)`."""
+    return {"label": label, "samples": [{"at": text(at(minutes)), "entry": found} for minutes, found in entries]}
+
+
 def answer(subscriptions: list[Json], operator: list[Json] | None = None) -> Json:
     return {"subscriptions": subscriptions, "operator": operator or []}
 
@@ -87,15 +100,16 @@ def seed(hub: HubFake, account: User) -> tuple[str, str, str]:
 def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake, account: User) -> None:
     primary, team, look = seed(hub, account)
     later = at(300)
+    # 5 hours 40 % and week 10 % used: 54 % left; for Fable 5 hours and week of Fable 50 %: 30 %
+    own = sample(at(1), win("five_hour", 40, later), win("seven_day", 10, later), win("weekly:Fable", 50, later))
+    # not usable: 0 %; only to look at: in no total
+    used_up = sample(at(2), win("five_hour", 100, later), usable=False, fable=False)
+    looked = sample(at(3), win("five_hour", 0, later))
     state_of(hub).history = answer(
         [
-            # 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × week of Fable 50 %: 30 %
-            {"id": primary, "samples": [sample(at(1), win("five_hour", 40, later), win("seven_day", 10, later),
-                                               win("weekly:Fable", 50, later))]},  # fmt: skip
-            # not usable: 0 %
-            {"id": team, "samples": [sample(at(2), win("five_hour", 100, later), usable=False, fable=False)]},
-            # only to look at: in no total
-            {"id": look, "samples": [sample(at(3), win("five_hour", 0, later))]},
+            {"id": primary, "samples": [own]},
+            {"id": team, "samples": [used_up]},
+            {"id": look, "samples": [looked]},
         ]
     )
     code, found = tool.run("subscriptions", "history")
@@ -122,16 +136,14 @@ def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake
 
 def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubFake, account: User) -> None:
     primary, team, _look = seed(hub, account)
-    soon = at(3)
+    # the 5 hours reset at 12:03: free again at the end of the step (12:05)
+    old = sample(at(-40), win("five_hour", 90))
+    fresh = sample(at(1), win("five_hour", 90, at(3)), win("seven_day", 50))
+    # unreadable, then only a week of a model (no counted window): in no total
+    unreadable = sample(at(-31), win("five_hour", 1), unreadable=True)
+    model_week = sample(at(-1), win("weekly:opus", 5))
     state_of(hub).history = answer(
-        [
-            # the 5 hours reset at 12:03: free again at the end of the step (12:05)
-            {"id": primary, "samples": [sample(at(-40), win("five_hour", 90)),
-                                        sample(at(1), win("five_hour", 90, soon), win("seven_day", 50))]},  # fmt: skip
-            # unreadable, then only a week of a model (no counted window): in no total
-            {"id": team, "samples": [sample(at(-31), win("five_hour", 1), unreadable=True),
-                                     sample(at(-1), win("weekly:opus", 5))]},  # fmt: skip
-        ]
+        [{"id": primary, "samples": [old, fresh]}, {"id": team, "samples": [unreadable, model_week]}]
     )
     shown = points(tool.run("subscriptions", "history")[1])
     # the reading of 11:20 counts until 11:50 (half an hour), not in the step that ends at 11:55
@@ -140,56 +152,59 @@ def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubF
     assert shown["12:00"] == pytest.approx(50.0)
 
 
-def test_token_files_count_for_the_operator_of_a_granted_organization(
-    tool: Tool, hub: HubFake, account: User
-) -> None:
+def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool, hub: HubFake, account: User) -> None:
     _primary, team, _look = seed(hub, account)
-    org, other = "01930001-0000-7000-8000-0000000000aa", "01930001-0000-7000-8000-0000000000bb"
+    seat = entry("seat-a", used=20)
+    # named like the own subscription "Team": that subscription while it has no measurement of its own
+    named_old, named = entry("TEAM", used=60), entry("TEAM", used=50)
     files = [
-        {"label": "seat-a", "samples": [{"at": text(at(1)), "entry": entry("seat-a", used=20)}]},
-        # named like the own subscription "Team": that subscription while it has no measurement of its own
-        {"label": "TEAM", "samples": [{"at": text(at(1)), "entry": entry("TEAM", used=60)},
-                                      {"at": text(at(2)), "entry": entry("TEAM", used=50)}]},  # fmt: skip
-        {"label": "never", "samples": [{"at": text(at(1)), "entry": entry("never", fetched_at=None)}]},
-        {"label": "blocked", "samples": [{"at": text(at(1)), "entry": entry("blocked", state="blocked")}]},
+        file("seat-a", (1, seat)),
+        # the newer one first: the older one of the same step does not replace it
+        file("TEAM", (2, named), (1, named_old)),
+        file("never", (1, entry("never", fetched_at=None))),
+        file("blocked", (1, entry("blocked", state="blocked"))),
     ]
-    elsewhere = [{"label": "seat-z", "samples": [{"at": text(at(1)), "entry": entry("seat-z", used=0)}]}]
-    state_of(hub).history = answer([{"id": team, "samples": []}], [{"org_id": org, "subscriptions": files},
-                                                                  {"org_id": other, "subscriptions": elsewhere}])  # fmt: skip
+    elsewhere = [file("seat-z", (1, entry("seat-z", used=0)))]
+    operator = [{"org_id": ORG, "subscriptions": files}, {"org_id": OTHER, "subscriptions": elsewhere}]
+    state_of(hub).history = answer([{"id": team, "samples": []}], operator)
     # without the role the token files count nowhere: nothing measured
     assert points(tool.run("subscriptions", "history")[1])["12:00"] is None
     grant_inviter(hub, account.id, "operator")
-    platform_entry(hub, type="org_operator_subscriptions", org=org, granted=True)
+    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
     shown = points(tool.run("subscriptions", "history")[1])
     # seat-a 80 %, "Team" by its file 50 %, the blocked file 0 %; the file never read and the other org's do not count
     assert shown["12:00"] == pytest.approx((80 + 50 + 0) / 3)
-    # for Fable: the fullest of the factors; a file whose Fable figures the hub did not give counts in no total
-    files[0]["samples"][0]["entry"]["fable"] = None
-    files[1]["samples"][1]["entry"]["fable"]["release"] = text(at(60))
+    # for Fable: a file whose Fable figures the hub did not give counts in no total; a released one is used up
+    seat["fable"] = None
+    named["fable"] = {"used_percent": 50, "resets_at": None, "release": text(at(60))}
     assert points(tool.run("subscriptions", "history", "--fable")[1])["12:00"] == pytest.approx(0.0)
 
 
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
-    found = tool.run("subscriptions", "history")[1]
-    assert found["providers"] == []
+    assert tool.run("subscriptions", "history")[1]["providers"] == []
     good = sample(at(1), win("five_hour", 1))
-    for broken in (
+    reading: Json = good["reading"]
+    broken_samples: list[Json] = [
+        {"at": text(at(1))},
+        {**good, "at": "noon"},
+        {**good, "state": None},
+        {**good, "reading": {**reading, "windows": None}},
+        {**good, "reading": {**reading, "windows": ["noise"]}},
+        {**good, "reading": {**reading, "windows": [win("five_hour", True)]}},
+    ]
+    cases: list[Json] = [
         {"operator": []},
-        answer([{"id": "x", "samples": [{"at": text(at(1))}]}]),
-        answer([{"id": "x", "samples": [{**good, "at": "noon"}]}]),
-        answer([{"id": "x", "samples": [{**good, "state": None}]}]),
-        answer([{"id": "x", "samples": [{**good, "reading": {**good["reading"], "windows": None}}]}]),
-        answer([{"id": "x", "samples": [{**good, "reading": {**good["reading"], "windows": ["noise"]}}]}]),
-        answer([{"id": "x", "samples": [{**good, "reading": {**good["reading"], "windows": [win("five_hour", True)]}}]}]),
+        *(answer([{"id": "x", "samples": [found]}]) for found in broken_samples),
         {"subscriptions": [], "operator": None},
         {"subscriptions": [], "operator": ["noise"]},
-    ):
+    ]
+    for broken in cases:
         state_of(hub).history = broken
         assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid", broken
     grant_inviter(hub, account.id, "operator")
-    org = "01930001-0000-7000-8000-0000000000aa"
-    platform_entry(hub, type="org_operator_subscriptions", org=org, granted=True)
-    for items in (None, ["noise"], [{"label": "a", "samples": [{"at": text(at(1)), "entry": {"label": "a"}}]}]):
-        state_of(hub).history = answer([], [{"org_id": org, "subscriptions": items}])
+    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
+    unread: Json = {"label": "a", "samples": [{"at": text(at(1)), "entry": {"label": "a"}}]}
+    for items in (None, ["noise"], [unread]):
+        state_of(hub).history = answer([], [{"org_id": ORG, "subscriptions": items}])
         assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid", items

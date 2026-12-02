@@ -77,7 +77,7 @@ def _state(value: object) -> str:
 
 
 def _measured(
-    at: int, unreadable: bool, windows: list[Any], usage: str | None, fable: str | None, fable_windows: Any
+    at: int, unreadable: bool, windows: list[Any], *, usage: str | None, fable: str | None, fable_windows: Any
 ) -> dict[str, Any]:
     return {
         "at": at,
@@ -97,7 +97,8 @@ def record_sample(value: object) -> dict[str, Any]:
     if at is None or not isinstance(reading.get("unreadable"), bool):
         raise unverified("response_invalid")
     windows = _windows(reading.get("windows"))
-    return _measured(at, reading["unreadable"], windows, _state(value.get("state")), _state(value.get("fable_state")), None)
+    usage, fable = _state(value.get("state")), _state(value.get("fable_state"))
+    return _measured(at, reading["unreadable"], windows, usage=usage, fable=fable, fable_windows=None)
 
 
 def file_sample(value: object) -> dict[str, Any] | None:
@@ -110,16 +111,17 @@ def file_sample(value: object) -> dict[str, Any] | None:
         return None
     state = entry.get("state")
     counted = state in ("usable", "exhausted")
+    usage = state if counted else "other"
     used = entry.get("used_percent")
     windows = [] if used is None else [("fullest", float(used), _ms(entry.get("resets_at")))]
     fable = entry.get("fable")
     if not isinstance(fable, dict):
-        return _measured(at, not entry["readable"], windows, state if counted else "other", None, [])
+        return _measured(at, not entry["readable"], windows, usage=usage, fable=None, fable_windows=[])
     exhausted = state == "exhausted" or fable.get("release") is not None
     fable_state = "other" if not counted else "exhausted" if exhausted else "usable"
     fable_used = fable.get("used_percent")
     fable_windows = [] if fable_used is None else [("fullest", float(fable_used), _ms(fable.get("resets_at")))]
-    return _measured(at, not entry["readable"], windows, state if counted else "other", fable_state, fable_windows)
+    return _measured(at, not entry["readable"], windows, usage=usage, fable=fable_state, fable_windows=fable_windows)
 
 
 def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None:
@@ -205,7 +207,7 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     if not isinstance(answer.get("subscriptions"), list):
         raise unverified("response_invalid")
     records = {
-        str(item.get("id")): sorted((record_sample(value) for value in item.get("samples") or []), key=lambda x: x["at"])
+        str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
         for item in answer["subscriptions"]
         if isinstance(item, dict)
     }
@@ -214,8 +216,8 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     by_name = {label.lower(): samples for label, samples in files.items()}
     names = {str(entry.get("name")).lower() for entry in entries}
     rows = [(entry, records.get(entry["id"], []), by_name.get(str(entry.get("name")).lower(), [])) for entry in entries]
-    rows += [({"use": {"pool": True, "orgs": []}}, samples, []) for label, samples in files.items()
-             if label.lower() not in names]  # fmt: skip
+    pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
+    rows += [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
     points = []
     for start in range(since, until, step * 1000):
         end = start + step * 1000
@@ -229,8 +231,8 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
                 counted.append(found)
         points.append({"at": _text(start), "free_percent": sum(counted) / len(counted) if counted else None})
     providers = [{"provider": PROVIDER[0], "name": PROVIDER[1], "points": points}] if rows else []
-    return {"range": range_id, "since": _text(since), "until": _text(until), "step": step, "fable": fable,
-            "providers": providers}  # fmt: skip
+    span = {"since": _text(since), "until": _text(until), "step": step}
+    return {"range": range_id, **span, "fable": fable, "providers": providers}
 
 
 def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:

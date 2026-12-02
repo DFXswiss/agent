@@ -935,6 +935,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
+    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0061
+    "operator_sample": ("device_id", "label", "bucket"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),

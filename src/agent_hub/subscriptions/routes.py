@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: every own subscription with its newest reading and state (`store.rows_for`) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
-| `GET /v1/me/subscriptions/history` | `user`: the course of the readings of the own subscriptions and of the token files the caller's organizations are granted (`history.answer`, ADR-091 section 3c) |
+| `GET /v1/me/subscriptions/history` | `user`: the course of the readings ("net free", `history.answer`, ADR-091 §3c) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |

@@ -138,6 +138,7 @@ describe('parseHistory', () => {
               sample(T - 20 * MIN, [win('five_hour', 30)]),
               'noise',
               { ...sample(T, []), at: 'noon' },
+              { ...sample(T, []), at: T },
               { ...sample(T, []), reading: null },
               { ...sample(T, []), state: null },
               { ...sample(T, []), fable_state: null },
@@ -177,7 +178,7 @@ describe('parseHistory', () => {
           {
             org_id: ORG,
             subscriptions: [
-              { label: 'seat-b', samples: [{ at: 'noon', entry: entry('seat-b', T, 1) }, { at: iso(T) }] },
+              { label: 'seat-b', samples: [{ at: 'noon', entry: entry('seat-b', T, 1) }, { at: iso(T) }, 'noise'] },
             ],
           },
         ],
@@ -233,6 +234,8 @@ describe('rowsAt and historyChart', () => {
     row('team', { name: 'team' }),
     row('nameless'),
     row('operator:seat-a', { source: 'operator', name: 'seat-a' }),
+    // a token file listed now that has no sample in the range
+    row('operator:seat-new', { source: 'operator', name: 'seat-new' }),
     row('other', { provider: 'openai' }),
   ];
 
@@ -246,6 +249,7 @@ describe('rowsAt and historyChart', () => {
     expect(byKey.get('team')!.fableWindows).toEqual([{ window: FULLEST, usedPercent: 60, resetsAt: null }]);
     expect(byKey.get('nameless')!.reading).toBeNull();
     expect(byKey.get('operator:seat-a')!.usage).toEqual({ state: 'usable', binding: FULLEST, release: null });
+    expect(byKey.get('operator:seat-new')!.reading).toBeNull();
     expect(byKey.get('other')).toMatchObject({ reading: null, usage: null, fableUsage: null, fableWindows: null });
     // before every measurement: nothing
     expect(rowsAt(history, rows, T - 30 * MIN, T - 25 * MIN).every((item) => item.reading === null)).toBe(true);

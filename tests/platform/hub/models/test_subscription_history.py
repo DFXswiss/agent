@@ -111,8 +111,6 @@ def test_no_sample_without_a_record_of_the_owner_or_a_reading(keys: Keys) -> Non
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
     fetched = meter.time(-60)
-    # a record that does not exist: no reading, no sample
-    _reading(meter, writer, new_id(), fetched, window("seven_day", 1))
     # another owner's record with a reading of its own: the writer's report keeps nothing for it
     theirs = _further(meter, reader)
     meter.execute(
@@ -127,6 +125,9 @@ def test_no_sample_without_a_record_of_the_owner_or_a_reading(keys: Keys) -> Non
         history.record_reading(connection, UUID(writer.id), UUID(theirs))
         # an owner without a primary record: nothing for the primary form
         history.record_reading(connection, UUID(writer.id), None)
+    # a record that does not exist (the writer is measured for a further one): no reading, no sample
+    _further(meter, writer)
+    _reading(meter, writer, new_id(), fetched, window("seven_day", 1))
     # the primary record named as a further one: dropped like its reading
     primary = _primary(meter, writer)
     _reading(meter, writer, primary, fetched, window("seven_day", 1))
@@ -313,4 +314,4 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
         "/v1/me/subscriptions/history", params={"since": query["since"], "step": "60"}, extensions={"contract": False}
     )
     assert refused.status_code == 400
-    assert refused.json()["code"] == "request_invalid"
+    assert refused.json()["error"] == "request_invalid"

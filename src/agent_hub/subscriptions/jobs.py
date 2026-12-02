@@ -1,6 +1,6 @@
-"""Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course of
-"net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the monitoring's
-rollup pass."""
+"""Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
+of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
+monitoring's rollup pass."""
 
 from __future__ import annotations
 
