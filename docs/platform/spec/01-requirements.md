@@ -115,10 +115,10 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | R-6.6 | [§6 b3](../KONZEPT.md#k-6-b3) | `agent.dfx.swiss` shows current state and time-precise events also on smartphones. | Responsive UI, mobile emulation tests; event times shown as absolute local `HH:MM:SS.mmm` (relative only as secondary label, 06 §12.4). | WEB | 06 | E2E-29, E2E-58 |
 | R-6.7 | [§6 b4](../KONZEPT.md#k-6-b4) | Every action, change and execution is logged with actor, time, task, session, workgroup, device, target, result and changes. | Hash-chained `audit` table (metadata) + reference to the encrypted event holding the change. | HUB, RUN | 02 §2.9 | E2E-15  (asserts `audit.event_id` links to the encrypted change event), E2E-47 |
 | R-6.8 | [§6 b5](../KONZEPT.md#k-6-b5) (proposal) | Append-only event log with replay after connection interruptions. | **Adopted**: append-only events, gapless outbox `origin_seq`, per-scope cursors, resume. ADR-013. | HUB, RUN, WEB | 03 §5, §6, 02 §3 | E2E-14, E2E-33 |
-| R-6.9 | [§6 b5](../KONZEPT.md#k-6-b5) | Absolutely delay-free network synchronisation cannot be guaranteed. | Expressed as latency targets: SSE p95 < 300 ms on LAN, terminal live < 1 s. | HUB, WEB | 03 §5 | PERF-03, PERF-04, E2E-14 |
+| R-6.9 | [§6 b5](../KONZEPT.md#k-6-b5) | Absolutely delay-free network synchronisation cannot be guaranteed. | Expressed as a latency target: SSE p95 < 300 ms on LAN (the terminal target went with the terminal view, KONZEPT E-46). | HUB, WEB | 03 §5 | PERF-03, E2E-14 |
 | R-6.10 | [§6 b6](../KONZEPT.md#k-6-b6) | Default view: chat with prompts and results. | | WEB | 06 | E2E-13 |
-| R-6.11 | [§6 b7](../KONZEPT.md#k-6-b7) | Additional native Claude Code session view: full live terminal output and history. | asciicast capture, encrypted `session.terminal` events, xterm.js view. ADR-016. | GST, WEB | 05, 06 | E2E-12 |
-| R-6.12 | [§6 b7](../KONZEPT.md#k-6-b7) | That view is read-only; prompts are entered only via the default view. | No input path; typed text is refused by the prompt-origin hook. | WEB, GST | 05 §5 | E2E-12, E2E-35 |
+| R-6.11 | [§6 b7](../KONZEPT.md#k-6-b7) | Additional native Claude Code session view: full live terminal output and history. | The full session as text in the tab "Claude Code" (prompts, outputs, tool calls, hook decisions); [E-46](../KONZEPT.md#e-46) superseded the terminal recording of ADR-016. | GST, WEB | 05, 06 | U-WEB-claude-code, U-HUB-text-only |
+| R-6.12 | [§6 b7](../KONZEPT.md#k-6-b7) | That view is read-only; prompts are entered only via the default view. | No input path; typed text is refused by the prompt-origin hook. | WEB, GST | 05 §5 | E2E-35 |
 
 ## R-7 Monitoring
 
@@ -337,7 +337,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 | R-P.2 | New packages in the existing repos, consistent with the code base, reuse of proven building blocks, legacy code untouched. | all | 00 §5, §7 | CON-04, U-HUB-legacy-untouched, U-RUN-legacy-untouched |
 | R-P.3 | 100 % line and branch coverage for all new code, technically enforced. | all | 07 §3 | coverage gates in `make platform-ci` and CI |
 | R-P.4 | Every requirement has at least one E2E test. | E2E | 01 §coverage check | traceability test `e2e/platform/test_traceability.py` |
-| R-P.5 | Hermetic main suite: real Claude Code against the model double, GitHub and mail doubles, passkey via virtual authenticator, real Lima VMs. | E2E, DBL | 07 §5 | E2E-01..E2E-40 (network egress check) |
+| R-P.5 | Hermetic main suite: real Claude Code against the model double, GitHub and mail doubles, passkey via virtual authenticator, real Lima VMs. | E2E, DBL | 07 §5 | E2E-01..E2E-11, E2E-13..E2E-40 (network egress check) |
 | R-P.6 | A few live tests (OpenRouter/DeepSeek, GitHub test repository, subscription read-only). | E2E | 07 §6 | LIVE-01..LIVE-04 |
 | R-P.7 | Topologies T1 (single device) and T2 (hub on second device, runner on runner device). | E2E | 07 §5 | E2E-32, all E2E marked "both" |
 | R-P.8 | Everything built and tested on localhost / work devices; no production deployment, no tunnel changes. | E2E | 07 §7 | E2E-32 (asserts no non-LAN egress) |

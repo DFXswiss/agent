@@ -83,7 +83,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/pulls/PullRow.tsx': {
     count: 2,
     reason: 'findings and overlapping pull requests of one migration check (one per migration file, HOT-54)',
-  },  'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
+  },
+  'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
     reason: 'mailboxes of the user (at most 100, ADR-099 section 2)',
   },
