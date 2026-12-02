@@ -1,5 +1,6 @@
 // The AI agent that an invitation with pairing connects (11-agent-access.md section 5.2): its name and computer as
-// the link states them, that it gets full access and becomes the main orchestrator, and the warning of `/connect`.
+// the link states them, that it gets full access and becomes one of the user's orchestrators, and the warning of
+// `/connect`.
 // Creating the passkey is the confirmation: the sign-in after it is the pairing-tagged ceremony, and `/connect`
 // finishes the pairing once the account is ready.
 //

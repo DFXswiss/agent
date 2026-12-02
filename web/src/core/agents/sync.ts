@@ -13,12 +13,23 @@ import { current, type JobContext, type JobRun } from '../jobs/index';
 import { verifyOrgLog } from '../jobs/log-verify';
 import { verifiedLogs } from '../jobs/credential-rewrap';
 
+/** The fields of an `agent_add`. */
+export type AgentAdd = Extract<LogFields, { type: 'agent_add' }>;
+
+/** An active own-identity agent of the hub's list: its generation and – with a certificate that verifies – its
+ *  `agent_add`. */
+export interface HubAgent {
+  readonly id: string;
+  readonly gen: number;
+  readonly add?: AgentAdd | null;
+}
+
 /** What the hub's list says about the user's agents. */
 export interface HubAgents {
   /** Agents the hub has revoked or let expire. */
   readonly revoked: ReadonlySet<string>;
-  /** The newest active own-identity agent, its generation and – with a certificate that verifies – its `agent_add`. */
-  readonly active: { readonly id: string; readonly gen: number; readonly add?: LogFields | null } | null;
+  /** Every active own-identity agent (ADR-432: any number), by generation. */
+  readonly active: readonly HubAgent[];
 }
 
 /**
@@ -30,7 +41,7 @@ async function certifiedAdd(
   user: string,
   userSig: Uint8Array,
   confirmed: Readonly<Record<string, string>>,
-): Promise<LogFields | null> {
+): Promise<AgentAdd | null> {
   if (!isRecord(row.pub) || typeof row.cert !== 'string' || confirmed[row.agent_id] !== row.cert) return null;
   const fields = { agent: row.agent_id, pub: row.pub, user, gen: row.gen };
   try {
@@ -55,12 +66,14 @@ export async function hubAgents(
   const revoked = new Set(
     rows.filter((row) => row.state === 'revoked' || row.state === 'expired').map((r) => r.agent_id),
   );
-  const found = rows.find((row) => row.state === 'active' && row.own_identity === true && typeof row.gen === 'number');
-  if (found === undefined) return { revoked, active: null };
-  return {
-    revoked,
-    active: { id: found.agent_id, gen: found.gen!, add: await certifiedAdd(found, user, userSig, confirmed) },
-  };
+  const found = rows
+    .filter((row) => row.state === 'active' && row.own_identity === true && typeof row.gen === 'number')
+    .sort((a, b) => a.gen! - b.gen!);
+  const active: HubAgent[] = [];
+  for (const row of found) {
+    active.push({ id: row.agent_id, gen: row.gen!, add: await certifiedAdd(row, user, userSig, confirmed) });
+  }
+  return { revoked, active };
 }
 
 /** The agent an entry adds (`agent_add`, or the `agent` member of `genesis`/`accept`) and its user, or null. */
@@ -70,7 +83,7 @@ function addedAgent(body: Readonly<Record<string, unknown>>): Record<string, unk
 }
 
 /** The `agent_add` fields of agent `id` with generation `gen` of `user` as a verified log names it, or null. */
-export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: string, gen: number): LogFields | null {
+export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: string, gen: number): AgentAdd | null {
   for (const log of logs) {
     for (const { body } of log.entries) {
       const added = addedAgent(body);
@@ -83,14 +96,18 @@ export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: strin
 }
 
 /**
- * May agent `agent` of generation `gen` be added to this state: unknown here or removed only with its user (section
- * 9.2), and newer than the user's active agent.
+ * May agent `agent` of generation `gen` be added `alongside` to this state (ADR-432): unknown here or removed only with
+ * its user (section 9.2), its generation different from that of every other agent of the user in the log (and of the
+ * agents `planned` in the same batch) and above that of every agent of the user added without `alongside`.
  */
-function addable(state: OrgState, user: string, agent: string, gen: number): boolean {
+function addable(state: OrgState, user: string, agent: string, gen: number, planned: readonly number[]): boolean {
   const known = state.principals.get(agent);
-  if (known !== undefined && !known.removedWithUser) return false;
-  const active = state.activeAgent(user);
-  return active === null || active.gen! < gen;
+  if (known !== undefined && (!known.removedWithUser || known.parent !== user)) return false;
+  if (planned.includes(gen)) return false;
+  return state
+    .agentsOf(user)
+    .filter((other) => other.id !== agent)
+    .every((other) => other.gen !== gen && (other.alongside || other.gen! < gen));
 }
 
 /** The batch of this org (module comment), or null; `logs` are the verified logs of all the user's orgs. */
@@ -99,13 +116,21 @@ export function agentsPlanner(hub: HubAgents, logs: readonly VerifiedLog[]): Pla
     const state = log.state;
     const others = logs.filter((other) => other.state.org !== state.org);
     const revoked = new Set([...revokedAgents([...others.map((other) => other.state), state]), ...hub.revoked]);
-    const active = state.activeAgent(me);
-    if (active !== null && revoked.has(active.id)) return { entries: [{ type: 'remove', subject: active.id }] };
-    const wanted = hub.active;
-    if (wanted === null || revoked.has(wanted.id) || active?.id === wanted.id) return null;
-    if (!addable(state, me, wanted.id, wanted.gen)) return null;
-    const add = agentAddOf([...others, log], me, wanted.id, wanted.gen) ?? wanted.add ?? null;
-    return add === null ? null : { entries: [add] };
+    const active = state.activeAgents(me);
+    const gone = active.filter((agent) => revoked.has(agent.id));
+    if (gone.length > 0) return { entries: gone.map((agent) => ({ type: 'remove', subject: agent.id })) };
+    const present = new Set(active.map((agent) => agent.id));
+    const entries: LogFields[] = [];
+    const planned: number[] = [];
+    for (const wanted of hub.active) {
+      if (revoked.has(wanted.id) || present.has(wanted.id)) continue;
+      if (!addable(state, me, wanted.id, wanted.gen, planned)) continue;
+      const add = agentAddOf([...others, log], me, wanted.id, wanted.gen) ?? wanted.add ?? null;
+      if (add === null) continue;
+      entries.push({ ...add, alongside: true });
+      planned.push(wanted.gen);
+    }
+    return entries.length === 0 ? null : { entries };
   };
 }
 

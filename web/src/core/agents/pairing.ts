@@ -13,10 +13,9 @@
 //    `pairing_gesture_required` (a new passkey gesture) sends the same values, so a confirmation that reached the hub
 //    but whose answer was lost is answered alike, not `id_conflict`.
 // 4. `confirmationBatches`: per organization of the user (`GET /v1/me`), one append batch built from the verified log
-//    by `buildBatch` (`agent_add` by the user; when the user's previous main orchestrator is in that log it has a
-//    lower generation and is replaced at the same `seq`, so the batch also rotates R and wraps the new epochs for every
-//    remaining reader; every epoch the browser holds of every scope the user reads is wrapped to the new agent), and
-//    `cred_wraps`: every epoch of the user's `CK` the browser opens, wrapped to the agent.
+//    by `buildBatch` (`agent_add` by the user with `alongside: true`, ADR-432: the agent is added next to the user's
+//    other agents, which stay; every epoch the browser holds of every scope the user reads is wrapped to the new
+//    agent), and `cred_wraps`: every epoch of the user's `CK` the browser opens, wrapped to the agent.
 // 5. `confirmPairing`: `POST /v1/me/agents`, signed by the session of the pairing-tagged login ceremony. The log job of
 //    every org runs first (with the jobs it starts: agents, credential-key rotation), and the batches and CK wraps are
 //    built and sent under the CK lock (`exclusive`), so a rotation the jobs owe never races the confirmation; after
@@ -24,7 +23,7 @@
 //    confirmation rebuilt (at most `BATCH_ATTEMPTS` times). Then the logs are read again from the hub (the hub may have
 //    answered a repeat without applying its batches), the confirmed agent and its certificate are remembered in this
 //    browser's preferences (`Prefs.confirmedAgents`), the new scope keys of a batch the hub applied are kept, and the
-//    user's `CK` is rotated when the verified logs owe it (a replaced orchestrator lost its entitlement:
+//    user's `CK` is rotated when the verified logs owe it (an agent revoked meanwhile lost its entitlement:
 //    `rotateCredentialKey`, remembered as handled), before the page hands over to the agent.
 // 6. `loopbackForm`: the top-level form POST the same tab submits to the agent's loopback listener; only there does
 //    `r` leave the browser. `r` is a form field, never part of a URL (it would stay in the browser history).
@@ -197,6 +196,7 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
     pub: agent.pub,
     gen: agent.gen,
     cert: agent.cert,
+    alongside: true,
   };
   const ts = formatTime(context.now());
   const batches: ConfirmBatch[] = [];
@@ -230,7 +230,7 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
 function keepKeys(store: Store, org: string, built: BuiltBatch): void {
   const log = orgEntry(store.getState().orgs, org).log;
   if (log?.head.hash !== built.log.head.hash) return;
-  // every scope the batch rotates is one the replaced agent read through the user: the user reads it too
+  // every scope the batch rotates (a rotation the log still owed) is one the user reads
   const keys = new Map(built.newKeys.map((key) => [epochKey(key.scope, key.scope_id, key.epoch), key.key]));
   addKeys(store, org, keys);
 }

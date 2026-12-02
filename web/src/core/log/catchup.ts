@@ -4,8 +4,8 @@
 //
 // Any key holder computes from the verified log the recipients that are entitled to the current epoch of a scope
 // but have no wrap yet. Older epochs are wrapped only on request (section 5.10), with one exception: an admin that
-// reads a workgroup by inheritance gets every epoch of it (`catchUpEpochs`, ADR-058 section 2). The active agent of a
-// user (ADR-082 section 9.4) gets what its user gets, and in addition every slot its user has since its current
+// reads a workgroup by inheritance gets every epoch of it (`catchUpEpochs`, ADR-058 section 2). Each active agent of
+// a user (ADR-082 section 9.4, ADR-432) gets what its user gets, and in addition every slot its user has since its current
 // membership (`agentSlots`: also older epochs delivered on request or after a promotion, but none current before the
 // user's last `accept`/`admit`; for `cred` every CK epoch the owner has a wrap of). A person of the support roster
 // (ADR-096) gets every epoch of every workgroup released to support (`supportSlots`), so a person that joins support
@@ -58,13 +58,14 @@ export function compatSkip(state: OrgState, wrapper: string, slot: WrapSlot): bo
   );
 }
 
-/** Every slot of a user implies the same slot for the user's active agent (ADR-082 section 9.4). */
+/** Every slot of a user implies the same slot for each of the user's active agents (ADR-082 section 9.4, ADR-432),
+ *  for the epochs since the user's current membership. */
 export function agentSlots(log: VerifiedLog, existing: Iterable<WrapSlot>): WrapSlot[] {
   const state = log.state;
   return [...existing].flatMap((slot) => {
-    const agent = state.activeAgent(slot.recipient);
-    if (agent === null || slot.epoch < joinedEpoch(log, slot.recipient, slot.scope, slot.scope_id)) return [];
-    return [{ ...slot, recipient: agent.id }];
+    const agents = state.activeAgents(slot.recipient);
+    if (agents.length === 0 || slot.epoch < joinedEpoch(log, slot.recipient, slot.scope, slot.scope_id)) return [];
+    return agents.map((agent) => ({ ...slot, recipient: agent.id }));
   });
 }
 
@@ -138,7 +139,9 @@ export function missingCredWraps(
   const skip = [...excluded];
   const states = logs.map((log) => log.state);
   const readers = credReaders(states, owner, skip);
-  const agents = new Set(states.flatMap((state) => state.activeAgent(owner)?.id ?? []).filter((id) => readers.has(id)));
+  const agents = new Set(
+    states.flatMap((state) => state.activeAgents(owner).map((agent) => agent.id)).filter((id) => readers.has(id)),
+  );
   const owned = known.filter((slot) => slot.scope === CRED && slot.scope_id === owner && slot.recipient === owner);
   const older = owned.flatMap((slot) => [...agents].map((agent) => ({ ...slot, recipient: agent })));
   const current = [...readers].map((recipient) => ({ scope: CRED, scope_id: owner, epoch: currentEpoch, recipient }));

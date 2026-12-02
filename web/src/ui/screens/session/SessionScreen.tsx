@@ -3,7 +3,7 @@
 // the former tab `terminal` opens the chat, the first tab), **Children** (its subagent sessions,
 // `children/ChildrenTab.tsx`) and **Browser** (the session's platform browser: live picture and action record,
 // `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
-// session my main orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
+// session an orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
 // session are read newest page first, older pages on "Load more" (`useChatPaging`).
 import { lazy, Suspense, useEffect, useMemo } from 'react';

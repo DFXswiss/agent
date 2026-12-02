@@ -199,6 +199,23 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       data.agents_valid.projections,
       'agents projections',
     );
+    // ADR-432: several agents of one user (`alongside`), the revocation of one of them, the old form still replacing;
+    // the revoked agents and the credential readers (by user) of its final state
+    const alongside = await ctx.log({ ...data.alongside_valid, founder: data.founder });
+    same(
+      alongside.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.alongside_valid.heads,
+      'alongside heads',
+    );
+    same(
+      alongside.states.map((s) => s.projection()),
+      data.alongside_valid.projections,
+      'alongside projections',
+    );
+    same([...wraps.revokedAgents([alongside.state])].sort(), data.alongside_valid.revoked_agents, 'alongside revoked');
+    for (const [user, readers] of Object.entries(data.alongside_valid.cred_readers as Record<string, string[]>)) {
+      same([...wraps.credReaders([alongside.state], user)].sort(), readers, `alongside cred readers ${user}`);
+    }
     // ADR-096: releases to support (read, write, revoked with rotation, archived)
     const support = await ctx.log({ ...data.support_valid, founder: data.founder });
     same(
@@ -219,7 +236,14 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     );
     same(Object.hasOwn(data.support_valid.projections[7], 'support'), false, 'no release yet');
     same(data.support_valid.projections[8].support[0].access, 'read', 'first release');
-    const all = [...log.entries, ...admitted.entries, ...orgwide.entries, ...agents.entries, ...support.entries];
+    const all = [
+      ...log.entries,
+      ...admitted.entries,
+      ...orgwide.entries,
+      ...agents.entries,
+      ...alongside.entries,
+      ...support.entries,
+    ];
     const types = new Set(all.map((entry) => entry.body.type));
     same([...types].sort(), [...LOG_TYPES].sort(), 'every entry type');
     // ADR-075: a device assigned to the organization reads every workgroup, also a later one; ending the

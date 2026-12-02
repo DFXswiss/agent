@@ -481,7 +481,7 @@
   },
   "orchestrator_unavailable": {
     "title": "Not possible for this session",
-    "body": "Only a running main session of your own task in your private organization on DFX hardware can become your main orchestrator.",
+    "body": "Only a running main session of your own task in your private organization on DFX hardware can become one of your orchestrators.",
     "action": "Open such a session, or connect your AI agent from your computer."
   },
   "origin_mismatch": {

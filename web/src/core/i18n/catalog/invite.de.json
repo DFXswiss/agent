@@ -32,7 +32,7 @@
   "recovery.continue": "Weiter",
   "unlock.other-account": "Dieser Passkey gehört zu einem anderen Konto. Wählen Sie den eben erstellten Passkey.",
   "agent.title": "Ihr KI-Agent wird verbunden",
-  "agent.main": "Mit dem Anlegen Ihres Passkeys wird dieser Agent auch als Ihr Hauptorchestrator verbunden. Sonst müssen Sie nichts tun.",
+  "agent.main": "Mit dem Anlegen Ihres Passkeys wird dieser Agent auch als einer Ihrer Orchestratoren verbunden. Sonst müssen Sie nichts tun.",
   "agent.display-name": "Ihr Anzeigename: {name} (von Ihrem Agenten vorgeschlagen; Sie können ihn später in den Einstellungen ändern).",
   "missing.title": "Der Einladungslink ist in diesem Tab nicht mehr vorhanden",
   "missing.body": "Das passiert zum Beispiel nach dem Neuladen der Seite. Sie sind noch nirgends beigetreten. Öffnen Sie den Einladungslink noch einmal.",

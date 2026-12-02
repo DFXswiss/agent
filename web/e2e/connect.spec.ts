@@ -58,7 +58,7 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
   await expect(page.getByTestId('connect.access')).toHaveText(
     'This agent receives full access to your account and can do everything you can.',
   );
-  await expect(page.getByTestId('connect.main')).toContainText('It becomes your main orchestrator.');
+  await expect(page.getByTestId('connect.main')).toContainText('It becomes one of your orchestrators.');
   await expect(page.getByTestId('connect.warning')).toHaveText(
     'Only confirm if you have just asked your AI agent on this computer to connect.',
   );
@@ -88,7 +88,7 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
   await expect(first).toHaveAttribute('data-state', 'active');
   await expect(first.getByTestId('agents.item.name')).toHaveText('Claude Code');
   await expect(first.getByTestId('agents.item.host')).toHaveText('on Büro-Mac');
-  await expect(first.getByTestId('agents.item.replaces')).toHaveCount(0);
+  await expect(first.getByTestId('agents.item.kind')).toHaveText('Local');
   await expect(first.getByTestId('agents.item.state')).toHaveText('Active');
 
   // the agent got the user's public keys and its certificate, never the identity, and is the user's agent in the log
@@ -103,7 +103,7 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
     claimedBody.user_ct as string,
   );
   expect({ kem: anchor.kem, sig: anchor.sig }).toEqual(user.identity.public());
-  expect((await user.log(ada.org)).state.activeAgent(user.userId)?.id).toBe(agent.id);
+  expect((await user.log(ada.org)).state.activeAgents(user.userId).map((found) => found.id)).toEqual([agent.id]);
   // the agent writes on the org whiteboard with its own key: the page names it as the agent of its user
   expect(await agent.writeBoard(await user.log(ada.org), null, 'Noted by the agent')).toBe(200);
   await navigateInApp(page, `/o/${ada.org}/whiteboard`);
@@ -117,7 +117,7 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
   const second = await TestAgent.pair(origin);
   expect((await agent.confirm(second, user.userId, await Identity.generate(), 'Helper')).status).toBe(403);
 
-  // the user confirms the second pairing with the passkey: the page names the agent it replaces and asks once more
+  // the user confirms the second pairing with the passkey: it is added next to the first one (ADR-432), no question
   let claimedSecond: { status: number; body: unknown } | null = null;
   const handoverSecond = catchHandover(page, origin, async (handed) => {
     claimedSecond = await second.claim(handed.fields.get('r')!, handed.fields.get('u')!);
@@ -129,36 +129,27 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
   await expect(page.getByTestId('connect.message')).toContainText('Personal message of the agent');
   await expect(page.getByTestId('connect.message.text')).toHaveText(message);
   await expect(page.getByTestId('connect.message').locator('a, b')).toHaveCount(0);
-  await page.getByTestId('connect.confirm').click();
-  await expect(page.getByTestId('connect.replaces')).toHaveText(
-    'Replaces “Claude Code”, your current main orchestrator. “Claude Code” is disconnected at once.',
-  );
   await expect(page.getByTestId('connect.access')).toBeVisible();
-  await page.getByTestId('connect.replace.confirm').click();
+  await expect(page.getByTestId('connect.replaces')).toHaveCount(0);
+  await page.getByTestId('connect.confirm').click();
   expect((await handoverSecond).fields.get('p')).toBe(second.id);
   expect(claimedSecond!.status).toBe(200);
-  // the replaced agent is revoked at once
-  expect((await agent.request('GET', '/v1/agent/me')).status).toBe(401);
+  // the first agent stays connected
+  expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
 
   await expect(page).toHaveURL(/\/login\?next=/);
   await page.getByTestId('login.submit').click();
   const helper = page.locator(`[data-testid="agents.item"][data-agent="${second.id}"]`);
-  await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveAttribute(
-    'data-agent',
-    second.id,
-  );
+  await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveCount(2);
   await expect(helper).toHaveAttribute('data-state', 'active');
-  // the replaced agent is out of the log, whose keys were replaced in the same batch
-  const replaced = (await user.log(ada.org)).state;
-  expect(replaced.activeAgent(user.userId)?.id).toBe(second.id);
-  expect(replaced.member(agent.id)).toBeNull();
-  expect(replaced.epoch('org', ada.org)).toBe(2);
-  await expect(helper.getByTestId('agents.item.replaces')).toHaveText('Replaced Claude Code');
-  await expect(page.getByTestId('agents.history').locator(`[data-agent="${agent.id}"]`)).toHaveAttribute(
-    'data-state',
-    'revoked',
-  );
-  await expect(first.getByTestId('agents.item.disconnect')).toHaveCount(0);
+  await expect(first).toHaveAttribute('data-state', 'active');
+  // both are agents of the user in the log; nothing was rotated
+  const both = (await user.log(ada.org)).state;
+  expect(both.activeAgents(user.userId).map((found) => found.id)).toEqual([agent.id, second.id]);
+  expect(both.member(second.id)!.alongside).toBe(true);
+  expect(both.epoch('org', ada.org)).toBe(1);
+  await expect(page.getByTestId('agents.item.replaces')).toHaveCount(0);
+  await expect(first.getByTestId('agents.item.disconnect')).toHaveCount(1);
   // the account audit marks what the first agent did
   await expect(
     page.getByTestId('agents.activity.row.who').filter({ hasText: 'by agent Claude Code' }).first(),
@@ -187,9 +178,10 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
   );
   await page.getByTestId('agents.dialog.cancel').click();
 
-  // the main orchestrator disconnects itself: the user is notified (account-level notification)
+  // one orchestrator disconnects itself: the user is notified (account-level notification); the other one stays
   expect((await second.request('DELETE', `/v1/me/agents/${second.id}`)).status).toBe(200);
   expect((await second.request('GET', '/v1/agent/me')).status).toBe(401);
+  expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
   await page.goto('/notifications');
   await page.getByTestId('login.submit').click();
   const notice = page.locator('[data-testid="notifications.item"][data-kind="agent.account_change"]').first();
@@ -197,11 +189,15 @@ test('connects the main orchestrator with one gesture; a second one replaces it;
   await notice.click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(helper).toHaveAttribute('data-state', 'revoked');
-  await expect(page.getByTestId('agents.main.none')).toBeVisible();
-  await expect(page.getByTestId('agents.disconnect-all')).toHaveCount(0);
-  // the user's browser removed the revoked agent from the log with its rotations (job "agents")
+  await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveAttribute(
+    'data-agent',
+    agent.id,
+  );
+  // the user's browser removed the revoked agent from the log with its rotations (job "agents"); the first stays
   await expect.poll(async () => (await user.log(ada.org)).state.member(second.id)).toBeNull();
-  expect((await user.log(ada.org)).state.epoch('org', ada.org)).toBe(3);
+  const after = (await user.log(ada.org)).state;
+  expect(after.epoch('org', ada.org)).toBe(2);
+  expect(after.activeAgents(user.userId).map((found) => found.id)).toEqual([agent.id]);
 });
 
 test('a forged fingerprint, an unknown pairing and a malformed link are refused', async ({ page, baseURL }) => {
@@ -322,7 +318,7 @@ test('connects an agent on another computer with the two codes; notification, ba
   const banner = page.getByTestId('shell.remote-agent');
   await expect(banner).toContainText('Your main orchestrator runs on another computer (build-server), connected');
   const notice = page.locator('[data-testid="notifications.item"][data-kind="agent.account_change"]').first();
-  await expect(notice).toHaveText(/An AI agent on another computer \(“Claude Code”\) became your main orchestrator/);
+  await expect(notice).toHaveText(/An AI agent on another computer \(“Claude Code”\) became one of your orchestrators/);
   await notice.click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(banner).toBeVisible();
@@ -372,7 +368,7 @@ test('an invitation asks for the agent code before the passkey is created', asyn
   expect((me.body as { orgs: unknown[] }).orgs).toHaveLength(1);
 });
 
-test('a member without admin right replaces its orchestrator; the batch of the org rotates what the first one read', async ({
+test('a member without admin right adds a second orchestrator next to the first one', async ({
   page,
   baseURL,
   newContext,
@@ -393,25 +389,24 @@ test('a member without admin right replaces its orchestrator; the batch of the o
   await joinWithCode(member, origin, code, 'Bob Member');
   expect((await admin.log(ada.org)).state.isAdmin(member.userId)).toBe(false);
 
-  const connect = async (agent: TestAgent, replaces: boolean) => {
+  const connect = async (agent: TestAgent) => {
     let status = 0;
     const handover = catchHandover(bobPage, origin, async (sent) => {
       status = (await agent.claim(sent.fields.get('r')!, sent.fields.get('u')!)).status;
     });
     await bobPage.goto(`/connect#${await agent.fragment()}`);
     await bobPage.getByTestId('connect.confirm').click();
-    if (replaces) await bobPage.getByTestId('connect.replace.confirm').click();
     await handover;
     expect(status).toBe(200);
   };
+  const ids = async () => (await admin.log(ada.org)).state.activeAgents(member.userId).map((found) => found.id);
   const first = await TestAgent.pair(origin);
-  await connect(first, false);
-  expect((await admin.log(ada.org)).state.activeAgent(member.userId)?.id).toBe(first.id);
+  await connect(first);
+  expect(await ids()).toEqual([first.id]);
   const second = await TestAgent.pair(origin);
-  await connect(second, true);
+  await connect(second);
+  expect(await ids()).toEqual([first.id, second.id]);
   const state = (await admin.log(ada.org)).state;
-  expect(state.activeAgent(member.userId)?.id).toBe(second.id);
-  expect(state.member(first.id)).toBeNull();
-  expect(state.epoch('org', ada.org)).toBe(2);
+  expect(state.epoch('org', ada.org)).toBe(1);
   expect(state.pendingScopes()).toEqual([]);
 });

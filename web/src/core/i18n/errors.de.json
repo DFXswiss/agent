@@ -481,7 +481,7 @@
   },
   "orchestrator_unavailable": {
     "title": "Für diese Session nicht möglich",
-    "body": "Nur eine laufende Haupt-Session deiner eigenen Aufgabe in deiner privaten Organisation auf DFX-Hardware kann dein Hauptorchestrator werden.",
+    "body": "Nur eine laufende Haupt-Session deiner eigenen Aufgabe in deiner privaten Organisation auf DFX-Hardware kann einer deiner Orchestratoren werden.",
     "action": "Öffne eine solche Session oder verbinde deinen KI-Agenten von deinem Computer aus."
   },
   "origin_mismatch": {

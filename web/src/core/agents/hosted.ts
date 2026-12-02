@@ -15,8 +15,8 @@
 //    request (`requestOrchestrator`), the keys the session's device registers (`waitForPairing`), the check of the
 //    private organization, the keys' fingerprint and the device's signature under the device key of the verified
 //    platform log (`checkSessionPairing`; `pairing_mismatch` stops here), the confirmation (`preparePairing`,
-//    `confirmPairing`: certificate, one batch per organization with the replacement of the previous main orchestrator),
-//    the signed handover (`handOver`) and the session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
+//    `confirmPairing`: certificate, one batch per organization that adds the agent next to the user's other agents,
+//    `alongside`, ADR-432 – the user's local agents stay connected), the signed handover (`handOver`) and the session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
 // 5. The answer names the organization and the session; the page opens it.
 //
 // Without an unlocked identity the step is the normal sign-in (`unauthorized`; the page sends the user to the login

@@ -1,12 +1,12 @@
-// The dialog "Make this session my main orchestrator" (11-agent-access.md section 11, ADR-082 sections 6.3 and 9.8).
-// On opening it asks the session's runner for keys (`requestOrchestrator`) and waits for the
+// The dialog "Make this session an orchestrator" (11-agent-access.md section 11, ADR-082 sections 6.3 and 9.8,
+// ADR-432). On opening it asks the session's runner for keys (`requestOrchestrator`) and waits for the
 // pairing (`waitForPairing`), then checks in the verified log that the organization is the user's private one and the
 // device's signature over the keys' fingerprint under the device key of
-// the verified platform log (`checkSessionPairing`; else `pairing_mismatch`). It names the session, its device, the
-// main orchestrator it replaces ("Replaces “X”", from the user's agent list) and says that the session gets full
-// access and that its key stays inside the session on DFX hardware and ends with it. "Confirm with passkey" runs the
+// the verified platform log (`checkSessionPairing`; else `pairing_mismatch`). It names the session and its device and
+// says that the session gets full access next to the user's other orchestrators and that its key stays inside the
+// session on DFX hardware and ends with it. "Confirm with passkey" runs the
 // login ceremony tagged with the pairing, unlocks the identity (without PRF: `prf_missing`), confirms exactly like a
-// connected agent (`preparePairing`, `confirmPairing`: certificate, one batch per organization with the replacement,
+// connected agent (`preparePairing`, `confirmPairing`: certificate, one batch per organization `alongside`,
 // credential-key wraps) and then sends the signed handover (`handOver`). It waits for the session's claim by reading
 // the agent list every `CLAIM_POLL_MS` (connected / failed). `pairing_gesture_required` and a cancelled ceremony offer
 // the gesture again with the same confirmation values.
@@ -32,10 +32,8 @@ import {
 import type { Identity } from '../../../core/crypto/keys';
 import { HubError } from '../../../core/net/signedFetch';
 import { verifiedPlatform } from '../../../core/org/batch';
-import { mainOrchestrator } from '../../../core/store/slices/agents';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
-import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { unlockSignIn } from '../../prf-missing/device';
 import { useAppEnv } from '../../shell/context';
@@ -73,14 +71,12 @@ export default function OrchestratorDialog({
   const pairing = useRef<Pairing | null>(null);
   const prepared = useRef<PreparedPairing | null>(null);
   const live = useRef(true);
-  const replaces = useStore((state) => mainOrchestrator(state.agents.entries, pairing.current?.pairingId), app.store);
   const waiting = status.step === 'handover' && status.outcome === 'waiting';
 
   // ask the runner for keys and check them (module comment)
   useEffect(() => {
     live.current = true;
     const prepare = async () => {
-      if (app.store.getState().me.identity !== null) void loadAgents(app.tasks);
       const asked = await requestOrchestrator(app.client, session);
       const view = await waitForPairing(app.client, asked, { now: Date.now, sleep, live: () => live.current });
       const state = orgEntry(app.store.getState().orgs, org).log?.state ?? null;
@@ -166,13 +162,6 @@ export default function OrchestratorDialog({
       <p className="text-sm text-gray-700" data-testid="orchestrator.key">
         {t('session.orchestrator.key')}
       </p>
-      {replaces !== null && (
-        <p className="font-semibold" data-testid="orchestrator.replaces" data-agent={replaces.agentId}>
-          {replaces.label === null
-            ? t('session.orchestrator.replaces-unknown')
-            : t('session.orchestrator.replaces', { name: replaces.label.name })}
-        </p>
-      )}
       {status.step === 'preparing' && (
         <p role="status" data-testid="orchestrator.preparing">
           {t('session.orchestrator.preparing')}

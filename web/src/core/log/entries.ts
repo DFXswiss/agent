@@ -329,6 +329,8 @@ export interface AgentMember {
   pub: { kem: string; sig: string };
   gen: number;
   cert: string;
+  /** ADR-432: added next to the user's other agents. */
+  alongside?: true;
 }
 
 export type LogFields =
@@ -377,7 +379,16 @@ export type LogFields =
   | { type: 'device_unassign_org'; device: string }
   | { type: 'remove'; subject: string }
   | { type: 'rotate'; scope: 'org' | 'wg'; scope_id: string; epoch: number }
-  | { type: 'agent_add'; subject: string; user: string; pub: { kem: string; sig: string }; gen: number; cert: string }
+  | {
+      type: 'agent_add';
+      subject: string;
+      user: string;
+      pub: { kem: string; sig: string };
+      gen: number;
+      cert: string;
+      /** ADR-432: added next to the user's other agents. */
+      alongside?: true;
+    }
   | {
       type: 'admit';
       subject: string;

@@ -1,6 +1,7 @@
 // "Connected agents" in the settings and its "Security activity" (06-web.md section 8.3, 11-agent-access.md sections
-// 5.3 and 7) in jsdom against a scripted client: loading, failure and retry, the main orchestrator and the earlier
-// agents with opened labels (unknown agent, the replaced agent named when known, never used), no main orchestrator,
+// 5.3 and 7) in jsdom against a scripted client: loading, failure and retry, every orchestrator (ADR-432: several at
+// once, local and on the platform, each disconnected on its own) and the earlier agents with opened labels (unknown
+// agent, never used), no orchestrator,
 // the `?agent=` hint, the dialogs of "Disconnect" and "Disconnect all agents" with a refused attempt, and the account
 // audit with its agent markers.
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -122,15 +123,16 @@ describe('AgentsSection', () => {
       'Unknown agent',
       'Helper',
     ]);
-    // the newest live agent is the main orchestrator; the rest is history (a live leftover can still be disconnected)
-    expect(within(screen.getByTestId('agents.main')).getByTestId('agents.item.name')).toHaveTextContent('Claude Code');
-    expect(screen.getByTestId('agents.main')).toHaveTextContent('Main orchestrator');
-    expect(within(screen.getByTestId('agents.history')).getAllByTestId('agents.item')).toEqual([items[1], items[2]]);
-    expect(within(items[0]!).getByTestId('agents.item.replaces')).toHaveTextContent('Replaced Helper');
-    expect(within(items[1]!).queryByTestId('agents.item.replaces')).toBeNull();
+    // every live agent is one of the orchestrators (ADR-432); the rest is history; no agent names one it replaced
+    expect(within(screen.getByTestId('agents.main')).getAllByTestId('agents.item')).toEqual([items[0], items[1]]);
+    expect(screen.getByTestId('agents.main')).toHaveTextContent('Orchestrators');
+    expect(screen.getByTestId('agents.main')).toHaveTextContent('A new one is added next to the others');
+    expect(within(screen.getByTestId('agents.history')).getAllByTestId('agents.item')).toEqual([items[2]]);
+    expect(screen.queryByTestId('agents.item.replaces')).toBeNull();
+    expect(screen.getByTestId('agents.section')).not.toHaveTextContent('Replace');
+    expect(within(items[0]!).getByTestId('agents.item.kind')).toHaveTextContent('Local');
     expect(within(items[1]!).getByTestId('agents.item.last-used')).toHaveTextContent('Not used yet');
     expect(within(items[1]!).queryByTestId('agents.item.host')).toBeNull();
-    expect(within(items[2]!).queryByTestId('agents.item.replaces')).toBeNull();
     expect(within(items[2]!).queryByTestId('agents.item.disconnect')).toBeNull();
     expect(within(items[1]!).getByTestId('agents.item.state')).toHaveTextContent('Waiting for the agent');
 
@@ -264,7 +266,74 @@ describe('AgentsSection', () => {
     expect(await screen.findByTestId('agents.activity.empty')).toBeInTheDocument();
   });
 
-  it('shows the history without a main orchestrator', async () => {
+  it('lists two orchestrators, a local one and one on the platform, and disconnects only the chosen one', async () => {
+    let agents: unknown[] = [];
+    const revoked: string[] = [];
+    const w = await world({
+      'GET /v1/me/agents': () => ({ agents }),
+      [`DELETE /v1/me/agents/${AGENT}`]: () => {
+        revoked.push(AGENT);
+        return {};
+      },
+      [`DELETE /v1/me/agents/${OTHER}`]: () => {
+        revoked.push(OTHER);
+        return {};
+      },
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    const kem = w.identity.kemPublic();
+    const base = { created_at: T, confirmed_at: T, claimed_at: T, revoked_at: null, replaces: null, state: 'active' };
+    const platform = {
+      ...base,
+      agent_id: AGENT,
+      label_ct: await sealLabel(kem, AGENT, USER, { name: 'Orchestrator', host: 'DFX' }),
+      last_used_at: '2026-11-23T11:00:00.000Z',
+      own_identity: true,
+      gen: 2,
+      session_id: THIRD,
+    };
+    const local = {
+      ...base,
+      agent_id: OTHER,
+      label_ct: await sealLabel(kem, OTHER, USER, { name: 'Claude Code', host: 'Laptop' }),
+      last_used_at: null,
+      own_identity: true,
+      gen: 1,
+    };
+    agents = [platform, local];
+    mount(w, <AgentsSection />);
+    await waitFor(() =>
+      expect(within(screen.getByTestId('agents.main')).getAllByTestId('agents.item')).toHaveLength(2),
+    );
+    const items = within(screen.getByTestId('agents.list')).getAllByTestId('agents.item');
+    expect(items.map((item) => item.getAttribute('data-kind'))).toEqual(['platform', 'local']);
+    expect(within(items[0]!).getByTestId('agents.item.name')).toHaveTextContent('Orchestrator');
+    expect(within(items[0]!).getByTestId('agents.item.kind')).toHaveTextContent('On the platform');
+    expect(within(items[0]!).getByTestId('agents.item.session')).toHaveAttribute('data-session', THIRD);
+    expect(within(items[0]!).getByTestId('agents.item.last-used')).toHaveTextContent('Last used');
+    expect(within(items[1]!).getByTestId('agents.item.name')).toHaveTextContent('Claude Code');
+    expect(within(items[1]!).getByTestId('agents.item.kind')).toHaveTextContent('Local');
+    expect(within(items[1]!).getByTestId('agents.item.host')).toHaveTextContent('on Laptop');
+    expect(within(items[1]!).getByTestId('agents.item.last-used')).toHaveTextContent('Not used yet');
+    expect(screen.queryByTestId('agents.history')).toBeNull();
+    // "Disconnect" on the local one revokes only it; the orchestrator on the platform stays in the list
+    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Claude Code?');
+    agents = [platform, { ...local, state: 'revoked', revoked_at: T }];
+    fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('agents.dialog')).toBeNull());
+    expect(revoked).toEqual([OTHER]);
+    await waitFor(() =>
+      expect(within(screen.getByTestId('agents.list')).getAllByTestId('agents.item')).toHaveLength(1),
+    );
+    expect(within(screen.getByTestId('agents.list')).getByTestId('agents.item')).toHaveAttribute('data-agent', AGENT);
+    expect(within(screen.getByTestId('agents.history')).getByTestId('agents.item')).toHaveAttribute(
+      'data-agent',
+      OTHER,
+    );
+  });
+
+  it('shows the history without an orchestrator', async () => {
     let agents: unknown[] = [];
     const w = await world({
       'GET /v1/me/agents': () => ({ agents }),
@@ -287,9 +356,10 @@ describe('AgentsSection', () => {
       },
     ];
     mount(w, <AgentsSection />);
-    expect(await screen.findByTestId('agents.main.none')).toHaveTextContent('No main orchestrator is connected.');
+    expect(await screen.findByTestId('agents.main.none')).toHaveTextContent('No orchestrator is connected.');
     const items = within(screen.getByTestId('agents.history')).getAllByTestId('agents.item');
-    expect(within(items[0]!).getByTestId('agents.item.replaces')).toHaveTextContent('Replaced Claude Code');
+    expect(items).toHaveLength(2);
+    expect(screen.queryByTestId('agents.item.replaces')).toBeNull();
     expect(screen.queryByTestId('agents.disconnect-all')).toBeNull();
   });
 

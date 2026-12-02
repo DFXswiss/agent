@@ -132,22 +132,25 @@ const types = (t: CredWorld, world: World) =>
     .map((call) => (call.body as { entries: { body: { type: string } }[] }).entries.map((e) => e.body.type));
 
 describe('hubAgents', () => {
-  it('reads the revoked and expired agents and the newest active own-identity agent', async () => {
+  it('reads the revoked and expired agents and every active own-identity agent by generation', async () => {
     const sig = new Uint8Array(32);
     const rows = [
       row('a', 'active', { own_identity: false }),
       row('b', 'active', { gen: null }),
-      row('c', 'active', { gen: 4 }),
       row('d', 'active', { gen: 5 }),
+      row('c', 'active', { gen: 4 }),
       row('e', 'revoked'),
       row('f', 'expired'),
       row('g', 'confirmed'),
     ];
     expect(await hubAgents(rows, 'me', sig)).toEqual({
       revoked: new Set(['e', 'f']),
-      active: { id: 'c', gen: 4, add: null },
+      active: [
+        { id: 'c', gen: 4, add: null },
+        { id: 'd', gen: 5, add: null },
+      ],
     });
-    expect(await hubAgents([], 'me', sig)).toEqual({ revoked: new Set(), active: null });
+    expect(await hubAgents([], 'me', sig)).toEqual({ revoked: new Set(), active: [] });
   });
 });
 
@@ -206,8 +209,34 @@ describe('the agents job', () => {
     expect(await syncAgents(context, runOf(t))).toBe(true);
     expect(types(t, t.world)).toEqual([['remove', 'rotate', 'rotate'], ['agent_add']]);
     const state = orgEntry(t.store.getState().orgs, t.org).log!.state;
-    expect(state.activeAgent(t.me.id)!.id).toBe(second.id);
+    expect(state.activeAgents(t.me.id).map((agent) => agent.id)).toEqual([second.id]);
     expect(t.world.currentKey(second.id, 'org', t.org)).toBe(t.world.currentKey(t.me.id, 'org', t.org));
+    expect(await syncAgents(context, runOf(t))).toBe(false);
+    expect(await syncAgents(context, runOf(t, other.org))).toBe(false);
+  });
+
+  it('adds an agent added alongside in another org next to the agent of this log, which stays (ADR-432)', async () => {
+    const { t, rows, addOrg, sync } = await setup();
+    const [first, second] = [await actor('bot one'), await actor('bot two')];
+    t.world.add(first, second);
+    const other = await addOrg();
+    other.add(first, second);
+    const beside = async (agent: Actor, gen: number) =>
+      ({ ...(await agentAdd(t.me, agent, gen)), alongside: true }) as LogFields;
+    await t.world.batch(t.me, [await beside(first, 1)]);
+    sync();
+    await other.batch(t.me, [await beside(second, 2)]);
+    sync(other);
+    rows.push(row(second.id, 'active', { gen: 2 }), row(first.id, 'active', { gen: 1 }));
+    const context = jobContext(t);
+    expect(await syncAgents(context, runOf(t))).toBe(true);
+    expect(await syncAgents(context, runOf(t, other.org))).toBe(true);
+    expect(types(t, t.world)).toEqual([['agent_add']]);
+    expect(types(t, other)).toEqual([['agent_add']]);
+    for (const world of [t.world, other]) {
+      const state = orgEntry(t.store.getState().orgs, world.org).log!.state;
+      expect(state.activeAgents(t.me.id).map((agent) => agent.id)).toEqual([first.id, second.id]);
+    }
     expect(await syncAgents(context, runOf(t))).toBe(false);
     expect(await syncAgents(context, runOf(t, other.org))).toBe(false);
   });
@@ -252,7 +281,9 @@ describe('the agents job', () => {
     }));
     expect(await syncAgents(context, runOf(t))).toBe(true);
     expect(types(t, t.world)).toEqual([['agent_add'], ['agent_add']]);
-    expect(orgEntry(t.store.getState().orgs, t.org).log!.state.activeAgent(t.me.id)!.id).toBe(bot.id);
+    const after = orgEntry(t.store.getState().orgs, t.org).log!.state;
+    expect(after.activeAgents(t.me.id).map((agent) => agent.id)).toEqual([bot.id]);
+    expect(after.member(bot.id)!.alongside).toBe(true);
     // every epoch the browser holds is wrapped to it (the epoch the other client created follows by catch-up)
     const sent = t.client.of(`POST /v1/orgs/${t.org}/log`).at(-1)!.body as { wraps: Record<string, unknown>[] };
     expect(sent.wraps.filter((w) => w.recipient_id === bot.id).map((w) => [w.scope, w.epoch])).toEqual([
@@ -294,53 +325,113 @@ describe('agentsPlanner and agentAddOf', () => {
   const principal = (id: string, extra: Partial<Principal> = {}): Principal =>
     ({ id, kind: 'agent', parent: 'me', gen: 1, removedSeq: null, removedWithUser: false, ...extra }) as Principal;
 
-  /** A verified log with these principals, `active` as the user's agent and `entries`. */
-  const fake = (org: string, principals: Principal[], active: Principal | null, entries: unknown[] = []) =>
+  /** A verified log with these principals, `active` as the user's active agents and `entries`. */
+  const fake = (org: string, principals: Principal[], active: Principal[] = [], entries: unknown[] = []) =>
     ({
-      state: { org, principals: new Map(principals.map((p) => [p.id, p])), activeAgent: () => active },
+      state: {
+        org,
+        principals: new Map(principals.map((p) => [p.id, p])),
+        activeAgents: () => active,
+        agentsOf: (user: string) => principals.filter((p) => p.parent === user),
+      },
       entries,
     }) as unknown as VerifiedLog;
 
   const added = (subject: string, gen: number, user = 'me') => ({
     body: { type: 'agent_add', subject, user, gen, pub: { kem: 'k', sig: 's' }, cert: 'c' },
   });
-  const hub = (active: { id: string; gen: number } | null, revoked: string[] = []) => ({
+  const addOf = (subject: string, gen: number) => ({
+    type: 'agent_add',
+    subject,
+    user: 'me',
+    pub: { kem: 'k', sig: 's' },
+    gen,
+    cert: 'c',
+    alongside: true,
+  });
+  const hub = (active: { id: string; gen: number }[], revoked: string[] = []) => ({
     revoked: new Set(revoked),
     active,
   });
 
   it('adds an agent that came back with its user and leaves every other case alone', () => {
-    const elsewhere = fake('o2', [], null, [
-      { body: { type: 'rotate' } },
-      added('x', 2),
-      added('b', 2, 'other'),
-      added('b', 1),
-      added('b', 2),
-    ]);
+    const elsewhere = fake(
+      'o2',
+      [],
+      [],
+      [
+        { body: { type: 'rotate' } },
+        added('x', 2),
+        added('b', 2, 'other'),
+        added('b', 1),
+        added('b', 2),
+        added('c', 3),
+      ],
+    );
     const back = principal('b', { gen: 2, removedSeq: 3, removedWithUser: true });
-    const log = fake('o1', [back], null);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [log, elsewhere])(log, 'me')).toEqual({
-      entries: [{ type: 'agent_add', subject: 'b', user: 'me', pub: { kem: 'k', sig: 's' }, gen: 2, cert: 'c' }],
+    const log = fake('o1', [back]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [log, elsewhere])(log, 'me')).toEqual({
+      entries: [addOf('b', 2)],
     });
     // no hub agent; one revoked by the hub; one the log never names
-    expect(agentsPlanner(hub(null), [log])(log, 'me')).toBeNull();
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['b']), [log])(log, 'me')).toBeNull();
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [log])(log, 'me')).toBeNull();
+    expect(agentsPlanner(hub([]), [log])(log, 'me')).toBeNull();
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }], ['b']), [log])(log, 'me')).toBeNull();
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [log])(log, 'me')).toBeNull();
     // the hub names an agent of another user of this log
     const foreign = principal('b', { parent: 'other', gen: 2 });
-    const withForeign = fake('o1', [foreign], null);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [withForeign, elsewhere])(withForeign, 'me')).toBeNull();
-    // the active agent is it, or is newer
+    const withForeign = fake('o1', [foreign]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [withForeign, elsewhere])(withForeign, 'me')).toBeNull();
+    // the active agent is it
     const active = principal('b', { gen: 2 });
-    const withB = fake('o1', [active], active);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [withB])(withB, 'me')).toBeNull();
+    const withB = fake('o1', [active], [active]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [withB])(withB, 'me')).toBeNull();
+    // a newer agent that replaced its predecessors (no `alongside`) is never undercut; one added alongside is
     const newer = principal('n', { gen: 3 });
-    const withNewer = fake('o1', [newer], newer);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [withNewer, elsewhere])(withNewer, 'me')).toBeNull();
-    // an older active agent is replaced by the add
+    const withNewer = fake('o1', [newer], [newer]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [withNewer, elsewhere])(withNewer, 'me')).toBeNull();
+    const beside = principal('n', { gen: 3, alongside: true });
+    const withBeside = fake('o1', [beside], [beside]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [withBeside, elsewhere])(withBeside, 'me')).toEqual({
+      entries: [addOf('b', 2)],
+    });
+    // a generation is never reused
+    const same = principal('n', { gen: 2, alongside: true });
+    const withSame = fake('o1', [same], [same]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [withSame, elsewhere])(withSame, 'me')).toBeNull();
+    // an older active agent stays: the add is `alongside` and removes nobody (ADR-432)
     const older = principal('n', { gen: 1 });
-    const withOlder = fake('o1', [older], older);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [withOlder, elsewhere])(withOlder, 'me')!.entries).toHaveLength(1);
+    const withOlder = fake('o1', [older], [older]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [withOlder, elsewhere])(withOlder, 'me')).toEqual({
+      entries: [addOf('b', 2)],
+    });
+  });
+
+  it('adds every missing active agent of the hub in one batch and removes every revoked one', () => {
+    const elsewhere = fake('o2', [], [], [added('b', 2), added('c', 3)]);
+    const empty = fake('o1', []);
+    expect(
+      agentsPlanner(
+        hub([
+          { id: 'b', gen: 2 },
+          { id: 'c', gen: 3 },
+          { id: 'd', gen: 3 },
+        ]),
+        [empty, elsewhere],
+      )(empty, 'me'),
+    ).toEqual({ entries: [addOf('b', 2), addOf('c', 3)] });
+    // two agents of the user are revoked at the hub: both are removed, the third stays
+    const [x, y, z] = [
+      principal('x', { gen: 1, alongside: true }),
+      principal('y', { gen: 2, alongside: true }),
+      principal('z', { gen: 3, alongside: true }),
+    ];
+    const three = fake('o1', [x, y, z], [x, y, z]);
+    expect(agentsPlanner(hub([{ id: 'z', gen: 3 }], ['x', 'y']), [three])(three, 'me')).toEqual({
+      entries: [
+        { type: 'remove', subject: 'x' },
+        { type: 'remove', subject: 'y' },
+      ],
+    });
   });
 
   it('reads the agent member of genesis and accept', async () => {

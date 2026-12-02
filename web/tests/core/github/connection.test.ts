@@ -17,6 +17,7 @@ import {
   disconnectGithub,
   loadGithub,
   openGithubRecord,
+  selfWrapperKey,
   startConnect,
   tokenInput,
 } from '../../../src/core/github/connection';
@@ -257,6 +258,43 @@ describe('credentialKey and authorKey', () => {
     blockOrg(t.store, other.org, { code: 'log_chain', stored: null, served: null, lh: null });
     expect(authorKey(t.store, t.me.id, t.me.identity, newer.id)).toBeNull();
     expect(authorKey(t.store, t.me.id, t.me.identity, bot.id)).toEqual(bot.identity.sigPublic());
+  });
+
+  it('knows every active agent of the user added alongside, in this and another log (ADR-432)', async () => {
+    const t = await world();
+    const [bot, second, third] = [await actor('gh bot'), await actor('gh bot 2'), await actor('gh bot 3')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
+    };
+    t.world.add(bot, second, third);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(second, 2)]);
+    setLog(t.store, t.org, t.world.log!);
+    // two orchestrators at once: each one is a valid author, in any order of generation
+    expect(activeAgentKey(t.store, t.me.id, bot.id)).toEqual(bot.identity.sigPublic());
+    expect(activeAgentKey(t.store, t.me.id, second.id)).toEqual(second.identity.sigPublic());
+    expect(authorKey(t.store, t.me.id, t.me.identity, bot.id)).toEqual(bot.identity.sigPublic());
+    expect(selfWrapperKey(t.store, t.me.id, t.me.identity, second.id)).toEqual(second.identity.sigPublic());
+    // a newer agent added alongside in another verified log revokes neither
+    const other = new World(await idOf('gh alongside org'), await idOf('gh alongside wg'));
+    other.add(t.me, third);
+    await other.batch(t.me, [
+      { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: other.defaultWg, private: true },
+    ]);
+    await other.batch(t.me, [await add(third, 3)]);
+    ensureOrg(t.store, other.org);
+    setLog(t.store, other.org, other.log!);
+    for (const agent of [bot, second, third]) {
+      expect(activeAgentKey(t.store, t.me.id, agent.id)).toEqual(agent.identity.sigPublic());
+    }
+    // the user disconnects one of them: only that one stops being an author
+    await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    expect(activeAgentKey(t.store, t.me.id, bot.id)).toBeNull();
+    expect(activeAgentKey(t.store, t.me.id, second.id)).toEqual(second.identity.sigPublic());
+    expect(activeAgentKey(t.store, t.me.id, third.id)).toEqual(third.identity.sigPublic());
   });
 });
 

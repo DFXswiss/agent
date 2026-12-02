@@ -1,7 +1,8 @@
-// "Make this session my main orchestrator" on the session page (11-agent-access.md section 11, ADR-082 sections 6 and
-// 9.6): offered only to the task owner, only for a running main session (`working`, `idle`), and only when the hub
-// says the session may become it (`GET /v1/sessions/{id}/orchestrator`: a session of the owner's private organization
-// on a platform device; any other session is refused there too). A session that is the main orchestrator already says
+// "Make this session an orchestrator" on the session page (11-agent-access.md section 11, ADR-082 sections 6 and 9.6,
+// ADR-432: next to the owner's other orchestrators): offered only to the task owner, only for a running main session
+// (`working`, `idle`), and only when the hub says the session may become one (`GET /v1/sessions/{id}/orchestrator`: a
+// session of the owner's private organization on a platform device; any other session is refused there too). A
+// session that is one of the owner's orchestrators already says
 // so instead; a session of an analysis task says why it cannot become it (ADR-097 section 2). The dialog
 // (`OrchestratorDialog`) asks the session's runner for keys, checks them and runs the confirmation. It is imported
 // statically: it lies in the lazy chunk of the session screen anyway, and an import inside one chunk has no chunk of
@@ -19,7 +20,7 @@ import '../../../core/i18n/lazy/analysis';
 export const RUNNING: readonly string[] = ['working', 'idle'];
 const BUTTON = 'min-h-11 self-start rounded border border-gray-900 px-4';
 
-/** Why a session of an analysis task cannot become the main orchestrator (ADR-097 section 2). */
+/** Why a session of an analysis task cannot become an orchestrator (ADR-097 section 2). */
 function AnalysisReason() {
   const { t } = useI18n();
   return (

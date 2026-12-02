@@ -294,8 +294,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'transitions of one operation (at most 100, hub operations/read.py)',
   },
   'src/ui/settings/sections/agents/index.tsx': {
-    count: 1,
-    reason: 'agents the account paired, each an explicit pairing by the user',
+    count: 2,
+    reason:
+      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
+      'earlier ones',
   },
   'src/ui/screens/community/MessageActions.tsx': { count: 1, reason: 'the actions on one message (closed list)' },
   'src/ui/screens/community/parts.tsx': {

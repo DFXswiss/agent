@@ -97,7 +97,7 @@ describe('agent_add', () => {
     expect(world.state.member(bobBot.id)!.parent).toBe(bob.id);
     expect(world.state.isAdmin(bobBot.id)).toBe(false);
     expect(world.state.isAdmin(mallory.id)).toBe(false);
-    expect(world.state.activeAgent(carol.id)).toBeNull();
+    expect(world.state.activeAgents(carol.id)).toEqual([]);
   });
 
   it('refuses agents the user did not certify and every other agent_add rule (log_agent)', async () => {
@@ -149,7 +149,7 @@ describe('agent_add', () => {
     );
     const old = world.state.principals.get(aliceBot.id)!;
     expect([old.removedSeq, old.removedWithUser]).toEqual([log.head.seq + 1, false]);
-    expect(world.state.activeAgent(alice.id)!.id).toBe(bobBot.id);
+    expect(world.state.activeAgents(alice.id).map((agent) => agent.id)).toEqual([bobBot.id]);
     expect(world.state.readers('org', world.org)).not.toContain(aliceBot.id);
     // the replaced agent cannot come back
     expect(await code(append(world.log!, alice, [await agentAdd(alice, aliceBot, 3)]))).toBe('log_agent');
@@ -392,12 +392,96 @@ describe('removal', () => {
   });
 });
 
+describe('several agents of one user (ADR-432)', () => {
+  const beside = async (user: Actor, agent: Actor, gen: number): Promise<LogFields> =>
+    ({ ...(await agentAdd(user, agent, gen)), alongside: true }) as LogFields;
+
+  it('adds agents alongside: nobody replaced, every one a reader and a credential reader', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 1)]);
+    const built = await world.batch(bob, [await beside(bob, bobBot2, 2)]);
+    expect(built.body.entries.map((entry) => entry.body.type)).toEqual(['agent_add']);
+    const state = world.state;
+    expect(state.activeAgents(bob.id).map((agent) => [agent.id, agent.alongside])).toEqual([
+      [bobBot.id, true],
+      [bobBot2.id, true],
+    ]);
+    expect(state.readers('org', world.org)).toEqual(expect.arrayContaining([bobBot.id, bobBot2.id]));
+    expect(revokedAgents([state])).toEqual(new Set());
+    expect([...credReaders([state], bob.id)]).toEqual(expect.arrayContaining([bob.id, bobBot.id, bobBot2.id]));
+    expect(state.projection().members).toEqual(
+      expect.arrayContaining([expect.objectContaining({ principal_id: bobBot2.id, alongside: true })]),
+    );
+    // an agent added without `alongside` has no `alongside` member in the projection
+    const plain = await org();
+    await plain.batch(bob, [await agentAdd(bob, bobBot, 1)]);
+    const members = plain.state.projection().members as Record<string, unknown>[];
+    expect(members.find((m) => m.principal_id === bobBot.id)).not.toHaveProperty('alongside');
+    // every slot of the user goes to each of its agents
+    const slot: WrapSlot = { scope: 'org', scope_id: world.org, epoch: 1, recipient: bob.id };
+    expect(agentSlots(world.log!, [slot]).map((s) => s.recipient)).toEqual([bobBot.id, bobBot2.id]);
+    expect(
+      missingCredWraps([world.log!], bob.id, bob.id, 1, [
+        { scope: 'cred', scope_id: bob.id, epoch: 1, recipient: bob.id },
+      ])
+        .map((s) => s.recipient)
+        .filter((recipient) => recipient === bobBot.id || recipient === bobBot2.id),
+    ).toEqual([bobBot.id, bobBot2.id]);
+  });
+
+  it('refuses a reused generation and one below an agent added without alongside', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 2)]);
+    const log = world.log!;
+    expect(await code(append(log, bob, [await beside(bob, bobBot2, 2)]))).toBe('log_agent');
+    // below an alongside agent is fine
+    expect((await append(log, bob, [await beside(bob, bobBot2, 1)])).state.activeAgents(bob.id)).toHaveLength(2);
+    const replaced = await org();
+    await replaced.batch(bob, [await agentAdd(bob, bobBot, 2)]);
+    expect(await code(append(replaced.log!, bob, [await beside(bob, bobBot2, 1)]))).toBe('log_agent');
+    expect(await code(append(replaced.log!, bob, [await beside(bob, bobBot2, 2)]))).toBe('log_agent');
+    expect((await append(replaced.log!, bob, [await beside(bob, bobBot2, 3)])).state.activeAgents(bob.id)).toHaveLength(
+      2,
+    );
+  });
+
+  it('lets the old form still replace every agent, and revokes across logs only by it', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 1)]);
+    await world.batch(bob, [await beside(bob, bobBot2, 2)]);
+    await world.batch(bob, [await agentAdd(bob, aliceBot, 3)]);
+    expect(world.state.activeAgents(bob.id).map((agent) => agent.id)).toEqual([aliceBot.id]);
+    expect(revokedAgents([world.state])).toEqual(new Set([bobBot.id, bobBot2.id]));
+    // in another log a higher generation added alongside revokes nobody
+    const other = await org();
+    await other.batch(bob, [await beside(bob, bobBot, 1)]);
+    await other.batch(bob, [await beside(bob, bobBot2, 2)]);
+    expect(revokedAgents([other.state])).toEqual(new Set());
+    // removing one agent by its user revokes only that one
+    await other.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
+    expect(other.state.activeAgents(bob.id).map((agent) => agent.id)).toEqual([bobBot2.id]);
+    expect(revokedAgents([other.state])).toEqual(new Set([bobBot.id]));
+    const readers = credReaders([other.state], bob.id);
+    expect([readers.has(bobBot.id), readers.has(bobBot2.id)]).toEqual([false, true]);
+  });
+
+  it('removes all agents of a user with its user', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 1)]);
+    await world.batch(bob, [await beside(bob, bobBot2, 2)]);
+    await world.batch(alice, [{ type: 'remove', subject: bob.id }]);
+    for (const agent of [bobBot, bobBot2]) {
+      expect(world.state.principals.get(agent.id)).toMatchObject({ removedWithUser: true });
+    }
+  });
+});
+
 describe('rejoin', () => {
   it('lets the agent removed with its user come back, but not with another generation', async () => {
     const world = await org();
     await world.batch(bob, [await agentAdd(bob, bobBot)]);
     await world.batch(alice, [{ type: 'remove', subject: bob.id }]);
-    expect(world.state.activeAgent(bob.id)).toBeNull();
+    expect(world.state.activeAgents(bob.id)).toEqual([]);
     await world.admitUser(alice, bob);
     expect(world.state.readers('org', world.org)).not.toContain(bobBot.id);
     const log = world.log!;

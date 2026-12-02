@@ -1,24 +1,20 @@
 // `/connect` (11-agent-access.md section 5.1, ADR-056 section 3): the user confirms the pairing of their own AI agent
 // with one passkey gesture. The fragment is read once and removed; the hub's keys must match the link's fingerprint
 // (`pairing_mismatch`) and the pairing must be open (`pairing_unknown`). The page shows the agent's name and computer
-// as the link states them, the age of the request, that the agent gets full access, that it becomes the user's main
-// orchestrator (concept idea 34: one at a time; confirming replaces the current one, which is disconnected at once),
-// and the warning. "Confirm with passkey" runs the login ceremony tagged with the pairing, unlocks the identity (PRF;
-// without it the guidance of `ui/prf-missing`) and loads the user's agents (`GET /v1/me/agents`): when there is a main
-// orchestrator the user was not yet shown, the page names it ("Replaces “X”", label opened like the settings list) and
-// asks once more before anything is sent. Then it reads the generation the hub counts for the user, signs the agent's
-// certificate, seals the user's public keys for the agent and the label for the user, and posts the confirmation with
-// one batch per organization (the agent added, a replaced orchestrator removed with its rotations, ADR-082 section 2)
-// and the credential-key wraps; the user's credential key is rotated when the logs owe it (`confirmPairing`).
-// `pairing_gesture_required` (more than 300 s since the ceremony) offers the gesture again with the same fixed
-// confirmation values; `client_outdated` asks to reload. Then the same tab hands over to the agent's loopback listener
-// with a form POST. A tab that is already
-// unlocked loads the agents at once, so the replaced agent is named before the gesture.
+// as the link states them, the age of the request, that the agent gets full access, that it is added next to the
+// user's other orchestrators (ADR-432: any number; none of them is disconnected), and the warning. "Confirm with
+// passkey" runs the login ceremony tagged with the pairing and unlocks the identity (PRF; without it the guidance of
+// `ui/prf-missing`). Then it reads the generation the hub counts for the user, signs the agent's certificate, seals the
+// user's public keys for the agent and the label for the user, and posts the confirmation with one batch per
+// organization (the agent added `alongside`) and the credential-key wraps; the user's credential key is rotated when
+// the logs owe it (`confirmPairing`). `pairing_gesture_required` (more than 300 s since the ceremony) offers the gesture
+// again with the same fixed confirmation values; `client_outdated` asks to reload. Then the same tab hands over to the
+// agent's loopback listener with a form POST.
 //
 // After an invitation with pairing (11-agent-access.md section 5.2) the invitation screen navigates here with the
 // pairing in the route state (`resume`) instead of a fragment: the account was just made or joined with the
 // pairing-tagged sign-in, so the page confirms at once with the unlocked identity – no second gesture unless the hub
-// asks for one (`pairing_gesture_required`) or a main orchestrator is to be replaced.
+// asks for one (`pairing_gesture_required`).
 //
 // A pairing from another computer (`m=remote`, ADR-067): the link's mode must agree with the hub's (else "This link
 // is not valid"), the page shows the warning of section 4.2 and asks for the agent code; "Confirm with passkey" stays
@@ -46,9 +42,7 @@ import {
 import { formatCode } from '../../../core/crypto/agent';
 import type { Identity } from '../../../core/crypto/keys';
 import { isRecord } from '../../../core/registry';
-import { mainOrchestrator } from '../../../core/store/slices/agents';
 import { useNow } from '../../countdown/useNow';
-import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { unlockSignIn } from '../../prf-missing/device';
 import { PrfMissing } from '../../prf-missing/PrfMissing';
@@ -67,7 +61,6 @@ type Status =
   | { readonly step: 'ready'; readonly notice: string | null }
   | { readonly step: 'working' }
   | { readonly step: 'recovery'; readonly signIn: SignIn }
-  | { readonly step: 'replace'; readonly identity: Identity; readonly replaces: string }
   | { readonly step: 'handover' }
   | { readonly step: 'returned'; readonly code: string; readonly outcome: 'waiting' | 'connected' | 'failed' };
 
@@ -84,7 +77,6 @@ const READY: Status = { step: 'ready', notice: null };
 type Returned = Extract<Status, { step: 'returned' }>;
 
 const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
-const SECONDARY = 'min-h-11 rounded border border-gray-400 px-4';
 const MINUTE = 60_000;
 
 function Age({ requestedAt }: { readonly requestedAt: number }) {
@@ -105,9 +97,6 @@ export function ConnectScreen() {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [status, setStatus] = useState<Status>(() => (link === null ? { step: 'invalid' } : { step: 'loading' }));
   const prepared = useRef<PreparedPairing | null>(null);
-  const current = useStore((state) => mainOrchestrator(state.agents.entries, link?.pairingId), app.store);
-  /** The main orchestrator the page showed as replaced when the user last confirmed (null: none shown). */
-  const shown = useRef<string | null>(null);
   // after an invitation the code was typed there, before the passkey was created
   const agentCode = useAgentCode(resume === null ? (pairing?.agentCode ?? null) : null);
   const waiting = status.step === 'returned' && status.outcome === 'waiting';
@@ -133,7 +122,6 @@ export function ConnectScreen() {
         if (!live) return;
         setPairing(found);
         setStatus(resume !== null && app.store.getState().me.identity !== null ? { step: 'working' } : READY);
-        if (app.store.getState().me.identity !== null) void loadAgents(app.tasks);
       },
       (caught: unknown) => live && setStatus({ step: 'error', code: errorCode(caught) }),
     );
@@ -170,39 +158,16 @@ export function ConnectScreen() {
     submitHandover(loopbackForm(link!.port!, prepared.current, app.rootKey));
   };
 
-  // the user's current main orchestrator, fresh from the hub: one not yet shown is named and asked about first
-  const check = async (identity: Identity) => {
-    await loadAgents(app.tasks);
-    const agents = app.store.getState().agents;
-    if (agents.status === 'error') {
-      setStatus({ step: 'error', code: agents.code! });
-      return;
-    }
-    const main = mainOrchestrator(agents.entries, link!.pairingId);
-    if (main !== null && main.agentId !== shown.current) {
-      setStatus({ step: 'replace', identity, replaces: main.agentId });
-      return;
-    }
-    await confirm(identity);
-  };
-
   // after an invitation with pairing: confirm with the identity the invitation unlocked, once the pairing is checked
   const resumed = useRef(false);
   useEffect(() => {
     const held = app.store.getState().me.identity;
     if (resume === null || pairing === null || held === null || resumed.current) return;
     resumed.current = true;
-    void check(held);
+    void confirm(held);
   });
 
-  const replace = (identity: Identity, replaces: string) => {
-    shown.current = replaces;
-    setStatus({ step: 'working' });
-    void confirm(identity);
-  };
-
   const start = async () => {
-    shown.current = current?.agentId ?? null;
     setStatus({ step: 'working' });
     let result: SignIn;
     try {
@@ -216,7 +181,7 @@ export function ConnectScreen() {
     // a repeated gesture of the same user keeps the identity already unlocked in this tab
     const held = app.store.getState().me.identity;
     if (held !== null) {
-      await check(held);
+      await confirm(held);
       return;
     }
     const identity = await unlockSignIn(app, result);
@@ -231,7 +196,7 @@ export function ConnectScreen() {
       else fail(caught);
       return;
     }
-    await check(identity);
+    await confirm(identity);
   };
 
   return (
@@ -270,13 +235,6 @@ export function ConnectScreen() {
             {t('connect.access')}
           </p>
           <p data-testid="connect.main">{t('connect.main')}</p>
-          {current !== null && (
-            <p className="font-semibold" data-testid="connect.replaces" data-agent={current.agentId}>
-              {current.label === null
-                ? t('connect.replaces-unknown')
-                : t('connect.replaces', { name: current.label.name })}
-            </p>
-          )}
           {pairing.remote ? (
             <RemoteWarning host={link.host} testId="connect.remote-warning" />
           ) : (
@@ -315,31 +273,8 @@ export function ConnectScreen() {
         <PrfMissing
           signIn={status.signIn}
           unlock={(identity) => app.unlock(identity)}
-          onUnlocked={() => void check(app.store.getState().me.identity!)}
+          onUnlocked={() => void confirm(app.store.getState().me.identity!)}
         />
-      )}
-      {status.step === 'replace' && (
-        <div role="alert" className="flex flex-col gap-2" data-testid="connect.replace">
-          <p>{t('connect.replace.prompt')}</p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => replace(status.identity, status.replaces)}
-              data-testid="connect.replace.confirm"
-            >
-              {t('connect.replace.confirm')}
-            </button>
-            <button
-              type="button"
-              className={SECONDARY}
-              onClick={() => setStatus({ step: 'ready', notice: t('connect.cancelled') })}
-              data-testid="connect.replace.cancel"
-            >
-              {t('connect.replace.cancel')}
-            </button>
-          </div>
-        </div>
       )}
       {status.step === 'returned' && (
         <section
