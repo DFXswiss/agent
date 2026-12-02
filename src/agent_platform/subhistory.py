@@ -1,8 +1,8 @@
 """`subscriptions history`: the course of "net x% free" of every provider (SUB-HISTORY, ADR-091 section 3c; twin of
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
-`subscriptions history [--range 24h|7d|30d|90d] [--fable]` reads `GET /v1/me/subscriptions/history` for the range (the
-steps of the web: 24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours; the window ends with
+`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable]` reads `GET /v1/me/subscriptions/history` for the
+range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window ends with
 the step that holds now) and computes, as the web does, per step, category and provider the mean of the one figure of
 the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of
 its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week of Fable -, 0 %
@@ -32,8 +32,16 @@ from agent_platform.modelaccess import parsed_time
 from agent_platform.subscriptions import overview
 from agent_runner.crypto.encoding import format_time
 
-RANGES = {"24h": (86_400, 300), "7d": (604_800, 1_800), "30d": (2_592_000, 7_200), "90d": (7_776_000, 21_600)}
-"""Per range its length and step in seconds: those of the web (`RANGES` of `web/src/core/monitoring/series.ts`)."""
+RANGES = {
+    "1h": (3_600, 300),
+    "5h": (18_000, 300),
+    "24h": (86_400, 300),
+    "7d": (604_800, 1_800),
+    "30d": (2_592_000, 7_200),
+    "90d": (7_776_000, 21_600),
+}
+"""Per range its length and step in seconds: those of the web (`HISTORY_RANGES` of
+`web/src/core/subscriptions/history.ts`)."""
 DEFAULT_RANGE = "24h"
 STALE_MS = 30 * 60 * 1000
 """How old the newest measurement may be at the end of a step for the step to have a point (two rounds of 15 min)."""
@@ -279,9 +287,9 @@ def register(tree: Tree) -> None:
         group,
         "history",
         _history,
-        'the course of "net free" per provider over 24 hours, 7, 30 or 90 days (the chart of "My subscriptions")',
+        'the course of "net free" per provider over 1, 5, 24 hours, 7, 30 or 90 days (the chart of "My subscriptions")',
         example="agent-platform subscriptions history --range 7d",
         words="verlauf netto frei kurve diagramm zeitraum abos history course net free chart range subscriptions",
     )
-    sub.add_argument("--range", default=DEFAULT_RANGE, help="24h (default), 7d, 30d or 90d")
+    sub.add_argument("--range", default=DEFAULT_RANGE, help="1h, 5h, 24h (default), 7d, 30d or 90d")
     sub.add_argument("--fable", action="store_true", help="only what is left for Fable (the switch of the page)")

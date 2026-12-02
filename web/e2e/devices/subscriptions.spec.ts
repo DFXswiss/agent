@@ -170,6 +170,19 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   await expect(rows.first()).toContainText('10.6%');
   await expect(rows.nth(20)).toContainText('–');
   expect(await layoutProblems(page)).toEqual([]);
+  // the short ranges in the hub's 5-minute steps, read without a refusal: 1 hour in 12 steps, 5 hours in 60, the
+  // newest with the measurement
+  for (const [range, steps] of [
+    ['1h', 12],
+    ['5h', 60],
+  ] as const) {
+    await history.getByTestId(`subscriptions.history.range.${range}`).click();
+    await expect(history).toHaveAttribute('data-range', range);
+    await history.getByTestId('monitoring.chart.table-toggle').click();
+    await expect(rows).toHaveCount(steps);
+    await expect(rows.first()).toContainText('%');
+    await expect(history.getByTestId('subscriptions.history.failed')).toHaveCount(0);
+  }
   // the range switch: the week in half-hour steps
   await history.getByTestId('subscriptions.history.range.7d').click();
   await expect(history).toHaveAttribute('data-range', '7d');
