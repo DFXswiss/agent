@@ -118,8 +118,9 @@ def test_a_build_waits_for_the_daemons_grant_and_deletes_its_hold(store_dsn: str
     it polls until the daemon granted its hold, builds, and deletes the hold on every way out. Two builds of one kind
     hold one each (`<kind>-<pid>`): neither takes over nor deletes the other's."""
     mine = holds.holder_of(holds.GOLDEN_HOLDER, os.getpid())
-    add(store_dsn, holds.holder_of(holds.GOLDEN_HOLDER, 4242), pid=4242, state="granted")  # a build that runs
-    other = (holds.holder_of(holds.GOLDEN_HOLDER, 4242), "granted")
+    other_pid = 4243 if os.getpid() == 4242 else 4242  # never this process's own ID
+    add(store_dsn, holds.holder_of(holds.GOLDEN_HOLDER, other_pid), pid=other_pid, state="granted")  # a build that runs
+    other = (holds.holder_of(holds.GOLDEN_HOLDER, other_pid), "granted")
     states: list[list[tuple[str, str]]] = []
     with psycopg.connect(store_dsn, autocommit=True, application_name=holds.DAEMON) as daemon:
 
