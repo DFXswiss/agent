@@ -284,6 +284,33 @@ def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> 
     assert sorted((vm.scope, vm.size) for vm in live(world)) == [("session", "large"), ("task", "standard")]
 
 
+def test_a_repeated_call_joins_the_own_replacement_and_keeps_the_task_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The own VM's larger replacement still starts (no row yet): a repeated call joins it and does not replace the
+    task VM."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+        vms.deps.base_for = gate.base_for
+        vms.deps.sleep = poll
+        answers = [await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))]
+        answers.append(await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return answers
+
+    first, second = world.run(body)
+    assert (first["state"], second["state"]) == ("starting", "starting")
+    assert first["workvm_id"] == second["workvm_id"]
+    assert sorted((vm.scope, vm.size) for vm in live(world)) == [("session", "large"), ("task", "standard")]
+
+
 def test_a_main_sessions_own_vm_is_replaced_by_an_own_vm(world: World) -> None:
     """A main session that works in its own session VM keeps working in its own one, not in the task VM."""
 
