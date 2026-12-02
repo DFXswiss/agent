@@ -1,4 +1,4 @@
--- 0062_pr_missing: a task that changes a repository without a pull request is marked "no PR" (contracts/changes/
+-- 0064_pr_missing: a task that changes a repository without a pull request is marked "no PR" (contracts/changes/
 -- DRAFT-PR.md; docs/pull-request-lifecycle.md "Draft publication"; 02-data-model.md section 2.4).
 --
 -- `session.draft_missing_since` is the first change of a repository the session's task made without a draft pull
