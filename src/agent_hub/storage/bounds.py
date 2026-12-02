@@ -53,6 +53,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (contexts.expire)",
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "context_start_failure": (
+            "entity",
+            "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
+        ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
