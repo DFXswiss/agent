@@ -27,6 +27,39 @@
       ],
       "description": "a task captured without an agent (ADR-107 section 5); absent for every other task"
     },
+    "imported": {
+      "type": "boolean",
+      "enum": [
+        true
+      ],
+      "description": "a captured task from a bulk import (ADR-455 section 7); absent for every other task"
+    },
+    "urgency": {
+      "$ref": "../common.json#/$defs/task_urgency",
+      "description": "the initial urgency (ADR-455 section 1); written for every new task, absent in older rows"
+    },
+    "assignee_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the initial person, null without one (ADR-455 section 1); written for every new task, absent in older rows"
+    },
+    "topic_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the initial topic, null without one (ADR-455 section 1); written for every new task, absent in older rows"
+    },
     "orchestrator": {
       "type": "boolean",
       "enum": [

@@ -168,6 +168,9 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `POST /v1/tasks/{task}/model-consent` | task:write | `{}` → `{task_id,model_consent:true}`: the task may use DFX access while its owner's own access is used up (card `quota_choice`); delivered as `model_consent` with the task's sessions in the device state; audit `task.model_consent` (KOR-50, ADR-081 §5) |
 | `PUT /v1/tasks/{task}/placement` | task:write | `{device_id:uuid|null,vm_id:string|null}` → task: changes the chosen device/VM (`null` = automatic) for the waiting and later main sessions; same checks as `POST /v1/tasks`; audit `task.placement` (ADR-075 §6) |
 | `PUT /v1/tasks/{task}/fields` **(new, KOR-77)** | task:write | `{status?,urgency?,assignee_id?:uuid\|null,topic_id?:uuid\|null}` (at least one) → `{task}`: the ticket fields of ADR-107 §5; `completed` closes the task as `POST /v1/tasks/{task}/close` (audit `task.close`), `todo`/`inProgress` on a closed task reopen it without an agent (state `idle`); a value outside its list, a user that is no active member of the organization or a topic without a `topic.profile` in its org scope is `400 request_invalid` with the pointer; audit `task.fields` with the changed values |
+| `POST /v1/tasks/{task}/links` **(new, ADR-455)** | task:write | `{link_id,to_task_id,kind}` (`kind` `relates`, `blocks` or `duplicates`) → `{link}` (`task_link`, direction `out`): links the task to another task of the same organization that the caller reads (`404 not_found` otherwise, also for an unknown task); the same task or an unknown kind `400 request_invalid` with the pointer; a repetition with the same `link_id` and fields answers the stored link, other fields `409 id_conflict`, the same pair and kind under another ID `409 conflict`; audit `task.link {link_id,kind,other_task_id,direction}` on **each** of the two tasks |
+| `GET /v1/tasks/{task}/links` **(new, ADR-455)** | task:read | → `{links:[{link_id,from_task_id,to_task_id,kind,created_by,created_at,direction}]}`: the task's links in both directions (`direction` `out`: the task is `from_task_id`, `in`: `to_task_id`), oldest first, only those whose other task the caller reads, at most 1000; read log `read.task.links` |
+| `DELETE /v1/tasks/{task}/links/{link}` **(new, ADR-455)** | task:write on either task of the link | → `{link_id}`; `task` must be one of the link's tasks and readable (`404 not_found` otherwise, also for a link that is gone), `403 forbidden` without write access to both; audit `task.unlink` on each of the two tasks |
 | `POST /v1/sessions/{session}/control` | task:write | `{action:"interrupt"|"stop"}` → `{}` |
 | `POST /v1/sessions/{session}/input` **(new, LCL-01)** | task:write | `{event}` (kind `session.input`, the session's workgroup, task and session in the header) → `{scope_seq}`: a text message the starter of a local session wrote (ADR-308 §6); `403 input_forbidden` for a session that is not local or an author that is neither its `triggered_by` nor that person's own-identity agent (11-agent-access.md §6), `409 session_ended` when it has no device or ended; a replay answers the stored `scope_seq`; the device pulls the event after the `events` hint |
 | `POST /v1/sessions/{session}/orchestrator`, `GET` the same | owner (browser session of the task owner only) | the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11 |
@@ -200,6 +203,18 @@ name the same values. Task rows carry `status` (`todo`, `inProgress`, `completed
 session, and every prompt that starts a new main session moves `todo` to `inProgress`. `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`). Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
+
+**Jira-like tickets (ADR-455).** `POST /v1/tasks` takes `imported: true` for a captured task from a bulk import (only
+with `events:[task.meta]`, else `400 request_invalid` `/imported`; a repetition names the same value, else
+`409 id_conflict`). The audit row `task.create` of every new task carries the initial `urgency`, `assignee_id` and
+`topic_id` (null without one) and `imported: true` for an imported task - the first entry of the task's history. The
+history of a task is `GET /v1/orgs/{org}/audit?task=<id>` (§4.11: a member reads the rows of the workgroups the member
+reads; `task.create`, `task.fields`, `task.close`, `task.link`/`task.unlink` and `event.append` of the task's events,
+whose rows carry the task's ID) joined in the client with the task's verified `task.meta` and `task.fields` events
+(`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=<id>`). Links between tasks are the three routes above
+(`hub.task_link`, 02-data-model.md §2.4); custom fields, labels and saved views are the sealed kinds `topic.fields`,
+`task.fields`, `label.profile` and `view.profile` (§10). An older hub answers the link routes `404` and refuses the
+kinds (`kind_not_allowed`).
 
 **Task dashboard (KOR-77, ADR-108).** `GET /v1/orgs/{org}/tasks/counts` (org:member, audit read
 `read.org.tasks.counts`) `?state=&status=&urgency=&assignee=&topic=&wg=` → `{by_status:{todo,inProgress,completed},
@@ -1036,7 +1051,11 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `device.profile` | `{label}` |
 | `member.name` | `{display_name}`; header `ref` = the user or the invitation the name is for (ADR-073) |
 | `topic.profile` | `{name}` (1–100 characters on one line); org scope, header `wg=""`, `task=""`, `ref` = the topic ID; written by every member (right `org_member`); the newest event of a `ref` wins; not delivered to devices (KOR-77, ADR-107 §3) |
+| `topic.fields` | `{fields:[…]}` (at most 50): each `{id,name,type,archived?}` with `type` `integer` (`min?`,`max?`), `single`/`multi` (`options:[{id,label,archived?}]`, at most 100), `text` (`unique?`), `date` or `bool`; names and labels 1–60 characters on one line; org scope, header `wg=""`, `task=""`, `ref` = the topic ID; right `org_member`; the newest event of a `ref` wins, a field or option is archived, never removed; not delivered to devices (ADR-455 §2) |
+| `label.profile` | `{name,color?,archived?}` (name 1–50 characters on one line; `color` `gray`, `red`, `orange`, `yellow`, `green`, `blue`, `purple` or `pink`); org scope like `topic.profile`, `ref` = the label ID; not delivered to devices (ADR-455 §3) |
+| `view.profile` | `{name,shared,mode,filters,columns,sort,widths?,deleted?}` (a saved view of the dashboard: name 1–100 characters, `mode` `list`/`table`, `columns` the column keys `number`, `title`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels`, `workgroup`, `created`, `activity`, `field:<id>`, `sort {column,direction}`, `widths` column → pixels; `contracts/events/objects.json#/$defs/body_view_profile`); org scope like `topic.profile`, `ref` = the view ID; the newest event of the author of a `ref`'s first event wins; not delivered to devices (ADR-455 §6) |
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
+| `task.fields` | `{values,labels}`: field ID → integer, string (an option ID, a text of 1–1000 characters on one line, a date `YYYY-MM-DD`), option IDs or boolean; `labels` at most 20 label IDs; the full set every time, the newest event of a task wins; header like a user's `task.meta` (right `wg_write`); not delivered to devices (ADR-455 §2) |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |
 | `prompt` | `{text,attachments}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); header `session=""`, `ref=""` (prompts address the task) |
 | `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); written into the tmux session and sent with Enter by the runner of the starter's Mac (ADR-308, 05-runner.md §18) |
@@ -1072,7 +1091,8 @@ and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
 `runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6). Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
-`workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3). Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session).
+`workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3). Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session); links between tasks (ADR-455 §4): `conflict` (409, the
+same pair and kind under another link ID).
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
 

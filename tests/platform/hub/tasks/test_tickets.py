@@ -1,0 +1,285 @@
+"""U-HUB-tasks (Jira-like tickets, ADR-455): the kinds `topic.fields`, `label.profile`, `view.profile` and
+`task.fields` with their rights, the links between two tasks (`POST`/`GET /v1/tasks/{task}/links`,
+`DELETE /v1/tasks/{task}/links/{link}`, audit `task.link`/`task.unlink` on both tasks), `imported` and the initial
+ticket fields of `task.create`, and the history rows of a task through `GET /v1/orgs/{org}/audit?task=`."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.device import pull
+from agent_hub.log.events import kind_rule
+from tests.platform.hub.events.support import Json, Scene
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.tasks.support import Desk, audit_rows
+
+INITIAL = {"urgency": "normal", "assignee_id": None, "topic_id": None}
+
+
+def _meta(desk: Desk, actor: Actor, task: str, wg: str | None = None) -> Json:
+    scope = wg or desk.wg
+    return desk.scene.wg_event(actor, "task.meta", task=task, scope_id=scope, wg=scope)
+
+
+def _capture(desk: Desk, actor: Actor | None = None, wg: str | None = None, **extra: Any) -> str:
+    """A captured task of `actor` (default the writer) in `wg` (default the scene's workgroup); its ID."""
+    who = actor or desk.scene.writer
+    task = new_id()
+    body = {"task_id": task, "wg_id": wg or desk.wg, "events": [_meta(desk, who, task, wg)], **extra}
+    response = who.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    return task
+
+
+def _second_wg(desk: Desk) -> str:
+    """A second workgroup of the organization that only the admin reads."""
+    draft, admin = desk.scene.draft, desk.scene.admin
+    wg = new_id()
+    draft.add("wg_create", admin, wg=wg, epoch=1)
+    response = draft.post(admin, draft.wraps(admin, "wg", wg, 1, [admin]))
+    assert response.status_code == 200, response.text
+    return wg
+
+
+def _link(actor: Actor, task: str, to: str, kind: str = "blocks", link: str | None = None, **options: Any) -> Any:
+    body = {"link_id": link or new_id(), "to_task_id": to, "kind": kind}
+    return actor.browser.post(f"/v1/tasks/{task}/links", json=body, **options)
+
+
+def _links(actor: Actor, task: str) -> Any:
+    return actor.browser.get(f"/v1/tasks/{task}/links")
+
+
+def _history(desk: Desk, actor: Actor, task: str) -> list[Json]:
+    response = actor.browser.get(f"/v1/orgs/{desk.org}/audit?task={task}&limit=200")
+    assert response.status_code == 200, response.text
+    return list(response.json()["rows"])
+
+
+def test_the_ticket_kinds_and_their_rights(desk: Desk) -> None:
+    scene = desk.scene
+    for kind in ("topic.fields", "label.profile", "view.profile"):
+        ref = new_id()
+        # every member writes them (org_member), like topic.profile
+        for author in (scene.writer, scene.reader, scene.admin):
+            response = scene.post(author, scene.org_event(author, kind, ref=ref))
+            assert response.status_code == 200, (kind, response.text)
+        found = scene.reader.browser.get(f"/v1/scopes/{desk.org}/events?kinds={kind}")
+        assert found.status_code == 200, found.text
+        assert [item["event"]["header"]["ref"] for item in found.json()["events"]] == [ref, ref, ref]
+        # a stranger writes none, and the ref names the object
+        assert scene.post(scene.stranger, scene.org_event(scene.stranger, kind, ref=new_id())).status_code in (400, 403)
+        assert scene.post(scene.writer, scene.org_event(scene.writer, kind, ref="")).json()["error"] == "header_invalid"
+    task = _capture(desk)
+    values = scene.wg_event(scene.writer, "task.fields", task=task, scope_id=desk.wg, wg=desk.wg)
+    assert scene.post(scene.writer, values).status_code == 200
+    # the rule of a user's task.meta: wg_write, the task named, no session; never a device
+    refused = scene.wg_event(scene.reader, "task.fields", task=task, scope_id=desk.wg, wg=desk.wg)
+    assert scene.post(scene.reader, refused).json()["error"] == "author_not_writer"
+    no_task = scene.wg_event(scene.writer, "task.fields", task="", scope_id=desk.wg, wg=desk.wg)
+    assert scene.post(scene.writer, no_task).json()["error"] == "header_invalid"
+    with pytest.raises(CryptoError, match="kind_not_allowed"):
+        kind_rule("task.fields", "wg", "device")
+    # runners never receive the field values of captured tasks
+    assert "task.fields" not in pull.WG_KINDS
+    assert "task.meta" in pull.WG_KINDS
+
+
+def test_a_link_shows_on_both_tasks(desk: Desk) -> None:
+    writer, reader = desk.scene.writer, desk.scene.reader
+    first, second = _capture(desk), _capture(desk)
+    link = new_id()
+    created = _link(writer, first, second, link=link)
+    assert created.status_code == 200, created.text
+    stored = created.json()["link"]
+    assert {key: stored[key] for key in ("link_id", "from_task_id", "to_task_id", "kind", "created_by")} == {
+        "link_id": link,
+        "from_task_id": first,
+        "to_task_id": second,
+        "kind": "blocks",
+        "created_by": writer.id,
+    }
+    assert stored["direction"] == "out"
+    # one audit row on each task, seen from that task
+    rows = desk.rows(
+        "SELECT task_id::text, actor_id::text, target_kind, detail FROM hub.audit WHERE action = %s ORDER BY seq",
+        "task.link",
+    )
+    detail = {"link_id": link, "kind": "blocks"}
+    assert rows == [
+        (first, writer.id, "task_link", {**detail, "other_task_id": second, "direction": "out"}),
+        (second, writer.id, "task_link", {**detail, "other_task_id": first, "direction": "in"}),
+    ]
+    assert len(audit_rows(desk, "task.link")) == 2
+    # both tasks list it, a reader of the workgroup as well
+    out = _links(reader, first)
+    assert out.status_code == 200, out.text
+    assert out.json() == {"links": [stored]}
+    seen_from_second = _links(reader, second).json()["links"]
+    assert seen_from_second == [{**stored, "direction": "in"}]
+    # a repetition answers the stored link and writes nothing
+    again = _link(writer, first, second, link=link)
+    assert (again.status_code, again.json()) == (200, {"link": stored})
+    assert len(audit_rows(desk, "task.link")) == 2
+    # other fields under the same ID, the same pair and kind under another ID
+    assert _link(writer, first, second, "relates", link=link).json() == {"error": "id_conflict"}
+    assert _link(writer, second, first, "blocks", link=link).json() == {"error": "id_conflict"}
+    conflict = _link(writer, first, second)
+    assert (conflict.status_code, conflict.json()) == (409, {"error": "conflict"})
+    # the other direction and another kind are links of their own
+    assert _link(writer, second, first).status_code == 200
+    assert _link(writer, first, second, "duplicates").status_code == 200
+    listed = sorted((item["kind"], item["direction"]) for item in _links(reader, first).json()["links"])
+    assert listed == [("blocks", "in"), ("blocks", "out"), ("duplicates", "out")]
+
+
+def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None:
+    scene = desk.scene
+    writer, reader, admin = scene.writer, scene.reader, scene.admin
+    first, second = _capture(desk), _capture(desk)
+    hidden_wg = _second_wg(desk)
+    hidden = _capture(desk, admin, hidden_wg)
+    elsewhere = Desk(Scene.build(scene.world))
+    foreign = _capture(elsewhere)
+    # the other task: unknown, of another organization, or not readable by the caller
+    for other in (new_id(), foreign, hidden):
+        response = _link(writer, first, other)
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"}), other
+    # the task itself: unknown or not writable
+    assert _link(writer, new_id(), second).status_code == 404
+    assert _link(reader, first, second).status_code == 403
+    assert _link(writer, hidden, first).status_code == 403  # a known task the caller may not write
+    # the same task, an unknown kind, malformed IDs
+    for body, pointer in (
+        ({"to_task_id": first, "kind": "blocks"}, "/to_task_id"),
+        ({"to_task_id": second, "kind": "blocked-by"}, "/kind"),
+        ({"to_task_id": "task", "kind": "blocks"}, "/to_task_id"),
+    ):
+        response = writer.browser.post(
+            f"/v1/tasks/{first}/links", json={"link_id": new_id(), **body}, extensions={"contract": False}
+        )
+        assert (response.status_code, response.json()["detail"]["pointers"]) == (400, [pointer]), body
+    malformed = writer.browser.post(
+        f"/v1/tasks/{first}/links",
+        json={"link_id": "x", "to_task_id": second, "kind": "blocks"},
+        extensions={"contract": False},
+    )
+    assert (malformed.status_code, malformed.json()["detail"]["pointers"]) == (400, ["/link_id"])
+    unknown = writer.browser.post(
+        "/v1/tasks/not-a-task/links",
+        json={"link_id": new_id(), "to_task_id": second, "kind": "blocks"},
+        extensions={"contract": False},
+    )
+    assert unknown.status_code == 404
+    # the admin reads both workgroups: a link to the hidden task is listed for the admin only
+    assert _link(admin, hidden, first, "relates").status_code == 200
+    assert _link(admin, first, second, "relates").status_code == 200
+    assert sorted(item["from_task_id"] for item in _links(admin, first).json()["links"]) == sorted([hidden, first])
+    assert [item["to_task_id"] for item in _links(writer, first).json()["links"]] == [second]
+    assert _links(writer, hidden).status_code == 404
+    assert _links(writer, new_id()).status_code == 404
+    assert _links(writer, "not-a-task").status_code == 404
+
+
+def test_deleting_a_link(desk: Desk) -> None:
+    scene = desk.scene
+    writer, reader, admin = scene.writer, scene.reader, scene.admin
+    first, second = _capture(desk), _capture(desk)
+    link = _link(writer, first, second).json()["link"]["link_id"]
+    path = f"/v1/tasks/{second}/links/{link}"
+    # a reader of both tasks may not; a task that is not one of the link's, an unknown link: not found
+    assert reader.browser.delete(path).status_code == 403
+    assert writer.browser.delete(f"/v1/tasks/{_capture(desk)}/links/{link}").status_code == 404
+    assert writer.browser.delete(f"/v1/tasks/{second}/links/{new_id()}").status_code == 404
+    assert writer.browser.delete(f"/v1/tasks/{second}/links/not-a-link").status_code == 404
+    # through either task
+    deleted = writer.browser.delete(path)
+    assert (deleted.status_code, deleted.json()) == (200, {"link_id": link})
+    rows = desk.rows("SELECT task_id::text, detail FROM hub.audit WHERE action = 'task.unlink' ORDER BY seq")
+    assert rows == [
+        (first, {"link_id": link, "kind": "blocks", "other_task_id": second, "direction": "out"}),
+        (second, {"link_id": link, "kind": "blocks", "other_task_id": first, "direction": "in"}),
+    ]
+    assert len(audit_rows(desk, "task.unlink")) == 2
+    assert writer.browser.delete(path).status_code == 404
+    assert _links(writer, first).json() == {"links": []}
+    # write access to one of the two tasks is enough; the route's task must be readable
+    hidden = _capture(desk, admin, _second_wg(desk))
+    other = _link(admin, hidden, first, "relates").json()["link"]["link_id"]
+    assert writer.browser.delete(f"/v1/tasks/{hidden}/links/{other}").status_code == 404
+    assert writer.browser.delete(f"/v1/tasks/{first}/links/{other}").status_code == 200
+    assert desk.rows("SELECT count(*) FROM hub.task_link") == [(0,)]
+
+
+def test_imported_and_the_initial_fields_of_a_new_task(desk: Desk) -> None:
+    writer = desk.scene.writer
+    topic = new_id()
+    assert desk.scene.post(writer, desk.scene.org_event(writer, "topic.profile", ref=topic)).status_code == 200
+    task = new_id()
+    events = [_meta(desk, writer, task)]
+    fields = {"urgency": "high", "assignee_id": desk.scene.reader.id, "topic_id": topic}
+    body = {"task_id": task, "wg_id": desk.wg, "events": events, "imported": True, **fields}
+    created = writer.browser.post("/v1/tasks", json=body)
+    assert created.status_code == 200, created.text
+    detail = {"origin": "browser", "captured": True, "imported": True, **fields}
+    assert audit_rows(desk, "task.create")[-1][3] == detail
+    # a repetition names the same value
+    again = writer.browser.post("/v1/tasks", json=body)
+    assert (again.status_code, again.json()["replayed"]) == (200, True)
+    other = writer.browser.post("/v1/tasks", json={**body, "imported": False})
+    assert (other.status_code, other.json()) == (409, {"error": "id_conflict"})
+    # a captured task without imported: the initial defaults; a repetition with imported is another request
+    plain = new_id()
+    first = {"task_id": plain, "wg_id": desk.wg, "events": [_meta(desk, writer, plain)]}
+    assert writer.browser.post("/v1/tasks", json=first).status_code == 200
+    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "captured": True, **INITIAL}
+    assert writer.browser.post("/v1/tasks", json=first).status_code == 200
+    assert writer.browser.post("/v1/tasks", json={**first, "imported": True}).status_code == 409
+    # only a captured task is imported
+    started = new_id()
+    with_agent = {"task_id": started, "wg_id": desk.wg, "events": desk.task_events(writer, started), "imported": True}
+    refused = writer.browser.post("/v1/tasks", json=with_agent)
+    assert (refused.status_code, refused.json()["detail"]["pointers"]) == (400, ["/imported"])
+    malformed = writer.browser.post(
+        "/v1/tasks", json={**body, "task_id": new_id(), "imported": "yes"}, extensions={"contract": False}
+    )
+    assert malformed.status_code == 400
+
+
+def test_the_history_of_a_task_through_the_org_audit(desk: Desk) -> None:
+    scene = desk.scene
+    writer, reader = scene.writer, scene.reader
+    task, other = _capture(desk), _capture(desk)
+    values = scene.wg_event(writer, "task.fields", task=task, scope_id=desk.wg, wg=desk.wg)
+    assert scene.post(writer, values).status_code == 200
+    assert writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"}).status_code == 200
+    assert _link(writer, task, other).status_code == 200
+    link = _links(writer, task).json()["links"][0]["link_id"]
+    assert writer.browser.delete(f"/v1/tasks/{task}/links/{link}").status_code == 200
+    assert writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"}).status_code == 200
+    every = _history(desk, reader, task)
+    assert all(row["task_id"] == task for row in every)
+    # the reads of the task are rows of it as well; the history uses the changes
+    rows = [row for row in every if not row["action"].startswith("read.")]
+    actions = [row["action"] for row in reversed(rows)]
+    # the task.meta of a new task is stored before the task row and its audit row
+    assert actions == [
+        "event.append",
+        "task.create",
+        "event.append",
+        "task.fields",
+        "task.link",
+        "task.unlink",
+        "task.close",
+        "task.fields",
+    ]
+    appended = [row["detail"]["kind"] for row in reversed(rows) if row["action"] == "event.append"]
+    assert appended == ["task.meta", "task.fields"]
+    assert rows[-2]["detail"] == {"origin": "browser", "captured": True, **INITIAL}
+    # a member of the organization who does not read the workgroup gets none of them
+    outsider = scene.world.user()
+    scene.world.join(scene.draft, outsider)
+    assert _history(desk, outsider, task) == []

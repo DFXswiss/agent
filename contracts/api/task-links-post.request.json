@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-links-post.request.json",
+  "title": "POST /v1/tasks/{task}/links request",
+  "description": "Link the task of the route to another task of the same organization (ADR-455 section 4; task:write on the task, the other task readable by the caller, else 404 not_found). The same task or an unknown kind is 400 request_invalid; a repetition with the same link_id and fields answers the stored link, other fields 409 id_conflict; the same pair and kind under another link_id is 409 conflict.",
+  "type": "object",
+  "properties": {
+    "link_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "chosen by the client (idempotency)"
+    },
+    "to_task_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the other task"
+    },
+    "kind": {
+      "$ref": "../common.json#/$defs/task_link_kind"
+    }
+  },
+  "required": [
+    "link_id",
+    "to_task_id",
+    "kind"
+  ],
+  "additionalProperties": false
+}

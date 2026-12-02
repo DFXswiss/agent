@@ -88,6 +88,45 @@
       }
     },
     {
+      "kind": "topic.fields",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "label.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "view.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "whiteboard.entry",
       "scope": "org",
       "authors": [
@@ -222,6 +261,20 @@
         "ref": "empty"
       },
       "note": "only as result of the operation task.set_title or person.request"
+    },
+    {
+      "kind": "task.fields",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "empty",
+        "ref": "empty"
+      }
     },
     {
       "kind": "task.agent_name",

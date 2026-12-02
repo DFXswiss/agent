@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-links.request.json",
+  "title": "GET /v1/tasks/{task}/links request",
+  "description": "Query of GET /v1/tasks/{task}/links (03-api.md section 4.6, ADR-455 section 4): no parameters.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

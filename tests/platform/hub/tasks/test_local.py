@@ -78,7 +78,13 @@ def test_a_local_task_starts_its_session_on_the_own_mac(desk: Desk, published: M
     assert hints(published, desk.scene.device, "session.start") == [
         {"type": "session.start", "session_id": session["session_id"]}
     ]
-    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "local": True}
+    assert audit_rows(desk, "task.create")[-1][3] == {
+        "origin": "browser",
+        "local": True,
+        "urgency": "normal",
+        "assignee_id": None,
+        "topic_id": None,
+    }
     # no placement is kept on the task: a later platform session is placed as for every task
     task = body["task"]["task_id"]
     assert desk.rows("SELECT placement_device_id FROM hub.task WHERE id = %s", task) == [(None,)]

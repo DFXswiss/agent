@@ -64,7 +64,7 @@ def test_first_task_is_placed_with_an_estimate(
     assert [item.frame for item in published.items() if item.audience.kind == "org"].count("event") == 2
     # audit
     assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "task.create")] == [
-        ("user", task_id, {"origin": "browser"})
+        ("user", task_id, {"origin": "browser", "urgency": "normal", "assignee_id": None, "topic_id": None})
     ]
     assert [row[3] for row in audit_rows(desk, "session.requested")] == [
         {"reason": None, "model_access": None, "model_id": None}

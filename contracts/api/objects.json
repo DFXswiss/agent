@@ -36,6 +36,45 @@
       ],
       "additionalProperties": false
     },
+    "task_link": {
+      "type": "object",
+      "description": "a link between two tasks of one organization (ADR-455 section 4, hub.task_link): IDs, a code and a time only",
+      "properties": {
+        "link_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "to_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "$ref": "../common.json#/$defs/task_link_kind"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the user who created the link (an agent's link is its user's, ADR-082)"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "direction": {
+          "$ref": "../common.json#/$defs/task_link_direction",
+          "description": "seen from the task of the route: out = it is from_task_id, in = it is to_task_id"
+        }
+      },
+      "required": [
+        "link_id",
+        "from_task_id",
+        "to_task_id",
+        "kind",
+        "created_by",
+        "created_at",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
     "task_row": {
       "type": "object",
       "description": "task metadata (02-data-model.md section 2.4); the title lives only in task.meta events",

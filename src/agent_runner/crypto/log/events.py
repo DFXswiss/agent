@@ -106,6 +106,11 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("member.name", "org", (USER,), ORG_ADMIN, {"wg": "empty", "ref": "subject"}),
     # a topic of captured tasks, created by whoever captures (ADR-107 section 3)
     KindRule("topic.profile", "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
+    # the custom fields of a topic, the labels and the saved views of the organization (ADR-455 sections 2, 3, 6)
+    *(
+        KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"})
+        for kind in ("topic.fields", "label.profile", "view.profile")
+    ),
     *(
         rule
         for kind in ("whiteboard.entry", "whiteboard.edit", "whiteboard.delete")
@@ -133,6 +138,8 @@ KIND_RULES: tuple[KindRule, ...] = (
         _WG_TASK,
         "only as result of the operation task.set_title or person.request",
     ),
+    # the custom field values and labels of a task (ADR-455 section 2), written by people with the right of the title
+    KindRule("task.fields", "wg", (USER,), WG_WRITE, _WG_TASK),
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
     KindRule("prompt", "wg", (USER,), WG_WRITE, _WG_TASK),

@@ -12,7 +12,8 @@ When the hub accepts it (`create`, in the registration's transaction) it capture
 with one `task.meta` does (ADR-107): state `idle`, status `todo`, no session, the person as `assignee_id`; its owner is
 the person the session acts for (the registration's `triggered_by` while that is an active member, else the task
 owner), and `request_operation_id` names the operation, so a reply finds the asking session (`asking_session`). Audit
-`task.create {origin: device, captured: true}` by the session on behalf of the owner. Its attention record is
+`task.create {origin: device, captured: true}` with the initial urgency and person (ADR-455 section 1) by the
+session on behalf of the owner. Its attention record is
 `needs_decision/assigned`, which tells the person at once (`task.attention`). The decision answers the task's ID
 (`request_task_id`), a repetition the same ID (`request_task`).
 """
@@ -117,7 +118,11 @@ def create(
         "task.create",
         created,
         now,
-        detail={"origin": "device", "captured": True},
+        detail={
+            "origin": "device",
+            "captured": True,
+            **fields.initial(request.urgency or "normal", UUID(request.assignee_id), None),
+        },
         session_id=session,
         device_id=device,
         on_behalf_of=owner,

@@ -147,10 +147,12 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `device.profile` (`ref` = device) | org | user | org admin |
 | `member.name` (`ref` = a user of the org or a user invitation of its log at `lh`; an admin-given name, ADR-073) | org | user | org admin |
 | `topic.profile` (`ref` = the topic ID, a UUIDv7; `wg`, `task` empty; a topic of captured tasks, ADR-107 §3) | org | user | org member |
+| `topic.fields` / `label.profile` / `view.profile` (`ref` = the topic, label or view ID, a UUIDv7; `wg`, `task` empty; custom fields of a topic, labels and saved views of the organization, ADR-455 §§2, 3, 6) | org | user | org member |
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
+| `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2) | wg | user | wg write |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
 | `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; the hub also requires the author to be the session's `triggered_by`) | wg | user | wg write |

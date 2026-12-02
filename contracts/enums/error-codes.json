@@ -821,6 +821,14 @@
       ],
       "origin": "hub",
       "source": "ADR-081 §8"
+    },
+    {
+      "code": "conflict",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "ADR-455 §4"
     }
   ]
 }

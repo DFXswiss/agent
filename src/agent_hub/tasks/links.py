@@ -1,0 +1,168 @@
+"""Links between two tasks of one organization (ADR-455 section 4; 03-api.md section 4.6, `hub.task_link`).
+
+A link is plaintext metadata - two task IDs, a kind code (`relates`, `blocks`, `duplicates`), the user who made it and
+the time - so the hub keeps it and shows it on both tasks. `blocks` reads "is blocked by" from the other task and
+`duplicates` "is duplicated by"; `relates` reads the same from both. Seen from a task a link is `out` (the task is
+`from_task_id`) or `in` (it is `to_task_id`).
+
+- `create` (`POST /v1/tasks/{task}/links`, `task:write` on `task`): the other task must lie in the same organization
+  and be readable by the caller (`404 not_found` otherwise, also for an unknown task); the same task twice is
+  `400 request_invalid` (pointer `/to_task_id`), an unknown kind as well (pointer `/kind`, checked by the route). The
+  client chooses `link_id`: a repetition with the same ID and fields answers the stored link and changes nothing,
+  other fields under that ID are `409 id_conflict`, the same pair and kind under another ID `409 conflict`.
+- `delete` (`DELETE /v1/tasks/{task}/links/{link}`): `task` must be one of the link's two tasks and readable by the
+  caller (`404 not_found` otherwise, also for a link that is gone); the caller needs `task:write` on either of them
+  (`403 forbidden` otherwise).
+- `list_links` (`GET /v1/tasks/{task}/links`, `task:read`): the links of the task in both directions, oldest first,
+  only those whose other task the caller reads, at most `LIST_MAX` (ADR-086).
+
+Each change writes one audit row on **each** of the two tasks (`task.link`/`task.unlink`, detail `{link_id, kind,
+other_task_id, direction}` seen from that task), so both histories show it. A deleted task deletes its links
+(`ON DELETE CASCADE`).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.recorder import unchanged
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.http.context import HubContext
+from agent_hub.orgs import rights
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+
+Connection = psycopg.Connection[Any]
+KINDS = ("relates", "blocks", "duplicates")
+LIST_MAX = 1000
+"""The most links `GET /v1/tasks/{task}/links` answers (`contracts/api/task-links.response.json`)."""
+OUT, IN = "out", "in"
+_COLUMNS = "id, org_id, from_task_id, to_task_id, kind, created_by, created_at"
+_TASK_COLUMNS = "id, org_id, wg_id, owner_id, state, state_reason"
+
+
+def link_json(row: tuple[Any, ...], seen_from: UUID) -> dict[str, Any]:
+    """A `hub.task_link` row (`_COLUMNS`) in the API form, seen from the task `seen_from`."""
+    link_id, _org, source, target, kind, created_by, created_at = row
+    return {
+        "link_id": str(link_id),
+        "from_task_id": str(source),
+        "to_task_id": str(target),
+        "kind": kind,
+        "created_by": str(created_by),
+        "created_at": format_time(created_at),
+        "direction": OUT if source == seen_from else IN,
+    }
+
+
+def _task_row(connection: Connection, task_id: UUID) -> TaskRow | None:
+    row = connection.execute(f"SELECT {_TASK_COLUMNS} FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    return None if row is None else TaskRow(*row)
+
+
+def _readable(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
+    """The task if the user reads it (`404 not_found` otherwise)."""
+    task = _task_row(connection, task_id)
+    if task is None or not rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
+        raise HubError("not_found")
+    return task
+
+
+def _audit_both(
+    connection: Connection,
+    action: str,
+    row: tuple[Any, ...],
+    tasks: tuple[TaskRow, TaskRow],
+    *,
+    user: UUID,
+    now: datetime,
+) -> None:
+    """One audit row on each task of the link (`tasks` = from, to), its direction seen from that task."""
+    link_id, kind = str(row[0]), row[4]
+    source, target = tasks
+    for task, other, direction in ((source, target, OUT), (target, source, IN)):
+        detail = {"link_id": link_id, "kind": kind, "other_task_id": str(other.id), "direction": direction}
+        audit(connection, Actor("user", user), action, task, now, detail=detail, target=("task_link", row[0]))
+
+
+def _stored(connection: Connection, link_id: UUID, lock: str = "") -> tuple[Any, ...] | None:
+    found: tuple[Any, ...] | None = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.task_link WHERE id = %s{lock}", (link_id,)
+    ).fetchone()
+    return found
+
+
+def create(
+    context: HubContext, user: UUID, task_id: UUID, *, link_id: UUID, to_task_id: UUID, kind: str
+) -> dict[str, Any]:
+    """`POST /v1/tasks/{task}/links` (module docstring); `kind` is one of `KINDS` (the route checked it)."""
+    from agent_hub.tasks.service import task_for_write  # noqa: PLC0415 - the service imports the tasks area
+
+    if to_task_id == task_id:
+        raise HubError("request_invalid", detail={"pointers": ["/to_task_id"]})
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        task = task_for_write(connection, user, task_id)
+        other = _task_row(connection, to_task_id)
+        if (
+            other is None
+            or other.org_id != task.org_id
+            or not rights.can(connection, user, rights.TASK_READ, wg_id=other.wg_id)
+        ):
+            raise HubError("not_found")
+        inserted = connection.execute(
+            f"INSERT INTO hub.task_link ({_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            f" ON CONFLICT DO NOTHING RETURNING {_COLUMNS}",
+            (link_id, task.org_id, task_id, to_task_id, kind, user, now),
+        ).fetchone()
+        if inserted is None:
+            stored = _stored(connection, link_id)
+            if stored is None:
+                raise HubError("conflict")
+            if (stored[2], stored[3], stored[4]) != (task_id, to_task_id, kind):
+                raise HubError("id_conflict")
+            unchanged()
+            return {"link": link_json(stored, task_id)}
+        _audit_both(connection, "task.link", inserted, (task, other), user=user, now=now)
+        return {"link": link_json(inserted, task_id)}
+
+
+def delete(context: HubContext, user: UUID, task_id: UUID, link_id: UUID) -> dict[str, Any]:
+    """`DELETE /v1/tasks/{task}/links/{link}` (module docstring)."""
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        # held until the commit: a concurrent delete of the same link waits and then finds it gone
+        stored = _stored(connection, link_id, " FOR UPDATE")
+        if stored is None or task_id not in (stored[2], stored[3]):
+            raise HubError("not_found")
+        _readable(connection, user, task_id)
+        tasks = cast(tuple[TaskRow, TaskRow], tuple(_task_row(connection, stored[index]) for index in (2, 3)))
+        if not any(rights.can(connection, user, rights.TASK_WRITE, wg_id=task.wg_id) for task in tasks):
+            raise HubError("forbidden")
+        connection.execute("DELETE FROM hub.task_link WHERE id = %s", (link_id,))
+        _audit_both(connection, "task.unlink", stored, tasks, user=user, now=now)
+    return {"link_id": str(link_id)}
+
+
+def list_links(connection: Connection, user: UUID, task_id: UUID) -> dict[str, Any]:
+    """`GET /v1/tasks/{task}/links` (module docstring)."""
+    _readable(connection, user, task_id)
+    others = connection.execute(
+        "SELECT DISTINCT t.wg_id FROM hub.task_link l JOIN hub.task t"
+        " ON t.id = CASE WHEN l.from_task_id = %s THEN l.to_task_id ELSE l.from_task_id END"
+        " WHERE l.from_task_id = %s OR l.to_task_id = %s",
+        (task_id, task_id, task_id),
+    ).fetchall()
+    readable = [wg for (wg,) in others if rights.can(connection, user, rights.TASK_READ, wg_id=wg)]
+    rows = connection.execute(
+        f"SELECT {', '.join(f'l.{name}' for name in _COLUMNS.split(', '))} FROM hub.task_link l JOIN hub.task t"
+        " ON t.id = CASE WHEN l.from_task_id = %s THEN l.to_task_id ELSE l.from_task_id END"
+        " WHERE (l.from_task_id = %s OR l.to_task_id = %s) AND t.wg_id = ANY(%s)"
+        " ORDER BY l.created_at, l.id LIMIT %s",
+        (task_id, task_id, task_id, readable, LIST_MAX),
+    ).fetchall()
+    return {"links": [link_json(row, task_id) for row in rows]}

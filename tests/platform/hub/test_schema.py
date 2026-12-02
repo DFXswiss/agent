@@ -304,6 +304,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
+    # links between two tasks (ADR-455 section 4, migration 0062_task_links): IDs, a kind code and a time
+    "task_link": [
+        ("id", U),
+        ("org_id", U),
+        ("from_task_id", U),
+        ("to_task_id", U),
+        ("kind", T),
+        ("created_by", U),
+        ("created_at", TS),
+    ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
         ("task_id", U),
@@ -1125,6 +1135,8 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
+        ("task_link", "(from_task_id, to_task_id, kind)"),  # ADR-455 section 4, migration 0062_task_links
+        ("task_link", "(to_task_id)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

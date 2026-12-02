@@ -4102,6 +4102,45 @@
           "user"
         ],
         "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "topic.fields",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "label.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "view.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
           "ref": "entry",
           "task": "empty",
           "wg": "empty"
@@ -4231,6 +4270,20 @@
         "kind": "task.meta",
         "note": "only as result of the operation task.set_title or person.request",
         "right": "device_assigned_wg",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "empty",
+          "session": "empty",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "task.fields",
+        "right": "wg_write",
         "scope": "wg"
       },
       {

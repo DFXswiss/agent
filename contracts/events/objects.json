@@ -535,6 +535,523 @@
       ],
       "additionalProperties": false
     },
+    "ticket_field_name": {
+      "type": "string",
+      "description": "the name of a custom field (ADR-455 section 2): 1-60 characters, single line; unique in its topic, case-insensitive (checked by the clients)",
+      "pattern": "^[^\r\n]{1,60}$"
+    },
+    "ticket_date": {
+      "type": "string",
+      "description": "a calendar date YYYY-MM-DD (ADR-455 section 2)",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "ticket_integer": {
+      "type": "integer",
+      "description": "an integer value or bound of a custom field (ADR-455 section 2), within the exact range of IEEE doubles",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "ticket_field_option": {
+      "type": "object",
+      "description": "one option of a single or multi choice field (ADR-455 section 2); never removed, archived instead",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "label": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: kept for the values that hold it, offered no more for new values"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_integer": {
+      "type": "object",
+      "description": "an integer field with optional bounds (min <= max, checked by the clients)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "const": "integer"
+        },
+        "min": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "max": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_choice": {
+      "type": "object",
+      "description": "a single or multi choice field with its options (at most 100; option IDs unique in the field, checked by the clients)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "single",
+            "multi"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ticket_field_option"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_text": {
+      "type": "object",
+      "description": "a single-line text field; unique: no two tasks of the topic hold the same value (case-insensitive, trimmed; checked by the clients, ADR-455 section 2)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "unique": {
+          "type": "boolean"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_plain": {
+      "type": "object",
+      "description": "a date field (YYYY-MM-DD) or a yes/no field (bool)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "date",
+            "bool"
+          ]
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "body_topic_fields": {
+      "type": "object",
+      "description": "The custom fields of a topic (ADR-455 section 2), the full set; header ref = the topic ID, the newest verified event of a ref wins. A field or option is never removed but archived; field IDs are unique in the set (checked by the clients).",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ticket_field_integer"
+              },
+              {
+                "$ref": "#/$defs/ticket_field_choice"
+              },
+              {
+                "$ref": "#/$defs/ticket_field_text"
+              },
+              {
+                "$ref": "#/$defs/ticket_field_plain"
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_value": {
+      "description": "the value of one custom field (ADR-455 section 2): an integer, a string (an option ID of a single choice field, a text of 1-1000 characters on one line or a date YYYY-MM-DD), the option IDs of a multi choice field, or a boolean",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        {
+          "type": "string",
+          "pattern": "^[^\r\n]{1,1000}$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "body_task_fields": {
+      "type": "object",
+      "description": "The custom field values and labels of a task (ADR-455 sections 2 and 3), the full current set; header wg = the workgroup, task = the task. The newest verified event of a task wins; a field without a value is absent. Values belong to the task, also when it moves to another topic.",
+      "properties": {
+        "values": {
+          "type": "object",
+          "description": "field ID -> value",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ticket_field_value"
+          },
+          "maxProperties": 100
+        },
+        "labels": {
+          "type": "array",
+          "description": "the IDs of the task's labels (refs of label.profile events), at most 20",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "values",
+        "labels"
+      ],
+      "additionalProperties": false
+    },
+    "label_color": {
+      "type": "string",
+      "description": "the color of a label (ADR-455 section 3), a closed list",
+      "enum": [
+        "gray",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "purple",
+        "pink"
+      ]
+    },
+    "body_label_profile": {
+      "type": "object",
+      "description": "A label of the organization's captured tasks (ADR-455 section 3); header ref = the label ID, the newest verified event of a ref wins.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-50 characters, single line",
+          "pattern": "^[^\r\n]{1,50}$"
+        },
+        "color": {
+          "$ref": "#/$defs/label_color"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: kept on the tasks that carry it, offered no more"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "view_column": {
+      "type": "string",
+      "description": "a column of the dashboard (ADR-455 sections 5 and 6): number, title, status, urgency, assignee (the person), topic, github_org, github_repo, labels, workgroup, created, activity (last activity), or field:<field ID> for a custom field",
+      "pattern": "^(number|title|status|urgency|assignee|topic|github_org|github_repo|labels|workgroup|created|activity|field:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
+    "view_field_filter": {
+      "type": "object",
+      "description": "a filter on one custom field (ADR-455 section 5): min/max for an integer field, from/to for a date field, options (any of them) for a choice field, bool (yes, no or empty) for a yes/no field, text (contained, case-insensitive) for a text field",
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "max": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "from": {
+          "$ref": "#/$defs/ticket_date"
+        },
+        "to": {
+          "$ref": "#/$defs/ticket_date"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "bool": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no",
+            "empty"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\r\n]{1,1000}$"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "view_filters": {
+      "type": "object",
+      "description": "the filters of the dashboard kept in a view (ADR-455 section 6); every filter is optional, an absent filter does not narrow",
+      "properties": {
+        "orgs": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "workgroups": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/task_state"
+        },
+        "overview": {
+          "type": "string",
+          "enum": [
+            "working",
+            "waiting",
+            "no_agent"
+          ]
+        },
+        "status": {
+          "$ref": "../common.json#/$defs/task_status"
+        },
+        "urgency": {
+          "$ref": "../common.json#/$defs/task_urgency"
+        },
+        "assignee": {
+          "description": "a person, or none: tasks without a person",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "string",
+              "const": "none"
+            }
+          ]
+        },
+        "topic": {
+          "description": "a topic, or none: tasks without a topic",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "string",
+              "const": "none"
+            }
+          ]
+        },
+        "github_org": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+        },
+        "github_repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}$"
+        },
+        "labels": {
+          "type": "array",
+          "description": "tasks that carry every one of these labels",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "fields": {
+          "type": "object",
+          "description": "field ID -> filter on that custom field",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/view_field_filter"
+          },
+          "maxProperties": 50
+        },
+        "mine": {
+          "type": "boolean",
+          "description": "only the tasks of the person who applies the view"
+        },
+        "search": {
+          "type": "string",
+          "description": "the title search, 1-200 characters on one line",
+          "pattern": "^[^\r\n]{1,200}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "view_sort": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "$ref": "#/$defs/view_column"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        }
+      },
+      "required": [
+        "column",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
+    "body_view_profile": {
+      "type": "object",
+      "description": "A saved view of the task dashboard (ADR-455 section 6); header ref = the view ID. Owned by the author of the first event of a ref: the newest verified event of that author wins, an event of another member on that ref is ignored (checked by the clients).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-100 characters, single line",
+          "pattern": "^[^\r\n]{1,100}$"
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "true: listed for every member of the organization; false: listed for its author only (sealed under the organization key all the same)"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "list",
+            "table"
+          ]
+        },
+        "filters": {
+          "$ref": "#/$defs/view_filters"
+        },
+        "columns": {
+          "type": "array",
+          "description": "the ordered columns of the table (unique, checked by the clients)",
+          "items": {
+            "$ref": "#/$defs/view_column"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "sort": {
+          "$ref": "#/$defs/view_sort"
+        },
+        "widths": {
+          "type": "object",
+          "description": "column -> width in pixels",
+          "propertyNames": {
+            "$ref": "#/$defs/view_column"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 20,
+            "maximum": 2000
+          },
+          "maxProperties": 100
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "true: the view is removed from the lists"
+        }
+      },
+      "required": [
+        "name",
+        "shared",
+        "mode",
+        "filters",
+        "columns",
+        "sort"
+      ],
+      "additionalProperties": false
+    },
     "body_prompt": {
       "type": "object",
       "properties": {

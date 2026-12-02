@@ -63,7 +63,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-308 (contracts/changes/E-47.md)
     " session_ended session_local"
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
-    " mode_needs",
+    " mode_needs"
+    # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
+    " conflict",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -202,6 +204,8 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
+# ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
+TICKETS_AUDIT = "task.link task.unlink"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -251,6 +255,10 @@ SPEC_EVENT_MATRIX = [
     ("member.profile", "org", "user", "org_member_self"),
     ("member.name", "org", "user", "org_admin"),
     ("topic.profile", "org", "user", "org_member"),  # ADR-107 section 3 (contracts/changes/KOR-77.md)
+    # ADR-455 sections 2, 3 and 6 (contracts/changes/TICKETS.md)
+    ("topic.fields", "org", "user", "org_member"),
+    ("label.profile", "org", "user", "org_member"),
+    ("view.profile", "org", "user", "org_member"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -262,6 +270,7 @@ SPEC_EVENT_MATRIX = [
     ("support.info", "wg", "user", "wg_release"),  # ADR-096 (contracts/changes/KOR-56.md)
     ("task.meta", "wg", "user", "wg_write"),
     ("task.meta", "wg", "device", "device_assigned_wg"),
+    ("task.fields", "wg", "user", "wg_write"),  # ADR-455 section 2 (contracts/changes/TICKETS.md)
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
     ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
@@ -294,6 +303,7 @@ SPEC_EVENT_KINDS = (
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
+    " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
 )
 
 
@@ -475,7 +485,7 @@ def test_event_kind_matrix(contracts: Contracts) -> None:
         assert set(row["header"].values()) <= rules
     by_kind = {(row["kind"], row["scope"], tuple(row["authors"])): row["header"] for row in rows}
     # 03-api.md section 10: task.meta and prompt address the task (session="" and ref="").
-    for kind in ("task.meta", "task.agent_name", "prompt"):
+    for kind in ("task.meta", "task.fields", "task.agent_name", "prompt"):
         assert by_kind[(kind, "wg", ("user",))]["session"] == "empty"
         assert by_kind[(kind, "wg", ("user",))]["ref"] == "empty"
     # 04-crypto.md section 4.3: wg.profile names its target in wg; member.profile ref = author;

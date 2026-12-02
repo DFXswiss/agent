@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-links.response.json",
+  "title": "GET /v1/tasks/{task}/links response",
+  "description": "The links of the task in both directions, oldest first (created_at, then link_id), only those whose other task the caller reads; at most 1000 (ADR-086).",
+  "type": "object",
+  "properties": {
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_link"
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    }
+  },
+  "required": [
+    "links"
+  ],
+  "additionalProperties": false
+}

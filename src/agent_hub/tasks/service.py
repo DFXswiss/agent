@@ -161,6 +161,8 @@ class Given:
     """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
     local_session: bool = False
     """A local session on the caller's own Mac (ADR-308): a repetition names it as well."""
+    imported: bool = False
+    """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
 
 
 def _first_local(connection: Connection, task_id: UUID) -> UUID | None:
@@ -171,6 +173,15 @@ def _first_local(connection: Connection, task_id: UUID) -> UUID | None:
         (task_id,),
     ).fetchone()
     return None if row is None else cast(UUID, row[0])
+
+
+def _was_imported(connection: Connection, task_id: UUID) -> bool:
+    """The task was created by a bulk import: its audit row `task.create` says `imported` (ADR-455 section 7)."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return found is not None
 
 
 def _replayed_create(
@@ -205,6 +216,8 @@ def _replayed_create(
     elif local_device is not None or (given.requested is not None and (found[3], found[4]) != given.requested):
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
+    if _was_imported(connection, task_id) != given.imported:
         raise HubError("id_conflict")
     results = []
     for event in events:
@@ -293,17 +306,24 @@ def _check_local(
 
 
 def _create_detail(
-    checked: analysis_request.Analysis | None, *, captured: bool, local: bool, orchestrator: bool
+    checked: analysis_request.Analysis | None,
+    ticket: Ticket,
+    *,
+    captured: bool,
+    local: bool,
+    orchestrator: bool,
+    imported: bool,
 ) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
-    scope, a captured (ADR-107) or local task (ADR-308)."""
+    scope, a captured (ADR-107), imported (ADR-455) or local task (ADR-308), and the initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
     if captured:
         detail["captured"] = True
+    detail.update({"imported": True} if imported else {})
     detail.update({"local": True} if local else {})
-    return detail
+    return {**detail, **fields.initial(*ticket.stored())}
 
 
 def _placed(
@@ -345,6 +365,7 @@ def create_task(
     ticket: Ticket | None = None,
     orchestrator: bool = False,
     local: bool = False,
+    imported: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
@@ -354,7 +375,9 @@ def create_task(
     `orchestrator`; never captured, an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308):
     only the `task.meta` and a device without a VM; the main session is local and placed on that device, which the
-    caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
+    caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler. `imported` (ADR-455
+    section 7): a captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer
+    `/imported` for any other task)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -364,12 +387,15 @@ def create_task(
         ticket=fields_given,
         orchestrator=orchestrator,
         local_session=local,
+        imported=imported,
     )
     actor = Actor("user", user)
     _check_local(local, events, requested, analysis, orchestrator=orchestrator)
     captured = len(events) == 1 and not local
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
+    if imported and not captured:
+        raise HubError("request_invalid", detail={"pointers": ["/imported"]})
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -432,7 +458,9 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail = _create_detail(checked, captured=captured, local=local, orchestrator=orchestrator)
+        detail = _create_detail(
+            checked, fields_given, captured=captured, local=local, orchestrator=orchestrator, imported=imported
+        )
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(

@@ -247,7 +247,8 @@
         "identity_forbidden",
         "not_watched",
         "orchestrator_unavailable",
-        "subscription_duplicate_account"
+        "subscription_duplicate_account",
+        "conflict"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -483,6 +484,23 @@
         "urgent"
       ]
     },
+    "task_link_kind": {
+      "type": "string",
+      "description": "the kind of a link between two tasks (ADR-455 section 4): relates (the same from both sides), blocks (the other side: is blocked by), duplicates (the other side: is duplicated by)",
+      "enum": [
+        "relates",
+        "blocks",
+        "duplicates"
+      ]
+    },
+    "task_link_direction": {
+      "type": "string",
+      "description": "a link seen from one of its tasks (ADR-455 section 4): out = the task is from_task_id, in = the task is to_task_id",
+      "enum": [
+        "out",
+        "in"
+      ]
+    },
     "attention_category": {
       "type": "string",
       "description": "category of a task's attention record (ADR-076, contracts/enums/attention.json)",
@@ -544,12 +562,16 @@
         "device.profile",
         "member.name",
         "topic.profile",
+        "topic.fields",
+        "label.profile",
+        "view.profile",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
         "support.info",
         "task.meta",
+        "task.fields",
         "task.agent_name",
         "prompt",
         "session.input",
@@ -1000,12 +1022,16 @@
             "device.profile",
             "member.name",
             "topic.profile",
+            "topic.fields",
+            "label.profile",
+            "view.profile",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
             "support.info",
             "task.meta",
+            "task.fields",
             "task.agent_name",
             "prompt",
             "session.input",

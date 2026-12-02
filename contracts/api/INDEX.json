@@ -2805,6 +2805,64 @@
       "owner": "KOR-77"
     },
     {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/links",
+      "name": "task-links-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-links-post.request.json",
+      "response": "api/task-links-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TICKETS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/links",
+      "name": "task-links",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-links.request.json",
+      "response": "api/task-links.response.json",
+      "read_resource": "task.links",
+      "streaming": false,
+      "owner": "TICKETS"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/links/{link}",
+      "name": "task-link-delete",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "link": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-link-delete.request.json",
+      "response": "api/task-link-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TICKETS"
+    },
+    {
       "method": "GET",
       "path": "/v1/platform/waiting",
       "name": "platform-waiting",

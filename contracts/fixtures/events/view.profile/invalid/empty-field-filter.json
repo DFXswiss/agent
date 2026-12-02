@@ -1,0 +1,15 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "list",
+  "filters": {
+    "fields": {
+      "0193f1a0-0000-7000-8000-000000000001": {}
+    }
+  },
+  "columns": [],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  }
+}

@@ -78,7 +78,8 @@ def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(wor
         (user.id, sent["task_id"])
     ]
     [detail] = rows(world.hub, "SELECT detail FROM hub.audit WHERE action = 'task.create'")
-    assert detail == ({"origin": "browser", "orchestrator": True},)
+    initial = {"urgency": "normal", "assignee_id": None, "topic_id": None}
+    assert detail == ({"origin": "browser", "orchestrator": True, **initial},)
     found = me(user)["orchestrator"]
     session = response.json()["session"]
     assert found["task_id"] == sent["task_id"]
