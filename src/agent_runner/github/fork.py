@@ -8,12 +8,20 @@ on and never the fork:
 
 - `route(client, repo, answer)` (pre-check of the write types): `permissions.push` not false -> None, the write goes to
   the repository as before (`reach.check_write` still checks a GitHub App token's installation). Otherwise the fork of
-  the identity (`find`): `GET /repos/{login}/{name}` when that is a fork whose `parent` is the repository, else the
-  repository's fork list (`GET /repos/{repo}/forks`) for one owned by the identity, so a fork with another name is
-  found as well. A fork found -> `{repo: <fork>, owner, create: false}`; one the identity may not push to either ->
-  `repo_read_only`. No fork and the repository does not allow forks (`allow_forking` false: the organisation's or the
-  repository's setting) -> `repo_read_only`. No fork, forks allowed -> `{repo: null, owner, create: true}`: the
-  executor creates it (`ensure`), so nothing is written before the hub registered the operation.
+  the identity (`find`), decided by the fork relation, never by the name (HOT-56): `GET /repos/{login}/{name}` is only
+  a shortcut, taken when it answers a fork whose `parent` is the repository; any other answer of it that is no
+  transient failure - `404`, a redirect (GitHub answers the old name of a renamed repository with `301`), a refusal or
+  a repository that is no fork of it - leads to the repository's fork list (`GET /repos/{repo}/forks`) and the fork
+  owned by the identity there, whatever its name. A fork found -> `{repo: <fork>, owner, create: false}`; one the
+  identity may not push to either -> `repo_read_only`. No fork and the repository does not allow forks
+  (`allow_forking` false: the organisation's or the repository's setting) -> `repo_read_only`. No fork, forks allowed
+  -> `{repo: null, owner, create: true}`: the executor creates it (`ensure`), so nothing is written before the hub
+  registered the operation.
+- Failures of the search for the fork (HOT-56) name the cause and the next step instead of the pre-check's general
+  sentence: the fork list names a fork the connection cannot read -> `repo_read_only` naming that fork
+  (`fork_unreachable`); GitHub answering the search otherwise than expected -> `upstream_error` naming the request
+  and GitHub's status (`lookup_failed`). Transient failures (network, `5xx`, rate limits: the pipeline holds those
+  for GitHub's quota, HOT-52), `401` and an organisation's SSO requirement pass on as before.
 - `ensure(client, repo, routed)` (executors): the fork's full name and web URL; with `create` `POST
   /repos/{repo}/forks` (GitHub answers an existing fork of the account as well, so a repeated attempt finds the first
   one) and a wait for its default branch (GitHub creates a fork asynchronously): `READY_DELAYS`, then a retryable
@@ -23,7 +31,8 @@ on and never the fork:
   the fork or diverged from the repository (`404`, `409`, `422`) is left as it is: the new branch starts at the
   repository's commit anyway (forks share their objects with the repository).
 - `pull_route(client, repo, answer, head)` (`github.create_pull_request`): without the right to push and with a fork
-  that holds `head` the pull request is opened from the fork (`head` = `<fork owner>:<head>`); otherwise as before.
+  that holds `head` the pull request is opened from the fork (`head` = `<fork owner>:<head>`); otherwise as before. The
+  fork is found as for `route`, with the same messages.
 
 `repo_read_only` is never held (`operations.pipeline` holds only `github_not_connected` and `repo_not_accessible`):
 nothing the platform waits for would change it, so the session and the person get the exact sentence at once. Every
@@ -66,6 +75,18 @@ MESSAGES = {
         " access to {fork}, or ask an owner of {repo} to give {login} write access ({url}), then request the operation"
         " again."
     ),
+    "fork_unreachable": (
+        "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
+        " its fork {fork}, and the GitHub connection cannot read that fork (GitHub's answer: {status}). Next step for"
+        " the person who gave this instruction: give the GitHub connection access to {fork} ({fork_url}), then request"
+        " the operation again."
+    ),
+    "lookup_failed": (
+        "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
+        " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"
+        " the operation again; if it fails the same way, the person who gave this instruction checks the forks of"
+        " {repo} ({url}/forks) and reports this message to the maintainers of the platform."
+    ),
 }
 NOT_READY = "GitHub has not finished creating the fork yet."
 
@@ -101,26 +122,97 @@ def _forks(found: Mapping[str, Any], repo: str) -> bool:
     return found.get("fork") is True and isinstance(named, str) and named.lower() == repo.lower()
 
 
-async def find(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | None:
-    """The repository answer of `owner`'s fork of `repo`, None when there is none (module docstring)."""
+def passes_on(error: GitHubError) -> bool:
+    """Whether a failure of the search for the fork stays what it is (module docstring): transient failures, a token
+    GitHub no longer knows and an organisation's SSO requirement have their own handling."""
+    return error.retryable or error.kind == "unauthorized" or error.sso
+
+
+class Unreachable(Exception):
+    """The fork list names `fork`, and the connection cannot read it (GitHub's answer: `error`)."""
+
+    def __init__(self, fork: str, error: GitHubError) -> None:
+        super().__init__(fork)
+        self.fork = fork
+        self.error = error
+
+
+class LookupFailed(Exception):
+    """GitHub answered a request of the search for the fork otherwise than expected (`request`, `error`)."""
+
+    def __init__(self, request: str, error: GitHubError) -> None:
+        super().__init__(request)
+        self.request = request
+        self.error = error
+
+
+async def _same_name(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | None:
+    """`owner`'s repository with the name of `repo` when it is a fork of `repo`: only a shortcut, None for any other
+    answer that is no transient failure (a renamed fork's old name answers a redirect, HOT-56)."""
     name = repo.split("/", 1)[1]
     try:
         answer = await client.request("GET", f"/repos/{owner}/{name}")
     except GitHubError as error:
-        if error.kind != "not_found":
+        if passes_on(error):
             raise
-    else:
-        found = ops.obj(answer.data)
-        if _forks(found, repo):
-            return found
-    for item in await client.items(f"/repos/{repo}/forks"):
-        listed = item.get("owner") if isinstance(item, dict) else None
+        return None
+    found = answer.data
+    return found if isinstance(found, dict) and _forks(found, repo) else None
+
+
+async def find(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | None:
+    """The repository answer of `owner`'s fork of `repo`, None when there is none (module docstring): by the fork
+    relation, whatever the fork's name. `Unreachable` and `LookupFailed` for the failures that `route` and
+    `pull_route` name."""
+    found = await _same_name(client, repo, owner)
+    if found is not None:
+        return found
+    listing = f"GET /repos/{repo}/forks"
+    try:
+        listed = await client.items(f"/repos/{repo}/forks")
+    except GitHubError as error:
+        if passes_on(error):
+            raise
+        raise LookupFailed(listing, error) from None
+    for item in listed:
+        account = item.get("owner") if isinstance(item, dict) else None
+        login_of = account.get("login") if isinstance(account, dict) else None
         named = item.get("full_name") if isinstance(item, dict) else None
-        account = listed.get("login") if isinstance(listed, dict) else None
-        if isinstance(account, str) and account.lower() == owner.lower() and isinstance(named, str):
-            answer = await client.request("GET", f"/repos/{ops.text(named, ops.REPO_RE)}")
-            return ops.obj(answer.data)
+        if not (isinstance(login_of, str) and login_of.lower() == owner.lower() and isinstance(named, str)):
+            continue
+        if not ops.REPO_RE.fullmatch(named):
+            raise LookupFailed(listing, ops.invalid())
+        try:
+            answer = await client.request("GET", f"/repos/{named}")
+        except GitHubError as error:
+            if passes_on(error):
+                raise
+            raise Unreachable(named, error) from None
+        fork = answer.data
+        if not isinstance(fork, dict) or not isinstance(fork.get("full_name"), str):
+            raise LookupFailed(f"GET /repos/{named}", ops.invalid())
+        return fork
     return None
+
+
+def _status(error: GitHubError) -> str:
+    """GitHub's answer for a message: the HTTP status, or what was wrong with the answer."""
+    if error.status is None:
+        return "not a valid answer"
+    return f"HTTP {error.status}"
+
+
+async def _search(client: GitHubClient, repo: str, account: str, granted: str) -> dict[str, Any] | None:
+    """`find` with its failures as the pre-check's refusals (module docstring)."""
+    try:
+        return await find(client, repo, account)
+    except Unreachable as failed:
+        values = {"login": account, "rights": granted, "fork": failed.fork, "status": _status(failed.error)}
+        message = read_only(client, repo, "fork_unreachable", fork_url=f"{client.web_url}/{failed.fork}", **values)
+        raise CheckFailed("repo_read_only", message=message) from None
+    except LookupFailed as failed:
+        values = {"login": account, "rights": granted, "request": failed.request, "status": _status(failed.error)}
+        raise CheckFailed("upstream_error", message=read_only(client, repo, "lookup_failed", **values)) from None
 
 
 def _named(found: Mapping[str, Any]) -> str:
@@ -133,8 +225,8 @@ async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> d
         await reach.check_write(client, repo)
         return None
     account = await login(client)
-    found = await find(client, repo, account)
     granted = rights(answer)
+    found = await _search(client, repo, account, granted)
     if found is not None:
         fork = _named(found)
         if not may_push(found):
@@ -151,16 +243,21 @@ async def pull_route(client: GitHubClient, repo: str, answer: Mapping[str, Any],
     """The fork a pull request comes from (module docstring), None for a head in the repository itself."""
     if may_push(answer):
         return None
-    found = await find(client, repo, await login(client))
+    account = await login(client)
+    found = await _search(client, repo, account, rights(answer))
     if found is None:
         return None
     fork = _named(found)
+    path = f"/repos/{fork}/git/ref/heads/{quote(head, safe='/')}"
     try:
-        await client.request("GET", f"/repos/{fork}/git/ref/heads/{quote(head, safe='/')}")
+        await client.request("GET", path)
     except GitHubError as error:
-        if error.kind != "not_found":
+        if error.kind == "not_found":
+            return None
+        if passes_on(error):
             raise
-        return None
+        values = {"login": account, "rights": rights(answer), "request": f"GET {path}", "status": _status(error)}
+        raise CheckFailed("upstream_error", message=read_only(client, repo, "lookup_failed", **values)) from None
     owner = ops.text(ops.obj(found.get("owner")).get("login"), ops.LOGIN_RE)
     return {"repo": fork, "head": f"{owner}:{head}"}
 

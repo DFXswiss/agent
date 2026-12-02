@@ -377,6 +377,81 @@ def test_the_repository_list_and_a_refusing_organization(store_dsn: str, gh: Git
     run(store_dsn, gh, body)
 
 
+MIGRATE = "octo-org/migrate"
+
+
+def migration_world() -> dict[str, Any]:
+    """`github_world` plus `octo-org/migrate` (HOT-54): `main` declares the series `db`; #1 (`one`) and #2 (`two`) both
+    add `db/0002_*.sql`, #3 (`docs`) adds no migration, #4 (`edit`) changes `db/0001_a.sql`; `octo-org/second` declares
+    nothing."""
+    found = github_world()
+    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
+    found["repositories"].append(
+        {
+            "full_name": MIGRATE,
+            "private": True,
+            "branches": [
+                {"name": "main", "commits": [{"files": {".agent/migrations.json": declaration, "db/0001_a.sql": "x"}}]},
+                {"name": "one", "from": "main", "commits": [{"files": {"db/0002_one.sql": "y"}}]},
+                {"name": "two", "from": "main", "commits": [{"files": {"db/0002_two.sql": "z"}}]},
+                {"name": "docs", "from": "main", "commits": [{"files": {"README.md": "r"}}]},
+                {"name": "edit", "from": "main", "commits": [{"files": {"db/0001_a.sql": "changed"}}]},
+            ],
+            "pulls": [
+                {"title": "One", "head": "one", "base": "main", "user": "octo-user"},
+                {"title": "Two", "head": "two", "base": "main", "user": "octo-user", "draft": True},
+                {"title": "Docs", "head": "docs", "base": "main", "user": "octo-user"},
+                {"title": "Edit", "head": "edit", "base": "main", "user": "octo-user"},
+            ],
+        }
+    )
+    found["installations"][0]["repositories"].append(MIGRATE)
+    return found
+
+
+def test_open_pull_requests_carry_their_migration_check(store_dsn: str, start_github: Callable[..., GitHub]) -> None:
+    gh = start_github(world=migration_world())
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env, token=TOKEN)
+        answer = await ask(env, request((MIGRATE, 1), (MIGRATE, 2), (MIGRATE, 3), (MIGRATE, 4), (REPO, 1)))
+        checks = [item.get("migrations") for item in answer["pulls"]]
+        assert checks[0] == {
+            "blocked": False,
+            "findings": [],
+            "added": [{"series": "db", "version": 2}],
+            "overlaps": [{"number": 2, "series": "db", "version": 2}],
+        }
+        assert checks[1] is not None
+        assert checks[1]["overlaps"] == [{"number": 1, "series": "db", "version": 2}]
+        assert checks[2] == {"blocked": False, "findings": [], "added": [], "overlaps": []}
+        assert checks[3] == {
+            "blocked": True,
+            "findings": [{"series": "db", "code": "changed", "file": "0001_a.sql", "free": None}],
+            "added": [],
+            "overlaps": [],
+        }
+        assert checks[4] is None  # octo-org/hello declares no series
+        reads = gh.paths()
+        assert reads.count(f"GET /repos/{MIGRATE}/contents/.agent/migrations.json") == 1
+        assert reads.count(f"GET /repos/{MIGRATE}/contents/db") == 1
+        # #1 is merged: #2 is blocked and names the number it has to take
+        commit = {"repo": MIGRATE, "branch": "main", "commit": {"files": {"db/0002_one.sql": "y"}}}
+        merged = gh.control.request("POST", "/_double/commits", commit)
+        assert merged.status == 200
+        again = await ask(env, request((MIGRATE, 2)))
+        assert again["pulls"][0]["migrations"]["findings"] == [
+            {"series": "db", "code": "taken", "file": "0002_two.sql", "free": 3}
+        ]
+        # a read that fails leaves the check out, never the pull request
+        gh.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}/files", "kind": "error", "status": 502})
+        failed = await ask(env, request((MIGRATE, 2)))
+        assert failed["pulls"][0]["found"] is True
+        assert "migrations" not in failed["pulls"][0]
+
+    run(store_dsn, gh, body)
+
+
 PULL = {
     "title": "t" * 2000,
     "state": "closed",

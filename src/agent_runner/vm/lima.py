@@ -350,8 +350,6 @@ class Lima:
         ended during the start (`start_reason`, the failures of a device under load) is stopped (`stop -f`) and tried
         again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
         the number of attempts (`LimaError.attempts`)."""
-        # `limactl start NAME` of a missing instance would create one from template:default: refuse it first.
-        self._require(name, "start")
         argv = ["start", "-y"]
         for key, value in sorted((params or {}).items()):
             if not _PARAM_RE.fullmatch(key) or not _PARAM_VALUE_RE.fullmatch(value):
@@ -360,6 +358,11 @@ class Lima:
         own = self._own(name, "start")
         for attempt in range(1, START_ATTEMPTS + 1):
             with self.start_gate:
+                # `limactl start NAME` of a missing instance would create one from template:default (it mounts the
+                # host's home): refuse it - checked right before every attempt, after the wait for the gate, since the
+                # instance may have been deleted meanwhile (a cancelled start whose thread still waited; review of
+                # HOT-42)
+                self._require(name, "start")
                 try:
                     self._call("start", [*argv, own], timeout=timeout)
                     return

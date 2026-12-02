@@ -1,0 +1,7 @@
+{
+  "from_session": "0193002d-0000-7000-8000-000000000042",
+  "cause": "agent_start_failed",
+  "attempt": 1,
+  "attempts": 3,
+  "not_before": "2026-12-01T17:30:30.000Z"
+}

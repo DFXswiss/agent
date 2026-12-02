@@ -243,8 +243,10 @@ def test_a_refused_resume_carries_only_the_undelivered_prompts(desk: Desk) -> No
     assert desk.task(task)["state"] == "starting"
 
 
-@pytest.mark.parametrize("reason", ["vm_start_failed", "guest_unreachable", "agent_start_failed"])
+@pytest.mark.parametrize("reason", ["prompt_refused", "runtime_exceeded", "oom"])
 def test_other_failures_are_not_rescheduled(desk: Desk, published: MemoryPublisher, reason: str) -> None:
+    """A failure that is no refusal for lack of capacity and none the platform is responsible for (those get the
+    hub's automatic next attempt, `tests/platform/hub/sessions/test_recovery.py`) ends the task."""
     task, first = desk.started()
     desk.walk(first, "vm_assigning")
     published.clear()

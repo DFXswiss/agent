@@ -24,7 +24,7 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 | Runtime | `sysctl kern.boottime` | VZ process `etime`, guest `uptime` | session `created_at`/state durations |
 | Reachability | hub presence (heartbeat) | `GET /v1/health` over the control socket (`probe_ok`) | unit active + last hook/journal activity |
 | State | runner state, sync state | VM state (`02-data-model.md` §2.4) | session state (§2.4.1) |
-| Free capacity | `vm_slots_free/total`, free VM memory budget, pool ready | – | – |
+| Free capacity | memory really free for VMs, pool ready (no VM slots, ADR-364) | – | – |
 
 VZ process lookup: `lsof -t <lima instance dir>/disk` (same user, no sudo), excluding the hostagent PID
 (Spike A `vm-metrics.sh`). Command parsing is stdlib `subprocess` with fixed argv, 5 s timeout; a failing probe
@@ -61,10 +61,10 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_device_outbox_backlog` | gauge | – |
 | `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10) | gauge | – |
 | `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready` | gauge | – |
-| `agent_runner_device_capacity_low` | gauge (1 when free slots < 10 %) | – |
+| `agent_runner_device_capacity_low` | gauge (1 when the host is really short: under 10 % of the RAM above the reserve really free, or the CPU over its bound; ADR-364) | – |
 | `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`) | gauge | `pool` (`agent-runner`, `agent-runner-read`: the read lane), `state` |
 | `agent_runner_store_connection_timeouts_total` (requests that got no store connection in time, `PoolTimeout`; alert `agent-runner-store-pool-timeouts`, HOT-42) | counter | `pool` |
-| `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (longest wait for a turn since the daemon started) | gauge | `state` / – |
+| `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one) | gauge | `state` / – |
 | `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome: `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request); HOT-52, ADR-370) / `agent_runner_github_session_requests_total` (counted requests per session) | counter | `type`, `endpoint`, `outcome` / `session` |
 | `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370) | gauge | `account` (`account:<GitHub account ID>`), `resource` (`core`, `graphql`, ...) |
 | `agent_runner_device_vms_broken` | gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3) | – |

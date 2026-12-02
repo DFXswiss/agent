@@ -32,7 +32,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
    ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the owner's next credential write creates it); a
    `failed` with `device_shutdown` or `guest_unreachable` of a main session interrupted by a device failure (a device
-   back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3).
+   back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3); every
+   other `failed` with a reason the platform is responsible for gets the hub's automatic next attempt, within its
+   limit (`agent_hub.sessions.recovery`, HOT-51), decided before step 4 like the capacity attempt.
 
 The caller sends the effects with `Applied.effects.flush()` **after its commit**. `hub_transition` is the same step for
 changes the hub makes itself (closing a task, stopping a session without device).
@@ -52,7 +54,7 @@ from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, model_retry, prompts, retry, rows
+from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
     FAILED,
@@ -92,6 +94,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "model_quota_exhausted",
         "device_failed",
         "vm_set_aside",
+        "stalled",
         "local_unreachable",
     }
 )
@@ -320,15 +323,9 @@ def apply(
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
-    refused = state == FAILED and checked == retry.REASON
-    attempt = retry.planned(connection, task, session.id, received_at) if refused else None
-    attempt_reason = retry.REASON
-    if state == FAILED and checked == model_retry.REASON:
-        attempt = model_retry.planned(connection, task, session.id, received_at)
-        attempt_reason = model_retry.REASON
-    lost, author = (False, None)
-    if state == FAILED and checked in failover.REBOOT_REASONS:
-        lost, author = failover.interrupted_main(connection, task, session.id)
+    attempt, attempt_reason, (lost, author), plan = (
+        _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
+    )
     record(
         connection,
         task,
@@ -340,18 +337,41 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=attempt is None and not lost,
+        derive=attempt is None and not lost and plan is None,
         wait=wait,
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)
     if lost:
         _continue(connection, task, session, author, now=received_at, effects=applied.effects)
+    if plan is not None:
+        recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
     if state == STOPPED:
         prompts.carry_over(
             connection, cast(TaskRow, lock_task(connection, task.id)), session.id, received_at, applied.effects
         )
     return applied
+
+
+def _next(
+    connection: Connection, task: TaskRow, session: SessionRow, reason: str | None, now: datetime
+) -> tuple[retry.Attempt | None, str, tuple[bool, UUID | None], recovery.Plan | None]:
+    """What follows a `failed` of the locked session, decided before the failure is stored (module docstring, step 6):
+    the hub's attempt after a capacity refusal or after the owner connected model access (with the reason of its
+    first transition), the successor after a device failure (`(lost, triggered_by)`), or the platform's automatic next
+    attempt after a failure of its own (`agent_hub.sessions.recovery`) - at most one of them."""
+    attempt, attempt_reason = None, retry.REASON
+    if reason == retry.REASON:
+        attempt = retry.planned(connection, task, session.id, now)
+    elif reason == model_retry.REASON:
+        attempt, attempt_reason = model_retry.planned(connection, task, session.id, now), model_retry.REASON
+    lost: tuple[bool, UUID | None] = (False, None)
+    if reason in failover.REBOOT_REASONS:
+        lost = failover.interrupted_main(connection, task, session.id)
+    plan = None
+    if attempt is None and not lost[0]:
+        plan = recovery.planned(connection, task, session.id, reason, was=session.state, now=now)
+    return attempt, attempt_reason, lost, plan
 
 
 def _continue(

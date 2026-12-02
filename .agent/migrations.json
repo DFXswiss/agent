@@ -1,0 +1,6 @@
+{
+  "series": [
+    {"name": "runner", "dir": "src/agent_runner/store/migrations"},
+    {"name": "hub", "dir": "src/agent_hub/db/migrations"}
+  ]
+}

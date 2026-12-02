@@ -451,6 +451,45 @@ def test_capacity_exhausted(harness: Harness) -> None:
     assert len(harness.live()) == 1
 
 
+def test_slots_taken_at_low_real_use_still_admit_a_workgroup_vm(harness: Harness) -> None:
+    """HOT-50 (ADR-364): every VM was given its memory, but the host really uses little of it. The old count of slots
+    refused (all four taken, `capacity_exhausted`); the real host admits the fifth VM and stops nothing."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 4 * 8400  # four "slots" of 8 GiB
+    harness.settings = settings(pool_size=0)
+    for wg in (WG_A, WG_B, WG_C):
+        harness.session(harness.run(ensure(wg=wg)).id, wg, "working")
+    harness.other = Usage(vms=1, memory_mib=8192)  # a busy work VM: four of four slots are taken
+    harness.measured = 2 * 8400  # the four VMs really use the memory of two
+
+    async def body(manager: VmManager) -> Any:
+        return await manager.ensure_vm(ORG, "01930002-0000-7000-8000-00000000000d")
+
+    row = harness.run(body)
+    assert row.state == "running"
+    assert harness.reclaimed == []  # the work VM keeps running
+    assert not any(name == "vm.lru_stop" for name, _ in harness.logs)
+
+
+def test_a_really_full_host_refuses_with_a_clear_code(harness: Harness) -> None:
+    """ADR-364: one VM is promised, but the host really uses all its memory; nothing idle can give room back, so the
+    session is refused with `capacity_exhausted` and the reason `memory`, and the busy VM keeps running."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    a = harness.run(ensure(wg=WG_A))
+    harness.session(a.id, WG_A, "working")
+    harness.measured = harness.physical_mib - 32768 + 1  # less than the reserve is really free
+
+    async def body(manager: VmManager) -> Any:
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_B)
+        report = await manager.report()
+        return caught.value.code, caught.value.name, report["vm_slots_free"]
+
+    assert harness.run(body) == ("capacity_exhausted", "memory", 0)
+    assert len(harness.live()) == 1
+
+
 def test_lru_victim_whose_lock_is_held_is_skipped(harness: Harness) -> None:
     harness.add_golden()
     harness.physical_mib = 32768 + 8400
@@ -1029,7 +1068,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
         arrived: list[int] = []
         both = asyncio.Event()
 
-        async def capacity(in_flight: int = 0) -> Any:
+        async def capacity(in_flight: int = 0, *, cpu_short: bool = False) -> Any:
             # Both checks start before either finishes (the store query is the await between check and claim).
             arrived.append(in_flight)
             if len(arrived) == 2:
@@ -1037,7 +1076,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
             if len(arrived) <= 2:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(both.wait(), 0.5)
-            return await original(in_flight)
+            return await original(in_flight, cpu_short=cpu_short)
 
         manager.env.capacity = capacity  # type: ignore[method-assign]
         results = await asyncio.gather(

@@ -72,7 +72,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
 from agent_hub.sessions import localinput as local_sessions
-from agent_hub.sessions import prompts, rows
+from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -579,6 +579,8 @@ def add_prompt(
             session_id = str(main.id)
             if main.device_id is None:  # it waits with the task's scheduling reason
                 waiting = CATEGORIES.get(task.state_reason or "") == WAITING_FOR_DEVICE
+                # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
+                recovery.hurry(connection, main.id)
             else:
                 waiting = not presence.is_online(connection, main.device_id, now, window)
             if main.device_id is not None:

@@ -60,8 +60,8 @@
     "action": "Erhöhe das Budget oder warte auf die nächste Periode."
   },
   "capacity_exhausted": {
-    "title": "Alle Plätze belegt",
-    "body": "Alle Ausführungsplätze sind belegt – der Task startet, sobald einer frei ist.",
+    "title": "Geräte ausgelastet",
+    "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
     "action": "Keine Aktion nötig."
   },
   "ceremony_invalid": {
@@ -599,6 +599,11 @@
     "body": "Zu viele Anfragen in kurzer Zeit.",
     "action": "Warte einen Moment und versuche es noch einmal."
   },
+  "recovering": {
+    "title": "Startet nach einer Störung neu",
+    "body": "Die Session ist aus einem Grund der Plattform gescheitert; die Plattform startet sie selbst neu, mit der unbeantworteten Anweisung.",
+    "action": "Keine Aktion nötig."
+  },
   "recovery_code_length": {
     "title": "Wiederherstellungscode unvollständig",
     "body": "Der Wiederherstellungscode hat die falsche Länge.",
@@ -688,6 +693,11 @@
     "title": "Zu gross",
     "body": "Der Inhalt ist grösser als erlaubt.",
     "action": "Kürze den Inhalt und versuche es noch einmal."
+  },
+  "stalled": {
+    "title": "Session hing fest",
+    "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",
+    "action": "Keine Aktion nötig, solange die Plattform sie neu startet; hilft auch das nicht, starte den Task noch einmal."
   },
   "statement_invalid": {
     "title": "Anmeldeerklärung ungültig",

@@ -120,7 +120,7 @@ def working(desk: Desk, device: Actor | None = None) -> tuple[str, str]:
 
 
 def test_the_job_is_registered() -> None:
-    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep"]
+    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog"]
     assert failover_jobs.JOBS[0].interval_seconds == failover_jobs.INTERVAL_SECONDS
 
 
@@ -480,11 +480,17 @@ def test_a_device_back_after_a_restart_continues_the_interrupted_session(two: De
     assert [p.event_id for p in routed(two, task)[found[1][0]].pending] == prompt_ids(two, task)
 
 
-def test_a_restart_report_of_a_session_that_was_not_interrupted_fails_as_before(two: Desk) -> None:
+def test_a_restart_report_of_a_session_that_was_not_interrupted_is_started_again(two: Desk) -> None:
+    """The device was back within the deadline, so no device failure: the platform's own next attempt (HOT-51,
+    `agent_hub.sessions.recovery`) takes the interrupted instruction instead of a failed task; it waits for its time."""
     task, lost = working(two)
     two.transition(lost, "failed", "device_shutdown")
-    assert len(mains(two, task)) == 1
-    assert two.task(task)["state"] == "failed"
+    found = mains(two, task)
+    assert found[0][1:3] == ("failed", "device_shutdown")
+    assert found[1][1:] == ("requested", None, None, lost)
+    detail = two.task(task)
+    assert (detail["state"], detail["state_reason"]) == ("scheduling", "recovering")
+    assert [p.event_id for p in routed(two, task)[found[1][0]].pending] == prompt_ids(two, task)
 
 
 def test_a_restart_report_of_an_idle_interrupted_session_ends_it(two: Desk) -> None:

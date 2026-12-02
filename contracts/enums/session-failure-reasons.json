@@ -21,6 +21,7 @@
     "model_quota_exhausted",
     "device_failed",
     "vm_set_aside",
+    "stalled",
     "local_unreachable"
   ]
 }

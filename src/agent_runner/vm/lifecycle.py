@@ -145,6 +145,20 @@ from agent_runner.vm.room import Room
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
+AGENT_PROBE_ARGV = (
+    "systemctl",
+    "list-units",
+    "agent-session-*",
+    "--state=active",
+    "--no-legend",
+    "--plain",
+    "--no-pager",
+)
+"""The read of the active agent units of a VM (`active_agents`); a unit is `agent-session-<session id>`."""
+AGENT_PROBE_TIMEOUT_S = 15.0
+AGENT_UNIT_RE = re.compile(
+    r"^agent-session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.service\s", re.MULTILINE
+)
 # A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
 RECONCILE_WAIT_S = 60.0
 # A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
@@ -268,7 +282,8 @@ class VmManager:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
         section 2 (`cpus` and `disk_free_mib` only when known); no free slot without a ready golden and a VM."""
         env = self.env
-        capacity = await self.capacity()
+        # a CPU over its bound admits no VM: the hub sees no room and the warning is true (ADR-364)
+        capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=not await env.admission.cpu_ok())
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None and self._golden_awaited():
@@ -307,6 +322,21 @@ class VmManager:
     async def client(self, row: VmRow) -> GuestClient:
         """A control client for the VM (for the session start and the journal task of RUN-04)."""
         return await self.env.client(row)
+
+    async def active_agents(self, row: VmRow) -> set[str] | None:
+        """The IDs of the sessions whose agent unit (`agent-session-<id>`) is active in the VM, read with
+        `limactl shell ... systemctl list-units` - past the guest's control process, which may hang exactly when its
+        agents end (HOT-51: a VM without free memory answered `Request timed out` while six agents had ended). None
+        when the VM cannot be asked now (no answer within `AGENT_PROBE_TIMEOUT_S`, Lima failed): nothing concluded."""
+        try:
+            done = await self.env.blocking(
+                self.env.lima.shell, row.lima_name, AGENT_PROBE_ARGV, timeout=AGENT_PROBE_TIMEOUT_S, check=False
+            )
+        except LimaError:
+            return None
+        if done.returncode != 0:
+            return None
+        return {match.group(1) for match in AGENT_UNIT_RE.finditer(done.stdout)}
 
     # -- ensure_vm ---------------------------------------------------------------------------------------------
 
@@ -869,10 +899,11 @@ class VmManager:
         # fewest active first: waiting requests of another kind that go first keep the RAM they need
         demand = Demand(SESSION, vm_footprint_mib(env.settings.memory_mib))  # with its host share
         ahead = await env.admission.ahead_mib(demand, env.admission.hold(SESSION))
-        if ahead and capacity.budget_mib - capacity.used_mib - ahead < demand.memory_mib:
+        if ahead and capacity.room_now_mib - ahead < demand.memory_mib:
             raise RunnerError("capacity_exhausted", "turn")
-        if capacity.slots_free > 0:
-            if capacity.slots_free_now == 0:  # the work VM pool holds the room: it gives way (ADR-059 addendum 4)
+        # the real host decides, no count of slots (ADR-364): the VM fits into the measured room
+        if capacity.fits(demand.memory_mib):
+            if not capacity.fits(demand.memory_mib, now=True):  # idle work VMs hold the room: they give way
                 released = await env.reclaim(env.settings.memory_mib)
                 env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
@@ -886,7 +917,7 @@ class VmManager:
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
         if not evict:
-            raise RunnerError("capacity_exhausted")
+            raise RunnerError("capacity_exhausted", "memory")
         victim = lru_victim(
             await records.usage(env.db), exclude_wg=wg_id, now=env.now(), idle_seconds=env.settings.vm_idle_seconds
         )
@@ -901,7 +932,8 @@ class VmManager:
                         with contextlib.suppress(LimaNotFound):  # its instance was gone: the row is gone too
                             await self._stop(current)
                         return
-        raise RunnerError("capacity_exhausted")
+        # the host is really full: nothing idle gave room back (ADR-364)
+        raise RunnerError("capacity_exhausted", "memory")
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 
