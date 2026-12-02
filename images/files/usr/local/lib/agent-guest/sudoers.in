@@ -1,9 +1,5 @@
-# Written at every boot by agent-guest-harden.service (docs/platform/spec/05-runner.md section 3.1): the Lima
-# default user may only restart the guest services; cloud-init's unrestricted rule is removed.
-# LIMA_READ (HOT-34): the two reads Lima's host agent runs as this user with sudo at every `limactl start` - every
-# readiness script begins with `sudo cat /mnt/lima-cidata/param.env` (the parameters the host itself set), and a start
-# that stalls shows the end of the cloud-init log with `sudo tail -n 20`. Without them every start after the hardening
-# printed "sudo: a password is required" instead of the cloud-init log. Exact commands, no wildcard.
-Cmnd_Alias AGENT_GUEST_RESTART = /usr/bin/systemctl restart agent-guest-control, /usr/bin/systemctl restart agent-guest-control.service, /usr/bin/systemctl restart agent-guest-api, /usr/bin/systemctl restart agent-guest-api.service
-Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env, /usr/bin/tail -n 20 /var/log/cloud-init-output.log
-@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ
+# Written at every boot by agent-guest-harden.service (docs/platform/spec/05-runner.md section 3.1, ADR-465 section
+# 6): the Lima default user - the runner account on the host, the only member of agent-ctl - has root in every guest
+# VM, production goldens included (the operator's root, decided by the platform owner on 2026-12-02). It replaces
+# cloud-init's own rule, which harden.sh removes. Session users have no sudo rule; nothing here applies to them.
+@LIMA_USER@ ALL=(root) NOPASSWD: ALL

@@ -10,13 +10,18 @@ a ``rel_path``) are skipped.
 
 * ``start()`` - loads the index file ``<base>/capture-index.json`` (root 0600, written after every change, so a
   restart of the control process reports what changed meanwhile) or, without one, takes the current tree as the
-  baseline without reporting it (files the runner imported before the agent started are not session changes)
-* ``scan()`` - every ``SCAN_SECONDS``: compares mtime and size with the index; a changed file of at most
+  baseline without reporting it (files the runner imported before the agent started are not session changes);
+  ``True`` when it loaded the index
+* ``scan()`` - one full walk: compares mtime and size with the index; a changed file of at most
   ``HASH_LIMIT`` bytes is hashed (SHA-256) and reported when its content differs; larger files are neither hashed
   nor reported (05 section 6.4). New files are ``write``, changed ones ``edit``, vanished ones ``delete``.
-  Deletions are only reported after a complete walk (at most ``MAX_ENTRIES`` entries, ``MAX_DEPTH`` levels).
+  Deletions are only reported after a complete walk (at most ``MAX_ENTRIES`` entries, ``MAX_DEPTH`` levels). The
+  capture walks after a start from an index, every ``RECONCILE_SECONDS`` (a reconciliation: the control process's
+  own check of what the session did not report) and at the end of the session (``control_routes/capture.py``).
 * ``check(path, op=None)`` - one workspace-relative path now (PostToolUse of ``Write``/``Edit`` with its op, or a file
   hint); always hashes (up to ``HASH_LIMIT``), so a change that kept mtime and size is still found.
+  ``check_hints(paths)`` checks file hints the same way, but never waits for a walk or an import that holds the
+  scanner (``False``: nothing checked).
 
 The known state changes only together with the journal records: a failed journal write restores it, so nothing is
 lost for good. Names that are no UTF-8 are skipped (they could not be journaled).
@@ -60,7 +65,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,6 +73,9 @@ from agent_guest.journal import Journal
 from agent_guest.limits import FILES, FileLimits
 
 SCAN_SECONDS = 5.0
+"""The tick of the capture's hint job: the file hints of PostToolUse are checked at least this often."""
+RECONCILE_SECONDS = 300.0
+"""The default interval of the reconciliation walk of a running session (``AGENT_GUEST_RECONCILE_SECONDS``)."""
 HASH_LIMIT = 10 * 1024 * 1024
 PATCH_LIMIT = 64 * 1024
 TEXT_CACHE_FILE = 256 * 1024
@@ -313,8 +321,8 @@ class WorkspaceScanner:
         self.budget = TEXT_BUDGET if budget is None else budget
         self.known: dict[str, Known] = {}
         self.walked_bytes: int | None = None
-        """The summed size of the files the last pass walked (``workspace_bytes`` of the metrics, HOT-55); None before
-        the first pass."""
+        """The summed size of the files the last pass or the baseline walked (``workspace_bytes`` of the metrics,
+        HOT-55); None before the first walk (a start from the index file walks nothing)."""
         self._texts: dict[str, bytes] = {}
         self._text_bytes = 0
         # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
@@ -405,22 +413,30 @@ class WorkspaceScanner:
 
     # -- public -------------------------------------------------------------------------------------------------
 
-    def start(self) -> None:
-        """Index file or baseline (nothing reported)."""
+    def start(self, walking: Callable[[], AbstractContextManager[object]] = nullcontext) -> bool:
+        """Index file or baseline (nothing reported); ``True`` when the index file was loaded (a restart of the control
+        process or a resumed session: the tree may have changed since it was written). A baseline walks inside
+        ``walking()`` (the capture's turn among the walks of the process); loading the index walks nothing."""
         with self._lock:
             if self._load_index():
-                return
+                return True
             found: dict[str, Known] = {}
+            walked = [0]
 
             def visit(fd: int, rel: str, status: os.stat_result) -> None:
+                walked[0] += status.st_size
                 hashed = self._hash(fd, rel)
                 if hashed is not None:
                     found[rel] = Known(hashed[1].st_mtime_ns, hashed[1].st_size, hashed[0])
                     self._remember(rel, hashed[2])
 
-            self._walk(visit)
+            with walking():
+                self._walk(visit)
+            # the size of the baseline is the workspace's until the first reconciliation (``walked_bytes``)
+            self.walked_bytes = walked[0]
             self.known = found
             self._save_index()
+            return False
 
     def scan(self) -> int:
         """One pass; returns the number of records written."""
@@ -502,10 +518,28 @@ class WorkspaceScanner:
 
     def check(self, rel: str, op: str | None = None) -> bool:
         """Report ``rel`` now if its content changed; ``op`` (``write``/``edit``) as given by the hook."""
-        if not valid_rel(rel) or excluded(rel) or (op is not None and op not in OPS):
+        if not _checkable(rel, op):
             return False
+        with self._lock:
+            return self._check(rel, op)
+
+    def check_hints(self, rels: Sequence[str]) -> bool:
+        """``check`` every path of ``rels`` (file hints) unless a pass, a check or an import holds the scanner now: then
+        ``False`` and nothing is checked, so the capture's hint job never waits behind a walk."""
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            for rel in rels:
+                if _checkable(rel, None):
+                    self._check(rel, None)
+        finally:
+            self._lock.release()
+        return True
+
+    def _check(self, rel: str, op: str | None) -> bool:
+        """``check`` of a checkable path under the scanner lock."""
         parent, _, name = rel.rpartition("/")
-        with self._lock, self._staged():
+        with self._staged():
             record, exists = None, False
             try:
                 fd = open_dir(self.base, [WORK, *parent.split("/")] if parent else [WORK])
@@ -645,6 +679,11 @@ class WorkspaceScanner:
             for record in records:
                 self.journal.insert(db, "session.file", record, self.session_id)
         self._save_index()
+
+
+def _checkable(rel: str, op: str | None) -> bool:
+    """A path ``check`` looks at: a valid ``rel_path`` outside excluded directories, with a known op (or none)."""
+    return valid_rel(rel) and not excluded(rel) and (op is None or op in OPS)
 
 
 def _exists(dir_fd: int, name: str) -> bool:
