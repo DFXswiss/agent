@@ -211,7 +211,8 @@ async def _finish_stray_tasks(timeout: float, before: set[asyncio.Task[Any]], te
         return task.get_name().startswith(registry.TEARDOWN)
 
     first = stray()
-    # the others are cancelled first: a cancelled implicit start begins its own teardown then (review of HOT-59)
+    # the others are cancelled first: a cancelled implicit start begins its own teardown then (review of HOT-59) - one
+    # that awaits something else first begins it later; it is still waited for (`_to_the_end`), within `timeout`
     for task in first:
         if not is_teardown(task):
             task.cancel()

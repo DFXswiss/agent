@@ -37,7 +37,7 @@ def test_a_runner_error_names_its_code_but_not_its_item() -> None:
 
 
 def test_files_of_the_package_keep_their_path_below_the_package() -> None:
-    assert failplace._file("/Users/someone/venv/lib/agent_runner/vm/lima.py") == "agent_runner/vm/lima.py"
+    assert failplace._file("/opt/venv/lib/agent_runner/vm/lima.py") == "agent_runner/vm/lima.py"
     assert failplace._file("/opt/other/thing.py") == "thing.py"
     # an installation directory named agent_... further up never appears
     assert failplace._file("/srv/agent_home/venv/lib/agent_runner/vm/lima.py") == "agent_runner/vm/lima.py"

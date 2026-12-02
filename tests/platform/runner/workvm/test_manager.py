@@ -1765,6 +1765,45 @@ def test_an_assignment_between_the_two_reads_never_makes_an_orphan(
     assert name in world.instances
 
 
+def test_a_clone_in_flight_is_never_taken_for_an_orphan(world: World) -> None:
+    """Final review of HOT-59: a start inserts its row before it clones, so the sweep that lists the half cloned
+    instance always finds its name and leaves it alone."""
+    import threading  # noqa: PLC0415
+
+    entered, release = threading.Event(), threading.Event()
+    plain = None
+
+    def lima_for(slot: int) -> Any:
+        lima = plain(slot)  # type: ignore[misc]
+        cloned = lima.clone
+
+        def held(source: str, name: str, *, sets: Any = ()) -> None:
+            world.instances[name] = "Broken"  # Lima lists the directory while the clone writes into it
+            world.slot_of[name] = slot
+            entered.set()
+            release.wait(10)
+            cloned(source, name, sets=sets)
+
+        lima.clone = held
+        return lima
+
+    async def body(vms: WorkVms) -> int:
+        nonlocal plain
+        plain = vms.deps.lima_for
+        vms.deps.lima_for = lima_for
+        start = asyncio.ensure_future(request(vms))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        swept = await vms.sweep()
+        release.set()
+        await start
+        return swept
+
+    assert world.run(body) == 0
+    assert [row["state"] for row in rows(world)] == ["running"]
+    assert not any("orphan_deleted" in line for line in world.logs)
+
+
 def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
     """Review of HOT-59: a VM whose deletion failed was counted as deleted."""
 
