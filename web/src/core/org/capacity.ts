@@ -24,6 +24,11 @@ export interface Capacity {
   readonly macs_free?: number;
   readonly macs_assigned?: number;
   readonly macs_erasing?: number;
+  /** The inputs of the capacity warning (contracts/changes/DEVICE-CPU.md): the RAM a new VM may take as far as the
+   *  memory goes, the 1-minute load per core and the admission's bound for it, both in whole percent. */
+  readonly memory_free_mib?: number;
+  readonly cpu_load_pct?: number;
+  readonly cpu_load_max_pct?: number;
 }
 
 const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib', 'vm_slots_total', 'vm_slots_free', 'pool_ready'];

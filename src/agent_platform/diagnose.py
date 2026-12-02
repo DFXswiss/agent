@@ -5,12 +5,22 @@ user's requests can reach and, with `--task`, the task's state, its waiting reas
 always created and waits `scheduling` with a reason of `WAITING`) and its last transition. Every finding is a `reason`
 of `REASONS` with its fixed `next` step; nothing the hub sends is printed as text (unknown hub reasons become
 `task_waiting`).
+
+A missing, expired or unreadable own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
+`fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
+when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
+none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
+
+A running task whose newest session (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than
+`STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
+`session_start_stuck` instead of `task_running`: its device has not handed the prompt to the agent yet, for example
+while it still catches up on the workgroup's events (05-runner.md section 2.3).
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from agent_platform.account import Account
 from agent_platform.claude import KIND as CLAUDE_KIND
@@ -18,6 +28,7 @@ from agent_platform.claude import LOGIN_TOKEN
 from agent_platform.credentials import read_record
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
+from agent_platform.modelaccess import FALLBACK_DEFAULTS, fallback_body
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 
@@ -81,8 +92,24 @@ REASONS |= {
     "task_closed": "The task is closed; start a new task.",
     "task_waiting": "The task waits for the hub to schedule it; check again in a minute.",
     "task_running": "The task runs; nothing to do.",
+    "session_start_stuck": (
+        "The task's session has waited on its device for more than ten minutes without its prompt reaching the agent"
+        " (the device may still be catching up on the workgroup's events). The hub ends a start that does not finish"
+        " and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
+        " --session <session_id>`) and send the prompt again."
+    ),
 }
 _RUNNING = {"starting", "working", "idle", "running"}
+STARTING = frozenset({"agent_starting", "prompt_delivering"})
+"""Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
+STUCK_SECONDS = 600
+"""How long a session may stay in a state of `STARTING` before diagnose names it: above a slow but working start
+(5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and below the watchdog's
+`MAX_SECONDS` of these states (900 and 1200 s), after which the hub ends the session as `stalled` and starts it again.
+That window has another job - ending the session - and this package may not import the hub
+(tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
+CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadable"})
+"""The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
 
 
 def task_next(row: dict[str, Any]) -> str | None:
@@ -134,6 +161,36 @@ def _devices(account: Account) -> list[dict[str, str]]:
     return []
 
 
+def _time(value: object) -> datetime | None:
+    """A time of the hub's answer, None when it is not one."""
+    try:
+        return parse_time(value)
+    except CryptoError:
+        return None
+
+
+def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
+    """The newest session of the task answer sits in a state of `STARTING` longer than `STUCK_SECONDS` (module
+    docstring); rows that do not have the contract's form are left out."""
+    listed = answer.get("sessions")
+    found: list[tuple[datetime, dict[str, Any], list[Any]]] = []
+    for item in listed if isinstance(listed, list) else []:
+        session = item.get("session") if isinstance(item, dict) else None
+        created = _time(session.get("created_at")) if isinstance(session, dict) else None
+        if created is not None:
+            transitions = item.get("transitions")
+            found.append((created, cast(dict[str, Any], session), transitions if isinstance(transitions, list) else []))
+    if not found:
+        return False
+    created, session, transitions = max(found, key=lambda entry: entry[0])
+    state = session.get("state")
+    if state not in STARTING:
+        return False
+    entered = [_time(row.get("at")) for row in transitions if isinstance(row, dict) and row.get("state") == state]
+    since = max((at for at in entered if at is not None), default=created)
+    return (now - since).total_seconds() > STUCK_SECONDS
+
+
 def _task(account: Account, task: str) -> dict[str, str]:
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
     found_row = answer.get("task")
@@ -147,7 +204,7 @@ def _task(account: Account, task: str) -> dict[str, str]:
     if state == "closed":
         return finding("task", "task_closed")
     if state in _RUNNING:
-        return finding("task", "task_running")
+        return finding("task", "session_start_stuck" if start_stuck(answer, datetime.now(UTC)) else "task_running")
     waiting = row.get("state_reason") if state == "scheduling" else None
     for found in (waiting, reason):
         if isinstance(found, str) and found in WAITING:
@@ -164,8 +221,10 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     access = settings.get("model_access") if isinstance(settings, dict) else None
     listed = account.call("GET", "/v1/me/credentials").get("credentials", [])
     kinds = {str(item.get("kind")) for item in listed if isinstance(item, dict)}
+    fallback = fallback_body(settings, None, None) or FALLBACK_DEFAULTS
     if access != "platform":
-        findings += _credentials(account, access, kinds)
+        found = _credentials(account, access, kinds)
+        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in CLAUDE_REASONS)]
     findings += _devices(account)
     if task is not None:
         try:

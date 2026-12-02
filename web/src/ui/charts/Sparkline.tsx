@@ -1,14 +1,19 @@
-// A sparkline for small screens (06-web.md section 12.1, 08-monitoring.md section 6): the first series as an SVG line
-// (no chart library, nothing loaded), labelled with the newest value; gaps break the line.
+// A sparkline for small screens (06-web.md section 12.1, 08-monitoring.md section 6): every series as an SVG line in
+// its colour on one scale (no chart library, nothing loaded), labelled with the newest value of each; gaps break the
+// line.
 import { lastValue } from '../../core/monitoring/series';
 import { colorOf, type ChartProps } from './types';
 
 const WIDTH = 120;
 const HEIGHT = 32;
 
-/** SVG path segments of `values` scaled into the sparkline box; a null value starts a new segment. */
-export function sparkPath(values: readonly (number | null)[]): string {
-  const max = Math.max(0, ...values.map((value) => value ?? 0)) || 1;
+/** The top of the scale of `series`: the largest value (at least 1 when all are 0 or missing). */
+export const sparkMax = (series: readonly (readonly (number | null)[])[]): number =>
+  Math.max(0, ...series.flatMap((values) => values.map((value) => value ?? 0))) || 1;
+
+/** SVG path segments of `values` scaled into the sparkline box (top `max`, default their own largest value); a null
+ *  value starts a new segment. */
+export function sparkPath(values: readonly (number | null)[], max = sparkMax([values])): string {
   const step = values.length > 1 ? WIDTH / (values.length - 1) : 0;
   let path = '';
   let open = false;
@@ -26,13 +31,20 @@ export function sparkPath(values: readonly (number | null)[]): string {
 }
 
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
-  const first = props.data.series[0]!;
-  const newest = lastValue(first.values);
-  const label = `${props.labels[0]}: ${newest === null ? props.emptyLabel : props.format(newest)}`;
+  const { series } = props.data;
+  const max = props.yMax ?? sparkMax(series.map((item) => item.values));
+  const label = series
+    .map((item, index) => {
+      const newest = lastValue(item.values);
+      return `${props.labels[index]}: ${newest === null ? props.emptyLabel : props.format(newest)}`;
+    })
+    .join(' · ');
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
-        <path d={sparkPath(first.values)} fill="none" stroke={colorOf(0)} strokeWidth="2" />
+        {series.map((item, index) => (
+          <path key={item.metric} d={sparkPath(item.values, max)} fill="none" stroke={colorOf(index)} strokeWidth="2" />
+        ))}
       </svg>
       <span className="text-sm tabular-nums">{label}</span>
     </div>

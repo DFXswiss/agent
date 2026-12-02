@@ -1,0 +1,24 @@
+{
+  "workvm_id": "wvm-0123abcd",
+  "state": "running",
+  "scope": "task",
+  "size": "large",
+  "cpus": 8,
+  "memory_mib": 16384,
+  "disk_gib": 100,
+  "created": true,
+  "ready_ms": 840,
+  "resources": {
+    "declared": {
+      "cpus": 8,
+      "memory_mib": 16384,
+      "disk_gib": null,
+      "sources": [
+        "Makefile:12"
+      ]
+    },
+    "size": "large",
+    "reason": "enlarged",
+    "message": "Resource declaration Makefile:12: cpus=8 memory=16GiB - the standard work VM was too small; a large 8 CPU / 16 GiB VM is used instead."
+  }
+}

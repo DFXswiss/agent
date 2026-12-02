@@ -41,7 +41,7 @@ export default function UPlotChart(props: ChartProps) {
   useLayoutEffect(() => {
     latest.current = props;
   });
-  const { data } = props;
+  const { data, yMax } = props;
   const labels = props.labels.join('\n');
   useEffect(() => {
     const element = host.current!;
@@ -74,8 +74,8 @@ export default function UPlotChart(props: ChartProps) {
         },
         { size: 80, values: (_plot, values) => values.map((value) => latest.current.format(value)) },
       ],
-      // from zero, with headroom; at least one unit high (an all-zero series still gets an axis)
-      scales: { y: { range: (_plot, _min, max) => [0, Math.max(max * 1.1, 1)] } },
+      // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an axis)
+      scales: { y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] } },
       plugins: [tooltipPlugin(latest, tooltip)],
     };
     const aligned = [data.x, ...data.series.map((series) => series.values)] as uPlot.AlignedData;
@@ -89,7 +89,7 @@ export default function UPlotChart(props: ChartProps) {
       observer.disconnect();
       plot.destroy();
     };
-  }, [data, labels]);
+  }, [data, labels, yMax]);
   return (
     <div data-testid="monitoring.chart.canvas">
       <div ref={host} aria-hidden="true" />

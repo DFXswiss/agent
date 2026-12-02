@@ -39,6 +39,7 @@ USER_ROWS = (
     "DELETE FROM hub.subscription_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_account WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_need WHERE owner_id = %(user)s",
+    "DELETE FROM hub.subscription_sample WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s",
     "DELETE FROM hub.credential WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",

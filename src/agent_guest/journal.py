@@ -22,7 +22,8 @@ Interface:
   waits for ``close()`` (the ticker of ``control_routes/hook_summary.py``)
 * ``Journal.read(after, limit, wait) -> (records, head)`` - records with ``seq > after`` ascending; waits up to
   ``wait`` seconds for the first record (long poll), returns early on ``close()``
-* ``Journal.ack(through)`` - marks records ``seq <= through`` acknowledged (``state_conflict`` if beyond the head)
+* ``Journal.ack(through)`` - marks records ``seq <= through`` acknowledged (``state_conflict`` if beyond the head);
+  only the records after the highest acknowledged one are touched (HOT-55)
 * ``Journal.prune() -> int`` - deletes records acknowledged more than ``RETENTION_SECONDS`` ago
 * ``Journal.prune_pending() -> list[str]`` - pending MCP calls (``pending``) older than ``PENDING_SECONDS``: an
   unanswered one is expired - removed, with ``guest.error pending_expired`` of its session in the same transaction (its
@@ -152,6 +153,10 @@ class Journal:
         self.summaries = HookSummaries()
         row = self._db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'journal'").fetchone()
         self._head = int(row[0]) if row else 0
+        # The highest seq acknowledged by this process (0 after a start: the first ack reads from the oldest record
+        # once). Raised only after the ack's commit (``after_commit``): a failed commit leaves it, so the runner's
+        # repeated ack covers the same range again.
+        self._acked = 0
 
     @classmethod
     def open(cls, path: str, clock: Clock, schemas: SchemaSet | None = None) -> Journal:
@@ -325,12 +330,25 @@ class Journal:
             return records, self._head
 
     def ack(self, through: int) -> None:
-        with self.transaction() as db:
-            if through > self._head:
-                raise JournalError("state_conflict")
-            db.execute(
-                "UPDATE journal SET acked_at = ? WHERE seq <= ? AND acked_at IS NULL", (self._clock.now(), through)
-            )
+        """Acknowledge everything up to ``through``. Acknowledgements are cumulative: only the records after the
+        highest one acknowledged so far are touched, so an ack costs what it acknowledges, not the length of the
+        journal (HOT-55: the records stay 24 h and every ack used to read all of them). An ack at or behind the last one
+        opens no write transaction."""
+        with self._cond:  # the lock of every transaction (re-entrant): the check and the update see the same _acked
+            if through <= self._acked:
+                return
+            with self.transaction() as db:
+                if through > self._head:
+                    raise JournalError("state_conflict")
+                db.execute(
+                    "UPDATE journal SET acked_at = ? WHERE seq > ? AND seq <= ? AND acked_at IS NULL",
+                    (self._clock.now(), self._acked, through),
+                )
+                self.after_commit(lambda: self._acked_through(through))
+
+    def _acked_through(self, through: int) -> None:
+        with self._cond:
+            self._acked = max(self._acked, through)
 
     def prune(self) -> int:
         with self.transaction() as db:
