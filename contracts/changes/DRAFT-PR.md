@@ -50,7 +50,7 @@ pull request because the old rule waited for their first commit.
 
 ## Data
 
-- Hub migration `0061_pr_missing`: `hub.session.draft_missing_since timestamptz NULL` (the first report of a session
+- Hub migration `0062_pr_missing`: `hub.session.draft_missing_since timestamptz NULL` (the first report of a session
   stays; no hub column is named after pull requests, `tests/platform/hub/test_schema.py`). No guest table: the guest
   keeps its per-task state in `guest_meta` (key `draft_pr:<task_id>`).
 
