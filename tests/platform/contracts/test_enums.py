@@ -221,7 +221,7 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
-# 03-api.md section 4.1 (contracts/changes/REG-01.md): a withdrawn registration with its reason (prf_missing or withdrawn)
+# 03-api.md section 4.1 (contracts/changes/REG-01.md): a withdrawn registration and its reason
 REG01_AUDIT = "auth.registration_failed"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
