@@ -20,11 +20,11 @@ daemon restart starts the count again):
   attempt is possible). A subagent lives in its parent's VM and cannot start elsewhere: it ends `agent_start_failed`
   as before. The ended start's guest session is stopped in the background.
 
-What a start waited for on the VM of 1 December (vm-39b49870, `load_pct=40`): every session of a VM shares the one
-guest API process, at most `MAX_HANDLERS` (64) handlers at a time, and a read tool holds its handler while it waits
-for the runner's answer (up to 10-33 s); with the runner answering slowly, the reads of the VM's sessions held every
-handler, and the starting agent's `initialize`/`tools/list` on `/mcp` was answered `503` until a handler was free -
-`tools_ready` came minutes late. The guest now keeps handlers free for them (`agent_guest.apisock`, `HANDLER_RESERVE`).
+What a start waited for on a workgroup VM on 1 December (`load_pct=40`): every session of a VM shares the one guest
+API process, which had a fixed 64 handlers, and a read tool holds its handler while it waits for the runner's answer
+(up to 10-33 s); with the runner answering slowly, the reads of the VM's sessions held every handler, and the starting
+agent's `initialize`/`tools/list` on `/mcp` was answered `503` until a handler was free - `tools_ready` came minutes
+late. The guest now takes its handlers from the VM (`agent_guest.capacity`).
 
 The state is checked again under the row lock, so a session the journal moved on meanwhile is not failed. Sessions
 whose start or stop task still runs are left to that task.
