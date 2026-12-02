@@ -73,6 +73,7 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
       now={now}
       workgroup={directory.workgroups.get(task.wg_id) ?? t('tasks.wg.unnamed')}
       testId="attention.item"
+      dedupeAutomaticAgentName
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
         <AgentStateLine

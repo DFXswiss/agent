@@ -134,7 +134,8 @@ function useLoadedOverview(query: OverviewQuery, enabled: boolean): LoadedOvervi
     void invalidateOverview(app.tasks, wgs, state);
   }, [app, scope, wgs, state, signature]);
   useLiveReload(app.store, () => {
-    if (enabled) void loadOverview(app.tasks, wgs, state, true);
+    if (authoritative) void invalidateOverview(app.tasks, wgs, state);
+    else if (enabled) void loadOverview(app.tasks, wgs, state, true);
   });
   return { enabled, query, view };
 }
@@ -351,6 +352,7 @@ export function TaskTable({
         <OverviewPresentationView
           presentation={presentation}
           selectionKey={selectionKey}
+          firstPagesReady={ready}
           listId={listId}
           items={board ? BOARD_STAGES.flatMap((stage) => boardItems[stage]) : items}
           stages={boardPresentation}
