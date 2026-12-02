@@ -137,14 +137,30 @@ class Resumer:
         ended with; `amend` completes the request of a child session (module docstring). It runs in its turn of the
         daemon's queue of starts and resumes (`sessions.gate`, HOT-42)."""
         async with self.env.turn("resume", session.id):
+            made: list[str] = []
             try:
-                return await self._resume_once(session, amend)
+                return await self._resume_once(session, amend, made)
             except PoolTimeout:
-                # the store gave no connection in time (a peak): nothing failed, the resume is tried again
-                self.env.line(f"resume_deferred session_id={session.id} reason=store_busy")
-                return RETRY
+                return await self._store_busy(session.id, made)
 
-    async def _resume_once(self, session: LocalSession, amend: Amend | None) -> str:
+    async def _store_busy(self, sid: str, made: list[str]) -> str:
+        """The store gave no connection in time. A guest session the attempt already created (`made`: its VM) is
+        stopped first, so the next attempt finds nothing half done on any VM (review of HOT-42); then the resume is
+        tried again, `MAX_ATTEMPTS` times in all (counted with the other retries), before the session fails."""
+        env = self.env
+        for vm_id in made:
+            with contextlib.suppress(Exception):
+                await stop_guest(env, sid, vm_id)
+        attempts = self.attempts.get(sid, 0) + 1
+        self.attempts[sid] = attempts
+        if attempts >= MAX_ATTEMPTS:
+            self.attempts.pop(sid, None)
+            env.line(f"resume_error session_id={sid} error=PoolTimeout")
+            return await self._fail(sid, UNEXPECTED)
+        env.line(f"resume_deferred session_id={sid} reason=store_busy attempt={attempts} guest_stopped={len(made)}")
+        return RETRY
+
+    async def _resume_once(self, session: LocalSession, amend: Amend | None, made: list[str]) -> str:
         env = self.env
         sid = session.id
         async with env.transaction() as conn:
@@ -156,7 +172,7 @@ class Resumer:
             return ENDED
         desired = await self._child_model(desired_of(env, session))
         try:
-            await self._resume(session, desired, amend)
+            await self._resume(session, desired, amend, made)
         except StartFailed as exc:
             attempts = self.attempts.get(sid, 0) + 1
             self.attempts[sid] = attempts
@@ -183,7 +199,11 @@ class Resumer:
             model = await instructions.requested_model(conn, desired.session_id)
         return desired if not model else replace(desired, model_id_pref=model, model_required=True)
 
-    async def _resume(self, session: LocalSession, desired: Desired, amend: Amend | None = None) -> None:
+    async def _resume(
+        self, session: LocalSession, desired: Desired, amend: Amend | None = None, made: list[str] | None = None
+    ) -> None:
+        """`made` gets the VM on which the guest session is created, before the request goes out (its side effects
+        may follow even when the answer is lost)."""
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
@@ -225,6 +245,8 @@ class Resumer:
                     await amender.amend(env.context, session, request)
             if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
+            if made is not None:
+                made.append(row.id)
             await self._create(guest, session, request)
             if moved:
                 async with env.transaction() as conn:

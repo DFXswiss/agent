@@ -370,9 +370,11 @@ class Starter:
         except Exception as exc:
             env.line(f"vm_error session_id={desired.session_id} error={type(exc).__name__}")
             raise StartFailed("vm_start_failed") from None
-        if row.id in before:
+        # steps taken up again after a busy store keep the path the first run found (review of HOT-42: its VM is
+        # booked and running by then, which would read as `running`)
+        if timer.path is None and row.id in before:
             timer.path = "running" if before[row.id] == "running" else "restart"
-        else:
+        elif timer.path is None:
             timer.path = "pool" if row.id in pool else "clone"
         self.observe(desired.session_id, "vm")
         return row

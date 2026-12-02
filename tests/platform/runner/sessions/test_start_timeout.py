@@ -123,9 +123,9 @@ def test_progress_a_running_task_or_no_service_reset_the_count(rig: Rig) -> None
 
 
 def test_an_agent_that_makes_progress_keeps_its_start(rig: Rig) -> None:
-    """HOT-42, vm-39b49870: agents there needed 130-1229 s to `tools_ready`; the first session got there only after it
-    had been failed. A start whose sandbox keeps using CPU goes on; one that stops making progress, or that takes
-    longer than `AGENT_START_MAX_S`, gets the next attempt."""
+    """HOT-42, one workgroup VM on 1 December: agents there needed 130-1229 s to `tools_ready`; the first session got
+    there only after it had been failed. A start whose sandbox keeps using CPU goes on; one that stops making
+    progress, or that takes longer than `AGENT_START_MAX_S`, gets the next attempt."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
