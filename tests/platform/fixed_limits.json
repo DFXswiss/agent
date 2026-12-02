@@ -375,6 +375,9 @@
    "MAX_EVENTS": "page",
    "MAX_SEQ": "integer"
   },
+  "src/agent_hub/failover/watchdog.py": {
+   "MAX_SECONDS": "time"
+  },
   "src/agent_hub/github/identities.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -479,6 +482,9 @@
   },
   "src/agent_hub/scheduler/waiting.py": {
    "WAITING_MAX": "time"
+  },
+  "src/agent_hub/sessions/recovery.py": {
+   "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",

@@ -144,6 +144,20 @@ from agent_runner.vm.room import Room
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
+AGENT_PROBE_ARGV = (
+    "systemctl",
+    "list-units",
+    "agent-session-*",
+    "--state=active",
+    "--no-legend",
+    "--plain",
+    "--no-pager",
+)
+"""The read of the active agent units of a VM (`active_agents`); a unit is `agent-session-<session id>`."""
+AGENT_PROBE_TIMEOUT_S = 15.0
+AGENT_UNIT_RE = re.compile(
+    r"^agent-session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.service\s", re.MULTILINE
+)
 # A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
 RECONCILE_WAIT_S = 60.0
 # A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
@@ -293,6 +307,21 @@ class VmManager:
     async def client(self, row: VmRow) -> GuestClient:
         """A control client for the VM (for the session start and the journal task of RUN-04)."""
         return await self.env.client(row)
+
+    async def active_agents(self, row: VmRow) -> set[str] | None:
+        """The IDs of the sessions whose agent unit (`agent-session-<id>`) is active in the VM, read with
+        `limactl shell ... systemctl list-units` - past the guest's control process, which may hang exactly when its
+        agents end (HOT-51: a VM without free memory answered `Request timed out` while six agents had ended). None
+        when the VM cannot be asked now (no answer within `AGENT_PROBE_TIMEOUT_S`, Lima failed): nothing concluded."""
+        try:
+            done = await self.env.blocking(
+                self.env.lima.shell, row.lima_name, AGENT_PROBE_ARGV, timeout=AGENT_PROBE_TIMEOUT_S, check=False
+            )
+        except LimaError:
+            return None
+        if done.returncode != 0:
+            return None
+        return {match.group(1) for match in AGENT_UNIT_RE.finditer(done.stdout)}
 
     # -- ensure_vm ---------------------------------------------------------------------------------------------
 
