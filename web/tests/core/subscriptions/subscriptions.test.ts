@@ -354,9 +354,11 @@ describe('loadSubscriptions', () => {
       rows.filter((row) => row.status === 'unverifiable').map((row) => [row.key, row.code]),
     );
     // a record the hub refused or did not serve now is no verdict on it: it keeps the hub's view, with the code
-    expect([byKey[id(7)], byKey[id(8)]].map((row) => [row?.status, row?.code, row?.reading])).toEqual([
-      ['measured', 'forbidden', byKey[id(7)]!.reading],
-      ['measured', 'unavailable', byKey[id(8)]!.reading],
+    // - and so is an author the logs do not know while the log of an org (here `other`, which did not load) is missing
+    expect([byKey[id(7)], byKey[id(8)], byKey[id(14)]].map((row) => [row?.status, row?.code])).toEqual([
+      ['measured', 'forbidden'],
+      ['measured', 'unavailable'],
+      ['measured', 'author_not_writer'],
     ]);
     expect(codes).toEqual({
       [id(9)]: 'header_invalid',
@@ -364,7 +366,6 @@ describe('loadSubscriptions', () => {
       [id(11)]: 'header_invalid',
       [id(12)]: 'header_invalid',
       [id(13)]: 'header_invalid',
-      [id(14)]: 'author_not_writer',
       [id(15)]: 'epoch_stale',
     });
     expect(byKey[id(15)]).toMatchObject({ name: null, email: null, use: null, changedAt: ms(LATER) });
