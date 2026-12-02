@@ -81,7 +81,7 @@ def test_operator_root_params_of_an_unreadable_configuration_fail_the_start(tmp_
         operator_root_params(str(tmp_path), False)
     assert unreadable.value.code == "vm_config_unreadable"
     (tmp_path / "lima.yaml").rmdir()
-    (tmp_path / "lima.yaml").write_bytes(b"param:\n  AGENT_GUEST_OPERATOR_ROOT: \"\xff\"\n")  # no UTF-8
+    (tmp_path / "lima.yaml").write_bytes(b'param:\n  AGENT_GUEST_OPERATOR_ROOT: "\xff"\n')  # no UTF-8
     with pytest.raises(RunnerError) as garbled:
         operator_root_params(str(tmp_path), False)
     assert garbled.value.code == "vm_config_unreadable"
