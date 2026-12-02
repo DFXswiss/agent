@@ -39,7 +39,12 @@ export function AgentStateLine({ attention, task, now, testId }: AgentStateLineP
   const { t, locale } = useI18n();
   const state = useAgentState(attention, task);
   const detail = agentDetail(attention, state)
-    ? reasonText(attention.category as Category, attention, { locale, timeZone: localTimeZone(), now })
+    ? // an older hub's `working/quota_wait` reads like `blocked/quota_wait`: the words with the time it continues
+      reasonText((attention.reason === 'quota_wait' ? 'blocked' : attention.category) as Category, attention, {
+        locale,
+        timeZone: localTimeZone(),
+        now,
+      })
     : null;
   return (
     <span
