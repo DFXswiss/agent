@@ -4,7 +4,13 @@
 -- own subscription; which of the two it was could only be read from `runner.operator_binding`, which the renewal drops
 -- for every session that is not live (suspended) and which a daemon whose pool is made of shared subscriptions does
 -- not see before its first resolution after a restart. A resume then took a session of the pool for one on the
--- owner's own subscription and reported a switch it never made. `model_label` is written by every resolution and
--- survives a pause, a restart and the loss of the binding; NULL (a session resolved before this column) means unknown.
+-- owner's own subscription and reported a switch it never made. Every resolution writes both columns; they survive a
+-- pause, a restart and the loss of the binding. NULL `model_label` (a session resolved before these columns) means
+-- unknown.
+--
+-- `model_label`: the access the resolution chose. `model_key`: the access key of that access that can run out
+-- (`model.limits`: `own:<owner>`, `operator:<entry>`, `dfxkey:<device>`), NULL when it cannot run out; the next
+-- resolution checks its limit, so a move away from a used-up pool entry is reported as `exhausted` after a pause too.
 ALTER TABLE runner.session
-    ADD COLUMN model_label text CHECK (model_label IN ('subscription', 'api_key', 'operator', 'platform'));
+    ADD COLUMN model_label text CHECK (model_label IN ('subscription', 'api_key', 'operator', 'platform')),
+    ADD COLUMN model_key text;

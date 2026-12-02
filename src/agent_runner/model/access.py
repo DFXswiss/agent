@@ -46,8 +46,9 @@ fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: 
 
 A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
 own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
-`session.model_switched` (towards a hub with `model_fallback.api`). What the session ran on is the label the last
-resolution stored (`runner.session.model_label`), which survives a pause and a restart; a session whose former access
+`session.model_switched` (towards a hub with `model_fallback.api`). What the session ran on is the label and the
+access key the last resolution stored (`runner.session.model_label`, `model_key`), which survive a pause and a restart
+(so a move away from a used-up pool entry is `exhausted` after a pause as well); a session whose former access
 is not known (a `subscription` without a stored label and without a binding to the pool) reports no switch. An own
 `claude_subscription` record with the body of a further subscription (measured only, or shared) is no own access:
 it counts as missing, not as unusable. A resolution is a new provisioning: a withdrawal of the session's former access
@@ -570,7 +571,7 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:
             await operator.unbind(env.context, desired.session_id)
-        await _remember(env, desired.session_id, resolved.label)
+        await _remember(env, desired.session_id, resolved.label, resolved.key)
         await _audit(env, desired, previous, resolved, found.unusable, removed=previous_missing(previous, found))
         if resolved.wait is not None:
             await hold(env, desired, resolved)
@@ -582,43 +583,41 @@ def previous_missing(previous: tuple[str, str | None, str | None] | None, found:
     return previous is not None and previous[0] in found.missing
 
 
-LABEL_SQL = "SELECT model_label FROM runner.session WHERE id = %s"
+LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
 
 
-async def _remember(env: Any, session_id: str, label: str) -> None:
-    """Keep the label of the access the session resolved to (`runner.session.model_label`): it survives a pause, a
-    restart of the daemon and a binding the renewal dropped, so the next resolution knows what the session ran on."""
+async def _remember(env: Any, session_id: str, label: str, key: str | None) -> None:
+    """Keep the label and the access key of the access the session resolved to (`runner.session.model_label`,
+    `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped, so the next
+    resolution knows what the session ran on and whether that was used up."""
     async with store_session(env.context.pool) as conn:
-        await conn.execute("UPDATE runner.session SET model_label = %s WHERE id = %s", (label, session_id))
+        await conn.execute(
+            "UPDATE runner.session SET model_label = %s, model_key = %s WHERE id = %s", (label, key, session_id)
+        )
 
 
 async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | None] | None:
     """`(label, access key, model)` the session ran on before this resolution, None for a new session and for one
     whose former access is not known.
 
-    The label is the one the last resolution stored (`_remember`). `model_access` alone does not tell the owner's own
-    subscription from the operator's pool (both are `subscription`): without a stored label a binding to the pool
-    still names the pool, and a `subscription` without either is unknown - no switch is reported for it."""
+    Label and key are those the last resolution stored (`_remember`). `model_access` alone does not tell the owner's
+    own subscription from the operator's pool (both are `subscription`): for a session resolved before the label was
+    stored a binding to the pool still names the pool, and a `subscription` without either is unknown - no switch is
+    reported for it."""
     async with store_session(env.context.pool) as conn:
         session = await records.get(conn, session_id)
-        row = None if session is None else await (await conn.execute(LABEL_SQL, (session_id,))).fetchone()
-    if session is None or session.model_access is None:
-        return None
-    stored = None if row is None else row[0]
+        if session is None or session.model_access is None:
+            return None
+        row = await (await conn.execute(LABEL_SQL, (session_id,))).fetchone()
+    assert row is not None  # the session's own row
+    if row[0] is not None:
+        return row[0], row[1], session.model_id
     name = await operator.bound(env.context, session_id) if session.model_access == "subscription" else None
-    if stored is not None:
-        label = stored
-    elif name is not None:
-        label = OPERATOR
-    elif session.model_access == "subscription":
+    if name is not None:
+        return OPERATOR, limits.operator_key(name), session.model_id
+    if session.model_access == "subscription":
         return None
-    else:
-        label = session.model_access
-    if label == OPERATOR:
-        # the entry of the pool it was bound to, when the binding is still there (else no key: its limit is unknown)
-        return label, None if name is None else limits.operator_key(name), session.model_id
-    # the key of the stored label, not of `model_access`: a resume that failed after its resolution leaves the two apart
-    return label, exhaustion.access_key(env, replace(session, model_access=label), None), session.model_id
+    return session.model_access, exhaustion.access_key(env, session, None), session.model_id
 
 
 async def _audit(

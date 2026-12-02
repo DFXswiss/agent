@@ -4,6 +4,8 @@
   daemon restarts (nothing held in memory) and the session is resumed: it runs on the pool again, no
   `access_switched` line and no `session.model_switched` audit - also when its owner keeps an own Claude subscription
   record that is only measured (a further subscription's body), which counts as no own subscription at all.
+- A session on the pool that really moves after a pause and a restart (the pool used up, to `platform`) reports the
+  switch with the cause `exhausted`.
 - A session whose former access is not known (`subscription` without a stored label and without a binding) reports no
   switch either.
 
@@ -18,11 +20,13 @@ from typing import Any
 import pytest
 
 from agent_runner.model import access, exhaustion, gateways, limits, operator, pauses
+from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.deliver import Deliverer, install
+from agent_runner.sessions.records import time_text
 
 from ..credentials.kit import make_record
 from ..sessions.kit import desired, session_id
-from .fallback_kit import FKit, entry, state
+from .fallback_kit import AT, HOUR, T0, FKit, entry, state
 from .kit import ALICE, TOKEN, store_record
 from .test_fallback import run, running
 from .test_operator import token
@@ -90,20 +94,54 @@ def test_a_session_on_the_pool_paused_and_resumed_after_a_restart_reports_no_swi
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1, own_to_dfx=own_to_dfx)))
 
 
+def test_a_session_on_a_used_up_pool_that_moves_after_a_pause_and_a_restart_reports_the_switch(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """The other direction: the pool is used up while the session is paused (its binding dropped) and the daemon
+    restarts; the resume moves it to `platform` - a real switch, reported as `exhausted` with the release time of the
+    entry it ran on, as without a pause."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found, state_="idle")
+        assert found.pool.bindings == {sid: "a"}
+        await found.state(sid, "suspended")
+        await gateways.refresh_all(senv, set())
+        assert await found.env.rows(BINDINGS) == []
+
+        deliverer = restart(found)
+        found.set_desired(state(entry(1, model_access_pref="auto")))  # the hub lists the session with its preference
+        for name in ("a", "b"):
+            await limits.mark(found.context, Limit(limits.operator_key(name), EXHAUSTED, AT + HOUR, True, T0))
+        found.guest.calls.clear()
+        assert await deliverer.resumer.resume(await found.stored(sid)) == "resumed"
+
+        assert await label(found, sid) == "platform"
+        assert f"access_switched session_id={sid} from=operator to=platform cause=exhausted" in found.log()
+        assert [(d["from_access"], d["to_access"], d["cause"], d["until"]) for d in await switched(found)] == [
+            ("operator", "platform", "exhausted", time_text(AT + HOUR))
+        ]
+        await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
 def test_the_former_access_comes_from_the_stored_label_then_the_binding(store_dsn: str, tmp_path: Path) -> None:
-    """`access._previous`: the stored label first (its key, not that of `model_access`), without one the binding to
-    the pool, and a `subscription` without either is unknown."""
+    """`access._previous`: the stored label and key first (not those of `model_access`), for a session resolved before
+    they were stored the binding to the pool, and a `subscription` without either is unknown."""
 
     async def body(found: FKit) -> None:
         senv = found.kit.session_env
         sid = await running(found)
         model = (await found.stored(sid)).model_id
+        pool_key = limits.operator_key("a")
+        assert (await found.env.rows("SELECT model_key FROM runner.session WHERE id = %s", sid))[0][0] == pool_key
 
-        async def stored_as(label_: str | None, model_access: str | None, bound: str | None) -> Any:
+        async def stored_as(label_: str | None, key: str | None, model_access: str | None, bound: str | None) -> Any:
             async with found.env.pool.connection() as conn:
                 await conn.execute(
-                    "UPDATE runner.session SET model_label = %s, model_access = %s WHERE id = %s",
-                    (label_, model_access, sid),
+                    "UPDATE runner.session SET model_label = %s, model_key = %s, model_access = %s WHERE id = %s",
+                    (label_, key, model_access, sid),
                 )
             if bound is None:
                 await operator.unbind(found.context, sid)
@@ -111,18 +149,15 @@ def test_the_former_access_comes_from_the_stored_label_then_the_binding(store_ds
                 await operator.bind(found.context, found.pool, sid, bound)
             return await access._previous(senv, sid)
 
-        pool_key = limits.operator_key("a")
-        assert await stored_as("operator", "subscription", "a") == ("operator", pool_key, model)
-        assert await stored_as("operator", "subscription", None) == ("operator", None, model)  # binding dropped
-        assert await stored_as(None, "subscription", "a") == ("operator", pool_key, model)  # from before the label
-        assert await stored_as(None, "subscription", None) is None  # unknown: own subscription or pool
-        assert await stored_as("subscription", "subscription", None) == ("subscription", limits.own_key(ALICE), model)
-        # a resume that failed after its resolution: the label's key, not that of `model_access`
-        assert await stored_as("api_key", "subscription", None) == ("api_key", None, model)
+        # stored: kept through a dropped binding, and a resume that failed after its resolution (`model_access` apart)
+        assert await stored_as("operator", pool_key, "subscription", None) == ("operator", pool_key, model)
+        assert await stored_as("api_key", None, "subscription", None) == ("api_key", None, model)
+        # resolved before the label was stored
+        assert await stored_as(None, None, "subscription", "a") == ("operator", pool_key, model)
+        assert await stored_as(None, None, "subscription", None) is None  # unknown: own subscription or pool
         platform = exhaustion.access_key(senv, replace(await found.stored(sid), model_access="platform"), None)
-        assert await stored_as(None, "platform", None) == ("platform", platform, model)
-        assert await stored_as("platform", "platform", None) == ("platform", platform, model)
-        assert await stored_as(None, None, None) is None  # never resolved
+        assert await stored_as(None, None, "platform", None) == ("platform", platform, model)
+        assert await stored_as(None, None, None, None) is None  # never resolved
         assert await access._previous(senv, session_id(9)) is None  # no such session
 
     run(store_dsn, tmp_path, body, own=False)
