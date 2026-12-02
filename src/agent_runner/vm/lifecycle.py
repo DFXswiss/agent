@@ -416,7 +416,7 @@ class VmManager:
         (`VmEnv.held`) until its guest runs it, so concurrent placements see its room taken (ADR-364 addendum 1).
         `task_id` is the session's task: a refusal for lack of capacity names it in the device's VM start queue
         (`admission.requesting`, VM-QUEUE), and a placement that ends with a VM ends the task's hold there
-        (`admission.started`)."""
+        (`admission.placed`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
