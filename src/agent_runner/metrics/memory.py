@@ -22,9 +22,9 @@ process, so the runner reads the same three files through `limactl shell` (`agen
 - `tight` ("knapp"): available below twice the reserve, or any `some` pressure in the last 60 s;
 - `ok` ("genug Reserve"): otherwise.
 
-The reserve is the RAM a VM always keeps free: `room.reserve_mib` of `MemTotal` inside the VM, the same value the placement keeps
-free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM is never planned into that
-reserve, so falling below it means its tasks grew after they were placed.
+The reserve is the RAM a VM always keeps free: `room.reserve_mib` of `MemTotal` inside the VM, the same value the
+placement keeps free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM is never
+planned into that reserve, so falling below it means its tasks grew after they were placed.
 
 `alarm` names why a VM needs attention (the alerts of 08-monitoring.md section 5): `reserve` (available below the
 reserve), `pressure` (some pressure in the last 60 s) and `oom` (a process ended for lack of memory within
