@@ -18,17 +18,19 @@ A draft plus local tests is still **not** Ready for review and **not** completed
 
 ## Draft publication
 
-As soon as the **first signed task commit** exists on the feature branch, **push** that commit and **open a draft pull request immediately** through the existing activity and scoped executor flow (`pr.open`, then `agent github pending` or the equivalent knock-driven scan).
+A task that will change a repository opens its draft pull request **before any code is written**. Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**. Only then does the task write files in that checkout. A task that only reads or researches opens no pull request.
+
+The draft is opened through the existing activity and scoped executor flow (`pr.open`, then `agent github pending` or the equivalent knock-driven scan). When a task already holds a signed task commit without a draft, it pushes that commit and opens the draft immediately.
 
 - Reuse a matching open pull request for the same session, repository, and base; do not open a second one.
 - Do **not** wait for full local test suites, A38 author reports, live joins, or independent reviews before that first draft publication.
 - Before publication, perform only the **basic** secret, scope, and signature checks needed to publish safely. Those are not full test gates.
 - An explicit stop, or missing permission to publish, **blocks** draft publication and must be reported promptly. Do not invent a substitute path.
 
-An empty start commit is allowed only for `draft_on_accept` workers and orders
-of the script-owned coordinator. There the script creates one signed empty
-commit, pushes it and opens the draft before the first implementation lane.
-Everywhere else the first signed task commit carries a patch.
+The signed initial commit may be empty for every task. For `draft_on_accept`
+workers and orders of the script-owned coordinator the script creates that
+signed empty commit, pushes it and opens the draft before the first
+implementation lane.
 
 Early draft publication does **not** mark spine checklist keys such as `local_check_pass` or `pushed` as passed, and it does not claim tests, A38 evidence, or reviews are complete. `agent allow --action pr-create` already permits draft creation; no separate runtime switch is required for this rule.
 
