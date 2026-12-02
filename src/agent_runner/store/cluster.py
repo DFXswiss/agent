@@ -23,10 +23,14 @@ each hold a shared lock on `<home>/store.lock` (`store_user`) for as long as the
 cluster itself stops it afterwards only when it then gets the lock alone (`stop_if_unused`): a daemon that started in
 the meantime and uses the cluster keeps it. Before, a `status` that ran while the daemon was starting (the maintenance
 run right after an installation asks for it) stopped the daemon's cluster (`pg_ctl -m fast stop`, PostgreSQL logs a
-"fast shutdown request") and the daemon ran without its store.
+"fast shutdown request") and the daemon ran without its store. The daemon itself holds the lock alone while it
+restarts and starts its cluster (`store_owner`: `restart_inherited` and the restarts of `ensure_files` and
+`ensure_connections`), so it never stops a cluster a command beside it uses; it waits for such a command to end and then
+holds the shared lock for the rest of its life.
 
-`running` of the tools names the probe of the daemon's watch (`store.tasks`, task `store-watch`): a cluster that is gone
-while the daemon runs is started again; None (tools of a test) watches nothing.
+`running` of the tools is the probe of `restart_inherited` and of the daemon's watch (`store.tasks`, task
+`store-watch`): the device's own cluster (`own_server`) that is gone while the daemon runs is started again; tools of a
+test that hand out a shared server watch nothing.
 """
 
 from __future__ import annotations
@@ -80,9 +84,9 @@ class ClusterTools:
     own_server: bool = False
     """True: the cluster is the device's own and may be restarted for its `max_connections` (`ensure_connections`);
     tools of a test that hand out a shared server leave it alone."""
-    running: Callable[[Path], bool] | None = None
-    """Whether the cluster runs (the daemon's watch, module docstring, and `restart_inherited`); None: not watched and
-    never restarted (tools of a test that hand out a shared server)."""
+    running: Callable[[Path], bool] = pg.cluster_running
+    """Whether the cluster runs (`restart_inherited` and, for the device's own cluster, the daemon's watch; module
+    docstring)."""
 
 
 def device_tools() -> ClusterTools:
@@ -116,6 +120,25 @@ def store_user(pg_dir: Path) -> Iterator[None]:
     try:
         fcntl.flock(descriptor, fcntl.LOCK_SH)
         yield
+    finally:
+        os.close(descriptor)
+
+
+@contextlib.contextmanager
+def store_owner(pg_dir: Path, waiting: Callable[[], object] | None = None) -> Iterator[Callable[[], None]]:
+    """The daemon's hold (module docstring): the lock alone while the block restarts and starts the cluster - after the
+    commands that use it ended (`waiting` is called once when one does) -, then, through the yielded `share`, the shared
+    lock of a user until the block ends. flock converts by releasing first; a command stops a cluster only right after
+    its own use, which the daemon waited for, so that instant meets none."""
+    descriptor = _open_lock(pg_dir)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if waiting is not None:
+                waiting()
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield lambda: fcntl.flock(descriptor, fcntl.LOCK_SH)
     finally:
         os.close(descriptor)
 
@@ -191,7 +214,7 @@ def restart_inherited(pg_dir: Path, tools: ClusterTools) -> bool:
     from the process that started it and outlives it: a cluster started by an older daemon (before an update, a
     `service install`, a crash) would keep that one's limits. Whether it restarted; tools of a shared server: never."""
     try:
-        if not tools.own_server or tools.running is None or not tools.running(pg_dir):
+        if not tools.own_server or not tools.running(pg_dir):
             return False
         tools.stop(pg_dir)
     except (pg.PgError, OSError):

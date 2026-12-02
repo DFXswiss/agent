@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +21,14 @@ from agent_cli import pg
 from agent_runner import registry
 from agent_runner.errors import RunnerError
 from agent_runner.store import tasks
-from agent_runner.store.cluster import ClusterTools, device_tools, lock_path, stop_if_unused, store_user
+from agent_runner.store.cluster import (
+    ClusterTools,
+    device_tools,
+    lock_path,
+    stop_if_unused,
+    store_owner,
+    store_user,
+)
 from agent_runner.store.migrate import migrate
 from agent_runner.vm import cli as vm_cli
 
@@ -32,12 +41,14 @@ def store_dsn(runner_dsn: str) -> str:
 
 
 def _tools(stops: list[Path], *, running: Any = None, ensure: Any = None, dsn: str = "") -> ClusterTools:
+    """Tools of a shared server, or with `running` those of the device's own cluster (watched)."""
     return ClusterTools(
         ensure=ensure or (lambda _path: "postgresql://unused"),
         stop=stops.append,
         create_database=lambda _admin, _name: dsn,
         exists=lambda _path: True,
-        running=running,
+        own_server=running is not None,
+        running=running or (lambda _path: True),
     )
 
 
@@ -72,9 +83,53 @@ def test_stop_if_unused_backs_off_while_another_user_holds_the_cluster(tmp_path:
     assert stops == [pg_dir]
 
 
+def test_the_daemon_restarts_and_starts_its_cluster_only_alone(tmp_path: Path) -> None:
+    """HOT-61's restart of an inherited cluster (and the restarts for files and connections) stopped a cluster a
+    `status` beside the starting daemon used - fault 4 from the other side. The daemon now waits for that command,
+    holds the lock alone while it restarts and starts the cluster, and is a shared user afterwards."""
+    pg_dir = tmp_path / "pg"
+    stops: list[Path] = []
+    events: list[str] = []
+    shared = threading.Event()
+    done = threading.Event()
+
+    def daemon() -> None:
+        with store_owner(pg_dir, lambda: events.append("waiting")) as share:
+            events.append("alone")
+            events.append(f"command_stops={stop_if_unused(pg_dir, _tools(stops))}")
+            share()
+            shared.set()
+            done.wait(5)
+
+    with store_user(pg_dir):  # the command uses the cluster when the daemon starts
+        thread = threading.Thread(target=daemon)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while events != ["waiting"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.05)
+        assert events == ["waiting"]  # nothing restarted under the command
+    assert shared.wait(5)
+    assert events == ["waiting", "alone", "command_stops=False"]
+    with store_user(pg_dir):  # shared now: other users come in at once
+        pass
+    assert stop_if_unused(pg_dir, _tools(stops)) is False
+    done.set()
+    thread.join(5)
+    assert stop_if_unused(pg_dir, _tools(stops)) is True
+    assert stops == [pg_dir]
+    # alone from the start: no wait
+    with store_owner(pg_dir, lambda: events.append("waited again")) as share:
+        share()
+    assert "waited again" not in events
+
+
 def test_an_unusable_lock_is_store_unavailable(tmp_path: Path) -> None:
     (tmp_path / "store.lock").symlink_to(tmp_path / "elsewhere")
     with pytest.raises(RunnerError) as caught, store_user(tmp_path / "pg"):
+        pass
+    assert caught.value.code == "store_unavailable"
+    with pytest.raises(RunnerError) as caught, store_owner(tmp_path / "pg"):
         pass
     assert caught.value.code == "store_unavailable"
 

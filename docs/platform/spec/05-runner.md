@@ -195,8 +195,12 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   hold a shared lock on `$AGENT_RUNNER_HOME/store.lock` while they use it. A command that started the cluster stops it
   afterwards only when it then holds the lock alone, so it never stops the cluster of a daemon that started meanwhile
   (before: the maintenance run's `status` right after an installation stopped the starting daemon's cluster - a "fast
-  shutdown request" - and the daemon ran without its store). The daemon task `store-watch` asks every 5 s whether its
-  cluster runs and starts it again when not (`runner.store restarted`), then replaces the pool's broken connections.
+  shutdown request" - and the daemon ran without its store). The daemon holds the lock alone while it restarts an
+  inherited cluster and starts its own (`restart_inherited` and the restarts for `max_files_per_process` and
+  `max_connections`, `store.cluster.store_owner`): when a command uses the cluster at that moment it waits for it
+  (`runner.store waiting reason=in_use`), and afterwards it holds the shared lock like every user. The daemon task
+  `store-watch` asks every 5 s whether its own cluster runs and starts it again when not (`runner.store restarted`),
+  then replaces the pool's broken connections.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.

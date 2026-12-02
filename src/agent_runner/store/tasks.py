@@ -5,7 +5,8 @@ does not - stopped from outside, crashed, or ended by a `pg_ctl stop` of another
 daemon's tools (`store.cluster.start_store`: the same cluster, the same port, the durable `wal_sync_method`) and logs
 `runner.store restarted`; a start that fails is logged as `runner.store restart_failed code=...` and tried again at the
 next round. The pool's broken connections are then replaced (`pool.check()`), so the other tasks continue without a
-restart of the daemon. Tools without a probe (a test's shared server) watch nothing.
+restart of the daemon. Only the device's own cluster is watched (`ClusterTools.own_server`); tools of a test that hand
+out a shared server watch nothing.
 """
 
 from __future__ import annotations
@@ -21,10 +22,15 @@ from agent_runner.store.cluster import start_store
 WATCH_S = 5.0
 
 
+def _probe(tools: Any) -> Any:
+    """The probe of the device's own cluster; None for tools of a shared server (or without a probe)."""
+    return getattr(tools, "running", None) if getattr(tools, "own_server", False) else None
+
+
 async def check_once(context: Any) -> str:
     """One round of the watch: `running`, `restarted`, `restart_failed` or `unwatched`."""
     tools = context.host.cluster
-    probe = getattr(tools, "running", None)
+    probe = _probe(tools)
     if probe is None:
         return "unwatched"
     try:
@@ -47,7 +53,7 @@ async def check_once(context: Any) -> str:
 
 
 async def run_watch(context: Any) -> None:
-    if getattr(context.host.cluster, "running", None) is None:
+    if _probe(context.host.cluster) is None:
         return
     while not context.stopping.is_set():
         await check_once(context)

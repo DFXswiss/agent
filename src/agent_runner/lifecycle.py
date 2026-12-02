@@ -33,7 +33,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_user
+from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_owner
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -115,13 +115,16 @@ def run_daemon(
     # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
     started = cast(TextIO, Stamped(host.stderr))
     open_files = files.start(connections, started)
-    if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
-        started.write("runner.store restarted reason=inherited\n")
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(connections)
-    # the daemon is a user of its cluster for its whole life: a command beside it never stops it (`store_user`)
-    with store_user(config.pg_dir):
+    # the daemon restarts and starts its cluster alone - never under a command that uses it - and is then a user of
+    # it for its whole life: a command beside it never stops it (`store_owner`, `store_user`)
+    in_use = functools.partial(started.write, "runner.store waiting reason=in_use\n")
+    with store_owner(config.pg_dir, in_use) as share:
+        if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
+            started.write("runner.store restarted reason=inherited\n")
         dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
+        share()
         # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
         stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
         try:
