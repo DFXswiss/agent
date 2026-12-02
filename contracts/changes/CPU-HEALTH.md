@@ -10,7 +10,7 @@ request as MEMORY-HEALTH (`MEMORY-HEALTH.md`), so the job timeline's point is ch
 `cpu_usage_usec` it gives the busy share between two samples), `cpu_psi_some_avg10` (the `avg10` of the `some` line of
 `/proc/pressure/cpu` as a ratio 0..1) and `cpu_psi_some_total_usec` (its stall time). A kernel without PSI leaves the
 pressure out; an older guest sends none of them, and the runner then reports the VM's CPU health as `unavailable`.
-`agent_guest.__version__` 0.24.0 names the digest of these contracts (develop took 0.22.0 and 0.23.0).
+`agent_guest.__version__` 0.25.0 names the digest of these contracts (develop took 0.22.0 to 0.24.0).
 
 ## Metric samples: CPU health, host share, current job, device load (additive)
 
@@ -44,7 +44,8 @@ A work VM's `status` adds the optional `job_busy_ratio` (0..1 or null): the busy
 
 `ws/sse/objects.json#/$defs/data_metrics`: an item of a VM or work VM gets the optional `status`
 (`api/objects.json#/$defs/vm_status`) and `memory_alerts` of that sample, so the web replaces the badge together with
-the values. An older hub omits them; the web then keeps the item's status of the last overview read.
+the values. An older hub omits them; the web then keeps the item's status of the last overview read. Fixtures
+`fixtures/ws/sse/metrics/valid/status.json`, `invalid/status-unknown.json`.
 
 ## Job timeline: the job's CPU time (changed before release)
 

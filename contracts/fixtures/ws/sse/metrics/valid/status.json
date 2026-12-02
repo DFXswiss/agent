@@ -1,0 +1,66 @@
+{
+  "samples": [
+    {
+      "entity_kind": "workvm",
+      "entity_id": "wvm-0a1b2c3d",
+      "sample": {
+        "ts": "2026-11-21T12:00:00.000Z",
+        "cpu_ratio": 2.4,
+        "mem_used_bytes": 6442450944,
+        "mem_limit_bytes": 8589934592,
+        "disk_used_bytes": null,
+        "disk_limit_bytes": null,
+        "net_rx_bytes": 1000,
+        "net_tx_bytes": 2000,
+        "uptime_seconds": 120,
+        "reachable": true,
+        "state": "running",
+        "free_vm_slots": null,
+        "free_mem_bytes": null,
+        "mem_total_bytes": 8321499136,
+        "mem_available_bytes": 1879048192,
+        "mem_psi_some_avg10": 0.0005,
+        "mem_probe": "ok",
+        "cpu_busy_ratio": 0.6,
+        "cpu_psi_some_avg10": 0.01,
+        "vcpus": 4,
+        "cpu_probe": "ok"
+      },
+      "status": {
+        "memory": "tight",
+        "cpu": "tight",
+        "job_busy_ratio": 0.8
+      },
+      "memory_alerts": []
+    },
+    {
+      "entity_kind": "vm",
+      "entity_id": "vm-0a1b2c3d",
+      "sample": {
+        "ts": "2026-11-21T12:00:00.000Z",
+        "cpu_ratio": 0.5,
+        "mem_used_bytes": 7800000000,
+        "mem_limit_bytes": 8589934592,
+        "disk_used_bytes": null,
+        "disk_limit_bytes": null,
+        "net_rx_bytes": 1000,
+        "net_tx_bytes": 2000,
+        "uptime_seconds": 120,
+        "reachable": true,
+        "state": "running",
+        "free_vm_slots": null,
+        "free_mem_bytes": null,
+        "mem_total_bytes": 8321499136,
+        "mem_available_bytes": 521499136,
+        "mem_probe": "ok"
+      },
+      "status": {
+        "memory": "at_limit",
+        "cpu": null
+      },
+      "memory_alerts": [
+        "available_low"
+      ]
+    }
+  ]
+}

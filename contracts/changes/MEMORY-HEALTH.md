@@ -18,8 +18,9 @@ the live `metrics` frames) get eight optional properties: `mem_total_bytes`, `me
 `mem_psi_some_avg10`, `mem_psi_full_avg10` (ratios 0..1), `mem_psi_some_total_usec`, `mem_psi_full_total_usec`,
 `oom_kills_total` (counters) and `mem_probe` (`ok`, `unavailable`, null). An older runner sends none of them; an older
 hub refuses a `metrics` item that carries them (`request_invalid`), so the hub is rolled out before the runner. An
-older web ignores them. `api/monitoring-series.request.json` (and `agent-platform monitoring --metric`) accepts the
-seven new metrics.
+older web ignores them. `api/monitoring-series.request.json`, `api/device-workgroup-metrics.request.json` and
+`.response.json`, the sessions' `get_metrics` (`mcp/objects.json`, both metric enums) and `agent-platform monitoring
+--metric` accept the seven new metrics.
 
 ## Overview: memory alerts (additive)
 
