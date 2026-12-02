@@ -433,7 +433,9 @@ point 9).
   names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
-  it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48); (3) for
+  it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48). A new
+  subagent follows the rules of a new task (ADR-075 addendum 9): its parent's VM of an older size or of an older golden
+  is passed over before any room is measured (`size`, `golden`; a stopped one is left to step 4), like a full one; (3) for
   a new task a running VM of the workgroup of the current size whose room was measured **before** the placement and
   that still takes one more task as large as its largest one, subagents included (§3.3.1) - no fixed number of
   sessions per VM (ADR-075 addendum 2, HOT-32) -, smallest VM ID first. A VM keeps the size it started with (it does
@@ -470,8 +472,8 @@ point 9).
 
 Before a **new task** (a main session without a preferred VM) is placed on a running VM, the runner measures that VM
 through its guest (`GET /v1/metrics`, the answer the monitoring samples, 08-monitoring.md §2; at most 2 s, `vm.room`).
-The unit is the **task** - its main session and its subagents, grouped by `runner.session.task_id` -, because
-subagents run in the VM of their task. The new task fits while one more task as large as the largest task on the VM
+The unit is the **task** - its main session and its subagents on that VM, grouped by `runner.session.task_id` -,
+because subagents start on the VM of their parent while it has room. The new task fits while one more task as large as the largest task on the VM
 now still fits - **both** hold:
 
 | Resource | Rule | Threshold and why |
@@ -488,16 +490,18 @@ a burst of new tasks of one workgroup does not land in one VM before any of them
 their measured use counts instead.
 
 **Reserve for subagents, and why this way.** A subagent is never refused because the VM of its task is full
-(`subagents.limits`, §13): it belongs to running work, and its files are in that VM, so it cannot go elsewhere;
-refusing it would take a running task its subagents. Instead the room is kept where nothing runs yet - at the
-placement of a new task. Requiring room for one more task *as large as the largest one there* (subagents included)
+(`subagents.limits`, §13): it belongs to running work, and refusing it would take a running task its subagents. A new
+subagent goes to another VM of the workgroup instead (ADR-075 addendum 9, "Preferred VMs" below); only when none can
+be had does it stay on the full VM. The room is also kept where nothing runs yet - at the placement of a new task, so
+that a task's next subagents usually still fit beside it. Requiring room for one more task *as large as the largest one there* (subagents included)
 leaves every task already on the VM about the room of a whole task for further subagents, and gives the new task room
 of the same size; it is measured, so it grows with tasks that use many subagents and needs nothing extra on a VM of
 single sessions. Not chosen: a fixed number of reserved subagents per task (a number, and wrong for most tasks), a
 separate lower threshold for new tasks (a second number without a measured reason), and refusing subagents above a
-hard bound (refuses running work). A task whose subagents outgrow its VM slows down instead of being refused; the
-placement log (`reason=preferred fits=no stay=subagent`), the alert line `runner.alert vm_placed_full` and
-`agent_runner_vm_placements_total` show it.
+hard bound (refuses running work). A task whose subagents outgrow its VM spreads to further VMs of the workgroup; when
+none can be had it slows down instead of being refused, and the placement log (`reason=preferred fits=no
+stay=capacity_exhausted`, for a resumed child on its own VM `stay=subagent`), the alert line `runner.alert
+vm_placed_full` and `agent_runner_vm_placements_total` show it.
 
 **Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
 session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6). Owner,
@@ -510,14 +514,17 @@ in the order of §3.3, when nothing live ties it there:
 |---|---|---|
 | main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
 | main session, resumed (§6.3) | yes, when its newest checkpoint is complete (the rule of the golden switch, §3.6: `Retire.checkpoints`) and no other session of its task works there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34). A checkpoint still due, missing, with an incomplete workspace or impossible keeps it (`stay=checkpoint_due` …): moving would lose work. |
-| subagent | no (`stay=subagent`) | It lives in its parent's VM (§13); a resumed child never moves. |
-| any session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
+| subagent, new (its parent's VM) | yes, also while its parent works there; and before any room is measured when the VM is of an older size or golden (ADR-075 addendum 9) | Owner, 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug. Its sandbox is new and its own on any VM (own user and workspace); instructions, results, pings and reads go through the runner (§13). It follows the rules of a new task. |
+| subagent, resumed (its own VM) | no (`stay=subagent`) | Its conversation and workspace are only on its VM: a child has no context checkpoint (ADR-072). |
+| any other session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
 
 "Works" means any state but `suspended`, `stopped` and `failed`. A session that may leave but whose move finds no VM
 (no slot, no ready golden, the clone failed) stays on the full VM with that code (`stay=capacity_exhausted` …), as
 before HOT-48: a running session is never refused. Every stay on a VM without room is logged (`reason=preferred
 fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
-avoid a full VM by the rule above.
+and new subagents avoid a full VM by the rule above; a new subagent that stays on its parent's VM of an older golden
+or size for want of another VM is logged the same way (`passed_over=<vm>:golden|size stay=capacity_exhausted`, with
+the room measured then).
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
@@ -656,7 +663,10 @@ its newest request found no complete turn and it never had a checkpoint (`nothin
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
 `session_active` (a session that is not paused, also the main orchestrator, which is never suspended), `subagent` (a
-child that has not ended: it has its own workspace and no checkpoint), `checkpoint_due`, `checkpoint_missing`,
+child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
+`subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
+subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
+VM drains), `checkpoint_due`, `checkpoint_missing`,
 `workspace_incomplete` (above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
@@ -2148,7 +2158,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   many children run at once is no fixed number (ADR-075 addendum 2); an older hub's `subagent_max_running` is read
   past. A child - and the resume of a suspended child - is never refused because the VM of its task is full: it
   belongs to running work (HOT-32). The room for children is kept when a new task is placed (§3.3.1).
-- Same VM, new sandbox, `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
+- Placed by the same rules as every other session (ADR-075 addendum 9, §3.3): its parent's VM is its first
+  preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
+  (running with room, restarted, or new), else it stays there with the logged reason. Its sandbox is new and its own
+  on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner), so
+  nothing ties it to its parent's VM. A resumed child stays on its own VM (it has no context checkpoint). New sandbox,
+  `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
   model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
   required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
