@@ -67,14 +67,17 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    step, for example `capacity_exhausted`), starting in its work VM, a start that is stuck (with the step of
    `diagnose`), works, waits for an answer to a question or an approval, its pull request waits for the merge, waits
    for model quota (with the consent command where a person may choose), waits for the person it is assigned to, any
-   other decision or a stuck task (with the reason, the browser names it), finished its turn, failed (reason, next
-   step, a prompt starts it again), closed (a prompt opens it again). A failed read says that agent.dfx.swiss is not
-   reachable (or what it refused, with the next step of `PlatformError` for the code and its reason), that the session
-   goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes on with
-   the log once the hub answers again. The prompt line says "Sent" (queued behind waiting prompts as every prompt is;
-   `task queue` lists them), "NOT sent" with the hub's refusal, or "NOT confirmed" when no answer came (the hub not
-   reachable, or Ctrl-C while sending: the prompt may have arrived, and the log above shows it when it did); the text
-   is kept, Enter on an empty line sends it again, a text piped in ends with the input,
+   other decision or a stuck task (with the reason, the browser names it), nobody started an agent on it yet (a
+   prompt starts it), finished its turn, failed (reason, next step, a prompt starts it again), closed (a prompt opens
+   it again). A failed read says that agent.dfx.swiss is not reachable, what it refused (an error with the hub's code,
+   with the next step of `PlatformError` for the code and its reason), or that this computer stopped it (an error the
+   tool raises before a request reaches the hub, without a code of the hub), that the session goes on there and that
+   the window tries again every 2 s (the poll interval of `task follow`), and then goes on with the log once the hub
+   answers again. The prompt line says "Sent" (queued behind waiting prompts as every prompt is; `task queue` lists
+   them), "NOT sent" with the refusal, or "NOT confirmed" when no answer came (the hub not reachable, or Ctrl-C while
+   sending: the prompt may have arrived, and the log above shows it when it did); the text is kept, Enter on an empty
+   line sends it again, a text piped in ends with the input, a text longer than a prompt may be (65,536 characters,
+   `tasks.PROMPT_MAX`) is refused at once and not kept,
    and a new text that is sent instead of it says that it replaces it. Ctrl-C (in either pane) and Ctrl-D (in the
    prompt line) are said in words and the pane goes on; a missing tmux or an unsafe private directory names
    `window install`, not the local session.

@@ -79,6 +79,8 @@ HUB = "agent.dfx.swiss"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 ASK_FIRST = "> "
 ASK_MORE = "  "
+ON_THIS_COMPUTER = frozenset({"invalid_argument", "state_damaged", "not_paired", "internal"})
+"""Error codes the agent tool raises on this computer before a request reaches the hub (`errors.NEXT`)."""
 PASTE_S = 0.05
 """How soon the next line must be there to belong to the same paste (a person types slower than that after Enter)."""
 INTERRUPTED = "Ctrl-C does not close this window; close the Terminal window (the task goes on).\n"
@@ -175,7 +177,11 @@ def problem(error: PlatformError) -> str:
     shown = error.to_json()  # the next step for the code and, where one is written, for its reason
     hub_error = shown.get("hub_error") or shown.get("reason")
     named = f" ({hub_error})" if isinstance(hub_error, str) else ""
-    return f"{HUB} refused it: {error.code}{named}. {shown['next']}"
+    # an error of this computer happened before anything reached the hub: it is no refusal of the hub; an error that
+    # carries the hub's own code (`hub_error`, for example `not_paired` for a key the hub does not know) is the hub's
+    local = error.code in ON_THIS_COMPUTER and "hub_error" not in error.fields
+    who = "This computer stopped it" if local else f"{HUB} refused it"
+    return f"{who}: {error.code}{named}. {shown['next']}"
 
 
 # --- the program on the desktop ---
@@ -218,7 +224,7 @@ def _ask(local: localcmd.Local, more: More) -> str:
     """The text of a new task, asked in the terminal until it is not blank (a paste is one text, `read_text`);
     `invalid_argument` when the input ends."""
     line_editor()
-    local.say(f"What should the new task on {HUB} do? (Enter sends; end a line with \\ to go on; a paste is one text)\n")
+    local.say(f"What should the new task on {HUB} do? Enter sends, a line ending in \\ goes on, a paste is one text.\n")
     try:
         while not (text := read_text(local, more)).strip():
             pass
@@ -418,6 +424,7 @@ RECORDS = {
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt written below starts it.",
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
 the person at the window, by category and reason."""
@@ -512,6 +519,10 @@ class Log:
 
 
 KEPT = "press Enter on an empty line to send it again, or write a new text instead."
+TOO_LONG = (
+    "NOT sent: the text has {length} characters, a prompt at most {most}. It is not kept: send it in parts, or attach"
+    " it as a file in the browser.\n"
+)
 UNSURE = (
     "NOT confirmed: {why} It may have arrived all the same - the log above shows it when it did, so look there before"
     " you send it again. Your text is kept: "
@@ -558,14 +569,17 @@ def window_input(account: Account, local: localcmd.Local, task: str, more: More 
         if prompt is None:
             local.say(HELP.format(task=task))
             continue
+        if len(prompt) > tasks.PROMPT_MAX:
+            local.say(TOO_LONG.format(length=len(prompt), most=tasks.PROMPT_MAX))
+            continue
         if pending is not None and pending != text:
             local.say("The text that was not sent is replaced by this one.\n")
         try:
             done = tasks.task_prompt(account, task, prompt)
         except PlatformError as error:
             pending = text
-            unsure = error.code == "hub_unreachable"
-            local.say(UNSURE.format(why=problem(error)) if unsure else f"NOT sent: {problem(error)} Your text is kept: ")
+            refused = f"NOT sent: {problem(error)} Your text is kept: "
+            local.say(UNSURE.format(why=problem(error)) if error.code == "hub_unreachable" else refused)
             local.say(f"{KEPT}\n")
             continue
         except KeyboardInterrupt:

@@ -130,6 +130,7 @@ def test_platform_device_for_the_whole_organization(tool: Tool, hub: HubFake, ac
     # ending it rotates every workgroup and the org scope (nothing else is left)
     ended = tool.run("device", "unassign", "--org", org, "--device", device)[1]
     assert ended["ok"] is True, ended
+    assert ended["joins_again"] is False  # an admin assigned it: it does not join again by itself (ADR-471)
     expected = sorted([(ORG, org), (WG, default), (WG, wg2)])
     assert [(r["scope"], r["scope_id"]) for r in ended["rotated"]] == expected
     assert all(r["epoch"] == 2 for r in ended["rotated"])
