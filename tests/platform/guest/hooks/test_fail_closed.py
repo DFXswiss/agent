@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 from dataclasses import replace
 from email.message import Message
 from pathlib import Path
@@ -29,20 +30,40 @@ FAILED = ("session.hook_failed",)
 class Control:
     """Stands in for ``ApiClient``: answers the decision ops, records every call, fails or raises on request."""
 
-    def __init__(self, *, fail: tuple[str, ...] = (), raise_on: tuple[str, ...] = ()) -> None:
-        self.fail, self.raise_on = fail, raise_on
+    def __init__(
+        self,
+        *,
+        fail: tuple[str, ...] = (),
+        raise_on: tuple[str, ...] = (),
+        slow: tuple[str, ...] = (),
+        answers: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        self.fail, self.raise_on, self.slow = fail, raise_on, slow
+        self.answers = answers or {}
+        self.release = threading.Event()
+        """The ops of `slow` wait for it (a control process held up by its disk)."""
+        self.done = threading.Event()
+        """Set after a slow op answered."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.appended: list[tuple[str, dict[str, Any]]] = []
 
     def resolve_session(self, token: str | None, peer_uid: int | None = None) -> dict[str, Any]:
+        if "session.resolve" in self.slow:
+            assert self.release.wait(30)
+        if "session.resolve" in self.fail:
+            raise ApiSockError("unavailable")
         return {"id": SESSION_ID, "workspace": f"/srv/sessions/{SESSION_ID}/work"}
 
     def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+        if "journal.append" in self.slow and kind == "session.hook":
+            assert self.release.wait(30)
         self.appended.append((kind, body))
         return 1
 
     def call(self, op: str, args: dict[str, Any] | None = None, timeout: float | None = None) -> dict[str, Any]:
         self.calls.append((op, dict(args or {})))
+        if op in self.slow:
+            assert self.release.wait(30)
         if op in self.fail:
             raise ApiSockError("unavailable")
         if op in self.raise_on:
@@ -50,7 +71,11 @@ class Control:
         answers: dict[str, dict[str, Any]] = {
             "prompt.check": {"accepted": True},
             "hook.pre_tool_use": {"decision": "allow"},
+            "session.notice": {"notice": None},
+            **self.answers,
         }
+        if op in self.slow:
+            self.done.set()
         return answers.get(op, {})
 
     def reported(self) -> list[dict[str, Any]]:
@@ -152,10 +177,22 @@ def test_a_failed_decision_op_is_reported_and_answered_closed(guest_config: Gues
 def test_an_unexpected_error_of_a_decision_is_reported_and_answered_closed(
     guest_config: GuestConfig, schemas: SchemaSet, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    control = Control(raise_on=("prompt.check",))
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert json.loads(cast(bytes, response.body)) == hooks.closed_answer("UserPromptSubmit")
+    assert control.reported() == [{"session_id": SESSION_ID, "event": "UserPromptSubmit"}]
+    assert "hook UserPromptSubmit failed" in capsys.readouterr().err
+
+
+def test_a_failed_tool_decision_is_denied_without_ending_the_session(
+    guest_config: GuestConfig, schemas: SchemaSet, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HOT-51 stage 2: the tool call gets its `deny` in time and never runs, so the session goes on (counted)."""
     control = Control(raise_on=("hook.pre_tool_use",))
     response = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
     assert json.loads(cast(bytes, response.body)) == hooks.closed_answer("PreToolUse")
-    assert control.reported() == [{"session_id": SESSION_ID, "event": "PreToolUse"}]
+    assert control.reported() == []
+    assert ("guest.error", {"code": "hook_handler_failed"}) in control.appended
     assert "hook PreToolUse failed" in capsys.readouterr().err
 
 

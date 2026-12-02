@@ -27,13 +27,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import registry, service
+from agent_runner import files, registry, service
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import start_store, stop_store, store_exists
+from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -111,8 +111,14 @@ def run_daemon(
         announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
     prepare_home(config)
     specs = registry.tasks(host.package)
+    connections = store_size(config.store_connections, len(specs))
+    # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
+    started = cast(TextIO, Stamped(host.stderr))
+    open_files = files.start(connections, started)
+    if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
+        started.write("runner.store restarted reason=inherited\n")
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
-    wanted = server_connections(store_size(config.store_connections, len(specs)))
+    wanted = server_connections(connections)
     dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
     # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
     stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
@@ -133,7 +139,16 @@ def run_daemon(
 
         try:
             return asyncio.run(
-                _serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks, arm_exit=arm)
+                _serve(
+                    config,
+                    identity=identity,
+                    host=host,
+                    dsn=dsn,
+                    specs=specs,
+                    hooks=hooks,
+                    open_files=open_files,
+                    arm_exit=arm,
+                )
             )
         finally:
             for timer in timers:  # the event loop ended in time: the process ends on its own way
@@ -236,6 +251,7 @@ async def _serve(
     dsn: str,
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
+    open_files: tuple[int, int],
     arm_exit: Callable[[int], None] = lambda _code: None,
 ) -> int:
     log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
@@ -243,6 +259,12 @@ async def _serve(
     before = asyncio.all_tasks()  # the pool's workers: they end with `pool.close`
     code = EXIT_FAILURE
     try:
+        async with pool.connection() as conn:  # for `agent-runner doctor` (check `open_files`, HOT-61)
+            await conn.execute(
+                "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
+                " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (files.STATE_KEY, f"{open_files[0]} {open_files[1]}"),
+            )
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
             specs,
