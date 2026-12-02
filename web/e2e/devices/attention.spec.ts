@@ -140,7 +140,7 @@ test('a missing connection, a refused action and a failed session show under the
   const crashed = entryIn(page, 'no_agent', 'Build the site');
   await expect(crashed.getByTestId('attention.item.reason')).toHaveText('The agent stopped with an error');
   await expect(tile(page, 'no_agent')).toHaveAttribute('data-count', '2');
-  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 2 stuck');
+  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 2 failed or paused');
   // "Try again" sends the newest prompt again: a new main session starts and the task leaves "No agent"
   await crashed.getByTestId('attention.retry').click();
   await expect(entryIn(page, 'no_agent', 'Build the site')).toHaveCount(0);

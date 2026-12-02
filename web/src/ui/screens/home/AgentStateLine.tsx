@@ -1,8 +1,9 @@
 // The one state of a card of the start page (06-web.md section 4.0, `core/attention/agent-state.ts`): the state word
 // ("Agent is working", "Result ready – waiting for you", "Question for you", "Starting", "Failed", …) and, only where
 // it says more, the reason in plain words beside it ("Failed · The computer is not reachable"). The card shows no
-// other state: no ticket status, no task state, no state of the main agent.
-import { agentDetail, agentState } from '../../../core/attention/agent-state';
+// other state: no ticket status, no task state, no state of the main agent. The head of a task and its tab "Details"
+// show the same line (section 5.2b).
+import { type AgentState, agentDetail, agentState } from '../../../core/attention/agent-state';
 import { reasonText } from '../../../core/attention/reason-text';
 import { localTimeZone } from '../../../core/i18n';
 import type { AttentionRow, Category } from '../../../core/store/slices/attention';
@@ -20,15 +21,23 @@ export interface AgentStateLineProps {
   readonly testId: string;
 }
 
-export function AgentStateLine({ attention, task, now, testId }: AgentStateLineProps) {
+/** The one state of `task` (null while its row is not loaded) with its record and the state of its main session. */
+export function useAgentState(
+  attention: AgentStateLineProps['attention'],
+  task: TaskRow | null | undefined,
+): AgentState {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const main = task.main_session_id;
+  const main = task?.main_session_id ?? null;
   const session = useStore(
     (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
     app.store,
   );
-  const state = agentState({ attention, task, session });
+  return agentState({ attention, task: task ?? null, session });
+}
+
+export function AgentStateLine({ attention, task, now, testId }: AgentStateLineProps) {
+  const { t, locale } = useI18n();
+  const state = useAgentState(attention, task);
   const detail = agentDetail(attention, state)
     ? reasonText(attention.category as Category, attention, { locale, timeZone: localTimeZone(), now })
     : null;

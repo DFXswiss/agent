@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AGENT_STATES, agentDetail, agentState, type AgentState } from '../../../src/core/attention/agent-state';
+import { AGENT_STATES, agentDetail, agentState, type AgentState, SINCE } from '../../../src/core/attention/agent-state';
 import { WEB_DIR } from '../../helpers';
 
 const catalog = (locale: string) =>
@@ -23,7 +23,7 @@ const ENUMS = JSON.parse(readFileSync(join(WEB_DIR, '../contracts/enums/attentio
 const task = (state: string, main: string | null = 'm') => ({ state, main_session_id: main });
 const record = (category: string, reason: string) => ({ category, reason });
 
-/** The state of every record of the contracts with an open task whose main session is not known. */
+/** The state of every record of the contracts while the task row and its main session are not known. */
 const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'needs_decision/question': 'question',
   'needs_decision/approval': 'question',
@@ -57,10 +57,41 @@ describe('the one state of a card', () => {
     expect(all.sort()).toEqual(Object.keys(BY_RECORD).sort());
     for (const key of all) {
       const [category, reason] = key.split('/') as [string, string];
-      expect(agentState({ attention: record(category, reason), task: task('idle'), session: null }), key).toBe(
-        BY_RECORD[key],
-      );
+      expect(agentState({ attention: record(category, reason), task: null, session: null }), key).toBe(BY_RECORD[key]);
     }
+  });
+
+  it('never says "Result ready" for a captured task whose agent never started (the hub derives done/idle)', () => {
+    expect(agentState({ attention: record('done', 'idle'), task: task('idle', null), session: null })).toBe('none');
+    expect(agentState({ attention: record('done', 'idle'), task: task('idle'), session: null })).toBe('result');
+    // assigned to a person, never started: the person is awaited
+    expect(
+      agentState({ attention: record('needs_decision', 'assigned'), task: task('idle', null), session: null }),
+    ).toBe('assigned');
+  });
+
+  it('reads an older hub’s working/quota_wait like blocked/quota_wait: paused, with the time it continues', () => {
+    const old = record('working', 'quota_wait');
+    const state = agentState({ attention: old, task: task('working'), session: 'working' });
+    expect(state).toBe('paused');
+    expect(agentDetail(old, state)).toBe(true);
+  });
+
+  it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {
+    expect(agentState({ attention: record('done', 'closed'), task: task('idle'), session: 'idle' })).toBe('result');
+    expect(agentState({ attention: record('done', 'closed'), task: task('idle', null), session: null })).toBe('none');
+    expect(agentState({ attention: record('done', 'closed'), task: task('closed'), session: null })).toBe('closed');
+  });
+
+  it('gives every state the words of its "since" line, never those of the list it stands in', () => {
+    expect(Object.keys(SINCE).sort()).toEqual([...AGENT_STATES].sort());
+    for (const state of AGENT_STATES) {
+      expect(en[`since.${SINCE[state]}`], state).toBeDefined();
+      expect(de[`since.${SINCE[state]}`], state).toBeDefined();
+    }
+    expect(SINCE.result).toBe('done');
+    expect(SINCE.paused).toBe('paused');
+    expect(en['since.paused']).toBe('Paused for {duration}');
   });
 
   it('is the owner’s case: idle after a turn reads "Result ready – waiting for you", never "working"', () => {

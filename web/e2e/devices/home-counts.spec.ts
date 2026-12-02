@@ -3,8 +3,8 @@
 // it is the first thing of the page and the only set of tiles on it; "Needs a decision", "No agent" and "Running"
 // count every open task exactly once (the hub reads them from the attention records) and add up to the open tasks;
 // "Finished today" stands beside them; a tile shows exactly its tasks in the list right below; then the composer and
-// the subscriptions; the tiles and the list follow the live channel without a reload. A screenshot of the page is kept
-// with the test's output (`home-overview.png`).
+// the subscriptions; the tiles and the list follow the live channel without a reload. What the page says is checked as
+// text only, never with a screenshot (E-46).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -45,7 +45,7 @@ const sections = (page: Page) =>
 test('the start page shows one overview of all tasks, each counted once, a tile lists its tasks and follows them live', async ({
   page,
   baseURL,
-}, testInfo) => {
+}) => {
   test.setTimeout(180_000);
   const user = await freshUser(page, baseURL!);
   // the first task from the composer (it places the workgroup on the new platform device), the others by the API
@@ -56,7 +56,8 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   const task = async (title: string) => (await api.createTasks(user.org, wg, [title]))[0]!;
   await operation(asking, 'human.question', { question: 'Which release?' }, { state: 'succeeded', result: {} });
   await walk(asking, ['idle']);
-  await walk(await working(await task('Crash on start')), ['failed'], { reason: 'agent_exited' });
+  // a failure of the session's own work: the platform does not start it again (ADR-371 §1), the task stays failed
+  await walk(await working(await task('Crash on start')), ['failed'], { reason: 'oom' });
   await walk(await working(await task('Rest after the work')), ['idle']);
   const done = await task('Close the finished task');
   await walk(await working(done), ['idle']);
@@ -70,7 +71,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await expect(page.getByTestId('overview')).toBeVisible();
   await counts(page, 1, 2, 1, 2);
-  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 1 stuck');
+  await expect(page.getByTestId('overview.count.no_agent.note')).toHaveText('of which 1 failed or paused');
   await expect(page.getByTestId('attention.counters')).toHaveCount(0);
   // what needs a decision is shown first, right below the tiles; then the composer and the subscriptions
   await expect(tile(page, 'waiting')).toHaveAttribute('aria-pressed', 'true');
@@ -80,7 +81,16 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   );
   expect(order).toEqual(['overview', 'attention.group.needs_decision', 'attention.compose', 'subscriptions.card']);
   expect(await layoutProblems(page)).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath('home-overview.png'), fullPage: true });
+  // what the page says at this point, as text (no screenshot, E-46): each tile its number, its name and its one hint
+  await expect(tile(page, 'waiting')).toContainText('Needs a decision');
+  await expect(tile(page, 'waiting')).toContainText('A question, an approval or a decision');
+  await expect(tile(page, 'no_agent')).toContainText('No agent');
+  await expect(tile(page, 'no_agent')).toContainText(
+    'No agent is working: failed, paused, or the result is ready and waits for you',
+  );
+  await expect(tile(page, 'working')).toContainText('An agent is starting or working');
+  await expect(tile(page, 'done')).toContainText('Since midnight – not among the open ones');
+  await expect(page.getByTestId('overview.total')).toContainText('4 open – across all your organizations');
 
   // a tile shows exactly its tasks
   await tile(page, 'no_agent').click();

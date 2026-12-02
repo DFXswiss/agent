@@ -93,8 +93,11 @@ export function HomeScreen() {
   const wgName = (id: string) =>
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
   const list = tileList(show, userId, now);
+  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
+  const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
-  const split = tileSplit(show, org, orgs, summaries);
+  // (the subscriptions stand in both, so they count on both sides)
+  const split = tileSplit(show, org, orgs, summaries, show === 'waiting' ? requests : 0);
   const scope =
     split !== null && split.total > split.here
       ? t('attention.overview.list.scope', {
@@ -103,8 +106,6 @@ export function HomeScreen() {
           total: formatNumber(split.total, locale),
         })
       : undefined;
-  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
-  const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"

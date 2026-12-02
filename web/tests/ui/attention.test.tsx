@@ -159,9 +159,17 @@ describe('situation view', () => {
           { main_session_id: 'mw' },
         ),
         item(w, 'w2', { category: 'working', reason: 'later_phase' }),
+        // the record still says "working", the main session already ended its turn
+        item(
+          w,
+          'w3',
+          { category: 'working', reason: 'working', subagents_total: 1, subagents_active: 0 },
+          { main_session_id: 'm3' },
+        ),
       ],
     }));
     putSession(t.store, sessionRow(t, { session_id: 'mw', task_id: 'w', state: 'idle' }) as SessionRow, [], 0);
+    putSession(t.store, sessionRow(t, { session_id: 'm3', task_id: 'w3', state: 'idle' }) as SessionRow, [], 0);
     putEvents(t.store, t.wg, [verified(t, 1, { kind: 'task.meta', task: 'q', author: t.me.id }, { title: 'Ask me' })]);
     const profile = { kind: 'member.profile', ref: t.me.id, author: t.me.id };
     putEvents(t.store, t.org, [{ ...verified(t, 1, profile, { display_name: 'Bob' }), scopeId: t.org }]);
@@ -192,8 +200,14 @@ describe('situation view', () => {
     expect(within(entry('r')).queryByTestId('attention.actions')).toBeNull();
     expect(within(entry('r')).getByTestId('attention.open')).toHaveAttribute('href', `/o/${t.org}/t/r`);
     fireEvent.click(screen.getByTestId('overview.count.working'));
-    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('w')).getByTestId('attention.item.subagents')).toHaveTextContent('2 of 3 helpers active');
+    // under "Running" a card whose agent ended its turn says so twice alike: never "Running for …" beside "Result ready"
+    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(
+      /^Result ready – waiting for you$/,
+    );
+    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
+    expect(within(entry('w3')).queryByTestId('attention.item.subagents')).toBeNull();
     // helpers work while the main agent waits for them: a session works, and the card says so once
     expect(within(entry('w')).getByTestId('attention.item.state')).toHaveTextContent(
       /^Agent is working · Helpers are working$/,
@@ -722,7 +736,9 @@ describe('agent tree', () => {
     t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.toggle')).toHaveLength(2));
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
+    // never started: the hub's done/idle reads "No agent started" and when it was captured, never "Finished"
+    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>
       expect(within(entry('d')).getByTestId('attention.tree')).toHaveTextContent('No agent has started yet.'),
@@ -823,7 +839,12 @@ describe('the one overview of all tasks', () => {
       'overview:no_agent': [
         item(w, 'r', { category: 'blocked', reason: 'session_failed', since: at(3) }),
         // the owner's case: ticket status "inProgress", the task idle, its main agent idle
-        item(w, 'i', { category: 'done', reason: 'idle', since: at(2) }, { state: 'idle', status: 'inProgress' }),
+        item(
+          w,
+          'i',
+          { category: 'done', reason: 'idle', since: at(2) },
+          { state: 'idle', status: 'inProgress', main_session_id: 'mi' },
+        ),
       ],
     }));
     const router = mount(t);
@@ -840,7 +861,7 @@ describe('the one overview of all tasks', () => {
     ]);
     expect(count('waiting')).toHaveTextContent('2Needs a decisionA question, an approval or a decision');
     expect(count('no_agent')).toHaveTextContent(
-      '5No agentNo agent is working: failed, paused, or the result is ready and waits for youof which 3 stuck',
+      '5No agentNo agent is working: failed, paused, or the result is ready and waits for youof which 3 failed or paused',
     );
     expect(count('working')).toHaveTextContent('1RunningAn agent is starting or working');
     expect(count('done')).toHaveTextContent('4Finished todaySince midnight – not among the open ones');
@@ -876,6 +897,8 @@ describe('the one overview of all tasks', () => {
     expect(within(entry('i')).queryByTestId('tasks.row.state')).toBeNull();
     expect(within(entry('i')).queryByTestId('attention.item.agent')).toBeNull();
     expect(within(list).queryByText('In progress')).toBeNull();
+    // the line after the word follows the word: "Finished …" for the result, "Stuck for …" for the failure
+    expect(within(entry('i')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
     expect(within(entry('r')).getByTestId('attention.item.since')).toHaveTextContent(/^Stuck for /);
     expect(screen.queryByTestId('attention.group.needs_decision')).toBeNull();
     expect(t.client.calls.map((call) => call.target)).toContain(
@@ -925,7 +948,7 @@ describe('the one overview of all tasks', () => {
     // the sum over both organizations: 5 + 2 + 7, and "Finished today" and "of which stuck" summed alike
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '14');
     expect(count('done')).toHaveAttribute('data-count', '8');
-    expect(screen.getByTestId('overview.count.no_agent.note')).toHaveTextContent('of which 6 stuck');
+    expect(screen.getByTestId('overview.count.no_agent.note')).toHaveTextContent('of which 6 failed or paused');
     // the tile counts 7, the list below shows this organization's 5: the split stands right at the list
     expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(
       '5 here, 2 in other organizations – 7 together, as in the tile',

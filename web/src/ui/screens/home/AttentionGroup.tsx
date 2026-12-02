@@ -160,16 +160,7 @@ export function AttentionGroup({
       {group.ids.length > 0 && (
         <ul className="flex flex-col" data-testid="attention.list" aria-busy={group.status === 'loading'}>
           {group.ids.slice(span.from, span.to).map((id) => (
-            <AttentionItem
-              key={id}
-              org={org}
-              id={id}
-              category={category}
-              state={state}
-              userId={userId}
-              directory={directory}
-              now={now}
-            />
+            <AttentionItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
           ))}
           {later && <li ref={end} aria-hidden="true" data-testid="attention.end" />}
         </ul>

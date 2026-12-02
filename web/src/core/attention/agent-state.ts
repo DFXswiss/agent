@@ -15,8 +15,11 @@
 // - `failed` "Failed": every record of `blocked` except `quota_wait`;
 // - `paused` "Paused": waiting for model quota (`blocked/quota_wait`, before ADR-081's move `working/quota_wait`) or a
 //   suspended session;
-// - `closed` "Closed": a closed task;
-// - `none` "No agent started": a captured task without a main session (E-41).
+// - `closed` "Closed": a closed task (a `done/closed` record of a row that is open again gives way to the row);
+// - `none` "No agent started": a captured task without a main session (E-41), also under the hub's `done/idle`.
+//
+// The same word stands on the cards of the start page, in the rows of the task lists, in the head of a task and in
+// its tab "Details" (06-web.md sections 4.0, 5.1, 5.2b); the card's "since" line follows the word (`SINCE`).
 //
 // Next to the state word the card shows the reason in plain words (`reason-text.ts`) only where it says more than the
 // word (`agentDetail`): "Frage an dich" needs no "The agent has a question" beside it, "Failed" needs the cause.
@@ -97,7 +100,10 @@ export function agentState({ attention, task, session }: AgentStateInput): Agent
       // waiting for model quota is no failure: the task continues by itself at the record's time (ADR-081 section 5)
       return attention!.reason === 'quota_wait' ? 'paused' : 'failed';
     case 'done':
-      return attention!.reason === 'closed' ? 'closed' : 'result';
+      // `done/closed` of a row that is open again (reopened, before the next frame): the row is the newer word
+      if (attention!.reason === 'closed') return task === null ? 'closed' : fromRows(task, session);
+      // a captured task whose agent never started: the hub derives `done/idle` for it, but no agent left a result
+      return task !== null && task.main_session_id === null ? 'none' : 'result';
     case 'working': {
       const reason = attention!.reason;
       if (BEFORE.has(reason)) return 'starting';
@@ -112,6 +118,23 @@ export function agentState({ attention, task, session }: AgentStateInput): Agent
   }
 }
 
+/**
+ * The "since" line of a card for each state (`attention.since.*`): its words follow the state word, never the list the
+ * card stands in, so "Result ready" is never followed by "Running for …". `done` and `none` name a time, the others a
+ * duration.
+ */
+export const SINCE: Readonly<Record<AgentState, string>> = {
+  working: 'working',
+  result: 'done',
+  question: 'needs_decision',
+  assigned: 'needs_decision',
+  starting: 'starting',
+  failed: 'blocked',
+  paused: 'paused',
+  closed: 'done',
+  none: 'none',
+};
+
 /** Reasons whose words say no more than the state word of their category. */
 const PLAIN: ReadonlySet<string> = new Set(['question', 'assigned', 'idle', 'closed', 'working', 'starting']);
 
@@ -124,6 +147,8 @@ export function agentDetail(
   state: AgentState,
 ): attention is Pick<AttentionRow, 'category' | 'reason'> {
   if (attention === null || state === 'closed' || PLAIN.has(attention.reason)) return false;
+  // an older hub's `working/quota_wait` names when it continues like `blocked/quota_wait`
+  if (attention.reason === 'quota_wait') return true;
   const reasons = (REASONS as Readonly<Record<string, readonly string[]>>)[attention.category];
   return reasons !== undefined && reasons.includes(attention.reason);
 }

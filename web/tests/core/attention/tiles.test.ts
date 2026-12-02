@@ -125,6 +125,12 @@ describe('the one overview of all tasks', () => {
     expect(tileSplit('no_agent', 'private', ['private', 'dfx'], summaries)).toEqual({ here: 2, total: 57 });
     // nothing to say while the shown organization's counters are unknown
     expect(tileSplit('no_agent', 'unknown', orgs, summaries)).toBeNull();
+    // the subscriptions at the head of "Needs a decision" stand in the tile and in the list: both sides count them
+    const waiting = tileSplit('waiting', 'dfx', orgs, summaries)!;
+    expect(tileSplit('waiting', 'dfx', orgs, summaries, 1)).toEqual({
+      here: waiting.here + 1,
+      total: waiting.total + 1,
+    });
   });
 
   it('knows no number while no organization has counters', () => {
