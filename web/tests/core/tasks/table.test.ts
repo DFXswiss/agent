@@ -114,7 +114,7 @@ describe('cellValue', () => {
     ]);
     expect(cell(bare, 'field:f1')).toBeNull();
     const plain = row(t, { task_id: 't3' });
-    expect([cell(plain, 'github_org'), cell(plain, 'repository')]).toEqual([null, null]);
+    expect([cell(plain, 'github_org'), cell(plain, 'github_repo')]).toEqual([null, null]);
   });
 });
 
@@ -131,8 +131,15 @@ describe('filters', () => {
     expect(matchesFilter(text('x'), 'Invoices')).toBe(false);
     expect(matchesFilter(text('x'), 5)).toBe(false);
     expect(matchesFilter(options(), null)).toBe(true);
-    expect(matchesFilter(options('l2', 'l3'), ['l1', 'l3'])).toBe(true);
+    // labels: every chosen label
+    expect(matchesFilter(options('l1', 'l3'), ['l1', 'l3', 'l4'])).toBe(true);
+    expect(matchesFilter(options('l2', 'l3'), ['l1', 'l3'])).toBe(false);
     expect(matchesFilter(options('l2'), ['l1'])).toBe(false);
+    // a choice field: any chosen option
+    const choice = (...values: string[]): ColumnFilter => ({ column: 'field:f3', kind: 'options', values });
+    expect(matchesFilter(choice('o2', 'o3'), ['o1', 'o3'])).toBe(true);
+    expect(matchesFilter(choice('o2', 'o3'), 'o3')).toBe(true);
+    expect(matchesFilter(choice('o2', 'o3'), ['o1'])).toBe(false);
     expect(matchesFilter(options('o1'), 'o1')).toBe(true);
     expect(matchesFilter(options('o1'), null)).toBe(false);
     expect(matchesFilter(range(' ', ''), null)).toBe(true);
@@ -220,7 +227,7 @@ describe('order', () => {
     expect(hubOrder({ column: 'created', direction: 'asc' })).toBeNull();
     expect(hubOrder({ column: 'created', direction: 'desc' })).toBe('created');
     expect(hubOrder({ column: 'urgency', direction: 'desc' })).toBe('urgency');
-    expect(hubOrder({ column: 'last_activity', direction: 'desc' })).toBe('activity');
+    expect(hubOrder({ column: 'activity', direction: 'desc' })).toBe('activity');
     expect(hubOrder({ column: 'title', direction: 'desc' })).toBeNull();
   });
 

@@ -1,6 +1,8 @@
-// ADR-455 section 6 (saved views): the body reader (unknown or malformed parts take their default, the default order
-// reads as none), the written filters (only the set ones), the owner rule (the person of the author of a ref's first
-// event; an agent of that person writes for it), private and shared listing, the pull, the name check, save and delete.
+// ADR-455 section 6 (saved views, `body_view_profile` of contracts/events/objects.json): the body reader (unknown or
+// malformed parts take their default, a custom field's filter becomes a `field:<id>` column filter, the default order
+// reads as none), the written filters (only the set and well-formed ones), the owner rule (the person of the author of
+// a ref's first event; an agent of that person writes for it), private and shared listing, the pull, the name check,
+// save and delete.
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
@@ -10,19 +12,22 @@ import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { sendErrorCode } from '../../../src/core/tasks/send';
+import type { ColumnFilter } from '../../../src/core/tasks/table';
 import {
   DEFAULT_SORT,
   deleteView,
+  filtersBody,
   loadViews,
   NO_VIEW_FILTERS,
   parseFilters,
   parseView,
   saveView,
+  SEARCH_MAX,
   selectViews,
-  setFilters,
   VIEW_KIND,
   VIEW_NAME_MAX,
   type ViewBody,
+  type ViewFilters,
   viewName,
 } from '../../../src/core/tasks/views';
 import { actor } from '../log/world';
@@ -70,69 +75,173 @@ const BODY: ViewBody = {
 };
 
 /** BODY as written: only its set filters. */
-const WRITTEN = { ...BODY, filters: { status: 'todo', labels: ['l1'], mine: true, order: 'activity' } };
+const WRITTEN = { ...BODY, filters: { labels: ['l1'], status: 'todo', mine: true } };
 
-describe('the view body', () => {
-  it('reads the filters; unknown or malformed parts take their default', () => {
+const text = (id: string, value: string): ColumnFilter => ({ column: `field:${id}`, kind: 'text', text: value });
+const options = (id: string, ...values: string[]): ColumnFilter => ({ column: `field:${id}`, kind: 'options', values });
+const bool = (id: string, value: 'yes' | 'no' | 'empty'): ColumnFilter => ({
+  column: `field:${id}`,
+  kind: 'bool',
+  value,
+});
+const range = (id: string, min: string, max: string): ColumnFilter => ({
+  column: `field:${id}`,
+  kind: 'range',
+  min,
+  max,
+});
+
+describe('reading the filters', () => {
+  it('reads the contract filters; unknown or malformed parts take their default', () => {
     expect(parseFilters('x')).toBe(NO_VIEW_FILTERS);
     expect(parseFilters({})).toEqual(NO_VIEW_FILTERS);
-    expect(parseFilters({ labels: 'x', columns: 'x', mine: 'yes', org: 5 })).toEqual(NO_VIEW_FILTERS);
-    const columns = [
-      { column: 'title', kind: 'text', text: 'invoice' },
-      { column: 'labels', kind: 'options', values: ['l1', 'l2'] },
-      { column: 'field:f1', kind: 'range', min: '1', max: '' },
-      { column: 'field:f2', kind: 'bool', value: 'yes' },
-      { column: 'field:f3', kind: 'bool', value: 'no' },
-      { column: 'field:f4', kind: 'bool', value: 'empty' },
-    ];
-    const malformed = [
-      'x',
-      { column: 5, kind: 'text', text: 'a' },
-      { column: 'nope', kind: 'text', text: 'a' },
-      { column: 'title', kind: 'text', text: 5 },
-      { column: 'labels', kind: 'options', values: 'l1' },
-      { column: 'labels', kind: 'options', values: [1] },
-      { column: 'field:f1', kind: 'range', min: 1, max: '' },
-      { column: 'field:f1', kind: 'range', min: '', max: 2 },
-      { column: 'field:f2', kind: 'bool', value: 'maybe' },
-      { column: 'title', kind: 'regex', text: 'a' },
-    ];
+    expect(
+      parseFilters({ orgs: 'x', labels: [1], fields: 'x', mine: 'yes', status: 5, search: 7, overview: null }),
+    ).toEqual(NO_VIEW_FILTERS);
     expect(
       parseFilters({
-        org: 'o1',
-        wg: 'w1',
-        search: 'invoice',
-        order: 'created',
-        repo: 'acme/web',
-        labels: ['l1', 3],
-        columns: [...columns, ...malformed],
+        orgs: ['o1', 2],
+        workgroups: ['w1'],
+        state: 'open',
+        overview: 'no_agent',
+        status: 'todo',
+        urgency: 'high',
+        assignee: OTHER_USER,
+        topic: 'none',
+        github_org: 'acme',
+        github_repo: 'acme/web',
+        labels: ['l1', 'l2'],
         mine: true,
+        search: 'invoice',
       }),
     ).toEqual({
-      ...NO_VIEW_FILTERS,
-      org: 'o1',
-      wg: 'w1',
+      orgs: ['o1'],
+      workgroups: ['w1'],
+      state: 'open',
+      overview: 'no_agent',
+      status: 'todo',
+      urgency: 'high',
+      assignee: OTHER_USER,
+      topic: 'none',
+      github_org: 'acme',
+      github_repo: 'acme/web',
+      labels: ['l1', 'l2'],
+      fields: [],
+      mine: true,
       search: 'invoice',
-      order: 'created',
-      repo: 'acme/web',
-      labels: ['l1'],
-      columns,
-      mine: true,
-    });
-    // the agent tool writes the overview `no_agent` as `no-agent`
-    expect(parseFilters({ overview: 'no-agent' }).overview).toBe('no_agent');
-    expect(parseFilters({ overview: 'waiting' }).overview).toBe('waiting');
-  });
-
-  it('writes only the set filters', () => {
-    expect(setFilters(NO_VIEW_FILTERS)).toEqual({ order: 'activity' });
-    expect(setFilters({ ...NO_VIEW_FILTERS, order: '', repo: 'acme/web', labels: ['l1'], mine: true })).toEqual({
-      repo: 'acme/web',
-      labels: ['l1'],
-      mine: true,
     });
   });
 
+  it('reads each custom field filter as a column filter and drops one with nothing usable', () => {
+    const fields = parseFilters({
+      fields: {
+        f1: { text: 'Ref' },
+        f2: { options: ['o1', 2] },
+        f3: { bool: 'yes' },
+        f4: { bool: 'no' },
+        f5: { bool: 'empty' },
+        f6: { min: 1, max: 5 },
+        f7: { min: -3 },
+        f8: { from: '2026-01-01', to: '2026-02-01' },
+        f9: { to: '2026-03-01' },
+        f10: { min: 1.5, max: null },
+        f11: { bool: 'maybe' },
+        f12: 'x',
+        f13: {},
+      },
+    }).fields;
+    expect(fields).toEqual([
+      text('f1', 'Ref'),
+      options('f2', 'o1'),
+      bool('f3', 'yes'),
+      bool('f4', 'no'),
+      bool('f5', 'empty'),
+      range('f6', '1', '5'),
+      range('f7', '-3', ''),
+      range('f8', '2026-01-01', '2026-02-01'),
+      range('f9', '', '2026-03-01'),
+    ]);
+  });
+});
+
+describe('writing the filters', () => {
+  it('writes only the set and well-formed filters', () => {
+    expect(filtersBody(NO_VIEW_FILTERS)).toEqual({});
+    const all: ViewFilters = {
+      orgs: ['o1'],
+      workgroups: ['w1'],
+      state: 'open',
+      overview: 'waiting',
+      status: 'todo',
+      urgency: 'high',
+      assignee: OTHER_USER,
+      topic: 'none',
+      github_org: 'acme',
+      github_repo: 'acme/web',
+      labels: ['l1'],
+      fields: [text('f1', ' Ref ')],
+      mine: true,
+      search: ' invoice ',
+    };
+    expect(filtersBody(all)).toEqual({
+      orgs: ['o1'],
+      workgroups: ['w1'],
+      state: 'open',
+      overview: 'waiting',
+      status: 'todo',
+      urgency: 'high',
+      assignee: OTHER_USER,
+      topic: 'none',
+      github_org: 'acme',
+      github_repo: 'acme/web',
+      labels: ['l1'],
+      fields: { f1: { text: 'Ref' } },
+      mine: true,
+      search: 'invoice',
+    });
+    // a malformed organisation, repository or search stays out
+    const bad = filtersBody({ ...all, github_org: '-acme', github_repo: 'no-slash', search: 'two\nlines' });
+    expect(['github_org', 'github_repo', 'search'].filter((name) => name in bad)).toEqual([]);
+    expect('search' in filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
+    expect(filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX) }).search).toHaveLength(SEARCH_MAX);
+    expect('search' in filtersBody({ ...all, search: '   ' })).toBe(false);
+  });
+
+  it('writes each custom field filter that narrows anything', () => {
+    const fields = (...filters: ColumnFilter[]) => filtersBody({ ...NO_VIEW_FILTERS, fields: filters }).fields;
+    expect(
+      fields(
+        text('a', ' Ref '),
+        options('b', 'o1'),
+        bool('c', 'empty'),
+        range('d', ' 1 ', '+5'),
+        range('e', '', '-2'),
+        range('f', '2026-01-01', '2026-02-01'),
+        range('g', 'soon', '2026-02-01'),
+        range('h', '2026-01-01', ''),
+      ),
+    ).toEqual({
+      a: { text: 'Ref' },
+      b: { options: ['o1'] },
+      c: { bool: 'empty' },
+      d: { min: 1, max: 5 },
+      e: { max: -2 },
+      f: { from: '2026-01-01', to: '2026-02-01' },
+      g: { to: '2026-02-01' },
+      h: { from: '2026-01-01' },
+    });
+    // nothing to write: empty or malformed filters, and filters of columns that are no custom field
+    expect(
+      fields(text('a', '  '), text('b', 'two\nlines'), options('c'), range('d', ' ', ''), range('e', 'soon', 'later'), {
+        column: 'title',
+        kind: 'text',
+        text: 'invoice',
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('the view body', () => {
   it('reads a view, and none without a name or when deleted', () => {
     expect(parseView(BODY)).toEqual(BODY);
     expect(parseView(WRITTEN)).toEqual(BODY);
@@ -152,14 +261,14 @@ describe('the view body', () => {
       ...BODY,
       shared: true,
       mode: 'kanban',
-      columns: ['title', 'nope', 7, 'field:'],
+      columns: ['title', 'nope', 7, 'field:', 'assignee'],
       widths: { title: 200, nope: 100, number: 1.5, 'field:f1': 90 },
       deleted: false,
     })!;
     expect(messy).toMatchObject({
       shared: true,
       mode: 'list',
-      columns: ['title'],
+      columns: ['title', 'assignee'],
       widths: { title: 200, 'field:f1': 90 },
     });
     const sorts = [
@@ -174,8 +283,8 @@ describe('the view body', () => {
       // the default order reads as none
       [DEFAULT_SORT, null],
       [
-        { column: 'last_activity', direction: 'asc' },
-        { column: 'last_activity', direction: 'asc' },
+        { column: 'activity', direction: 'asc' },
+        { column: 'activity', direction: 'asc' },
       ],
     ] as const;
     for (const [sort, expected] of sorts) expect(parseView({ ...BODY, sort })!.sort).toEqual(expected);
@@ -232,16 +341,10 @@ describe('selectViews', () => {
     // the agent is not in the verified log yet: it is a principal of its own
     const before = selectViews(t.org, me)(t.store.getState());
     expect(names()).toEqual([[V1, 'Mine', me]]);
-    const cert = await signCert(t.me.identity.sig.privateKey, {
-      agent: bot.id,
-      pub: bot.identity.public(),
-      user: me,
-      gen: 1,
-    });
+    const pub = bot.identity.public();
+    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: me, gen: 1 });
     t.world.add(bot);
-    await t.world.batch(t.me, [
-      { type: 'agent_add', subject: bot.id, user: me, pub: bot.identity.public(), gen: 1, cert },
-    ]);
+    await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: me, pub, gen: 1, cert }]);
     setLog(t.store, t.org, t.world.log!);
     // a new log state is read again: the agent writes for its user
     expect(selectViews(t.org, me)(t.store.getState())).not.toBe(before);
@@ -279,7 +382,7 @@ describe('loading, saving and deleting', () => {
     expect(calls[0]!.target).toContain('kinds=view.profile');
   });
 
-  it('saves exactly the fields of the view with the set filters and an order, and deletes it', async () => {
+  it('saves exactly the fields of the view with the contract filters and an order, and deletes it', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
     const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;

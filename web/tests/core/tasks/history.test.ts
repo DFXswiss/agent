@@ -234,8 +234,13 @@ describe('the sealed events', () => {
 
 describe('loadHistory', () => {
   it('builds the audit target of a page', () => {
-    expect(historyTarget('o/1', TASK, null)).toBe(`/v1/orgs/o%2F1/audit?task=${TASK}&limit=${HISTORY_LIMIT}`);
-    expect(historyTarget('o', TASK, 'c 1')).toBe(`/v1/orgs/o/audit?task=${TASK}&limit=${HISTORY_LIMIT}&before=c+1`);
+    // only the task's own actions (`task.*`)
+    expect(historyTarget('o/1', TASK, null)).toBe(
+      `/v1/orgs/o%2F1/audit?task=${TASK}&action=task&limit=${HISTORY_LIMIT}`,
+    );
+    expect(historyTarget('o', TASK, 'c 1')).toBe(
+      `/v1/orgs/o/audit?task=${TASK}&action=task&limit=${HISTORY_LIMIT}&before=c+1`,
+    );
   });
 
   it('reads both sources to their start and the events into the store', async () => {
