@@ -369,6 +369,8 @@ async def mark_restore_failed(conn: AsyncConnection[Any], session_id: str) -> bo
     return cur.rowcount == 1
 
 
+START_FAILURES = frozenset({"agent_start_failed", "sandbox_failed"})
+"""Failures of a start that a checkpoint it restored may have caused (`mark_restore_failed`)."""
 RESTORE_FAILURES_MAX = 2
 """Failed starts from one checkpoint after which it is never used again (`restore_refused`)."""
 

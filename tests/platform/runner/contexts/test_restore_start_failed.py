@@ -15,7 +15,7 @@ from typing import Any
 from agent_guest.schema import SchemaSet
 from agent_runner.contexts import archive as archive_format
 from agent_runner.contexts import gitpart, store
-from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note
+from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note, refused_object
 from agent_runner.guestlink.errors import GuestError, GuestRefused, checked_pointers
 from agent_runner.sessions import failure
 from agent_runner.sessions.extensions import InitialPrompt
@@ -23,7 +23,7 @@ from agent_runner.sessions.start import Starter, without_speaker
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, desired, session_id
+from ..sessions.kit import TASK, desired, session_id, wire
 from .kit import CKit, ckit, context_json
 from .test_checkpoint import observe
 from .test_restore import TS, fallback_reasons, forge, name_context, start
@@ -66,16 +66,28 @@ async def status_events(ck: CKit, n: int) -> list[dict[str, Any]]:
     ]
 
 
+def with_sender_line(ck: CKit) -> None:
+    """Every start carries a first prompt with its sender line, as the platform's restart of the incident did."""
+
+    async def first_prompt(_context: Any, session: Any) -> InitialPrompt:
+        return InitialPrompt(prompt_id=session_id(80), text="Go on.", speaker=LINE)
+
+    ck.pk.kit.session_env.first_prompt = first_prompt
+
+
 def test_a_failed_restored_start_is_left_out_next_time_and_the_task_works_on(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
+        with_sender_line(ck)
         object_id = forge(ck)
         refuse_restores_of(ck, object_id)
-        # 1. the start restores the checkpoint and the VM refuses it: no second request without a sender line
+        # 1. the start restores the checkpoint, carries a sender line, and the VM refuses it at the note: the runner
+        # does not take that for an older guest, so there is no second request without the line
         name_context(ck, 2, object_id)
         await failed_start(ck, 2)
         [refused] = creates(ck, 2)
         assert refused["restore"]["object_id"] == object_id
+        assert refused["initial_prompt"]["speaker"] == LINE
         assert not any("speaker_unsupported" in line for line in ck.lines)
         # the cause is in the log line and in the chat of the task, not only `sandbox_failed`
         expected = (
@@ -97,12 +109,65 @@ def test_a_failed_restored_start_is_left_out_next_time_and_the_task_works_on(rig
         name_context(ck, 3, object_id)
         request = await start(ck, 3)
         assert "restore" not in request
+        assert request["initial_prompt"]["speaker"] == LINE
         assert request["harness"]["context_markdown"].endswith(RESTORE_FAILED_LINE)
         assert await fallback_reasons(ck) == ["restore_failed"]
         assert any(f"restore_skipped session_id={session_id(3)} object_id={object_id}" in line for line in ck.lines)
         await observe(ck, session_id(3), state="agent_starting", at=TS)
         await observe(ck, session_id(3), state="working", at=TS)
         assert (await ck.pk.session(session_id(3))).state == "working"
+
+    run(rig, body)
+
+
+def test_a_checkpoint_the_hub_refuses_is_left_out_on_another_device_at_once(rig: Rig) -> None:
+    """The failed start ran on another device: this device knows nothing of it, but the hub names the checkpoint in
+    `context_refused` instead of `context`. The start waits for no checkpoint and goes without it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        refused = {"object_id": object_id}
+        ck.pk.kit.session_env.desired = {
+            "sessions": [{**wire(desired(2)), "resume_from": session_id(1), "context_refused": refused}]
+        }
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(RESTORE_FAILED_LINE)
+        assert len(env.clock.sleeps) == sleeps  # no wait for a final checkpoint
+        assert await fallback_reasons(ck) == ["restore_failed"]
+        assert any(f"object_id={object_id} reason=start_failed_at_hub" in line for line in ck.lines)
+        # a malformed entry is ignored (an older hub never sends one)
+        assert refused_object({"context_refused": {"object_id": "x"}}) is None
+        assert refused_object({"context_refused": "x"}) is None
+        assert refused_object(None) is None
+
+    run(rig, body)
+
+
+def test_a_newer_checkpoint_than_the_refused_one_is_restored(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        refused = forge(ck)
+        newer = forge(ck)
+        name_context(ck, 2, newer, context_refused={"object_id": refused})
+        assert (await start(ck))["restore"]["object_id"] == newer
+
+    run(rig, body)
+
+
+def test_other_emergency_paths_do_not_send_to_the_branch(rig: Rig) -> None:
+    """Only a failed start from the checkpoint adds the branch line; a refused stage is the plain emergency path."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        name_context(ck, 2, object_id)
+        ck.guest.fail["stage_context"] = GuestRefused("context_stage", 413, "size_exceeded")
+        request = await start(ck)
+        assert await fallback_reasons(ck) == ["restore_failed"]
+        assert RESTORE_FAILED_LINE not in request["harness"]["context_markdown"]
 
     run(rig, body)
 
@@ -180,6 +245,9 @@ def test_the_details_of_a_failure_fit_the_contract() -> None:
         "guest_status": None,
         "cause": "The VM refused the session request (guest_protocol).",
     }
+    root = failure.guest_details("create_session", GuestRefused("sessions", 400, "request_invalid", [""]))
+    assert "fields" not in root
+    assert root["cause"] == "The VM refused the session request (HTTP 400 request_invalid)."
     assert failure.log_text(None) == ""
     assert failure.log_text({"cause": "only a sentence"}) == ""
     assert failure.log_text({"step": "x", "fields": "/a /b"}) == " step=x fields=/a,/b"

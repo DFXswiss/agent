@@ -152,6 +152,19 @@
                 ],
                 "additionalProperties": false
               },
+              "context_refused": {
+                "type": "object",
+                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. Absent from an older hub",
+                "properties": {
+                  "object_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "object_id"
+                ],
+                "additionalProperties": false
+              },
               "vm_id_pref": {
                 "anyOf": [
                   {

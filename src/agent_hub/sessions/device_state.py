@@ -13,7 +13,9 @@
     checkpoint the hub pinned at the move while it is complete (`session.restore_object`, ADR-087 section 3) -, from
     which the runner restores the same conversation
     on whatever VM or device it starts the session (03-api.md section 4.6.3, ADR-072 sections 5 and 7). Old runners
-    ignore the field; without it a new runner reports the emergency path.
+    ignore the field; without it a new runner reports the emergency path. A checkpoint whose restored start failed
+    (`agent_hub.contexts.start_failures`) is not offered to the next main session and never after two such failures:
+    the entry names `context_refused {object_id}` instead, on whichever device the session starts.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5). `vm_new_allowed` is no longer sent: no fixed number of VMs per
@@ -38,7 +40,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.contexts import store as contexts
+from agent_hub.contexts import start_failures
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.sessions import prompts
 from agent_hub.sessions.derive import STOPPING
@@ -54,13 +56,6 @@ def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | 
         (session_id, task_id),
     ).fetchone()
     return str(row[0]) if row is not None and row[1] else None
-
-
-def _pinned(request: StateRequest, task_id: str, object_id: object) -> dict[str, Any] | None:
-    """The checkpoint the hub pinned for a successor after a device failure while it is complete (ADR-087 section 3)."""
-    if object_id is None:
-        return None
-    return contexts.complete_checkpoint(request.connection, task_id, str(object_id))
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -110,11 +105,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             previous = _resume_from(request, item["task_id"], item["session_id"])
             if previous is not None:
                 item["resume_from"] = previous
-            checkpoint = _pinned(request, item["task_id"], row[17]) or contexts.newest(
-                request.connection, item["task_id"]
-            )
+            checkpoint, refused = start_failures.offered(request.connection, item["task_id"], item["session_id"], row[17])
             if checkpoint is not None:
                 item["context"] = checkpoint
+            elif refused is not None:
+                item["context_refused"] = {"object_id": refused}
         sessions.append(item)
     mains = [item for item in sessions if item["depth"] == 0]
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))

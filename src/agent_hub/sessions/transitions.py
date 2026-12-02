@@ -52,6 +52,7 @@ import psycopg
 
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
+from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
@@ -322,6 +323,9 @@ def apply(
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
+    if state == FAILED:
+        # before the failure is stored and the next attempt exists: the checkpoint this start was offered
+        start_failures.record(connection, session.id, checked, received_at)
     attempt, attempt_reason, (lost, author), plan = (
         _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
     )

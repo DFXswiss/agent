@@ -1218,7 +1218,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
-  such failures it is never used again. `note` stays within the 4096 characters of the guest contract (the list of
+  such failures it is never used again. The hub keeps the same rule for every device of the workgroup
+  (`agent_hub.contexts.start_failures`, migration `0064_context_start_failures`): it does not offer such a checkpoint
+  as `context` and names it in `context_refused {object_id}` instead, and the runner then takes the emergency path at
+  once, without waiting for a final checkpoint. `note` stays within the 4096 characters of the guest contract (the list of
   rebuildable directories and pending repositories is shortened). A failed start names its cause in the log line and
   in the `details` of its `session.status` event (the guest call, error code and status, the request fields a
   `400 request_invalid` names, the checkpoint it restored); a refusal that names fields outside the initial prompt is

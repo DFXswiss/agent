@@ -164,6 +164,29 @@ describe('chat timeline and items', () => {
       ),
       verified(t, 'session.status', { state: 'working', reason: 'x' }, { session: MAIN }),
       verified(t, 'session.status', null, { session: MAIN }),
+      verified(
+        t,
+        'session.status',
+        {
+          state: 'failed',
+          reason: 'sandbox_failed',
+          details: {
+            step: 'create_session',
+            guest_error: 'request_invalid',
+            guest_status: 400,
+            fields: '/restore/note',
+            restored_from: 'o-1',
+            cause: 'English sentence',
+          },
+        },
+        { session: MAIN },
+      ),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', details: { step: 'x', guest_error: 'guest_protocol', guest_status: null } },
+        { session: MAIN },
+      ),
       verified(t, 'operation.params', {}, { session: MAIN }),
       verified(t, 'platform.read', { tool: 'x', arguments: {}, result_count: 0 }, { session: MAIN }),
       unverifiable,
@@ -204,6 +227,13 @@ describe('chat timeline and items', () => {
     expect(within(statuses[1]!).queryByTestId('chat.status.cause')).toBeNull();
     expect(statuses[1]).toHaveTextContent('Session state: working');
     expect(statuses[2]).toHaveTextContent('Session state:');
+    expect(within(statuses[3]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused the session request (HTTP 400 request_invalid) at /restore/note. The start restored the saved' +
+        ' state o-1.',
+    );
+    expect(within(statuses[4]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused a call (guest_protocol).',
+    );
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

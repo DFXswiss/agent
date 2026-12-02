@@ -9,12 +9,14 @@ task's chat, which the web and `task show` read:
 - `guest_error`: the guest's error code (`request_invalid`, `sandbox_failed`, ...), or the client's code without one
   (`guest_protocol`, ...); `guest_status`: the HTTP status (null without one);
 - `fields`: the JSON pointers the guest named for a request that failed its schema (`GuestRefused.pointers`), joined
-  with spaces - field names of the runner's own request, never a value;
+  with spaces - field names of the runner's own request, never a value; the root pointer (the request itself, e.g. a
+  missing field) is left out;
 - `restored_from`: the checkpoint the request restored (`restore.object_id`), when it restored one;
-- `cause`: one English sentence of all that.
+- `cause`: one English sentence of all that, for the tool (`task show` returns the event); the web composes its own
+  text in the reader's language from the fields above.
 
 Every text is printable ASCII and at most `TEXT_MAX` characters (the contract's bound for `details`); `log_text`
-renders the same facts as fields of the runner's fact line (`runner.session start_failed ... cause=...`).
+renders the fields except `cause` for the runner's fact line (`runner.session start_failed ... step=... fields=...`).
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ def restored_object(request: Mapping[str, Any] | None) -> str | None:
 def guest_details(step: str, error: GuestError, *, restore: str | None = None) -> dict[str, object]:
     """The `details` of a start that failed at the guest (module docstring)."""
     code = error.error if isinstance(error, GuestRefused) else error.code
-    pointers = error.pointers if isinstance(error, GuestRefused) else ()
+    pointers = tuple(pointer for pointer in error.pointers if pointer) if isinstance(error, GuestRefused) else ()
     details: dict[str, object] = {"step": step, "guest_error": _text(code), "guest_status": error.status}
     status = "" if error.status is None else f"HTTP {error.status} "
     cause = f"The VM refused {STEP_TEXT.get(step, step)} ({status}{code})"
