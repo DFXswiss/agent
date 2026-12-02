@@ -116,6 +116,8 @@ def test_only_what_is_physically_free_is_admitted() -> None:
 
     gate.cpu_load, gate.cpu_load_max = busy, 0.85
     assert judge(gate, Demand(WORK, 1), Device(free_mib=8)) == Verdict(False, "cpu")
+    # the same verdict on a load read once (the heartbeat reports that load with it, DEVICE-CPU)
+    assert (gate.cpu_within(0.85), gate.cpu_within(0.9)) == (True, False)
 
 
 class Store:

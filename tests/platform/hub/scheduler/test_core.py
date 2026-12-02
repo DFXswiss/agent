@@ -306,6 +306,41 @@ def test_capacity_low_below_ten_percent(capacity: dict[str, int], low: bool) -> 
     assert Capacity.of(capacity).low is low
 
 
+GIB = 1024
+BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "vm_slots_total": 59, "vm_slots_free": 0, "cpus": 36}
+"""A host of the finding of 2026-12-02 (placeholder numbers): 488 GiB above the reserve, 36 cores, no VM slot free."""
+
+
+@pytest.mark.parametrize(
+    ("reported", "cpu", "memory"),
+    [
+        # the CPU over its bound (load 60 of 36 cores, bound 34): low by the CPU alone, 259 GiB are free
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 167, "cpu_load_max_pct": 94}, True, False),
+        # on the bound: not over it
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 94, "cpu_load_max_pct": 94}, False, False),
+        # under a tenth of the RAM above the reserve free (exact integer form: 49971 MiB is the tenth)
+        ({"memory_free_mib": 49971, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, False, True),
+        ({"memory_free_mib": 49972, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, False, False),
+        # both
+        ({"memory_free_mib": 0, "cpu_load_pct": 200, "cpu_load_max_pct": 94}, True, True),
+        # a load without its bound is no CPU verdict
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 200}, False, False),
+    ],
+)
+def test_capacity_low_follows_the_inputs_the_runner_reports(reported: dict[str, int], cpu: bool, memory: bool) -> None:
+    """DEVICE-CPU: a runner that reports its free memory and CPU load is judged by its own rule - the CPU over the
+    admission's bound or under 10 % of the RAM above the reserve free - not by the VM slots it derives from them (no
+    slot is free while its CPU is over the bound, so the slots could not tell the two apart)."""
+    capacity = Capacity.of({**BUSY_HOST, **reported})
+    assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (cpu, memory, cpu or memory)
+    assert capacity.json() == {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, **reported}
+
+
+def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
+    capacity = Capacity.of({"memory_free_mib": 0, "cpu_load_pct": 0, "cpu_load_max_pct": 94})
+    assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (False, True, True)
+
+
 @pytest.mark.parametrize(
     "stored",
     [None, [], {"vm_slots_free": True}, {"vm_slots_free": "3"}, {"vm_slots_free": -4}, {"vm_slots_free": 1.5}],
