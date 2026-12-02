@@ -173,6 +173,12 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    tool's command.
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
    admins and other members see nothing of it here.
+6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
+   and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
+   what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of
+   the subscription. The page splits the subscriptions by their use into "DFX Workspace" and "View only", each with
+   its own first level, so a subscription only to look at never counts in the total or in "usable now" of the
+   workspace. Every figure has an (i) that shows how it is computed from the measurements, with its numbers.
 
 ## Consequences
 
