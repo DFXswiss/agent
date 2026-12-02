@@ -350,16 +350,24 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
-  with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
-  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
-  figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
-  reset (its time),
-  measuring device, checked (time of the
-  reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
-  page.
+  with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
+  The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
+  (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
+  level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
+  "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
+  release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
+  one with several lists a provider line each. The third level of the page adds what the former table showed and the
+  levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
+  (time of the record), and the way to the settings section where a subscription is renamed, noted, its use set,
+  logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line. The table
+  is gone. Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
+  sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
+  (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
+  less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
+  the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
+  (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
-  be measured, or soon will not be, shows on the card, the page and in the table what is to be done, with its button
+  be measured, or soon will not be, shows on the card and the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
   being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
   platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
@@ -373,9 +381,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   they are no task) as long as the hub names the need; a `subscription.attention`
   notification arriving live (the stream is opened with `account=1`) loads them again at once.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
-  `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
+  `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
-  its name as in the table, another person's as "Subscription of <name>"), the span, the measured use of the window
+  its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
   with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
   "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
   the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
@@ -1506,6 +1514,20 @@ Work sidebar with medium neutral links and an active entry in `blue-800` on `blu
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
 VM or session start indicator prohibited by principle 5.
+
+### 12.3b One presentation per piece of information
+
+Every piece of information is shown only once on a page, in one clean, professionally ordered presentation (rule of
+2026-12-02). A page never renders the same data a second time in another form: not a card list and a table of the
+same rows, not a second list, table or panel that repeats the fields of items the page already shows. The levels of one
+presentation (a total, a click its items, a click an item's details) are not a second rendering: a level summarises
+the level it opens (the total of its items, an item's one figure and when it resets – a total over one item may equal
+that item's figure and stays its own figure), and each field of an item stands on one level only. A field that only a
+second rendering offered moves into the one presentation, so removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
+how it is computed, with the numbers it is computed from) is not a second rendering. Another page may show the same
+information in its own context (the card "My subscriptions" of the home page and the page `/subscriptions`).
+Reviews check this rule for every change of a page of the web client: a second rendering of the same data is a
+defect.
 
 ### 12.4 Lists and time
 
