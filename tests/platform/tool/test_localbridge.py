@@ -145,6 +145,13 @@ class Hub:
             return {"session": self.sessions[session]}
         if self.refuse_local:
             raise PlatformError("hub_refused", hub_error="request_invalid")
+        current = self.sessions.get(session, {}).get("state")
+        if current in ("stopped", "failed") and body["state"] != current:
+            # an ended session refuses another state, unless the hub keeps a stop for it (its task was closed)
+            if self.control != "stop":
+                raise PlatformError("hub_refused", hub_error="request_invalid")
+            self.reports.append((session, body))
+            return {"state": current, "control": "stop"}
         self.reports.append((session, body))
         self.sessions.setdefault(session, {})["state"] = body["state"]
         control, self.control = self.control, None
@@ -313,6 +320,41 @@ def test_other_sessions_that_do_not_take(tmp_path: Path, hub: Hub, setup: str, c
     found.tick()
     assert hub.reports == []  # nothing is reported for a session that is not the person's local one
     assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause=cause)
+
+
+def test_a_session_closed_before_the_bridge_took_it_ends_on_the_computer(tmp_path: Path, hub: Hub) -> None:
+    """Review of #399: the task was closed before the bridge adopted its session; the hub keeps a `stop` for it, so the
+    bridge ends the tmux session (Claude Code does not run on unlogged) and reports the end."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="stopped")
+    hub.control = "stop"
+    found = bridge(tmp_path, hub, fake)
+    found.tick()
+    assert NAME not in fake.sessions
+    assert hub.reports == [(SESSION, {"state": "working"}), (SESSION, {"state": "stopped"})]
+    assert found.followed == {}
+    assert lines(found) == [f"stopped_before_adoption session_id={SESSION}"]
+
+
+def test_an_ended_session_is_asked_again_while_the_hub_is_away(tmp_path: Path, hub: Hub) -> None:
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="stopped")
+    found = bridge(tmp_path, hub, fake)
+    real_call = hub.call
+
+    def away(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if method == "POST":
+            raise PlatformError("hub_unreachable")
+        return real_call(method, path, body)
+
+    hub.call = away  # type: ignore[method-assign]
+    found.tick()
+    assert found.refused == set()  # not given up: asked again at the next tick
+    hub.call = real_call  # type: ignore[method-assign]
+    found.tick()
+    assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="session_ended")
 
 
 def test_an_unreachable_hub_is_asked_again_and_a_session_without_path_has_no_log(tmp_path: Path, hub: Hub) -> None:

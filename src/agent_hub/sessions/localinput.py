@@ -16,7 +16,8 @@ A local session runs on no device: its starter's computer is not enrolled. The s
   `400 request_invalid`), stored with the person as actor (`transitions.record`). Every call sets `local_seen_at`; the
   answer names the session's state and the pending control (`interrupt`, `stop` or null), which it clears. A session
   the hub already ended with a kept `stop` (its task was closed, `agent_hub.tasks.service.stop_sessions`) answers its
-  final state and `stop` once instead of refusing, so the agent ends Claude Code on the person's computer.
+  final state and `stop` instead of refusing, until the agent reports the end, so it ends Claude Code on the person's
+  computer.
 - `keep_control(connection, session_id, action)`: `POST /v1/sessions/{session}/control` of a live local session and
   the close of its task keep the action for the next heartbeat; False for every other session.
 - `unreachable_pass(context)` (job `localsessions.unreachable`): a live local session without a call for
@@ -112,10 +113,10 @@ def report(
         session = cast(SessionRow, lock_session(connection, session_id))
         kept = connection.execute("SELECT local_control FROM hub.session WHERE id = %s", (session_id,)).fetchone()
         if session.state in FINAL and session.state != state and kept is not None and kept[0] == "stop":
-            # the hub ended it while Claude Code still runs (the task was closed): the stop goes to the agent once
-            connection.execute(
-                "UPDATE hub.session SET local_seen_at = %s, local_control = NULL WHERE id = %s", (now, session_id)
-            )
+            # the hub ended it while Claude Code still runs (the task was closed): the stop goes to the agent with
+            # every such call until the agent reports the end, so a lost answer loses no stop (its `stopped` report
+            # is the heartbeat of the ended session below and clears it)
+            connection.execute("UPDATE hub.session SET local_seen_at = %s WHERE id = %s", (now, session_id))
             unchanged()
             return {"state": session.state, "control": "stop"}
         if session.state != state:

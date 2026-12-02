@@ -160,18 +160,20 @@ def test_the_starters_agent_reports_the_session_and_its_heartbeat(desk: Desk) ->
 
 
 def test_closing_the_task_stops_the_local_session_on_the_computer_as_well(desk: Desk) -> None:
-    """Review of #399: the close ends the session at the hub and keeps the `stop` for the starter's agent, whose next
-    heartbeat - refused otherwise for an ended session - gets it once, so Claude Code does not run on unlogged."""
+    """Review of #399: the close ends the session at the hub and keeps the `stop` for the starter's agent, whose
+    heartbeats - refused otherwise for an ended session - get it until it reports the end, so Claude Code does not run
+    on unlogged, also when an answer is lost."""
     task, session = _started(desk)
     writer = desk.scene.writer
     assert _report(writer, session, "working").status_code == 200
     closed = writer.browser.post(f"/v1/tasks/{task}/close", json={})
     assert closed.status_code == 200, closed.text
     assert desk.session(session)["state"] == "stopped"
-    answer = _report(writer, session, "working")
-    assert (answer.status_code, answer.json()) == (200, {"state": "stopped", "control": "stop"})
+    for _ in range(2):  # the first answer may never reach the agent
+        answer = _report(writer, session, "working")
+        assert (answer.status_code, answer.json()) == (200, {"state": "stopped", "control": "stop"})
     assert desk.session(session)["state"] == "stopped"
-    # once: the bridge ends the tmux session and reports the end, which is the heartbeat of an ended session
+    # the bridge ends the tmux session and reports the end, the heartbeat of an ended session: the stop is done
     assert _report(writer, session, "stopped").json() == {"state": "stopped", "control": None}
     response = _report(writer, session, "working")
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
