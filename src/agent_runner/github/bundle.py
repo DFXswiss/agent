@@ -17,11 +17,11 @@ and the base (`gitwire.fetch_request`). GitHub serves every commit reachable fro
 its pull requests included - so the head of a pull request from a fork, whatever the fork's name (HOT-56), comes from
 the target repository itself. The answer is written to the scratch directory (the raw answer at most `LIMIT`,
 `size_exceeded`), read as untrusted (`gitwire.Answer`: framing, pack header and checksum; an `ERR` of GitHub is
-`not_found`, anything malformed `upstream_error`) and written as a v2 bundle with the refs `refs/heads/head` (and `refs/heads/base` when the
-base is another commit) and `HEAD`. A plain tar with that one file is imported into `bundles/<owner>/<name>` with
-`replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of the repository runs on the
-runner and the runner parses no object: `git clone` in the work VM indexes the pack and checks every object id. The
-protected names a checkout leaves out (`tarsafe.PROTECTED_SEGMENTS`) stay inside the packed bundle: the session's
+`not_found`, anything malformed `upstream_error`) and written as a v2 bundle with the refs `refs/heads/head` (and
+`refs/heads/base` when the base is another commit) and `HEAD`. A plain tar with that one file is imported into
+`bundles/<owner>/<name>` with `replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of
+the repository runs on the runner and the runner parses no object: `git clone` in the work VM indexes the pack and
+checks every object id. The protected names a checkout leaves out (`tarsafe.PROTECTED_SEGMENTS`) stay inside the packed bundle: the session's
 workspace never holds them as files, and `workvm_sync` from the VM leaves them out.
 
 Result `{repo, head_sha, base_sha?, path, objects, bytes}`: `path` is the bundle file in the workspace.
